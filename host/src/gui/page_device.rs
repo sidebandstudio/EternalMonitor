@@ -154,7 +154,7 @@ impl AnalyzerApp {
         }
         let said = client
             .session_id
-            .filter(|_| client.info.is_some())
+            .filter(|_| client.info.is_some() && !client.on_browser())
             .and_then(|session| Some((session, shared.device_settings.said(session)?)));
         let Some((session, said)) = said.filter(|(_, said)| said.allows) else {
             if self.device.session.take().is_some() {
@@ -222,9 +222,11 @@ impl AnalyzerApp {
         let known = self.last_ipad.as_ref()?;
         let said = client
             .session_id
+            .filter(|_| !client.on_browser())
             .and_then(|session| self.control.shared.device_settings.said(session));
         let left = self.device.left;
         let stands = match (&client.info, &said) {
+            _ if client.on_browser() => Stands::Away,
             (Some(info), _) if info.only_deck() => Stands::Buttons,
             (Some(_), Some(said)) if said.allows => Stands::Live,
             (Some(_), Some(_)) => Stands::NotPaired,
@@ -304,7 +306,7 @@ impl AnalyzerApp {
     // ── Its name, and how it is connected ───────────────────────────────────
 
     fn device_head(&mut self, ui: &mut Ui, client: &ClientSnapshot, device: &Device) {
-        let away = client.info.is_none();
+        let away = client.info.is_none() || client.on_browser();
         let screens = self.control.shared.desk.screens();
         let shows = match self.screen_mode() {
             _ if away => Shows::Outline,
@@ -592,7 +594,7 @@ impl AnalyzerApp {
         let current = self.picture().filter(|_| fixed.is_none());
         let instead = self.control.shared.picture.lock().instead();
         let second = *self.control.shared.vdd_status.lock() == VddStatus::Active;
-        let ipad = client.viewer();
+        let ipad = client.viewer().filter(|_| !client.on_browser());
         let text = picture_text(self.platform, current, ipad, device.live(), instead, second);
         let options = [
             (Some(Picture::Automatic), tr("Automatic")),
@@ -614,7 +616,7 @@ impl AnalyzerApp {
     fn device_picture(&mut self, ui: &mut Ui, client: &ClientSnapshot, device: &Device) {
         self.picture_row(ui, client, device);
         let shared = self.control.shared.clone();
-        let shown = client.viewer().is_some();
+        let shown = client.viewer().is_some() && !client.on_browser();
         let menu = (shown && self.second_screen_shapes())
             .then(|| crate::capture::vdd_resolution_menu(&shared))
             .flatten();
