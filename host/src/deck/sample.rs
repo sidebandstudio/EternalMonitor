@@ -9,6 +9,7 @@ use super::keys::{Keyboard, Keys, Shortcuts};
 use super::music::{Music, Order, Player, Playing};
 use super::obs::{Scene, Seen, Stage};
 use super::open::{Open, Program, Shell, Target};
+use super::pencil::{self, Pencil};
 use super::sound::{Card, Levels, Sound};
 use super::source::Picture;
 use super::{Computer, Ready};
@@ -25,6 +26,7 @@ pub(super) fn computer() -> Computer {
         .with("music", || Music::new(Still(true)))
         .with("open", || Open::new(Still(())))
         .with("keys", || Shortcuts(Still(())))
+        .with(pencil::BY, || Pencil(Still(())))
 }
 
 pub(super) fn obs() -> Seen {

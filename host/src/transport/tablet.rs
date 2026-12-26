@@ -28,6 +28,19 @@ pub(super) struct Reading {
     geometry: Option<CaptureGeometry>,
 }
 
+#[cfg(all(test, not(windows)))]
+impl Reading {
+    /// The display of `shared`, among the monitors there are now.
+    pub(super) fn here(shared: &SharedControl, geometry: CaptureGeometry) -> Self {
+        Self {
+            at: Instant::now(),
+            target: shared.tablet_target.lock().clone(),
+            monitors: Arc::new(monitors()),
+            geometry: Some(geometry),
+        }
+    }
+}
+
 pub(super) fn observe(shared: &SharedControl) -> std::io::Result<mpsc::Receiver<Reading>> {
     let (tx, rx) = mpsc::channel(1);
     if shared.tablet_mode {

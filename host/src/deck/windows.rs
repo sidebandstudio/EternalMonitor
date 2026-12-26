@@ -21,9 +21,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyboardLayout, MapVirtualKeyExW, SendInput, ToUnicodeEx, VkKeyScanExW, HKL, INPUT, INPUT_0,
     INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC,
     VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME,
-    VK_INSERT, VK_LEFT, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_MENU,
-    VK_NEXT, VK_OEM_MINUS, VK_OEM_PLUS, VK_PAUSE, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
-    VK_SNAPSHOT, VK_SPACE, VK_TAB, VK_UP,
+    VK_INSERT, VK_LCONTROL, VK_LEFT, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
+    VK_MENU, VK_NEXT, VK_OEM_MINUS, VK_OEM_PLUS, VK_PAUSE, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_RMENU,
+    VK_SHIFT, VK_SNAPSHOT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
@@ -31,6 +31,7 @@ use super::explorer::Explorer;
 use super::keys::{Keyboard, Keys, Mod, Shortcuts};
 use super::music::Music;
 use super::open::Open;
+use super::pencil::{self, Pencil};
 use super::sound::{Card, Sound};
 use super::speakers::{self, Speakers};
 use super::{Computer, Ready};
@@ -43,6 +44,7 @@ pub(super) fn computer() -> Computer {
         .with("music", || Music::new(media::Session::new()))
         .with("open", || Open::new(Explorer::<programs::Windows>::new()))
         .with("keys", || Shortcuts(SendKeys))
+        .with(pencil::BY, || Pencil(SendKeys))
 }
 
 pub(super) fn microphones() -> Option<Box<dyn Card>> {
@@ -153,7 +155,9 @@ struct SendKeys;
 
 impl Keyboard for SendKeys {
     fn press(&mut self, keys: &Keys) -> bool {
-        let Some((key, shift)) = virtual_key(keys, layout()) else {
+        let layout = layout();
+        let found = virtual_key(keys, layout).map(|(key, shift)| (key, shift, false));
+        let Some((key, shift, alt_gr)) = found.or_else(|| typed_with_alt_gr(keys, layout)) else {
             return false;
         };
         let mut held: Vec<_> = keys
@@ -168,6 +172,9 @@ impl Keyboard for SendKeys {
             .collect();
         if shift && !held.contains(&VK_SHIFT) {
             held.push(VK_SHIFT);
+        }
+        if alt_gr {
+            held.extend([VK_LCONTROL, VK_RMENU]);
         }
         held.push(key);
         press(&held)
@@ -206,6 +213,7 @@ fn input(key: VIRTUAL_KEY, up: bool) -> INPUT {
             | VK_INSERT
             | VK_DELETE
             | VK_SNAPSHOT
+            | VK_RMENU
             | VK_MEDIA_PLAY_PAUSE
             | VK_MEDIA_NEXT_TRACK
             | VK_MEDIA_PREV_TRACK
@@ -317,8 +325,26 @@ fn virtual_key(keys: &Keys, layout: HKL) -> Option<(VIRTUAL_KEY, bool)> {
     Some((named, false))
 }
 
+/// The key of one character alone that takes AltGr here, and whether Shift
+/// too: a German keyboard has [ on the 8. Only for keys pressed as if they
+/// were typed, where nothing else is held.
+fn typed_with_alt_gr(keys: &Keys, layout: HKL) -> Option<(VIRTUAL_KEY, bool, bool)> {
+    let mut unit = [0; 2];
+    let [unit] = *keys.character()?.encode_utf16(&mut unit) else {
+        return None;
+    };
+    let found = unsafe { VkKeyScanExW(unit, layout) };
+    let state = found >> 8;
+    (keys.alone() && found != -1 && state & !1 == 6).then_some((
+        VIRTUAL_KEY((found & 0xFF) as u16),
+        state & 1 != 0,
+        true,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::source::Do;
     use super::*;
 
     #[test]
@@ -405,6 +431,46 @@ mod tests {
         }
     }
 
+    /// The keys of the Pencil's menu are where the keyboard has them, and one
+    /// that takes AltGr is typed with it: a German keyboard has [ on the 8,
+    /// and Z where a US one has Y. Only a key alone gets AltGr.
+    #[test]
+    fn the_pencils_keys_are_found_on_other_keyboards() {
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            GetKeyboardLayoutList, LoadKeyboardLayoutW, UnloadKeyboardLayout, KLF_NOTELLSHELL,
+        };
+        let mut before = [HKL::default(); 32];
+        unsafe { GetKeyboardLayoutList(Some(&mut before)) };
+        for (id, language, bracket) in [
+            ("00000409", 0x0409, None),
+            ("00000407", 0x0407, Some(0x38)),
+            ("0000040c", 0x040C, Some(0x35)),
+        ] {
+            let id: Vec<u16> = id.encode_utf16().chain([0]).collect();
+            let layout = unsafe { LoadKeyboardLayoutW(PCWSTR(id.as_ptr()), KLF_NOTELLSHELL) }
+                .ok()
+                .filter(|layout| layout.0 as usize & 0xFFFF == language);
+            let Some(layout) = layout else {
+                println!("{language:#x} can't be loaded in this session");
+                continue;
+            };
+            let undo = Keys::main(&[], "Z");
+            let z = VIRTUAL_KEY(u16::from(b'Z'));
+            assert_eq!(virtual_key(&undo, layout), Some((z, false)));
+            let smaller = Keys::new(&[], "[");
+            let alone = typed_with_alt_gr(&smaller, layout);
+            let expected = bracket.map(|key| (VIRTUAL_KEY(key), false, true));
+            assert_eq!(alone, expected, "{language:#x}");
+            assert_eq!(virtual_key(&smaller, layout).is_some(), bracket.is_none());
+            let held = Keys::main(&[], "[");
+            assert_eq!(typed_with_alt_gr(&held, layout), None);
+            if !before.contains(&layout) {
+                let _ = unsafe { UnloadKeyboardLayout(layout) };
+            }
+        }
+    }
+
     /// Windows would take the name of the folder for that of the program.
     #[test]
     fn a_folder_opens_nothing_beside_it() {
@@ -482,6 +548,131 @@ mod tests {
                 shell.place(place).is_some_and(|p| p.is_dir())
             );
         }
+    }
+
+    /// What the Pencil's menu presses reaches a small window of this test,
+    /// also with a German keyboard. Nothing is sent unless that window is in
+    /// front.
+    #[test]
+    #[ignore = "takes the focus, in a signed-in session"]
+    fn a_window_in_front_gets_the_pencils_keys() {
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+
+        use windows::core::w;
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            ActivateKeyboardLayout, GetKeyState, LoadKeyboardLayoutW, KLF_NOTELLSHELL,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW,
+            RegisterClassW, SetForegroundWindow, TranslateMessage, PM_REMOVE, WM_CHAR, WM_KEYDOWN,
+            WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+        };
+
+        use super::super::pencil::{Pencil, BY};
+        use super::super::source::{Press, Source};
+
+        /// Letters and signs as they were typed, and keys held with Ctrl.
+        static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+        unsafe extern "system" fn hears(
+            window: HWND,
+            message: u32,
+            w: WPARAM,
+            l: LPARAM,
+        ) -> LRESULT {
+            let down = |key: VIRTUAL_KEY| GetKeyState(i32::from(key.0)) < 0;
+            let heard = match message {
+                WM_CHAR if w.0 > 0x20 => char::from_u32(w.0 as u32).map(String::from),
+                WM_KEYDOWN if down(VK_CONTROL) && !down(VK_MENU) => {
+                    let letter = char::from_u32(w.0 as u32).filter(char::is_ascii_alphanumeric);
+                    let shift = if down(VK_SHIFT) { "shift " } else { "" };
+                    letter.map(|letter| format!("ctrl {shift}{letter}"))
+                }
+                _ => None,
+            };
+            HEARD.lock().unwrap().extend(heard);
+            DefWindowProcW(window, message, w, l)
+        }
+
+        fn pump(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+            let started = Instant::now();
+            loop {
+                let mut message = Default::default();
+                while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    unsafe {
+                        let _ = TranslateMessage(&message);
+                        DispatchMessageW(&message);
+                    }
+                }
+                if done() {
+                    return true;
+                }
+                if started.elapsed() > limit {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        let before = unsafe { GetForegroundWindow() };
+        let (window, own) = unsafe {
+            let instance = GetModuleHandleW(None).unwrap();
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(hears),
+                hInstance: instance.into(),
+                lpszClassName: w!("EternalMonitor pencil test"),
+                ..Default::default()
+            };
+            RegisterClassW(&class);
+            let window = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                class.lpszClassName,
+                w!("EternalMonitor pencil test"),
+                WS_POPUP | WS_VISIBLE,
+                40,
+                40,
+                160,
+                90,
+                None,
+                None,
+                instance,
+                None,
+            );
+            (window.unwrap(), GetKeyboardLayout(0))
+        };
+        let _ = unsafe { SetForegroundWindow(window) };
+        let in_front = || unsafe { GetForegroundWindow() } == window;
+        assert!(pump(Duration::from_secs(3), in_front), "not in front");
+
+        let mut heard = Vec::new();
+        for id in [w!("00000409"), w!("00000407")] {
+            unsafe {
+                let layout = LoadKeyboardLayoutW(id, KLF_NOTELLSHELL).unwrap();
+                ActivateKeyboardLayout(layout, Default::default()).unwrap();
+            }
+            let mut source = Pencil(SendKeys);
+            let own_key = super::super::pencil::key(&serde_json::json!({"key": "p"})).unwrap();
+            let actions = ["brush", "redo", "bigger", "eraser", "smaller", "undo"];
+            let actions = actions.map(|what| Do::new(BY, what, serde_json::Value::Null));
+            for (n, what) in actions.into_iter().chain([own_key]).enumerate() {
+                assert!(in_front(), "someone uses this computer");
+                assert_eq!(source.press(&what, &Press::on(Default::default())), Ok(()));
+                pump(Duration::from_secs(2), || HEARD.lock().unwrap().len() > n);
+            }
+            pump(Duration::from_millis(200), || false);
+            heard.push(std::mem::take(&mut *HEARD.lock().unwrap()));
+        }
+        unsafe {
+            let _ = ActivateKeyboardLayout(own, Default::default());
+            let _ = DestroyWindow(window);
+            let _ = SetForegroundWindow(before);
+        }
+        println!("{heard:?}");
+        let expected = ["b", "ctrl shift Z", "]", "e", "[", "ctrl Z", "p"];
+        assert_eq!(heard, [expected, expected]);
     }
 
     /// What needs someone signed in. It opens the calculator and leaves it

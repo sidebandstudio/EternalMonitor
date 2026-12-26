@@ -264,7 +264,16 @@ fn tap(obs: &mut Obs, what: &Do, start: Instant, ms: u64) {
 
 fn pressed(obs: &mut Obs, what: &Do, at: Instant, saw: Option<String>) {
     let part = Part::Middle;
-    obs.press(what, &Press { part, at, saw }).unwrap();
+    obs.press(
+        what,
+        &Press {
+            part,
+            at,
+            saw,
+            click: None,
+        },
+    )
+    .unwrap();
 }
 
 fn orders(sample: &Sample) -> Vec<String> {

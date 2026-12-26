@@ -1363,5 +1363,16 @@
   "{number} devices were paired": "{number} appareils ont été jumelés",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Ils ne sont pas tous à vous ? Affichez-les et retirez celui qui ne l’est pas.",
   "Play on the PC too": "Écouter aussi sur le PC",
-  "Play on the Mac too": "Écouter aussi sur le Mac"
+  "Play on the Mac too": "Écouter aussi sur le Mac",
+  "Redo": "Rétablir",
+  "Brush": "Pinceau",
+  "Eraser": "Gomme",
+  "Smaller brush": "Pinceau plus petit",
+  "Bigger brush": "Pinceau plus grand",
+  "Right-click": "Clic droit",
+  "Right-clicks where the tip was": "Fait un clic droit là où était la pointe",
+  "Drawing tools": "Outils de dessin",
+  "The menu is full.": "Le menu est plein.",
+  "The menu keeps at least four.": "Le menu en garde au moins quatre.",
+  "This device doesn't control this computer now.": "Cet appareil ne contrôle pas cet ordinateur pour le moment."
 }

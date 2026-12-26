@@ -1363,5 +1363,16 @@
   "{number} devices were paired": "已与 {number} 台设备配对",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}。有不是你的？显示它们，然后移除。",
   "Play on the PC too": "电脑也播放",
-  "Play on the Mac too": "Mac 也播放"
+  "Play on the Mac too": "Mac 也播放",
+  "Redo": "重做",
+  "Brush": "画笔",
+  "Eraser": "橡皮擦",
+  "Smaller brush": "缩小画笔",
+  "Bigger brush": "放大画笔",
+  "Right-click": "右键点击",
+  "Right-clicks where the tip was": "在笔尖所在的位置点击右键",
+  "Drawing tools": "绘图工具",
+  "The menu is full.": "菜单已满。",
+  "The menu keeps at least four.": "菜单至少保留四项。",
+  "This device doesn't control this computer now.": "此设备目前没有控制这台电脑。"
 }

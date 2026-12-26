@@ -74,6 +74,16 @@ pub enum InputIntent {
     Pen(PenIntent),
 }
 
+/// The right mouse button, pressed and let go in one place.
+pub(super) fn right_click(at: NormPoint) -> [InputIntent; 3] {
+    let button = Button::Right;
+    [
+        InputIntent::PointerMove { at },
+        InputIntent::ButtonDown { button, at },
+        InputIntent::ButtonUp { button, at },
+    ]
+}
+
 /// Resolve one wire event into what the user did. Unknown versions, kinds
 /// and phases resolve to nothing, as do keys any HID table would reject
 /// later: the platform converter decides which usages it supports.

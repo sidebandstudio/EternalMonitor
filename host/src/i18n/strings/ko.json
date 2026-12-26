@@ -1363,5 +1363,16 @@
   "{number} devices were paired": "기기 {number}대와 페어링됨",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. 내 기기가 아닌 것이 있나요? 표시한 다음 제거하세요.",
   "Play on the PC too": "PC에서도 재생",
-  "Play on the Mac too": "Mac에서도 재생"
+  "Play on the Mac too": "Mac에서도 재생",
+  "Redo": "다시 실행",
+  "Brush": "브러시",
+  "Eraser": "지우개",
+  "Smaller brush": "브러시 작게",
+  "Bigger brush": "브러시 크게",
+  "Right-click": "오른쪽 클릭",
+  "Right-clicks where the tip was": "펜촉이 있던 자리를 오른쪽 클릭합니다",
+  "Drawing tools": "드로잉 도구",
+  "The menu is full.": "메뉴가 가득 찼습니다.",
+  "The menu keeps at least four.": "메뉴에는 최소 네 개가 남습니다.",
+  "This device doesn't control this computer now.": "이 기기는 지금 이 컴퓨터를 제어하지 않습니다."
 }

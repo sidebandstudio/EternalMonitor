@@ -1363,5 +1363,16 @@
   "{number} devices were paired": "عدد الأجهزة التي تم الاقتران معها: {number}",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. ليست كلها لك؟ أظهِرها وأزِل ما ليس لك.",
   "Play on the PC too": "تشغيل الصوت على الكمبيوتر أيضًا",
-  "Play on the Mac too": "تشغيل الصوت على الـ Mac أيضًا"
+  "Play on the Mac too": "تشغيل الصوت على الـ Mac أيضًا",
+  "Redo": "إعادة",
+  "Brush": "الفرشاة",
+  "Eraser": "الممحاة",
+  "Smaller brush": "فرشاة أصغر",
+  "Bigger brush": "فرشاة أكبر",
+  "Right-click": "نقرة يمنى",
+  "Right-clicks where the tip was": "ينقر بالزر الأيمن حيث كان رأس القلم",
+  "Drawing tools": "أدوات الرسم",
+  "The menu is full.": "القائمة ممتلئة.",
+  "The menu keeps at least four.": "تحتفظ القائمة بأربعة على الأقل.",
+  "This device doesn't control this computer now.": "لا يتحكم هذا الجهاز بهذا الكمبيوتر الآن."
 }

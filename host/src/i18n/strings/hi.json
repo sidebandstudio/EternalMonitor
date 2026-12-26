@@ -1363,5 +1363,16 @@
   "{number} devices were paired": "{number} डिवाइस पेयर हो गए",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}। सभी आपके नहीं हैं? उन्हें देखें और जो आपका नहीं है उसे निकालें।",
   "Play on the PC too": "PC पर भी चलाएँ",
-  "Play on the Mac too": "Mac पर भी चलाएँ"
+  "Play on the Mac too": "Mac पर भी चलाएँ",
+  "Redo": "फिर से करें",
+  "Brush": "ब्रश",
+  "Eraser": "इरेज़र",
+  "Smaller brush": "छोटा ब्रश",
+  "Bigger brush": "बड़ा ब्रश",
+  "Right-click": "राइट-क्लिक",
+  "Right-clicks where the tip was": "जहाँ नोक थी, वहाँ राइट-क्लिक करता है",
+  "Drawing tools": "ड्रॉइंग टूल",
+  "The menu is full.": "मेनू भरा हुआ है।",
+  "The menu keeps at least four.": "मेनू में कम से कम चार रहते हैं।",
+  "This device doesn't control this computer now.": "यह डिवाइस अभी इस कंप्यूटर को कंट्रोल नहीं करता।"
 }

@@ -1363,5 +1363,16 @@
   "{number} devices were paired": "{number}台のデバイスとペアリングしました",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}。自分のものでないデバイスがあれば、表示して外してください。",
   "Play on the PC too": "PCでも鳴らす",
-  "Play on the Mac too": "Macでも鳴らす"
+  "Play on the Mac too": "Macでも鳴らす",
+  "Redo": "やり直す",
+  "Brush": "ブラシ",
+  "Eraser": "消しゴム",
+  "Smaller brush": "ブラシを小さく",
+  "Bigger brush": "ブラシを大きく",
+  "Right-click": "右クリック",
+  "Right-clicks where the tip was": "ペン先があった場所を右クリックします",
+  "Drawing tools": "描画ツール",
+  "The menu is full.": "メニューはいっぱいです。",
+  "The menu keeps at least four.": "メニューには少なくとも4つ残ります。",
+  "This device doesn't control this computer now.": "このデバイスは今、このコンピューターを操作していません。"
 }

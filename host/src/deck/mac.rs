@@ -15,6 +15,7 @@ use super::explorer::Explorer;
 use super::keys::{Keyboard, Keys, Mod, Shortcuts};
 use super::music::{Music, Order, Player, Playing};
 use super::open::Open;
+use super::pencil::{self, Pencil};
 use super::sound::{Card, Sound};
 use super::source::{say, Words};
 use super::speakers::{self, Speakers};
@@ -28,11 +29,13 @@ use crate::input::InputBlocked;
 
 pub(super) fn computer() -> Computer {
     let layout = CurrentLayout::follow();
+    let same = layout.clone();
     Computer::new(ready)
         .with("sound", || Sound::new(Speakers::noting(sound::CoreAudio)))
         .with("music", || Music::new(MediaKeys))
         .with("open", || Open::new(Explorer::<programs::Mac>::new()))
-        .with("keys", || Shortcuts(PostKeys(CgPoster::new(layout))))
+        .with("keys", move || Shortcuts(PostKeys(CgPoster::new(layout))))
+        .with(pencil::BY, move || Pencil(PostKeys(CgPoster::new(same))))
 }
 
 pub(super) fn microphones() -> Option<Box<dyn Card>> {

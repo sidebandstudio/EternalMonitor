@@ -1363,5 +1363,16 @@
   "{number} devices were paired": "Сопряжено устройств: {number}",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Не все ваши? Посмотрите и уберите чужое.",
   "Play on the PC too": "Воспроизводить и на ПК",
-  "Play on the Mac too": "Воспроизводить и на Mac"
+  "Play on the Mac too": "Воспроизводить и на Mac",
+  "Redo": "Вернуть",
+  "Brush": "Кисть",
+  "Eraser": "Ластик",
+  "Smaller brush": "Кисть меньше",
+  "Bigger brush": "Кисть больше",
+  "Right-click": "Правый щелчок",
+  "Right-clicks where the tip was": "Щёлкает правой кнопкой там, где был кончик",
+  "Drawing tools": "Инструменты рисования",
+  "The menu is full.": "В меню больше нет места.",
+  "The menu keeps at least four.": "В меню остаётся не меньше четырёх.",
+  "This device doesn't control this computer now.": "Сейчас это устройство не управляет этим компьютером."
 }

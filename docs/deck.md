@@ -51,6 +51,40 @@ with a higher `version` is left alone.
 Numbers are never used twice: a press meant for a button that is gone reaches
 no other.
 
+## The Pencil's quick menu
+
+A ring of four to eight actions that opens around the tip of an Apple Pencil,
+on a device that draws or controls the computer (`pencil.rs`). It lies beside
+the pages in `deck.json`, clockwise from the top:
+
+```json
+"pencil": { "places": [
+  { "id": 8, "do": { "by": "pencil", "what": "brush" } },
+  { "id": 9, "do": { "by": "pencil", "what": "key", "with": { "mods": [], "key": "P" } } },
+  { "id": 10, "do": { "by": "keys", "what": "save" } }
+] }
+```
+
+An older version keeps this part and shows its pages as before. A part that
+can't be read gives way to the first six actions, and the pages stay.
+
+`pencil` is a source of its own, for what only makes sense there: the drawing
+actions, a right-click where the tip was, and one key without Ctrl or Alt.
+Drawing programs use such keys, but anywhere else they type a letter, so
+**nothing of this source can be on a page**. The window and agents are offered
+none of it and can't press or change it. A place can also have any button of
+the pages that is one press: no Volume, no player, no going live.
+
+The first keys are those most drawing programs start with: B, E, [ and ],
+Ctrl+Z and Ctrl+Shift+Z, with Command on a Mac. They are pressed by what is
+written on them, so Ctrl+Z is the key that says Z on a German keyboard, and a
+[ that needs AltGr there is pressed with it.
+
+Only a device whose session may control the computer can press or change the
+menu. One that shows nothing but buttons can't. A right-click takes the way of
+all input, with the place the tip had when the menu opened, and is answered
+once it went out.
+
 ## Between device and computer
 
 The device offers `FEATURE_DECK`, and `FEATURE_ONLY_DECK` when it wants no
@@ -65,16 +99,17 @@ The messages are JSON objects with one name each (`messages.rs` and
 
 | From the device | |
 | --- | --- |
-| `hello` | the version, the language of its texts, and whether the buttons are all it shows (`full`) |
+| `hello` | the version, the language of its texts, whether the buttons are all it shows (`full`), and whether it has a Pencil's quick menu (`pencil`) |
 | `look` | whether someone sees the buttons |
-| `press` | the press's number, the button, which part, when, and what the person saw (`saw`) |
+| `press` | the press's number, the button, which part, when, and what the person saw (`saw`). For a place of the quick menu also where the tip was (`tip`) |
+| `draw` | one of the drawing actions by its name, for a gesture that needs no menu |
 | `want` | pictures it doesn't have yet |
-| `find` | what could be added |
-| `change` | one change to the pages |
+| `find` | what could be added, to a page or to the quick menu (`pencil`) |
+| `change` | one change to the pages, or to the quick menu (`pencil`) |
 
 | From the computer | |
 | --- | --- |
-| `pages` | the pages and their buttons |
+| `pages` | the pages and their buttons, and the quick menu (`pencil`) for a device that has one. Without it the device knows that this computer has none |
 | `state` | how buttons are now, those that changed. `tap` is what a press sends back as `saw` |
 | `pc` | whether it takes presses, and why not |
 | `done` | what came of a press or a change |

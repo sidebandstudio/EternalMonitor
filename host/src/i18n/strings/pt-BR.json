@@ -1363,5 +1363,16 @@
   "{number} devices were paired": "{number} dispositivos foram pareados",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Nem todos são seus? Mostre-os e remova o que não for.",
   "Play on the PC too": "Tocar também no PC",
-  "Play on the Mac too": "Tocar também no Mac"
+  "Play on the Mac too": "Tocar também no Mac",
+  "Redo": "Refazer",
+  "Brush": "Pincel",
+  "Eraser": "Borracha",
+  "Smaller brush": "Pincel menor",
+  "Bigger brush": "Pincel maior",
+  "Right-click": "Clique direito",
+  "Right-clicks where the tip was": "Clica com o botão direito onde estava a ponta",
+  "Drawing tools": "Ferramentas de desenho",
+  "The menu is full.": "O menu está cheio.",
+  "The menu keeps at least four.": "O menu mantém pelo menos quatro.",
+  "This device doesn't control this computer now.": "Este dispositivo não controla este computador agora."
 }
