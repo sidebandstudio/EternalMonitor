@@ -7,6 +7,7 @@ struct DisplayView: View {
     @ObservedObject private var computers = ComputerNames.shared
     // The picture fades in once the view is on screen.
     @State private var appeared = false
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -36,7 +37,14 @@ struct DisplayView: View {
             }
             .streamSurfaceDirection()
 
-            if connectionManager.signalLost || connectionManager.showsPictureWait {
+            if connectionManager.picturePaused && (scenePhase != .active || connectionManager.pcLocked) {
+                Color.black.ignoresSafeArea()
+            }
+            if connectionManager.holdsPicture {
+                PictureWait(stop: connectionManager.cancel)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 12)
+            } else if connectionManager.signalLost {
                 Color(hex: 0x0A0A0B).opacity(0.66).ignoresSafeArea().allowsHitTesting(false).transition(.opacity)
                 ReconnectingCard(pc: connectionManager.attemptComputer, useAnother: connectionManager.cancel)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
@@ -74,7 +82,7 @@ struct DisplayView: View {
             }
 
             VStack {
-                if connectionManager.sessionDrawingMode && !connectionManager.sessionHasPen
+                if !connectionManager.holdsPicture && connectionManager.sessionDrawingMode && !connectionManager.sessionHasPen
                     && !connectionManager.macNeedsScreenRecording {
                     Text(connectionManager.sessionHostIsMac
                         ? L("Apple Pencil can't draw on this Mac yet. Turn on Accessibility for EternalMonitor on the Mac.")
@@ -119,7 +127,41 @@ struct DisplayView: View {
             : L("Your PC is locked. Unlock it to continue.")
     }
 
-    /// Over the held picture while the PC is locked or shows a permission
+    /// Leave the last frame visible and mark it as paused immediately.
+private struct PictureWait: View {
+    let stop: () -> Void
+    @State private var takesTouches = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "pause.fill").accessibilityHidden(true)
+            Text(L("Reconnecting to your computer"))
+                .font(.app(16, .semibold, relativeTo: .callout))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("display.reconnecting")
+            Button(L("Stop"), action: stop)
+                .font(.app(16, .semibold, relativeTo: .callout))
+                .foregroundStyle(Theme.accent)
+                .frame(minWidth: 44, minHeight: 44)
+                .fixedSize()
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("display.stop")
+                .allowsHitTesting(takesTouches)
+        }
+        .foregroundStyle(Theme.text)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 6)
+        .background(glass(RoundedRectangle(cornerRadius: 22, style: .continuous)))
+        .padding(.horizontal, 16)
+        .task {
+            // A stroke already on its way to the PC must not tap Stop.
+            try? await Task.sleep(for: .milliseconds(500))
+            takesTouches = !Task.isCancelled
+        }
+    }
+}
+
+/// Over the held picture while the PC is locked or shows a permission
     /// prompt, until it captures again.
     private var pcLockedPill: some View {
         HStack(spacing: 10) {

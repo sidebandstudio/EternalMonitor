@@ -40,6 +40,25 @@ final class StreamRecoveryTests: XCTestCase {
         return manager
     }
 
+    func testAHeartbeatAloneDoesNotMakeTheFrozenPictureInteractive() async throws {
+        let host = FakeUDPHost()
+        let manager = try await streaming(host, hostCaps: HelloAck.hostCapDeck)
+        XCTAssertTrue(manager.deck.isConnected)
+        try await until("lost heartbeats", seconds: 6) { manager.signalLost }
+        XCTAssertFalse(manager.sessionHasControl)
+        XCTAssertFalse(manager.deck.isConnected)
+        host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
+        try await until("the PC answered", seconds: 2) { manager.pcRestarting }
+        XCTAssertFalse(manager.sessionHasControl)
+        XCTAssertFalse(manager.deck.isConnected)
+        host.sendHeartbeat()
+        host.sendFrame(try twoGOPs()[4], seq: 2, isKeyframe: true)
+        try await until("the picture returned", seconds: 2) {
+            manager.debugState.decodedFrames >= 2 && !manager.signalLost && manager.deck.isConnected
+        }
+        XCTAssertEqual(manager.state, .connected)
+    }
+
     func testFrozenPictureAsksThePCToRestartTheStream() async throws {
         // A frame is lost and nothing more arrives: after 2 s of frozen
         // picture the iPad sends Resume, which the PC answers with a keyframe

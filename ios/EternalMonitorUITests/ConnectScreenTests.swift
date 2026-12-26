@@ -178,6 +178,17 @@ final class ConnectScreenTests: UITestCase {
         }
     }
 
+    func testCableBreakShowsOnlyTheWaitAndStopOverThePicture() {
+        let app = launch("reconnecting-picture")
+        XCTAssertTrue(app.staticTexts["display.reconnecting"].waitForExistence(timeout: 12))
+        XCTAssertFalse(app.controlsHandle.exists)
+        XCTAssertFalse(app.buttons["display.useAnother"].exists)
+        let stop = app.buttons["display.stop"]
+        XCTAssertTrue(stop.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        stop.tap()
+        XCTAssertTrue(app.buttons["connect.pc"].waitForExistence(timeout: 12))
+    }
+
     /// While a picture is held, the way to another computer is one tap away.
     func testReconnectingLetsAnotherComputerBeUsed() {
         let app = launch("reconnecting", given: "Main Mac")

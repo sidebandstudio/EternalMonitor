@@ -1081,7 +1081,7 @@ final class ConnectionManager: ObservableObject {
     }
     /// Touches control the computer. A Mac says when they can't.
     var sessionHasControl: Bool {
-        !holdsPicture && sessionWantsInput && (!sessionHostIsMac || sessionHasKeyboard)
+        !picturePaused && sessionWantsInput && (!sessionHostIsMac || sessionHasKeyboard)
     }
     /// The computer's sound can come along. A Mac says when it can't.
     var sessionHasAudio: Bool {
@@ -1092,7 +1092,7 @@ final class ConnectionManager: ObservableObject {
     }
 
     func sendInputs(_ events: [WireInputEvent]) {
-        guard sessionWantsInput, !holdsPicture else { return }
+        guard sessionWantsInput, !picturePaused else { return }
         #if DEBUG
         if !events.isEmpty { UITestProbe.shared.sentInput() }
         #endif
@@ -1107,7 +1107,7 @@ final class ConnectionManager: ObservableObject {
 
     /// Over Wi-Fi a finger that comes down or lifts is said twice.
     func sendFingers(_ fingers: Fingers, again: Bool) {
-        guard sessionWantsInput, !holdsPicture else { return }
+        guard sessionWantsInput, !picturePaused else { return }
         #if DEBUG
         UITestProbe.shared.sentInput()
         #endif
@@ -1311,6 +1311,7 @@ final class ConnectionManager: ObservableObject {
     /// The user wants the PC to change something. It shows as on its way
     /// until the PC says that it is so.
     func choose(_ kind: ScreenControls.Kind, _ value: UInt8) {
+        guard !picturePaused else { return }
         // The tour ends because of a failure, and says so to the PC. The person
         // still has to read what went wrong.
         if kind != .tour, kind != .sound { clearScreenFailure() }
@@ -1358,6 +1359,7 @@ final class ConnectionManager: ObservableObject {
 
     /// Sends what the PC hasn't read yet, four times a second.
     private func askForScreen() {
+        guard !picturePaused else { return }
         settleScreen()
         var now = screen
         let ask = now.ask()
@@ -1418,6 +1420,7 @@ final class ConnectionManager: ObservableObject {
 
     /// The PC falls silent only for a device that plays its sound.
     private func tellWhereSoundPlays() {
+        guard !picturePaused else { return }
         let plays = sessionWantsAudio && !audioStats.blocked && (audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio"))
         guard screen.hasHeard, screen.can(.sound), soundTold != plays else { return }
         soundTold = plays
@@ -1804,6 +1807,7 @@ final class ConnectionManager: ObservableObject {
         if waitsForGraphicsCard { problem = nil }
         releasePicture()
         state = .connected
+        resumePictureControls()
         screen.pictureCame()
         streamingSince = Date()
         // A reconnect attempt that streams ends its cycle.
@@ -2009,6 +2013,8 @@ final class ConnectionManager: ObservableObject {
         let metrics = ReceiverMetrics()
         let assembler = FrameAssembler()
         let audio = wantsAudio ? AudioPlayer() : nil
+        waitingForReplacement = holdsPicture
+        if waitingForReplacement { audio?.setEnabled(false) }
         audio?.onError = { [weak self] message in
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
@@ -2073,7 +2079,10 @@ final class ConnectionManager: ObservableObject {
                         decodeDepth: self.videoDecoder?.decodeDepth ?? 0
                     )
                 }
-                if self.signalLost { self.signalLost = false }
+                if self.signalLost {
+                    self.signalLost = false
+                    self.resumePictureControls()
+                }
                 self.degradedSinceUs = nil
                 if Int(self.videoSize.width) != frameWidth || Int(self.videoSize.height) != frameHeight {
                     self.videoSize = CGSize(width: frameWidth, height: frameHeight)
@@ -2270,7 +2279,8 @@ final class ConnectionManager: ObservableObject {
                                               at: isUSB ? nil : "\(normalizedHost):\(port)")
                 self.livenessTimeoutUs = UInt64(info.livenessTimeoutMs) * 1000
                 self.hostInfo = info
-                if let cameraWay {
+                self.sessionCamera = cameraWay
+                if !self.picturePaused, let cameraWay {
                     self.camera.connected(to: self.sessionComputer?.fullInText ?? info.hostName, send: cameraWay)
                 }
                 self.notPrivate = pairing != nil || !PrivateConnection.isOn ? nil : NotPrivate(info)
@@ -2616,7 +2626,7 @@ final class ConnectionManager: ObservableObject {
         channel.onDeck = { [weak self] message in
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
-                self.deck.hear(message)
+                if !self.picturePaused { self.deck.hear(message) }
             }
         }
         connection?.onRenewed = { [weak self, weak channel] in
@@ -2842,6 +2852,7 @@ final class ConnectionManager: ObservableObject {
     }
 
     private func startDeck(with computer: String, over channel: ControlChannel?) {
+        guard !picturePaused else { return }
         deck.onShow = { [weak self] full in
             guard let self, full != self.sessionOnlyDeck || self.isSwitchingDeck else { return }
             self.beOnlyDeck(full)
@@ -3068,6 +3079,13 @@ final class ConnectionManager: ObservableObject {
                 followModeChange()
             } else if !signalLost {
                 signalLost = true
+                if state == .connected, firstFrameAt != nil {
+                    waitingForReplacement = true
+                    camera.disconnected()
+                    deck.stop()
+                    audioPlayer?.setEnabled(false)
+                    StaysAwake.forPicture = false
+                }
                 #if DEBUG
                 UITestProbe.shared.signalLost()
                 #endif
@@ -3078,6 +3096,12 @@ final class ConnectionManager: ObservableObject {
                 // 5s of degraded: give up on this session and (optionally)
                 // start the reconnect cycle.
                 beginReconnect(.pcStoppedResponding)
+            }
+        } else if signalLost, waitingForReplacement {
+            // A heartbeat isn't a picture. Even a quiet desktop must send a
+            // fresh frame before input, buttons and sound can follow it.
+            if let since = degradedSinceUs, now &- since >= 10_000_000 {
+                return beginReconnect(.pcStoppedResponding, end: .pictureStalled)
             }
         } else if signalLost {
             signalLost = false
@@ -3142,7 +3166,13 @@ final class ConnectionManager: ObservableObject {
         #endif
         let target = mediaLink?.isUSB == true ? wifiForCablePC : lastTarget
         let auto = autoReconnectEnabled
-        if target != nil && failure == nil { holdPicture() }
+        // Even without Wi-Fi, the same cable can come straight back.
+        // A second failure before its first frame ends the wait.
+        if holdsPicture {
+            releasePicture()
+        } else if reason == .cableUnplugged || (target != nil && failure == nil) {
+            holdPicture()
+        }
         // Support logs keep the original wording so reports stay comparable.
         let logged: String
         switch reason {
@@ -3197,7 +3227,25 @@ final class ConnectionManager: ObservableObject {
     /// Keep the existing Metal view and its last texture. Never copy a
     /// frame, and never let the old picture take input for the new session.
     @Published private(set) var holdsPicture = false
-    @Published private(set) var showsPictureWait = false
+    private var heldCablePicture = false
+    private var sessionCamera: CameraFeed.Send?
+    private var waitingForReplacement = false
+    var picturePaused: Bool { holdsPicture || waitingForReplacement }
+
+    /// A new session can carry sound and buttons before it has a picture.
+    /// Keep them off until the replacement frame, even if the wait UI expires.
+    private func resumePictureControls() {
+        guard waitingForReplacement, let info = hostInfo else { return }
+        waitingForReplacement = false
+        StaysAwake.forPicture = UserDefaults.standard.flag(forKey: "keepScreenAwake")
+        if let sessionCamera {
+            camera.connected(to: sessionComputer?.fullInText ?? info.hostName, send: sessionCamera)
+        }
+        if sessionHasDeck { startDeck(with: info.hostName, over: controlChannel) }
+        if audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio") { audioPlayer?.setEnabled(true) }
+        tellWhereSoundPlays()
+    }
+
     private var heldPairing: Data?
     private var pictureWait: Task<Void, Never>?
 
@@ -3206,12 +3254,10 @@ final class ConnectionManager: ObservableObject {
               !sessionTabletMode, !sessionOnlyDeck, screen.changingTo == nil,
               let token = hostInfo?.authToken, PairingStore.valid(token) else { return }
         heldPairing = token
+        heldCablePicture = mediaLink?.isUSB == true
         holdsPicture = true
         pictureWait = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled else { return }
-            self?.showsPictureWait = true
-            try? await Task.sleep(for: .seconds(3.5))
+            try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled else { return }
             self?.releasePicture()
         }
@@ -3223,7 +3269,7 @@ final class ConnectionManager: ObservableObject {
         pictureWait = nil
         heldPairing = nil
         holdsPicture = false
-        showsPictureWait = false
+        heldCablePicture = false
     }
 
     /// Finds out what this iPad can know by itself about the PC that went
@@ -3932,7 +3978,12 @@ final class ConnectionManager: ObservableObject {
     /// it starts.
     private func problemChanged() {
         if let problem, holdsPicture {
-            if case .reconnecting = problem {} else { releasePicture() }
+            switch problem {
+            case .reconnecting: break
+            // With no Wi-Fi address, keep the cable advice ready underneath.
+            case .lost(.cableUnplugged), .usbFailed: break
+            default: releasePicture()
+            }
         }
         stopWake()
         if problem != .pcAsleep { sleepingCablePC = nil }
@@ -3952,7 +4003,9 @@ final class ConnectionManager: ObservableObject {
     /// user started goes on.
     func automaticReconnectChanged() {
         guard !autoReconnectEnabled else { return refreshPCRecovery() }
+        let returningOnCable = holdsPicture && mediaLink?.isUSB == true
         releasePicture()
+        if returningOnCable { return cancel() }
         let cycling = reconnectCycleID != nil
         // The cycle takes in an attempt's problem only once its wait is over.
         let failure = ConnectionProblem.kept(reconnectFailure, after: problem)
@@ -4103,9 +4156,10 @@ final class ConnectionManager: ObservableObject {
     func preview(_ state: ConnectionState = .disconnected, pc: String? = "STUDIO-PC", seen: Bool = false, answered: Bool = false,
                  slow: Bool = false, returning: Bool = false, lost: LostPC? = nil, problem: ConnectionProblem? = nil,
                  wake: WakeState? = nil, deckOnly: Bool = false, watching: Bool = false, cable: Bool = false, cableIsIn: Bool = false, cableWait: CableWait? = nil,
-                 noPictures: Int = 0, signalLost: Bool = false, isPrivate: Bool = false) {
+                 noPictures: Int = 0, signalLost: Bool = false, holding: Bool = false, isPrivate: Bool = false) {
         attemptPrivatePCs = isPrivate ? [Id16(Array(repeating: 1, count: 16))!] : []
         self.signalLost = signalLost
+        holdsPicture = holding
         attemptPCName = pc
         attemptPCKnown = pc != nil
         attemptPCProves = watching || lost != nil
@@ -4274,10 +4328,11 @@ final class ConnectionManager: ObservableObject {
     }
 
     func cancel() {
+        let stoppedCable = heldCablePicture || mediaLink?.isUSB == true
         releasePicture()
         stopWake()
         wifiBeforeCable = nil
-        if mediaLink?.isUSB == true { pauseCable() }
+        if stoppedCable { pauseCable() }
         cableWait = nil
         timeoutTask?.cancel()
         screen.end()
@@ -4343,7 +4398,7 @@ final class ConnectionManager: ObservableObject {
         audioPreference = enabled
         guard !sessionDrawingMode || state == .disconnected else { return }
         if !enabled || sessionWantsAudio {
-            audioPlayer?.setEnabled(enabled)
+            audioPlayer?.setEnabled(enabled && !picturePaused)
             audioStats.playing = false
             tellWhereSoundPlays()
         } else if state != .disconnected {
@@ -4613,6 +4668,8 @@ final class ConnectionManager: ObservableObject {
         prevCounters = FrameAssembler.Counters()
         hostInfo = nil
         camera.disconnected()
+        sessionCamera = nil
+        waitingForReplacement = false
         notPrivate = nil
         hostStreamConfig = nil
         StaysAwake.forPicture = false

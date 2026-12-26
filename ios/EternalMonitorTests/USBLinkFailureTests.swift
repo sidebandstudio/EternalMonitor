@@ -1093,6 +1093,67 @@ final class USBLinkFailureTests: XCTestCase {
         XCTAssertEqual(wrong, 0)
     }
 
+    func testCableAloneKeepsThePictureUntilTheFirstFrameAndStopsOnRequest() async throws {
+        UserDefaults.standard.removeObject(forKey: "lastHost")
+        RecentConnectionStore.shared.connections = []
+        let pairings = PairingStore(storage: MemoryPairingStorage())
+        let (manager, first) = try await streamOverCable(timing: answering, pairings: pairings)
+        defer { first.stop(); manager.cancel() }
+        unplug()
+        try await until("cable gone") { manager.state == .disconnected }
+        XCTAssertTrue(manager.holdsPicture)
+        XCTAssertFalse(StaysAwake.forPicture)
+        let second = try await plugIn(manager)
+        defer { second.stop() }
+        await answer(hostCaps: HelloAck.hostCapDeck | HelloAck.hostCapScreenControls)
+        try await until("same PC answered") { manager.hostInfo != nil }
+        XCTAssertTrue(manager.holdsPicture)
+        XCTAssertFalse(manager.deck.isConnected)
+        manager.choose(.mode, ScreenControls.Mode.secondScreen.rawValue)
+        XCTAssertNil(manager.modeOnItsWay)
+        try sendKeyframeOverCable()
+        try await until("first new frame") { manager.state == .connected }
+        XCTAssertFalse(manager.holdsPicture)
+        XCTAssertTrue(manager.deck.isConnected)
+        unplug()
+        try await until("cable out again") { manager.state == .disconnected }
+        XCTAssertTrue(manager.holdsPicture)
+        manager.cancel()
+        XCTAssertFalse(manager.holdsPicture)
+        let late = try await plugIn(manager)
+        defer { late.stop() }
+        XCTAssertTrue(manager.cableIsIn)
+        XCTAssertEqual(manager.state, .disconnected)
+    }
+
+    func testFailedCableCanRecoverUntilLockedOrReconnectIsTurnedOff() async throws {
+        for locked in [true, false] {
+            let wifi = FakeUDPHost()
+            enableWiFiFallback(to: wifi)
+            let pairings = PairingStore(storage: MemoryPairingStorage())
+            try pairings.save(token: Data(17...32), hostName: "Test PC", address: PairingStore.address(host: "127.0.0.1", port: wifi.port))
+            let (manager, first) = try await streamOverCable(timing: answering, pairings: pairings)
+            defer { first.stop(); manager.cancel() }
+            injectFramingFailure()
+            try await until("retry started") { manager.reconnectAttempt > 0 }
+            XCTAssertTrue(manager.holdsPicture)
+            let next = try await plugIn(manager)
+            defer { next.stop() }
+            await answer()
+            try await until("answer") { manager.hostInfo != nil }
+            XCTAssertTrue(manager.holdsPicture)
+            if locked {
+                try say(.heartbeat(Heartbeat(hostTimeUs: 0, streamConfig: .init(), notice: Heartbeat.noticePCLocked, framesSent: nil)), session: 41)
+                try await until("locked") { manager.pcLocked }
+            } else {
+                UserDefaults.standard.set(false, forKey: "autoReconnect")
+                manager.automaticReconnectChanged()
+                XCTAssertEqual(manager.state, .disconnected)
+            }
+            XCTAssertFalse(manager.holdsPicture)
+        }
+    }
+
     func testAHeldPictureLosesItsTouchRelay() async throws {
         let defaults = UserDefaults.standard
         let saved = ["controlPC", "onlyDeck", "playPCaudio", "drawingMode"].map { ($0, defaults.object(forKey: $0)) }
@@ -1129,10 +1190,6 @@ final class USBLinkFailureTests: XCTestCase {
         try await until("touch relay removed") { !hasRelay() }
         XCTAssertTrue(manager.holdsPicture)
         XCTAssertFalse(manager.sessionHasControl)
-        try await until("reconnect card") { manager.showsPictureWait }
-        XCTAssertFalse(hasRelay())
-        XCTAssertTrue(manager.holdsPicture)
-        XCTAssertFalse(manager.sessionHasControl)
     }
 
     func testTheLastPictureWaitsForItsPCAndStopAlwaysReleasesIt() async throws {
@@ -1151,7 +1208,6 @@ final class USBLinkFailureTests: XCTestCase {
             try await until("the Wi-Fi attempt") { manager.state == .connecting && manager.transportMode != "USB" }
             XCTAssertTrue(manager.holdsPicture, step)
             XCTAssertFalse(manager.sessionHasControl)
-            XCTAssertFalse(manager.showsPictureWait)
             switch step {
             case "stop": manager.cancel()
             case "background": manager.handleAppBackgrounded()
@@ -1174,7 +1230,6 @@ final class USBLinkFailureTests: XCTestCase {
                 }
             }
             XCTAssertFalse(manager.holdsPicture, step)
-            XCTAssertFalse(manager.showsPictureWait)
         }
     }
 

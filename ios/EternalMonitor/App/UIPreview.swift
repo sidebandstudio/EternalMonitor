@@ -9,7 +9,7 @@ import SwiftUI
 /// |went-to-sleep|other-network|cable-out|stopped-on-pc|stopped-on-pc-cable|looking-cable|found-cable|none-cable|help-back|feedback-back
 /// |error|error-visible|error-network|error-no-picture|error-no-picture-again|error-pairing-code|error-router|error-updating
 /// |error-wifi-off|not-streaming|mismatch|private-not-recognized|private-silent|private-older|private-new-cable
-/// |private-unreadable|old-pc|help|feedback`; for the rest: `display|quality|restoring|weak-wifi|reconnecting
+/// |private-unreadable|old-pc|help|feedback`; for the rest: `display|quality|restoring|weak-wifi|reconnecting|reconnecting-picture
 /// |locked|no-display|needs-windows-11|cable-notice|settings|settings-back`.
 /// `second|mirror|draw` show a PC in that mode which answers the panel;
 /// `display` is one that is too old for it. `EM_UI_PANEL=tiles|position|area`
@@ -126,6 +126,7 @@ enum UIPreview {
         case "names-alike":
             RecentConnectionStore.shared.connections = [
                 RecentConnection(host: "192.0.2.20", port: 9876, lastUsed: .now, isUSB: false, name: "DESKTOP-7Q2", found: true)]
+        case "reconnecting-picture": manager.preview(.connecting, holding: true)
         case "reconnecting": manager.preview(.connected, answered: true, signalLost: true)
         case "reconnecting-touched": manager.preview(.connected, answered: true)
         case "tablet", "tablet-missing":
