@@ -8,7 +8,7 @@
   },
   "ipad": {
     "version": "0.4.0",
-    "build": 1541,
+    "build": 1560,
     "testflight": "https://testflight.apple.com/join/ppc9QfXc",
     "note": "This is the 0.4 Beta. To get everything new, install the Beta on your computer too.",
     "recommended": false
