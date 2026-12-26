@@ -36,7 +36,7 @@ struct DisplayView: View {
             }
             .streamSurfaceDirection()
 
-            if connectionManager.signalLost {
+            if connectionManager.signalLost || connectionManager.showsPictureWait {
                 Color(hex: 0x0A0A0B).opacity(0.66).ignoresSafeArea().allowsHitTesting(false).transition(.opacity)
                 ReconnectingCard(pc: connectionManager.attemptComputer, useAnother: connectionManager.cancel)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))

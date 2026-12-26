@@ -38,6 +38,9 @@ struct ContentView: View {
                 DeckScreen(model: connectionManager.deck, mover: controls.deckMover, camera: connectionManager.camera)
                     // The panel's keys grow to the whole screen.
                     .transition(reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .top).combined(with: .opacity))
+            } else if connectionManager.holdsPicture || (connectionManager.state == .connected
+                && !connectionManager.missesDeck && !connectionManager.sessionTabletMode) {
+                DisplayView()
             } else { switch connectionManager.state {
             case .disconnected, .connecting:
                 if connectionManager.modeOnItsWay != nil {
@@ -53,10 +56,8 @@ struct ContentView: View {
             case .connected:
                 if connectionManager.missesDeck {
                     DeckMissing(pc: pc, showScreen: { connectionManager.beOnlyDeck(false) }, disconnect: connectionManager.cancel)
-                } else if connectionManager.sessionTabletMode {
-                    TabletView()
                 } else {
-                    DisplayView()
+                    TabletView()
                 }
             } }
         }
