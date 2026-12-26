@@ -2238,7 +2238,7 @@ final class ConnectionManager: ObservableObject {
                     self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds)
                 }
                 let seen = self.now()
-                self.keepAppleDevicesSighting(info.hostCaps & HelloAck.hostCapUSB == 0
+                self.keepAppleDevicesSighting(info.hostCaps & HelloAck.hostCapUSB == 0 && !self.sessionHostIsMac
                     ? AppleDevicesSighting(target: pcTarget, at: seen,
                                            until: seen.addingTimeInterval(self.timing.appleDevicesNoteSeconds))
                     : nil)
