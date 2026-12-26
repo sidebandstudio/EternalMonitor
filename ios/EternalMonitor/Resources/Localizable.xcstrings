@@ -36665,73 +36665,73 @@
         }
       }
     },
-    "Touch and picture are now on %@: open EternalMonitor there and click Device settings." : {
+    "Touch and picture are now on %@: open EternalMonitor there and click iPad settings." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "أصبحت إعدادات اللمس والصورة على %@: افتح EternalMonitor هناك وانقر على «إعدادات الجهاز»."
+            "value" : "أصبحت إعدادات اللمس والصورة على %@: افتح EternalMonitor هناك وانقر على «إعدادات iPad»."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touch und Bild sind jetzt auf %@: Öffne dort EternalMonitor und klicke auf „Geräteeinstellungen“."
+            "value" : "Touch und Bild sind jetzt auf %@: Öffne dort EternalMonitor und klicke auf „iPad-Einstellungen“."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touch and picture are now on %@: open EternalMonitor there and click Device settings."
+            "value" : "Touch and picture are now on %@: open EternalMonitor there and click iPad settings."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El tacto y la imagen están ahora en %@: abre EternalMonitor allí y haz clic en Ajustes del dispositivo."
+            "value" : "El tacto y la imagen están ahora en %@: abre EternalMonitor allí y haz clic en Ajustes del iPad."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le toucher et l’image sont maintenant sur %@ : ouvrez-y EternalMonitor et cliquez sur Paramètres de l’appareil."
+            "value" : "Le toucher et l’image sont maintenant sur %@ : ouvrez-y EternalMonitor et cliquez sur Paramètres de l’iPad."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "टच और तस्वीर अब %@ पर हैं: वहाँ EternalMonitor खोलें और “डिवाइस की सेटिंग्स” पर क्लिक करें।"
+            "value" : "टच और तस्वीर अब %@ पर हैं: वहाँ EternalMonitor खोलें और “iPad की सेटिंग्स” पर क्लिक करें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "タッチと画面の設定は %@ にあります。そこで EternalMonitor を開き、「デバイスの設定」をクリックしてください。"
+            "value" : "タッチと画面の設定は %@ にあります。そこで EternalMonitor を開き、「iPadの設定」をクリックしてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "터치와 화면 설정은 이제 %@에 있습니다. 그 Mac에서 EternalMonitor를 열고 [기기 설정]을 클릭하세요."
+            "value" : "터치와 화면 설정은 이제 %@에 있습니다. 그 Mac에서 EternalMonitor를 열고 [iPad 설정]을 클릭하세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toque e imagem agora ficam em %@: abra o EternalMonitor lá e clique em Configurações do dispositivo."
+            "value" : "Toque e imagem agora ficam em %@: abra o EternalMonitor lá e clique em Configurações do iPad."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Касания и изображение теперь на %@: откройте там EternalMonitor и нажмите «Настройки устройства»."
+            "value" : "Касания и изображение теперь на %@: откройте там EternalMonitor и нажмите «Настройки iPad»."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "触控和画面设置现在在 %@ 上：在那里打开 EternalMonitor，然后点击“设备设置”。"
+            "value" : "触控和画面设置现在在 %@ 上：在那里打开 EternalMonitor，然后点击“iPad 设置”。"
           }
         }
       }

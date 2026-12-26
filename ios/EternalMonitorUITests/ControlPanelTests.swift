@@ -194,7 +194,9 @@ final class ControlPanelTests: UITestCase {
         app.buttons["display.settings"].tap()
         let moved = app.descendants(matching: .any)["settings.moved"].firstMatch
         XCTAssertTrue(moved.waitForExistence(timeout: 10))
-        XCTAssertEqual(moved.label, "Touch and picture are now on Studio Mac: open EternalMonitor there and click Device settings.")
+        // The button is called after this device.
+        let button = UIDevice.current.userInterfaceIdiom == .phone ? "iPhone settings" : "iPad settings"
+        XCTAssertEqual(moved.label, "Touch and picture are now on Studio Mac: open EternalMonitor there and click \(button).")
         capture("mac-settings-moved", app: app)
     }
 

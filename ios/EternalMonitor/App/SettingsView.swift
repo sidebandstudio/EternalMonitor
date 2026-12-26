@@ -371,14 +371,14 @@ struct SettingsView: View {
 }
 
 /// Where the settings went that used to be here.
-private struct SettingsMoved: View {
+struct SettingsMoved: View {
     let pc: String?
     /// It has nothing for drawing.
     let isMac: Bool
 
-    private var words: String {
+    var words: String {
         guard let pc else { return L("Touch, picture and drawing are on your computer while you're connected.") }
-        return isMac ? L("Touch and picture are now on \(pc): open EternalMonitor there and click Device settings.")
+        return isMac ? L("Touch and picture are now on \(pc): open EternalMonitor there and click iPad settings.")
             : L("Touch, picture and drawing are now on \(pc): open EternalMonitor there and click iPad settings.")
     }
 

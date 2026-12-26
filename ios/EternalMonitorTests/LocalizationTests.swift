@@ -48,6 +48,24 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(L("Try again", on: .mac), L("Try again"), "this one is the same for every computer")
     }
 
+    /// The button on the computer that leads to this device's settings, as
+    /// host/src/i18n/strings names it. A Mac has the same one as a PC.
+    func testTheWayToTheSettingsOnTheComputerNamesItsButton() {
+        let button: [AppLanguage: String] = [
+            .en: "iPad settings", .es: "Ajustes del iPad", .ar: "إعدادات iPad", .zhHans: "iPad 设置", .hi: "iPad की सेटिंग्स",
+            .ru: "Настройки iPad", .ja: "iPadの設定", .ptBR: "Configurações do iPad", .fr: "Paramètres de l’iPad",
+            .de: "iPad-Einstellungen", .ko: "iPad 설정",
+        ]
+        for language in AppLanguage.allCases {
+            LanguageStore.shared.choice = language
+            for isMac in [true, false] {
+                let words = SettingsMoved(pc: "Studio", isMac: isMac).words
+                XCTAssertTrue(words.contains(DeviceNoun.worded(button[language]!)), "\(language.rawValue): \(words)")
+                XCTAssertTrue(words.contains("Studio"), words)
+            }
+        }
+    }
+
     /// Every language has exactly English's strings, none empty, each with
     /// the same placeholders.
     func testEveryLanguageHasEveryString() throws {
