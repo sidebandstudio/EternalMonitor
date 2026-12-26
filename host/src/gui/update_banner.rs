@@ -708,7 +708,11 @@ impl AnalyzerApp {
             Action::UpdateNow => self.updates.update_now(),
             Action::WhenDone => self.updates.when_done(),
             Action::Force => self.updates.force_now(),
-            Action::Cancel => self.updates.cancel(),
+            Action::Cancel => {
+                self.updates.cancel();
+                // The window stays: closing it asks again.
+                self.quit_ask = Default::default();
+            }
             Action::Website => {
                 ctx.open_url(egui::OpenUrl::new_tab(WEBSITE_DOWNLOAD));
                 self.updates.later();
