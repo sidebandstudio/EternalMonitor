@@ -24,15 +24,16 @@ try {
 $registrar = Join-Path $PSScriptRoot '..\..\installer\scripts\vdd-tasks-setup.ps1'
 Assert-FixtureRegistrar (Get-Content -Raw $registrar)
 
-function Test-MockedRegistrar([string]$SlowCall) {
+function Test-MockedRegistrar([string]$SlowCall, [switch]$StopOnly) {
     # Use the real registrar with a scheduler whose call returns just after
     # its ten-second budget. A ready state must not hide an expired budget.
     $settings = [pscustomobject]@{ Priority = 4; DisallowStartIfOnBatteries = $false; StopIfGoingOnBatteries = $false }
-    $task = [pscustomobject]@{ SlowCall = $SlowCall; SlowCallRan = $false
+    $task = [pscustomobject]@{ SlowCall = $SlowCall; SlowCallRan = $false; Stops = 0
         Definition = [pscustomobject]@{ Settings = $settings } }
     $task | Add-Member ScriptMethod SetSecurityDescriptor { param($descriptor, $flags) }
     $task | Add-Member ScriptMethod Stop {
         param($flags)
+        $this.Stops++
         if ($this.SlowCall -eq 'Stop') {
             $this.SlowCallRan = $true
             Start-Sleep -Milliseconds 10100
@@ -53,7 +54,9 @@ function Test-MockedRegistrar([string]$SlowCall) {
     $service | Add-Member ScriptMethod GetFolder { param($path) $this.Folder }
 
     function New-Object { param($ComObject) $service }
-    function New-ScheduledTaskPrincipal {}
+    function New-ScheduledTaskPrincipal {
+        if ($StopOnly) { throw 'The stop before copying must not prepare new task definitions.' }
+    }
     function New-ScheduledTaskSettingsSet {
         param([int]$Priority)
         if ($Priority -ne 4) { throw "Expected normal priority, got $Priority" }
@@ -67,6 +70,11 @@ function Test-MockedRegistrar([string]$SlowCall) {
     }
     function powershell.exe { throw 'The registrar attempted a device toggle. Only Setup should do that.' }
 
+    if ($StopOnly) {
+        & $registrar -TaskNamePrefix 'Fixture VDD' -StopOnly | Out-Null
+        if ($task.Stops -ne 2) { throw 'Setup must stop both display tasks before copying.' }
+        return
+    }
     if (!$SlowCall) {
         & $registrar -TaskNamePrefix 'Fixture VDD' | Out-Null
         return
@@ -79,6 +87,7 @@ function Test-MockedRegistrar([string]$SlowCall) {
     }
 }
 
+Test-MockedRegistrar '' -StopOnly
 Test-MockedRegistrar ''
 Test-MockedRegistrar 'Stop'
 Test-MockedRegistrar 'State'

@@ -6,6 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const PREVIOUS: Duration = Duration::from_secs(10);
+// A viewer reconnecting during an earlier Disable is already receiving
+// the mirror. Let that Disable finish for one more interval. No new Run
+// is sent while it remains busy, and the outer 30 s limit still applies.
+const RECONNECT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(10);
 
 /// Only one side can win. If the caller gave up in Connect, GetTask or
@@ -97,7 +101,12 @@ fn idle<T>(
                 }
                 break;
             }
-            if elapsed() >= PREVIOUS {
+            let limit = if task == TASK_ENABLE && name == TASK_DISABLE {
+                RECONNECT
+            } else {
+                PREVIOUS
+            };
+            if elapsed() >= limit {
                 tracing::warn!(name, ?state, "Previous VDD task timed out");
                 return Err(TaskOutcome::Rejected);
             }
@@ -108,7 +117,7 @@ fn idle<T>(
 }
 
 #[cfg(windows)]
-pub(super) use windows_task::run;
+pub(super) use windows_task::{enable_finished, pending, run, stop_pending};
 
 #[cfg(windows)]
 mod windows_task {
@@ -116,16 +125,107 @@ mod windows_task {
     use std::time::Instant;
     use windows::core::{Result, BSTR, HRESULT, VARIANT};
     use windows::Win32::Foundation::{
-        ERROR_FILE_NOT_FOUND, SCHED_E_TASK_NOT_RUNNING, VARIANT_BOOL,
+        ERROR_FILE_NOT_FOUND, ERROR_TIMEOUT, SCHED_E_TASK_NOT_RUNNING, VARIANT_BOOL,
     };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
         COINIT_MULTITHREADED,
     };
     use windows::Win32::System::TaskScheduler::{
-        ITaskService, TaskScheduler, TASK_STATE, TASK_STATE_DISABLED, TASK_STATE_QUEUED,
-        TASK_STATE_READY, TASK_STATE_RUNNING,
+        ITaskFolder, ITaskService, TaskScheduler, TASK_STATE, TASK_STATE_DISABLED,
+        TASK_STATE_QUEUED, TASK_STATE_READY, TASK_STATE_RUNNING,
     };
+
+    // A registration is not an instance: never stop another invocation
+    // under the same name, even after an update or a host handoff.
+    static PENDING: parking_lot::Mutex<Option<(&'static str, String)>> =
+        parking_lot::Mutex::new(None);
+
+    pub(in crate::vdd) fn enable_finished() -> bool {
+        // SAFETY: The caller uses a fresh, time-limited worker.
+        unsafe {
+            let Ok((_apartment, folder)) = connect() else {
+                return false;
+            };
+            let Ok(task) = folder.GetTask(&BSTR::from(TASK_ENABLE)) else {
+                return false;
+            };
+            matches!(task.State(), Ok(TASK_STATE_READY)) && matches!(task.LastTaskResult(), Ok(0))
+        }
+    }
+
+    pub(in crate::vdd) fn pending() -> bool {
+        PENDING.lock().is_some()
+    }
+
+    pub(in crate::vdd) fn stop_pending() {
+        use crate::stall::{self, Call, Limits};
+        let Some((task, id)) = PENDING.lock().clone() else {
+            return;
+        };
+        let call = if task == TASK_ENABLE {
+            Call::VddEnable
+        } else {
+            Call::VddDisable
+        };
+        let limit = Duration::from_secs(2);
+        let deadline = Instant::now() + limit;
+        let stop = move || -> Result<()> {
+            // SAFETY: All interfaces are local to this apartment.
+            unsafe {
+                let (_apartment, folder) = connect()?;
+                let instances = folder.GetTask(&BSTR::from(task))?.GetInstances(0)?;
+                for i in 1..=instances.Count()? {
+                    let instance = instances.get_Item(&VARIANT::from(i))?;
+                    if instance.InstanceGuid()? != id {
+                        continue;
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(windows::core::Error::from_hresult(HRESULT::from_win32(
+                            ERROR_TIMEOUT.0,
+                        )));
+                    }
+                    instance.Stop()?;
+                    loop {
+                        if Instant::now() >= deadline {
+                            return Err(windows::core::Error::from_hresult(HRESULT::from_win32(
+                                ERROR_TIMEOUT.0,
+                            )));
+                        }
+                        match instance.Refresh() {
+                            Err(e) if e.code() == SCHED_E_TASK_NOT_RUNNING => break,
+                            result => result?,
+                        }
+                        if !State::from(instance.State()?).busy() {
+                            break;
+                        }
+                        std::thread::sleep(POLL);
+                    }
+                }
+            }
+            let mut pending = PENDING.lock();
+            if pending.as_ref().is_some_and(|(_, key)| *key == id) {
+                *pending = None;
+            }
+            Ok(())
+        };
+        match stall::run_on(
+            stall::lanes(),
+            call,
+            Limits { warn: limit, limit },
+            stop,
+            || {},
+        ) {
+            Ok(Ok(())) => tracing::info!(task, "Previous display task finished or stopped"),
+            Ok(Err(e)) => {
+                tracing::warn!(task, code = ?e.code(), "Could not stop the previous display task")
+            }
+            Err(_) => tracing::warn!(
+                task,
+                "Could not confirm that the previous display task stopped"
+            ),
+        }
+    }
 
     const ACTION: Duration = Duration::from_secs(15);
 
@@ -153,6 +253,15 @@ mod windows_task {
         }
     }
 
+    unsafe fn connect() -> Result<(Apartment, ITaskFolder)> {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+        let apartment = Apartment;
+        let service: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
+        let empty = VARIANT::default();
+        service.Connect(&empty, &empty, &empty, &empty)?;
+        Ok((apartment, service.GetFolder(&BSTR::from("\\"))?))
+    }
+
     pub(in crate::vdd) fn run(
         task: &'static str,
         started: Instant,
@@ -169,13 +278,8 @@ mod windows_task {
             // SAFETY: All interfaces are local to this worker. COM is
             // uninitialized only after their last reference is released.
             unsafe {
-                CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
-                let _apartment = Apartment;
-                let service: ITaskService =
-                    CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
+                let (_apartment, folder) = connect()?;
                 let empty = VARIANT::default();
-                service.Connect(&empty, &empty, &empty, &empty)?;
-                let folder = service.GetFolder(&BSTR::from("\\"))?;
                 let connected = started.elapsed();
                 let waiting = Instant::now();
                 let registration = idle(
@@ -214,8 +318,14 @@ mod windows_task {
                 let ready = started.elapsed();
                 submitted = true;
                 let running = registered.Run(&empty)?;
-                drop(turn);
                 let sent = started.elapsed();
+                let id = running
+                    .InstanceGuid()
+                    .ok()
+                    .map(|guid| guid.to_string())
+                    .filter(|id| !id.is_empty());
+                *PENDING.lock() = id.as_ref().map(|key| (task, key.clone()));
+                drop(turn);
                 let deadline = Instant::now() + ACTION;
                 loop {
                     match running.Refresh() {
@@ -230,6 +340,12 @@ mod windows_task {
                         return Ok(state.timeout());
                     }
                     std::thread::sleep(POLL);
+                }
+                {
+                    let mut pending = PENDING.lock();
+                    if pending.as_ref().map(|(_, key)| key) == id.as_ref() {
+                        *pending = None;
+                    }
                 }
                 let finished = folder.GetTask(&BSTR::from(task))?;
                 let result = finished.LastTaskResult()?;
@@ -331,6 +447,33 @@ mod tests {
         );
         assert_eq!(ready, Err(TaskOutcome::Rejected));
         assert_eq!(now.get(), PREVIOUS);
+    }
+
+    #[test]
+    fn a_disable_that_finishes_after_the_first_wait_allows_one_enable() {
+        use std::cell::Cell;
+        for end in [PREVIOUS + Duration::from_secs(1), RECONNECT + POLL] {
+            let clock = Cell::new(Duration::ZERO);
+            let ready = idle(
+                TASK_ENABLE,
+                |name| {
+                    let state = if name == TASK_DISABLE && clock.get() < end {
+                        State::Running
+                    } else {
+                        State::Ready
+                    };
+                    Ok(Some((name.to_string(), state)))
+                },
+                || clock.get(),
+                |delay| clock.set(clock.get() + delay),
+            );
+            if end <= RECONNECT {
+                assert_eq!(ready.as_deref(), Ok(TASK_ENABLE));
+            } else {
+                assert_eq!(ready, Err(TaskOutcome::Rejected));
+            }
+            assert_eq!(clock.get(), end.min(RECONNECT));
+        }
     }
 
     #[test]

@@ -41,6 +41,9 @@ pub(crate) const STUCK_COOLDOWN: Duration = Duration::from_secs(60);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Purpose {
     Attempt,
+    /// A viewer wants a second screen. An old Disable is safe to wait
+    /// for again because the scheduler checks both directions first.
+    Connect,
     Cleanup,
 }
 
@@ -132,7 +135,9 @@ impl TaskGate {
             // behind when the user quit during the cooldown.
             VddTaskHealth::NotResponding
                 if self.stuck.is_some_and(|(at, enabling)| {
-                    (enabled || !enabling) && now.duration_since(at) < STUCK_COOLDOWN
+                    (enabled || !enabling)
+                        && (purpose != Purpose::Connect || enabling)
+                        && now.duration_since(at) < STUCK_COOLDOWN
                 }) =>
             {
                 Gate::Refuse
@@ -216,6 +221,31 @@ impl DriverTasks {
 
     fn health(&self) -> VddTaskHealth {
         self.gate.lock().health
+    }
+
+    /// Check that the timed-out request is still the last one after
+    /// reading Windows. Never hold the gate over RPC or lose cleanup.
+    fn confirmed_late(&self, enabled: bool, confirmed: impl FnOnce() -> bool) -> bool {
+        let stuck = {
+            let gate = self.gate.lock();
+            if gate.health != VddTaskHealth::NotResponding
+                || !matches!(gate.stuck, Some((_, direction)) if direction == enabled)
+            {
+                return false;
+            }
+            gate.stuck
+        };
+        if !confirmed() {
+            return false;
+        }
+        let mut gate = self.gate.lock();
+        if gate.stuck != stuck || gate.health != VddTaskHealth::NotResponding {
+            return false;
+        }
+        gate.health = VddTaskHealth::Ok;
+        gate.stuck = None;
+        tracing::info!(enabled, "Windows confirmed a late virtual display change");
+        true
     }
 
     /// The Disable at startup and at quit: on its own turn, no task runs
@@ -461,7 +491,9 @@ pub(crate) fn enable_failure_reason(report: EnableReport) -> &'static str {
 #[cfg_attr(not(windows), allow(dead_code))] // Only Windows capture asks.
 pub(crate) fn enable(progress: impl FnMut()) -> Result<(), EnableReport> {
     let mut ran = None;
-    if request(true, Purpose::Attempt, progress, &mut ran) {
+    #[cfg(windows)]
+    disabled_late();
+    if request(true, Purpose::Connect, progress, &mut ran) {
         Ok(())
     } else {
         Err(ran.map_or_else(|| refused(task_health()), TaskOutcome::report))
@@ -532,7 +564,14 @@ fn run_on_turn(enabled: bool, purpose: Purpose, progress: &mut dyn FnMut()) -> T
 /// `run_on_turn` for the Disable at startup, at quit and in a panic.
 #[cfg(windows)]
 fn run_cleanup(enabled: bool, progress: &mut dyn FnMut()) -> TaskOutcome {
-    run_on_turn(enabled, Purpose::Cleanup, progress)
+    // On our serialized turn, any instance left over is one we gave up
+    // waiting for. Stop it before the guard reads the screens for Disable.
+    scheduler::stop_pending();
+    let outcome = run_on_turn(enabled, Purpose::Cleanup, progress);
+    if outcome != TaskOutcome::Done {
+        scheduler::stop_pending();
+    }
+    outcome
 }
 
 /// Disable the virtual display device (best effort — failures are non-fatal).
@@ -544,7 +583,7 @@ fn run_cleanup(enabled: bool, progress: &mut dyn FnMut()) -> TaskOutcome {
 pub fn disable() -> bool {
     #[cfg(windows)]
     {
-        TASKS.disable_unless_off(|| {}, device_off, run_cleanup)
+        TASKS.disable_unless_off(|| {}, || !scheduler::pending() && device_off(), run_cleanup)
     }
     #[cfg(not(windows))]
     {
@@ -588,6 +627,46 @@ pub fn disable_in_background() {
 /// Configuration Manager's read of the device before it runs the task.
 #[cfg_attr(not(windows), allow(dead_code))] // Driver tasks exist only on Windows.
 const DEVICE_READ_LIMIT: Duration = Duration::from_secs(2);
+
+/// After an Enable timeout, the display worker can check once per retry
+/// while mirroring. True once, when the task finished successfully and
+/// the driver started. Capture still has to identify the actual monitor.
+#[cfg(windows)]
+pub fn enabled_late() -> bool {
+    use crate::stall::{self, Call, Limits};
+    use crate::vdd_device::DeviceState;
+    let Some(_turn) = TASKS.serial.try_lock() else {
+        return false;
+    };
+    TASKS.confirmed_late(true, || {
+        let limit = DEVICE_READ_LIMIT;
+        stall::run_on(
+            stall::lanes(),
+            Call::VddEnable,
+            Limits { warn: limit, limit },
+            || {
+                scheduler::enable_finished()
+                    && matches!(
+                        crate::vdd_device::query_confirmed(),
+                        Some(DeviceState::Ready | DeviceState::NoMonitor)
+                    )
+            },
+            || {},
+        )
+        .unwrap_or(false)
+    })
+}
+
+/// Only a positive read of problem 22 ends a slow Disable's cooldown.
+#[cfg(windows)]
+fn disabled_late() -> bool {
+    TASKS.confirmed_late(false, || {
+        off_within(
+            || crate::vdd_device::query_confirmed().filter(|device| reports_disabled(*device)),
+            DEVICE_READ_LIMIT,
+        )
+    })
+}
 
 /// Whether Configuration Manager reads the device disabled, or confirms
 /// there is none, said in the log.
@@ -990,6 +1069,65 @@ mod tests {
             gate.before(true, Purpose::Attempt, now + Duration::from_secs(5)),
             Gate::Refuse
         );
+    }
+
+    #[test]
+    fn only_a_viewer_can_wait_again_for_a_previous_disable_during_cooldown() {
+        let now = Instant::now();
+        let mut gate = TaskGate::new();
+        for previous in [TaskOutcome::TimedOut, TaskOutcome::Queued] {
+            gate.after(false, previous, now);
+            assert_eq!(gate.before(true, Purpose::Attempt, now), Gate::Refuse);
+            assert_eq!(gate.before(true, Purpose::Connect, now), Gate::Run);
+            gate.after(true, previous, now);
+            assert_eq!(gate.before(true, Purpose::Connect, now), Gate::Refuse);
+        }
+    }
+
+    #[test]
+    fn a_late_disable_must_be_confirmed_and_still_be_the_last_task() {
+        let tasks = DriverTasks::new();
+        let now = Instant::now();
+        let after = |enabled| tasks.gate.lock().after(enabled, TaskOutcome::TimedOut, now);
+        after(true);
+        assert!(!tasks.confirmed_late(false, || panic!("not a Disable")));
+        after(false);
+        assert!(!tasks.confirmed_late(false, || false));
+        assert_eq!(tasks.health(), VddTaskHealth::NotResponding);
+        assert!(!tasks.confirmed_late(false, || {
+            after(true);
+            true
+        }));
+        assert_eq!(tasks.health(), VddTaskHealth::NotResponding);
+        after(false);
+        assert!(tasks.confirmed_late(false, || true));
+        let gate = tasks.gate.lock();
+        assert_eq!(gate.health, VddTaskHealth::Ok);
+        assert!(gate.enable_ran);
+        assert_eq!(gate.before(true, Purpose::Attempt, now), Gate::Run);
+        assert_eq!(gate.before(false, Purpose::Cleanup, now), Gate::Run);
+    }
+
+    #[test]
+    fn a_late_enable_must_finish_before_attach_and_still_needs_cleanup() {
+        let tasks = DriverTasks::new();
+        let now = Instant::now();
+        for outcome in [TaskOutcome::TimedOut, TaskOutcome::Queued] {
+            tasks.gate.lock().after(true, outcome, now);
+            assert!(!tasks.confirmed_late(true, || false));
+            assert_eq!(tasks.health(), VddTaskHealth::NotResponding);
+            assert!(tasks.confirmed_late(true, || true));
+            assert_eq!(tasks.health(), VddTaskHealth::Ok);
+            assert!(!tasks.confirmed_late(true, || panic!("already acknowledged")));
+            assert!(tasks.gate.lock().enable_ran);
+            assert_eq!(
+                tasks.gate.lock().before(false, Purpose::Cleanup, now),
+                Gate::Run
+            );
+            tasks.gate.lock().after(false, outcome, now);
+            assert!(!tasks.confirmed_late(true, || panic!("newer Disable")));
+            assert_eq!(tasks.health(), VddTaskHealth::NotResponding);
+        }
     }
 
     #[test]
