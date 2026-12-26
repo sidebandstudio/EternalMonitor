@@ -328,9 +328,37 @@ impl AnalyzerApp {
         }
     }
 
+    /// Another program holds settings.json, or the user may not read it: the
+    /// app runs with its defaults, and nothing changed in it is kept.
+    fn settings_left_alone_notice(&mut self, ui: &mut Ui) {
+        if !crate::settings::left_alone() {
+            return;
+        }
+        let restart = tr("Restart EternalMonitor");
+        let width = widgets::button_width(ui, Some(Icon::Refresh), restart);
+        let mut clicked = false;
+        widgets::banner(
+            ui,
+            WARNING,
+            Icon::Warning,
+            tr("Settings"),
+            tr("EternalMonitor can't read its settings file, so it didn't change it."),
+            width,
+            |ui| {
+                let icon = Some(Icon::Refresh);
+                clicked = widgets::button(ui, Tone::Secondary, icon, restart).clicked();
+            },
+        );
+        ui.add_space(GAP - 10.0);
+        if clicked {
+            self.restart_now(crate::relaunch::Reason::Plain);
+        }
+    }
+
     /// Restart and fault notices, most urgent first. What keeps an iPad from
     /// connecting has its place on the home page itself (see `home.rs`).
     pub(super) fn notices(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
+        self.settings_left_alone_notice(ui);
         let progress = crate::firewall_fix::progress();
         // Its own banner, whatever the firewall reads now: a fix that went
         // part of the way can leave no notice to show the failure in.
