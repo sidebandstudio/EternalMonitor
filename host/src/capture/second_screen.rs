@@ -849,7 +849,7 @@ pub(crate) fn next_step(shared: &SharedControl, now: Instant) -> Step {
                 state.pending_enable = false;
                 state.viewer_left_at = None;
                 drop((state, status));
-                send(shared, Command::Release);
+                send(shared, Command::ReleasePending);
             }
         }
         step
@@ -1773,6 +1773,8 @@ pub(crate) enum Command {
     /// Turn off the display this host turned on, unless a start claimed it
     /// again since.
     Release,
+    /// A viewer left after a timed-out Enable. Check the owner before acting.
+    ReleasePending,
     /// The display showed no picture, for this reason: log how Windows sees
     /// it while it is still on, then release it.
     Fallback(&'static str),
@@ -1933,7 +1935,7 @@ fn without_driver(shared: &SharedControl, command: Command) {
             fail_start(shared, "no_driver");
         }
         Command::Release | Command::Fallback(_) => *shared.vdd_output.lock() = None,
-        Command::Settle | Command::Arrange | Command::CheckKept => {}
+        Command::Settle | Command::Arrange | Command::CheckKept | Command::ReleasePending => {}
     }
 }
 
@@ -2123,6 +2125,7 @@ pub(crate) fn run(
             Command::Arrange => arrange(shared, driver),
             Command::CheckKept => check_kept(shared, driver, attach_timeout),
             Command::Release => release(shared, driver),
+            Command::ReleasePending => release_pending(shared, driver),
             Command::Fallback(reason) => {
                 driver.report(Failure::Unproven(reason));
                 release(shared, driver);
@@ -2192,6 +2195,10 @@ pub(crate) trait Driver {
     }
     fn extension(&self, _pc: &Monitor, _current: &[Monitor]) -> Option<Extension<'_>> {
         None
+    }
+    /// None when this host could not claim the display.
+    fn disable_pending(&self) -> Option<bool> {
+        Some(self.disable().is_ok())
     }
     fn enabled_late(&self) {}
     fn set_enabled(&self, enabled: bool) -> bool;
@@ -2891,7 +2898,10 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
                 shared.second_screen.lock().failure = Some("enable_failed");
             }
         }
-        disable(shared, driver);
+        shared.vdd_worker.queue.lock().cleanup = Some(TaskFailure::Unknown);
+        if !ending_queued(shared) {
+            send(shared, Command::ReleasePending);
+        }
     }
 }
 
@@ -3504,6 +3514,29 @@ fn disable(shared: &SharedControl, driver: &impl Driver) {
     }
 }
 
+// Only the automatic release checks the owner. Leave an unconfirmed
+// Disable to the existing Stop and Quit paths, without scheduling a retry.
+#[cfg(any(windows, test, debug_assertions))]
+fn release_pending(shared: &SharedControl, driver: &impl Driver) {
+    let unclaimed =
+        || !quitting(shared) && !ending_queued(shared) && !shared.second_screen.lock().attaching;
+    let pending = shared.vdd_worker.queue.lock().cleanup;
+    if pending != Some(TaskFailure::Unknown)
+        || !wait_for_toggle_gap(shared, driver, &unclaimed, false)
+    {
+        return;
+    }
+    shared.vdd_worker.queue.lock().late = None;
+    if let Some(done) = driver.disable_pending() {
+        shared.second_screen.lock().note_toggle(driver.now());
+        if done {
+            *shared.vdd_output.lock() = None;
+            shared.vdd_worker.queue.lock().clear_cleanup();
+            shared.sharp_text.forget();
+        }
+    }
+}
+
 /// Turn off a display this host turned on, unless a start claimed it since.
 /// Only the claim counts, not the status: a capture generation may publish
 /// the status after asking for this.
@@ -3690,6 +3723,10 @@ impl Driver for WindowsDriver<'_> {
 
     fn disable(&self) -> Result<(), TaskFailure> {
         crate::vdd::disable_for_stream()
+    }
+
+    fn disable_pending(&self) -> Option<bool> {
+        crate::vdd::disable_pending()
     }
 
     fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
@@ -9663,6 +9700,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_viewer_leaving_a_failed_start_gets_only_one_automatic_disable() {
+        let s = second_screen_selected();
+        let d = FakeDriver {
+            enable_fails: Some(Err("display task queued")),
+            disable_failures: Cell::new(1),
+            ..FakeDriver::new(secs(1.0), None, &|_| {})
+        };
+        connect_and_attach(&s, &d);
+        disconnect(&s);
+        tick(&s, &d);
+        for _ in 0..32 {
+            d.sleep(secs(60.0));
+            tick(&s, &d);
+        }
+        assert_eq!(d.toggles.borrow().len(), 1);
+        assert!(needs_release(&s));
+        stream_stopped(&s);
+        run(&s, &d, ATTACH_TIMEOUT, false);
+        assert_eq!(d.toggles.borrow().len(), 2);
+        assert!(!needs_release(&s));
     }
 
     /// A real screen before Enable, then no new capturable output until
