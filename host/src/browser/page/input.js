@@ -49,6 +49,24 @@ export class Controls {
     on(window, 'blur', () => this.release());
     on(document, 'visibilitychange', () => { if (document.hidden) this.release(); });
     on(typing, 'keydown', event => this.key(event));
+    on(typing, 'compositionstart', () => {
+      this.composing = true;
+      this.committed = undefined;
+    });
+    on(typing, 'compositionend', event => {
+      this.composing = false;
+      this.commit(event.data || '');
+      // Some keyboards repeat the finished text as input in the same edit.
+      this.committed = event.data;
+      clearTimeout(this.commitTimer);
+      this.commitTimer = setTimeout(() => { this.committed = undefined; }, 0);
+    });
+    on(typing, 'beforeinput', event => {
+      if (!this.lineBreak(event)) return;
+      event.preventDefault();
+      if (!this.enterKey) this.tap(KEYS.Enter);
+      this.enterKey = false;
+    });
     on(typing, 'input', event => this.text(event));
   }
 
@@ -57,6 +75,8 @@ export class Controls {
     try {
       this.release();
     } finally {
+      clearTimeout(this.commitTimer);
+      clearTimeout(this.enterTimer);
       clearTimeout(this.moveTimer);
       clearTimeout(this.holdTimer);
       clearTimeout(this.restTimer);
@@ -341,7 +361,9 @@ export class Controls {
       return;
     }
     const key = KEYS[event.code];
-    if (!Number.isInteger(key) || event.isComposing) return;
+    if (!Number.isInteger(key)) return;
+    // An IME can start after a physical press. Its release still belongs to the PC.
+    if (event.isComposing && (event.type !== 'keyup' || !this.keys.has(key))) return;
     event.preventDefault();
     if (event.type === 'keydown') {
       this.keys.add(key);
@@ -384,6 +406,16 @@ export class Controls {
     if (!Number.isInteger(key) || key > 82 || event.isComposing) return;
     event.preventDefault();
     this.tap(key);
+    if (key === KEYS.Enter) {
+      this.enterKey = true;
+      clearTimeout(this.enterTimer);
+      this.enterTimer = setTimeout(() => { this.enterKey = false; }, 0);
+    }
+  }
+
+  lineBreak(event) {
+    return !this.composing && !event.isComposing &&
+      (event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak');
   }
 
   tap(key) {
@@ -394,12 +426,15 @@ export class Controls {
   // The field always holds one space, so a touch keyboard has something to
   // delete.
   text(event) {
-    if (event.isComposing) return;
+    if (this.composing || event.isComposing) return;
+    const text = this.typing.value.replace(/^ /, '');
     if (event.inputType === 'deleteContentBackward') this.tap(KEYS.Backspace);
-    else {
-      const text = this.typing.value.replace(/^ /, '');
-      for (let i = 0; i < text.length; i++) this.emit(TEXT, BEGAN, {key: text.charCodeAt(i)});
-    }
+    this.commit(this.lineBreak(event) || text === this.committed ? '' : text);
+    this.committed = undefined;
+  }
+
+  commit(text) {
+    for (let i = 0; i < text.length; i++) this.emit(TEXT, BEGAN, {key: text.charCodeAt(i)});
     this.typing.value = ' ';
     this.typing.setSelectionRange(1, 1);
   }

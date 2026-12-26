@@ -258,3 +258,40 @@ test('a lighter stream fits a 720p panel in either orientation', async () => {
   assert.deepEqual(screenSize({width: 768, height: 1024}, 2, false, true), {width: 720, height: 960});
   assert.deepEqual(screenSize({width: 1920, height: 1080}, 1, true, true), {width: 1280, height: 720});
 });
+
+test('a key released during composition does not stay held until blur', async t => {
+  const {events, video} = await control(t);
+  fire(video, 'keydown', {code: 'ShiftLeft'});
+  fire(video, 'keyup', {code: 'ShiftLeft', isComposing: true});
+  assert.deepEqual(events.map(e => [e[1], e[8]]), [[0, 225], [2, 225]]);
+});
+
+test('a composition commits once with or without a separate input event', async t => {
+  const {events, controls: {typing}} = await control(t);
+  typing.value = ' ';
+  typing.setSelectionRange = () => {};
+  for (const data of ['日本語', '한글', '字', '가']) {
+    fire(typing, 'compositionstart');
+    typing.value = ' ' + data;
+    fire(typing, 'input', {data, isComposing: true});
+    if (data === '字') fire(typing, 'input', {data});
+    fire(typing, 'compositionend', {data});
+    if (data === '가') {
+      typing.value = ' ' + data;
+      fire(typing, 'input', {data, inputType: 'insertFromComposition'});
+    }
+  }
+  assert.equal(String.fromCharCode(...events.map(e => e[8])), '日本語한글字가');
+});
+
+test('Enter reaches the PC once for each keyboard action', async t => {
+  const {events, controls: {typing}} = await control(t);
+  typing.value = ' ';
+  typing.setSelectionRange = () => {};
+  fire(typing, 'beforeinput', {inputType: 'insertParagraph'});
+  fire(typing, 'beforeinput', {inputType: 'insertLineBreak'});
+  fire(typing, 'input', {inputType: 'insertLineBreak'});
+  fire(typing, 'keydown', {key: 'Enter'});
+  fire(typing, 'beforeinput', {inputType: 'insertParagraph'});
+  assert.deepEqual(events.map(e => [e[1], e[8]]), [[0, 40], [2, 40], [0, 40], [2, 40], [0, 40], [2, 40]]);
+});
