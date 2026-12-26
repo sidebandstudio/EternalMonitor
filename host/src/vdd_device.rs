@@ -576,7 +576,7 @@ pub fn set_display_mode(
         tries.truncate(2);
     }
     tries.into_iter().any(|fields| {
-        if crate::capture::second_screen::desktop_away()
+        if crate::capture::second_screen::desktop_locked()
             || !crate::vdd_snapshot::virtual_source(
                 crate::vdd_snapshot::active_paths().as_deref(),
                 device,

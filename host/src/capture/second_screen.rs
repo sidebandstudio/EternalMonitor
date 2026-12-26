@@ -306,6 +306,8 @@ struct LateEnable {
 
 #[derive(Debug, Default)]
 pub(crate) struct State {
+    #[cfg(test)]
+    displays_off: bool,
     /// The display attached; the stream has not moved onto it yet.
     switch_pending: bool,
     /// A start or switch is waiting for the user's desktop.
@@ -461,7 +463,7 @@ impl State {
             if secure || self.desktop_check.is_some_and(|at| now < at) {
                 return Step::Nothing;
             }
-            if self.desktop_away() {
+            if self.desktop_locked() {
                 self.desktop_check = Some(now + DESKTOP_CHECK);
                 return Step::Nothing;
             }
@@ -702,7 +704,7 @@ impl State {
         let Some((was_away, _)) = self.refused.filter(|(_, next)| now >= *next) else {
             return false;
         };
-        let away = secure || self.desktop_away();
+        let away = secure || self.desktop_locked();
         self.refused = Some((away, now + DESKTOP_CHECK));
         was_away && !away
     }
@@ -771,9 +773,21 @@ impl State {
         }
     }
 
+    fn desktop_locked(&self) -> bool {
+        #[cfg(debug_assertions)]
+        if let Some(away) = &self.fake_desktop_away {
+            return away.load(std::sync::atomic::Ordering::Relaxed);
+        }
+        desktop_locked()
+    }
+
     /// [`desktop_away`], or what the fake display an end-to-end test
     /// installed says.
     fn desktop_away(&self) -> bool {
+        #[cfg(test)]
+        if self.displays_off {
+            return true;
+        }
         #[cfg(debug_assertions)]
         if let Some(away) = &self.fake_desktop_away {
             return away.load(std::sync::atomic::Ordering::Relaxed);
@@ -1741,6 +1755,17 @@ pub fn note_passing_retry_error(shared: &SharedControl, generation: u64) {
     }
 }
 
+/// Display power matters for excusing failures. It does not stop a
+/// viewer starting or sizing the second screen on the user's desktop.
+pub(crate) fn desktop_locked() -> bool {
+    #[cfg(all(windows, not(test)))]
+    {
+        input_desktop().as_deref() != Some("Default")
+    }
+    #[cfg(any(not(windows), test))]
+    false
+}
+
 /// Whether the user can't be seeing the desktop now: a secure screen (the
 /// lock screen, a UAC prompt, Ctrl+Alt+Del) has the input, or Windows turned
 /// the displays off. How long the PC sat idle doesn't count: an iPad that
@@ -2630,7 +2655,7 @@ fn wait_for_late_enable(
 fn desktop_available(shared: &SharedControl) -> bool {
     let secure =
         *shared.capture_block.lock() == Some(crate::capture::recovery::CaptureBlock::SecureDesktop);
-    !secure && !shared.second_screen.lock().desktop_away()
+    !secure && !shared.second_screen.lock().desktop_locked()
 }
 
 #[cfg(any(windows, test, debug_assertions))]
@@ -2663,7 +2688,7 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
     let monitors = {
         let status = shared.vdd_status.lock();
         let mut state = shared.second_screen.lock();
-        if *status != VddStatus::Attaching || state.desktop_away() {
+        if *status != VddStatus::Attaching || state.desktop_locked() {
             return;
         }
         let Some(late) = state.check_late.take() else {
@@ -2682,7 +2707,11 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
 #[cfg(any(windows, test, debug_assertions))]
 fn changed_target(shared: &SharedControl, driver: &impl Driver) {
     warn!("Windows changed the second screen while setting its mode");
-    if claim_start(shared, |state| state.failure = Some("attach_timeout")) {
+    let retry = (!desktop_available(shared)).then(|| driver.now());
+    if claim_start(shared, |state| {
+        state.failure = Some("attach_timeout");
+        state.retry_when_back = retry;
+    }) {
         *shared.vdd_status.lock() = VddStatus::Failed;
     }
     disable(shared, driver);
@@ -2705,6 +2734,10 @@ fn finish_attach(
         changed_target(shared, driver);
         return;
     };
+    if !desktop_available(shared) {
+        changed_target(shared, driver);
+        return;
+    }
     note_settled(shared, driver, &settled);
     let chosen = settled.output;
     stand_as_before(shared, driver);
@@ -3385,7 +3418,7 @@ fn settle_display(
     driver: &impl Driver,
     output: OutputInfo,
 ) -> Option<Settled> {
-    let away = || shared.second_screen.lock().desktop_away();
+    let away = || shared.second_screen.lock().desktop_locked();
     let set = |output| {
         let wanted = super::wanted_with_scale(shared);
         let mode = wanted.map(|wanted| wanted.mode);
@@ -3396,14 +3429,37 @@ fn settle_display(
         let (mut output, undone, slow) = driver.settle(output, mode);
         let paths = driver.active_paths();
         let owner = source_owner(paths.as_deref(), &output.device_name);
-        if output.is_primary
-            || owner == Owner::Other
-            || (owner == Owner::Unknown
-                && paths
-                    .as_ref()
-                    .is_some_and(|paths| paths.iter().any(|p| p.owner == Owner::Driver)))
+        if output.is_primary || owner == Owner::Other {
+            // A source may be copied or primary briefly during sizing. Once
+            // contradicted, a name alone cannot clear that observation.
+            let deadline = driver.now() + DEVICE_READ_EVERY;
+            let mut current = paths;
+            loop {
+                if !desktop_available(shared)
+                    || !shared.second_screen_chosen()
+                    || quitting(shared)
+                    || ending_queued(shared)
+                {
+                    return None;
+                }
+                if let Some(screen) = current
+                    .as_deref()
+                    .and_then(|paths| identified_output(&listed(shared, driver), paths))
+                {
+                    output = screen;
+                    break;
+                }
+                if driver.now() >= deadline {
+                    return None;
+                }
+                driver.sleep(super::VDD_POLL_INTERVAL);
+                current = driver.active_paths();
+            }
+        } else if owner == Owner::Unknown
+            && paths
+                .as_ref()
+                .is_some_and(|p| p.iter().any(|p| p.owner == Owner::Driver))
         {
-            // Windows can renumber the output while it changes mode.
             output = current_output(driver, &listed(shared, driver), &output.device_name)?;
         }
         // Windows can lock during the call. Record its answer but make
@@ -3434,7 +3490,7 @@ fn scale_display(
     output: OutputInfo,
 ) -> Option<Settled> {
     let wanted = super::wanted_with_scale(shared);
-    let away = shared.second_screen.lock().desktop_away();
+    let away = shared.second_screen.lock().desktop_locked();
     if !still_virtual(driver, &output) || !can_settle(shared, driver) {
         return None;
     }
@@ -3987,7 +4043,7 @@ impl Driver for WindowsDriver<'_> {
 
     fn extend_beside(&self, monitor: &Monitor) {
         crate::vdd::extend::try_extend(monitor, || {
-            !desktop_away()
+            !desktop_locked()
                 && self.shared.second_screen_chosen()
                 && self.shared.client_connected()
                 && !quitting(self.shared)
@@ -7523,6 +7579,75 @@ mod tests {
         let away = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
         shared.second_screen.lock().fake_desktop_away = Some(away.clone());
         away
+    }
+
+    #[test]
+    fn a_powered_off_monitor_allows_a_start_restart_and_size_change() {
+        let (shared, driver) = sharp_for_ipad_1(&|_| {});
+        driver.steps.set(None);
+        shared.second_screen.lock().displays_off = true;
+        assert!(shared.second_screen.lock().desktop_away());
+        start(&shared, &driver);
+        assert!(reusable_output(&shared).is_some());
+        let sets = driver.sets.borrow().len();
+        pick(&shared, &driver, TextSize::Bigger);
+        assert!(driver.sets.borrow().len() > sets);
+        let shared = second_screen_selected();
+        let (_display, dir, generation) = proven_fake_second_screen(&shared, "powered-off");
+        shared.second_screen.lock().displays_off = true;
+        assert!(matches!(
+            reconcile_virtual_display(&CaptureTarget::VirtualExtended, &shared, generation),
+            Some(CaptureTarget::Output(_))
+        ));
+        shut_down(&shared);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unlocking_after_a_lock_during_sizing_resumes_the_start() {
+        let shared = second_screen_selected();
+        let lock = away(&shared);
+        let lost = Once::at(secs(1.5));
+        let sleep = |t| lost.run(t, || lock.store(true, Ordering::SeqCst));
+        let driver = FakeDriver {
+            settle_takes: secs(1.0),
+            ..FakeDriver::new(secs(1.0), Some(Duration::ZERO), &sleep)
+        };
+        connect_and_attach(&shared, &driver);
+        assert_eq!(tick(&shared, &driver), Step::Nothing);
+        lock.store(false, Ordering::SeqCst);
+        driver.sleep(DESKTOP_CHECK);
+        assert_eq!(tick(&shared, &driver), Step::Attach);
+        assert_streams(&shared, &driver, "virtual");
+    }
+
+    #[test]
+    fn a_brief_copy_during_sizing_recovers_without_another_enable() {
+        let screens = |t| {
+            if t < secs(1.0) {
+                vec![output("panel", true)]
+            } else {
+                extended(t)
+            }
+        };
+        let read = |t| {
+            let mut active = paths(&screens(t));
+            if (secs(2.0)..secs(2.25)).contains(&t) {
+                active[1].position = Some((0, 0));
+            }
+            Some(active)
+        };
+        let driver = FakeDriver {
+            screens: Some(&screens),
+            paths: Some(&read),
+            settle_takes: secs(1.0),
+            ..FakeDriver::new(secs(1.0), None, &|_| {})
+        };
+        let shared = second_screen_selected();
+        connect_and_attach(&shared, &driver);
+        assert_streams(&shared, &driver, "virtual");
+        assert!(driver.elapsed.get() >= secs(2.25));
+        assert_eq!(driver.calls(), [Call::Prepare, Call::Enable, Call::Settle]);
     }
 
     #[test]

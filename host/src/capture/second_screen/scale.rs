@@ -186,7 +186,7 @@ pub(super) fn apply(
     let name = &output.device_name;
     let size = (output.width, output.height);
     // Windows can refuse anything while the PC is locked.
-    let away = || was_away || shared.second_screen.lock().desktop_away();
+    let away = || was_away || shared.second_screen.lock().desktop_locked();
     // A mode Windows refused, or changed back.
     let there = wanted.filter(|wanted| (wanted.mode.width, wanted.mode.height) == size);
     let scale = there.map_or(Scale::Leave, |wanted| wanted.scale);
@@ -365,7 +365,7 @@ pub(super) fn watch(shared: &SharedControl, driver: &impl Driver) {
     if !shared.sharp_text.is_on() || !streaming_on_it(shared) {
         return;
     }
-    if shared.second_screen.lock().desktop_away() {
+    if !super::desktop_available(shared) {
         shared.sharp_text.stands(None);
         return;
     }
