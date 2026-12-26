@@ -485,6 +485,7 @@ impl AudioQueue {
 #[derive(Default)]
 pub struct FramedStats {
     pub frames_dropped: AtomicU64,
+    picture_written: AtomicBool,
     /// Dropped frames that show the tunnel falling behind; ABR's signal.
     pub congestion_drops: AtomicU64,
     pub audio_packets_dropped: AtomicU64,
@@ -521,9 +522,12 @@ impl CloseCause {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::PeerEof => "peer_eof",
-            Self::ReadFailed(io::ErrorKind::ConnectionReset) => "peer_reset",
-            Self::ReadFailed(_) => "read_error",
             Self::BadLength => "bad_length",
+            Self::ReadFailed(io::ErrorKind::ConnectionReset)
+            | Self::WriteFailed(io::ErrorKind::ConnectionReset) => "peer_reset",
+            Self::ReadFailed(io::ErrorKind::TimedOut)
+            | Self::WriteFailed(io::ErrorKind::TimedOut) => "timeout",
+            Self::ReadFailed(_) => "read_error",
             Self::WriteFailed(_) => "write_error",
             Self::Host => "host",
         }
@@ -591,9 +595,26 @@ impl WriterState {
         let _ = self.closed.send(true);
     }
 
+    fn end(&self) -> Option<(Instant, CloseReport)> {
+        let lifetime = self.lifetime.lock();
+        let (cause, at) = lifetime.closed?;
+        Some((
+            at,
+            CloseReport {
+                cause,
+                open: at.saturating_duration_since(lifetime.opened),
+                quiet: at.saturating_duration_since(lifetime.last_read),
+            },
+        ))
+    }
+
     /// Writes `packet`, sealed if it is for a v3 session, or not at all once
     /// that is over.
-    async fn write(&self, writer: &mut (impl AsyncWrite + Unpin), packet: &[u8]) -> io::Result<()> {
+    async fn write(
+        &self,
+        writer: &mut (impl AsyncWrite + Unpin),
+        packet: &[u8],
+    ) -> io::Result<bool> {
         let sealed = self
             .v3
             .get()
@@ -601,8 +622,9 @@ impl WriterState {
         match sealed {
             Seal::Clear => write_datagram(writer, packet).await,
             Seal::Sealed(record) => write_datagram(writer, &record).await,
-            Seal::Over => Ok(()),
-        }
+            Seal::Over => return Ok(false),
+        }?;
+        Ok(true)
     }
 
     fn wrote(&self, control: bool) {
@@ -782,13 +804,7 @@ impl FramedLink {
     /// What this host saw end the tunnel first, how long it was open and
     /// how long the other end had been quiet. `None` while it is open.
     pub fn close_report(&self) -> Option<CloseReport> {
-        let lifetime = self.state.lifetime.lock();
-        let (cause, at) = lifetime.closed?;
-        Some(CloseReport {
-            cause,
-            open: at.saturating_duration_since(lifetime.opened),
-            quiet: at.saturating_duration_since(lifetime.last_read),
-        })
+        self.state.end().map(|(_, report)| report)
     }
 
     /// Waits until every control datagram queued so far has been written to
@@ -829,6 +845,20 @@ impl FramedLink {
 /// A device worker owns this guard after handing the link to the transport.
 /// Removing the device or stopping its supervisor closes both tunnel halves.
 pub struct CloseGuard(Arc<WriterState>);
+
+impl CloseGuard {
+    /// The worker can be cancelled before either half ends. Keep whichever
+    /// end came first, just as dropping the guard does.
+    pub(super) fn finish_video(&self) -> Option<(Instant, CloseReport)> {
+        self.0.close(CloseCause::Host);
+        if self.0.stats.picture_written.load(Ordering::Relaxed) {
+            self.0.end()
+        } else {
+            None
+        }
+    }
+}
+
 impl Drop for CloseGuard {
     fn drop(&mut self) {
         self.0.close(CloseCause::Host);
@@ -911,17 +941,22 @@ async fn write_loop(mut writer: impl AsyncWrite + Unpin, state: &WriterState) ->
             tokio::select! {
                 biased;
                 _ = closed.changed() => return Ok(()),
-                sent = state.write(&mut writer, &packet) => sent?,
+                sent = state.write(&mut writer, &packet) => { sent?; }
             }
             state.wrote(control);
         } else if let Some(frame) = frame {
             // A frame that has started is finished: the iPad cannot use part
             // of one, and over a lossless tunnel would count the rest as lost.
-            for packet in frame.datagrams {
+            let mut complete = true;
+            let count = frame.datagrams.len();
+            for (index, packet) in frame.datagrams.into_iter().enumerate() {
                 tokio::select! {
                     biased;
                     _ = closed.changed() => return Ok(()),
-                    sent = state.write(&mut writer, &packet) => sent?,
+                    sent = state.write(&mut writer, &packet) => complete &= sent?,
+                }
+                if index + 1 == count && complete {
+                    state.stats.picture_written.store(true, Ordering::Relaxed);
                 }
                 // Audio and control can pass between video datagrams, without
                 // ever interrupting a partly written TCP frame prefix/body.
@@ -929,7 +964,7 @@ async fn write_loop(mut writer: impl AsyncWrite + Unpin, state: &WriterState) ->
                     tokio::select! {
                         biased;
                         _ = closed.changed() => return Ok(()),
-                        sent = state.write(&mut writer, &priority) => sent?,
+                        sent = state.write(&mut writer, &priority) => { sent?; }
                     }
                     state.wrote(control);
                 }
@@ -1395,6 +1430,21 @@ mod tests {
             CloseCause::ReadFailed(io::ErrorKind::ConnectionAborted).as_str(),
             "read_error"
         );
+    }
+
+    #[test]
+    fn reading_and_writing_report_resets_and_timeouts_alike() {
+        for cause in [CloseCause::ReadFailed, CloseCause::WriteFailed] {
+            assert_eq!(cause(io::ErrorKind::ConnectionReset).as_str(), "peer_reset");
+            assert_eq!(cause(io::ErrorKind::TimedOut).as_str(), "timeout");
+        }
+    }
+
+    #[tokio::test]
+    async fn part_of_a_picture_does_not_make_a_video_tunnel() {
+        let (link, mut ipad, _) = link_writing_frame_one().await;
+        let _ = read_datagram(&mut ipad).await.unwrap();
+        assert!(link.close_guard().finish_video().is_none());
     }
 
     /// Nothing in the link times a tunnel out: one whose iPad pings every
