@@ -187,6 +187,7 @@ struct TouchRelayMachine {
     mutating func touchBegan(
         at point: Point?, isPencil: Bool, pressure: UInt16 = 0, timeUs: UInt64
     ) -> [Output] {
+        let dragged = lastInsidePoint
         if let point { lastInsidePoint = point }
         touchCount += 1
         switch (mode, touchCount) {
@@ -209,9 +210,10 @@ struct TouchRelayMachine {
             scrollRemainder = .zero
             return []
         case (.leftDown(let isPencil), 2) where !isPencil:
-            // Finger drag joined by a second finger: release, then scroll.
+            // Finger drag joined by a second finger: release where the first
+            // one has it, then scroll.
             let release = edge(Phase.ended, kind: Kind.touch, buttons: 1,
-                               at: point ?? lastInsidePoint ?? Point(x: 32767, y: 32767), timeUs: timeUs)
+                               at: dragged ?? Point(x: 32767, y: 32767), timeUs: timeUs)
             mode = .scrolling(lastCentroid: point ?? lastInsidePoint ?? Point(x: 32767, y: 32767))
             scrollRemainder = .zero
             return release
