@@ -20,7 +20,7 @@
 
 ## Two versions
 
-- Stable version: 0.3.9 for Windows. The Mac app is also on the download page. Get the iPad and iPhone app on the App Store.
+- Stable version: 0.4.0 for Windows. The Mac app is also on the download page. Get the iPad and iPhone app on the App Store.
 - With 0.4 or later on both devices, picture, sound and typing are encrypted. On Windows, the first USB connection needs internet access. No Apple app is required.
 - Beta offers early fixes and new features on all four platforms.
 
