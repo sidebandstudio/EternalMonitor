@@ -15,6 +15,32 @@ final class ConnectionHelpTests: XCTestCase {
         XCTAssertEqual(ManualAddress("studio.local:", port: "9888"), .ready(host: "studio.local", port: 9888))
     }
 
+    func testOnlyAPasteIsSplitBeforeConnect() {
+        XCTAssertTrue(AddressEntry.isPaste("127.0.0.1:9878", over: ""))
+        XCTAssertTrue(AddressEntry.isPaste("127.0.0.1:9878", over: "192.168.1.2"))
+        // Two quick characters can arrive in one change. The port still follows the colon.
+        XCTAssertFalse(AddressEntry.isPaste("127.0.0.1:", over: "127.0.0"))
+        XCTAssertFalse(AddressEntry.isPaste("127.0.0.1:98", over: "127.0.0.1"))
+        XCTAssertFalse(AddressEntry.isPaste("1", over: ""))
+    }
+
+    /// Each new page starts with the computer used last, also when the
+    /// settings in memory were read before it was saved.
+    func testTheAddressStartsWithTheComputerUsedLast() {
+        let defaults = UserDefaults.standard, saved = ["lastHost", "lastPort"].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        for (host, port, shown) in [("192.168.1.20", 9911, "9911"), ("studio.local", 9922, "9922"), ("192.168.1.21", 0, "9876"), ("192.168.1.22", 99_999, "65535")] {
+            defaults.set(host, forKey: "lastHost")
+            defaults.set(port, forKey: "lastPort")
+            XCTAssertEqual(AddressEntry.last, AddressEntry(host: host, port: shown))
+        }
+        defaults.set("", forKey: "lastHost")
+        XCTAssertEqual(AddressEntry.last, AddressEntry())
+        defaults.removeObject(forKey: "lastHost")
+        defaults.removeObject(forKey: "lastPort")
+        XCTAssertEqual(AddressEntry.last, AddressEntry())
+    }
+
     func testPairingCodeWithSpacesStillGetsTheSpecificExplanation() {
         for input in ["390 756", "390756", " 390\u{202f}756 "] {
             guard case let .ready(host, _) = ManualAddress(input, port: "9876") else {
@@ -48,7 +74,10 @@ final class ConnectionHelpTests: XCTestCase {
         _ = watch.heard([])
         XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: host, port: 9876, path: path))
         XCTAssertEqual(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: path), .otherNetwork)
-        XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: .init(kind: "cellular", route: local)))
+        // Mobile data can't reach a home network. Over a VPN it may.
+        let mobile = MovedPC.Path(kind: "cellular", route: local)
+        XCTAssertEqual(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: mobile), .mobileData)
+        XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: "100.101.102.103", port: 9876, path: mobile))
         XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: nil))
         watch.couldNotSearch()
         XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: path))
@@ -71,7 +100,7 @@ final class ConnectionHelpTests: XCTestCase {
         context.help = .visible
         context.attempts = 3
         context.attemptedTransport = "Wi-Fi"
-        let kind = Feedback.Kind.problem(ConnectionHelp.visible.title)
+        let kind = Feedback.Kind.problem("Your PC is on, but it isn't answering")
         XCTAssertTrue(Feedback.subject(kind, context).contains("pc_visible"))
         let message = Feedback.body(kind, context)
         XCTAssertTrue(message.contains(ConnectionHelp.visible.evidence))

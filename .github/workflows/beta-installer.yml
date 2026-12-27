@@ -90,6 +90,8 @@ jobs:
 
       # Before the stamp, so the cache key follows the branch's own Cargo.lock.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Stamp the beta version
         shell: pwsh
@@ -138,9 +140,10 @@ jobs:
           $sig = Get-AuthenticodeSignature $path
           Write-Host "Authenticode status (informational): $($sig.Status)"
 
-      - name: Install Inno Setup
+      # The version Setup is made for, checked by its hash. build-installer.ps1 uses it.
+      - name: Get Inno Setup
         shell: pwsh
-        run: choco install innosetup -y --no-progress
+        run: .\scripts\get-inno.ps1
 
       # Signing turns on once the release environment has the Artifact Signing
       # variables, exactly as in release.yml. Never for a pull request.
@@ -224,6 +227,9 @@ jobs:
               "build\out\EternalMonitor-Setup.exe",
               "build\installer-staging\EternalMonitor-host.exe",
               "build\installer-staging\EternalMonitor-updater.exe")
+          # A source branch from before the camera has no DLL.
+          $files += Get-ChildItem "build\installer-staging\camera" -Filter *.dll -ErrorAction SilentlyContinue |
+              ForEach-Object FullName
           foreach ($file in $files) {
               $sig = Get-AuthenticodeSignature $file
               Write-Host "${file}: $($sig.Status), signed by $($sig.SignerCertificate.Subject)"

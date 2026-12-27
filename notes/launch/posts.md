@@ -61,8 +61,8 @@ What it does:
 
 You need Windows 10 (1809 or later) or 11 with NVIDIA, AMD or Intel graphics,
 and an iPad on iPadOS 17 or later. Second screen is built for Windows 11 and
-only works on some Windows 10 PCs; mirroring works on both. USB needs Apple's
-Apple Devices app, on Windows 10 22H2 or Windows 11. The Windows installer is on GitHub and
+only works on some Windows 10 PCs; mirroring works on both. For USB,
+plug in the cable. The Windows installer is on GitHub and
 eternalmonitor.dev, and the iPad app comes through TestFlight. The setup guide
 is at https://eternalmonitor.dev/ipad-second-monitor-windows.html. The Windows
 installer has been downloaded over 2,000 times so far.

@@ -70,7 +70,8 @@ impl PointerFrame {
             // Finish contact completely. Supported UIKit hover starts a new
             // in-range update; unsupported devices must not leave ghost hover.
             PenPhase::Up => UP,
-            PenPhase::Cancel => UP | CANCELED,
+            // `Forget` ends like this when Windows gives no new device.
+            PenPhase::Cancel | PenPhase::Forget => UP | CANCELED,
             PenPhase::Hover => UPDATE | INRANGE,
             PenPhase::Leave => UPDATE,
         };
@@ -274,6 +275,11 @@ pub trait PenTarget {
     /// Destroy and recreate the synthetic pen device, which ends any pointer
     /// Windows holds for it.
     fn recreate(&mut self);
+    /// Swap the device for a new one. Windows cancels a pointer whose device
+    /// goes, but takes every other end of a contact for a lift, also one
+    /// marked as cancelled. False if there is no new device: then nothing
+    /// has changed.
+    fn replace(&mut self) -> bool;
     /// Whether there is a device to inject into. False once Windows refused
     /// to recreate it: nothing more can be delivered natively.
     fn available(&self) -> bool {
@@ -503,16 +509,18 @@ impl PenContact {
     /// The session ended or was taken over: drop samples Windows never
     /// received, and end only the pointer it holds, where it holds it. If
     /// Windows is still refusing a frame, recreate the device rather than
-    /// send it a different one. The end is not held back for its spacing:
+    /// send it a different one, and also if the contact was to be forgotten.
+    /// The end is not held back for its spacing:
     /// if Windows refuses it, recreating the device ends the pointer anyway.
     pub fn reset(&mut self, target: &mut impl PenTarget) {
         if !self.queue.is_empty() {
             #[cfg(test)]
             self.dropped
                 .extend(self.queue.iter().map(|&(s, _)| (s, "reset")));
-            self.queue.clear();
+            let forgets = |(sample, _): (PenSample, Instant)| sample.phase == PenPhase::Forget;
+            let forgotten = self.queue.drain(..).any(forgets);
             self.resumed = false;
-            if self.refused_since.is_some() {
+            if self.refused_since.is_some() || forgotten {
                 target.recreate();
                 self.state = PointerState::Out;
                 return;
@@ -594,6 +602,7 @@ impl PenContact {
                     return Brought::Spaced;
                 }
                 let outcome = match frame.phase {
+                    PenPhase::Forget => self.forget(frame, target),
                     PenPhase::Cancel | PenPhase::Leave => self.end(frame, target),
                     _ => self.send(frame, target),
                 };
@@ -617,6 +626,21 @@ impl PenContact {
             }
             restarted = true;
         }
+    }
+
+    /// End the contact Windows holds so that it leaves nothing behind, or
+    /// else as a cancel: it never stays down.
+    fn forget(&mut self, frame: PenSample, target: &mut impl PenTarget) -> Outcome {
+        if target.replace() {
+            self.refused_since = None;
+            self.state = PointerState::Out;
+            return Outcome::Injected;
+        }
+        let cancel = PenSample {
+            phase: PenPhase::Cancel,
+            ..frame
+        };
+        self.end(cancel, target)
     }
 
     /// End the pointer Windows holds with `frame`, a cancel or leave where
@@ -646,7 +670,9 @@ impl PenContact {
                 self.state = match frame.phase {
                     PenPhase::Down | PenPhase::Move => PointerState::Contact(frame),
                     PenPhase::Hover => PointerState::Hover(frame),
-                    PenPhase::Up | PenPhase::Cancel | PenPhase::Leave => PointerState::Out,
+                    PenPhase::Up | PenPhase::Cancel | PenPhase::Forget | PenPhase::Leave => {
+                        PointerState::Out
+                    }
                 };
             }
             Outcome::NotReady => {}
@@ -686,8 +712,8 @@ impl PenContact {
                     ]
                 }
             }
-            (PenPhase::Cancel, PointerState::Contact(last)) => {
-                [Some(at(PenPhase::Cancel, 0, last)), None]
+            (PenPhase::Cancel | PenPhase::Forget, PointerState::Contact(last)) => {
+                [Some(at(sample.phase, 0, last)), None]
             }
             (PenPhase::Leave, PointerState::Hover(last)) => {
                 [Some(at(PenPhase::Leave, 0, last)), None]
@@ -696,7 +722,9 @@ impl PenContact {
                 [Some(at(PenPhase::Cancel, 0, last)), None]
             }
             // Nothing is in contact or in range: there is nothing to end.
-            (PenPhase::Up | PenPhase::Cancel | PenPhase::Leave, _) => [None, None],
+            (PenPhase::Up | PenPhase::Cancel | PenPhase::Forget | PenPhase::Leave, _) => {
+                [None, None]
+            }
         }
     }
 }
@@ -795,6 +823,8 @@ mod tests {
     /// where Windows resolves each frame's location on the virtual screen
     /// current at injection.
     struct FakeWindows {
+        /// Windows gives no new device.
+        no_device: bool,
         state: PointerKind,
         /// Desktop pixel of the last applied frame.
         at: (i32, i32),
@@ -820,6 +850,7 @@ mod tests {
     impl Default for FakeWindows {
         fn default() -> Self {
             Self {
+                no_device: false,
                 state: PointerKind::Out,
                 at: (0, 0),
                 screen: SCREEN,
@@ -902,6 +933,13 @@ mod tests {
             self.frames.push(Seen::Recreated);
         }
 
+        fn replace(&mut self) -> bool {
+            if !self.no_device {
+                self.recreate();
+            }
+            !self.no_device
+        }
+
         fn give_up(&mut self) {
             self.state = PointerKind::Out;
             self.retry = None;
@@ -940,7 +978,7 @@ mod tests {
     }
 
     use Outcome::{Injected, NotReady, Rejected};
-    use PenPhase::{Cancel, Down, Hover, Leave, Move, Up};
+    use PenPhase::{Cancel, Down, Forget, Hover, Leave, Move, Up};
     use Seen::{Recreated, F};
 
     #[test]
@@ -1357,6 +1395,14 @@ mod tests {
             self.accepted.push(None);
         }
 
+        fn replace(&mut self) -> bool {
+            let given = self.rng.below(3) > 0;
+            if given {
+                self.recreate();
+            }
+            given
+        }
+
         fn give_up(&mut self) {
             self.windows.give_up();
             self.accepted.push(None);
@@ -1418,13 +1464,14 @@ mod tests {
                     (K::Hover, _) => Leave,
                     (K::Out, _) => Hover,
                     (K::Contact, 0..=5) => Move,
-                    (K::Contact, 6..=8) => Up,
+                    (K::Contact, 6..=7) => Up,
+                    (K::Contact, 8) => Forget,
                     (K::Contact, _) => Cancel,
                 };
                 intent = match phase {
                     Down | Move => K::Contact,
                     Hover => K::Hover,
-                    Up | Cancel | Leave => K::Out,
+                    Up | Cancel | Forget | Leave => K::Out,
                 };
                 // The index records each sample's order in y_norm.
                 let (x_norm, y_norm) = (flaky.rng.below(65_536) as u16, index);
@@ -1601,6 +1648,37 @@ mod tests {
     }
 
     #[test]
+    fn a_forgotten_contact_goes_with_its_device_or_ends_as_a_cancel() {
+        for no_device in [false, true] {
+            let (mut contact, mut windows) = (PenContact::default(), FakeWindows::default());
+            windows.no_device = no_device;
+            deliver(&mut contact, &mut windows, pen(Forget, 9, 10));
+            deliver(&mut contact, &mut windows, pen(Down, 10, 10));
+            deliver(&mut contact, &mut windows, pen(Forget, 10, 10));
+            assert_eq!(contact.state(), PointerState::Out);
+            assert_eq!(windows.state, PointerKind::Out);
+            // The next tap is one again.
+            deliver(&mut contact, &mut windows, pen(Down, 20, 20));
+            deliver(&mut contact, &mut windows, pen(Up, 20, 20));
+            let end = if no_device {
+                F(Cancel, 10, 10, Injected)
+            } else {
+                Recreated
+            };
+            assert_eq!(
+                windows.take(),
+                [
+                    F(Down, 10, 10, Injected),
+                    end,
+                    F(Down, 20, 20, Injected),
+                    F(Up, 20, 20, Injected),
+                ]
+            );
+            assert!(windows.illegal.is_empty());
+        }
+    }
+
+    #[test]
     fn a_session_reset_drops_unsent_samples_and_ends_only_what_windows_holds() {
         let off_screen = VirtualScreen {
             left: -2360,
@@ -1668,7 +1746,7 @@ mod tests {
         assert_eq!(not_ready, [F(Cancel, 10, 10, NotReady), Recreated]);
         // Frames held back only for their spacing are not a refusal: the
         // contact ends where Windows has it, without a new device.
-        let spaced = reset(&|contact, windows| {
+        let burst = |contact: &mut PenContact, windows: &mut FakeWindows| {
             windows.call = Duration::from_micros(20);
             for x in 10..30 {
                 deliver(
@@ -1678,8 +1756,14 @@ mod tests {
                 );
             }
             assert!(contact.spaced_until().is_some());
+        };
+        assert_eq!(reset(&burst), [F(Cancel, 15, 10, Injected)]);
+        // One that was to be forgotten still leaves nothing.
+        let forgotten = reset(&|contact, windows| {
+            burst(contact, windows);
+            deliver(contact, windows, pen(Forget, 29, 10));
         });
-        assert_eq!(spaced, [F(Cancel, 15, 10, Injected)]);
+        assert_eq!(forgotten, [Recreated]);
     }
 
     /// Windows that takes `call` per frame and refuses frames as the

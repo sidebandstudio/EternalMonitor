@@ -11,13 +11,9 @@ use eternal_host::transport::beat::{Phase, Verdict, Watch};
 use eternal_host::transport::{self};
 use tokio::sync::mpsc;
 
-/// The transport binds every address, so the port must be free on all.
-fn free_udp_port() -> u16 {
-    std::net::UdpSocket::bind("0.0.0.0:0")
-        .and_then(|s| s.local_addr())
-        .map(|a| a.port())
-        .unwrap()
-}
+#[path = "support/free_port.rs"]
+mod free_port;
+use free_port::on_a_free_port;
 
 fn now_ms() -> u64 {
     eternal_host::clock::host_now_us() / 1000
@@ -46,8 +42,7 @@ fn a_stuck_transport_loop_is_named_with_its_step() {
     eternal_host::clock::init();
     // Never reach a real iPad over USB.
     std::env::set_var("ETERNAL_USB_DIRECT", "127.0.0.1:0");
-    let port = free_udp_port();
-    let shared = SharedControl::new(port, 10_000_000);
+    let (port, shared) = on_a_free_port(10_000_000);
     shared.running.store(true, Ordering::SeqCst);
     let (nal_tx, nal_rx) = mpsc::channel(4);
     let (_audio_tx, audio_rx) = mpsc::channel(4);

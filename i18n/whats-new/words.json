@@ -1,0 +1,15 @@
+{
+ "fixes": {
+  "en": {"one": "{n} small thing", "other": "{n} small things"},
+  "es": {"one": "{n} cosa pequeña", "other": "{n} cosas pequeñas"},
+  "ar": {"one": "شيء صغير واحد", "two": "شيئان صغيران", "few": "{n} أشياء صغيرة", "many": "{n} شيئًا صغيرًا", "other": "{n} شيء صغير"},
+  "zh-Hans": {"other": "{n} 个小问题"},
+  "hi": {"one": "{n} छोटी चीज़", "other": "{n} छोटी चीज़ें"},
+  "ru": {"one": "{n} мелочь", "few": "{n} мелочи", "many": "{n} мелочей"},
+  "ja": {"other": "細かな点{n}件"},
+  "pt-BR": {"one": "{n} coisa pequena", "other": "{n} coisas pequenas"},
+  "fr": {"one": "{n} petit détail", "other": "{n} petits détails"},
+  "de": {"one": "{n} Kleinigkeit", "other": "{n} Kleinigkeiten"},
+  "ko": {"other": "작은 문제 {n}개"}
+ }
+}

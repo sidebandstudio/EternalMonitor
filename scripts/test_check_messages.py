@@ -44,19 +44,6 @@ SETUP = '''# Set up
 | --- | --- | --- |
 | **Windows protected your PC** | Not from the apps. | Click **Run anyway**. |
 '''
-QUICKSTART = '''Quick Start
-
-If something goes wrong
------------------------
-- "{quick}": do this,
-  over two lines.
-- "The update did not finish": try again.
-
-Getting help
-------------
-- "Not checked here": fine.
-'''
-
 
 class CheckMessagesTest(unittest.TestCase):
     def setUp(self):
@@ -69,10 +56,8 @@ class CheckMessagesTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.root)
 
-    def problems(self, ipad="**That code didn’t match. Check the PC and try again.**",
-                 quick="That code didn't match. Check the PC and try again."):
+    def problems(self, ipad="**That code didn’t match. Check the PC and try again.**"):
         (self.root / "SETUP.md").write_text(SETUP.format(ipad=ipad), encoding="utf-8")
-        (self.root / "scripts/QUICKSTART.txt").write_text(QUICKSTART.format(quick=quick), encoding="utf-8")
         return check_messages.check(self.root)
 
     def test_exact_quotes_pass(self):
@@ -90,11 +75,6 @@ class CheckMessagesTest(unittest.TestCase):
     def test_placeholders_are_written_as_an_ellipsis(self):
         self.assertEqual(self.problems(ipad="**Reaching …**"), [])
         self.assertEqual(len(self.problems(ipad="**Reaching 192.168.1.20**")), 1)
-
-    def test_quickstart_is_checked_in_ascii(self):
-        self.assertEqual(len(self.problems(quick="That code didn't match")), 1)
-        problems = self.problems(quick="That code didn’t match. Check the PC and try again.")
-        self.assertIn("scripts/QUICKSTART.txt: must be ASCII", problems)
 
     def test_an_exact_whole_message_passes_even_when_a_longer_one_starts_with_it(self):
         # "No PCs found." is a message of its own (the scan status), so quoting
@@ -188,6 +168,12 @@ class LiteralFormsTest(unittest.TestCase):
         messages = swift('let s = "Found \\(n) PC\\(n == 1 ? "" : "s")"\nlet t = "Next"')
         self.assertEqual(messages, {"Found … PC…", "Next"})
 
+    def test_the_device_noun_reads_as_ipad(self):
+        # The guides quote what an iPad shows; an iPhone shows "iPhone" there.
+        messages = swift('let s = "This \\(DeviceNoun.current) app is older. Update the \\( DeviceNoun.current ) app."\n'
+                         'let t = "Pair \\(DeviceNoun.isPhone)"')
+        self.assertEqual(messages, {"This iPad app is older. Update the iPad app.", "Pair …"})
+
     def test_swift_comment_inside_an_interpolation(self):
         self.assertEqual(swift('let s = "Reaching \\(1 /* ( */)"'), {"Reaching …"})
 
@@ -237,7 +223,7 @@ class RepositoryMutationTest(unittest.TestCase):
     # Sol's pattern on one line: a URL literal, then a concat! whose first
     # piece is the shortened quote the tests below use.
     PROBE = ('const URL: &str = "https://eternalmonitor.dev/known-issues.html"; '
-             'const M: &str = concat!("That code didn’t match.", " Check the PC and try again.");\n')
+             'const M: &str = concat!("That isn\'t the code.", " Try again.");\n')
 
     def setUp(self):
         self.root = pathlib.Path(tempfile.mkdtemp())
@@ -250,7 +236,6 @@ class RepositoryMutationTest(unittest.TestCase):
             shutil.copytree(root / folder, self.root / folder, ignore=sources_only)
         (self.root / "scripts").mkdir()
         shutil.copy(root / "SETUP.md", self.root / "SETUP.md")
-        shutil.copy(root / "scripts/QUICKSTART.txt", self.root / "scripts/QUICKSTART.txt")
         (self.root / "host/src/zz_probe.rs").write_text(self.PROBE, encoding="utf-8")
 
     def tearDown(self):
@@ -266,17 +251,10 @@ class RepositoryMutationTest(unittest.TestCase):
         self.assertEqual(check_messages.check(self.root), [])
 
     def test_a_shortened_setup_quote_fails(self):
-        self.shorten("SETUP.md", "**That code didn’t match. Check the PC and try again.**", "**That code didn’t match.**")
+        self.shorten("SETUP.md", "**That isn't the code. Try again.**", "**That isn't the code.**")
         problems = check_messages.check(self.root)
         self.assertEqual(len(problems), 1, problems)
         self.assertTrue(problems[0].startswith("SETUP.md:"))
-
-    def test_a_shortened_quickstart_quote_fails(self):
-        self.shorten("scripts/QUICKSTART.txt", '"That code didn\'t match. Check the PC and try again.":',
-                     '"That code didn\'t match.":')
-        problems = check_messages.check(self.root)
-        self.assertEqual(len(problems), 1, problems)
-        self.assertTrue(problems[0].startswith("scripts/QUICKSTART.txt:"))
 
 
 if __name__ == "__main__":

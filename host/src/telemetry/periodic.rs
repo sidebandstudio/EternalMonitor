@@ -114,6 +114,9 @@ const KINDS: [Kind; 3] = [
             ("usb_drops", Counter),
             ("usb_state", Last),
             ("usb_devices", Last),
+            ("usb_way", Last),
+            ("usb_trouble", Last),
+            ("usb_took_ms", Last),
             ("capture_heartbeat_age_ms", Gauge),
             ("encode_heartbeat_age_ms", Gauge),
         ],
@@ -454,6 +457,7 @@ mod tests {
              resolution=(2560, 1600) \
              bitrate=15000000 target_fps=60 max_dgram=1400 input=Yuv420 hevc=false \
              retransmits=0 usb_drops=0 usb_state=Waiting for an iPad usb_devices=0 \
+             usb_way=own usb_trouble=none usb_took_ms=2400 \
              capture_heartbeat_age_ms=16 encode_heartbeat_age_ms=17",
             stamp(second),
             900 + second * 100,
@@ -542,7 +546,8 @@ mod tests {
             "{line}"
         );
         assert!(
-            line.contains(" stream_usb_state=Waiting for an iPad "),
+            line.contains(" stream_usb_state=Waiting for an iPad ")
+                && line.contains(" stream_usb_way=own "),
             "{line}"
         );
         assert!(periodic.flush().is_empty(), "the window was closed");

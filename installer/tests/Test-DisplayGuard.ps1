@@ -185,12 +185,12 @@ try {
             $failures += "Setup runs the guard conditionally or without logging it: $($run[$i])"
         }
     }
-    # "View README" opens the Quickstart, which Notepad opens on any PC.
-    $readme = @(($iss -split "`n") | Where-Object { $_ -match '^Source:.*\bisreadme\b' })
-    if ($readme.Count -ne 1 -or $readme[0] -notmatch 'QUICKSTART\.txt') { $failures += "isreadme is on: $readme" }
+    # Setup ends with the app, never with a text file, and the Start menu has none either.
+    $readme = @(($iss -split "`n") | Where-Object { $_ -match '^Source:.*\bisreadme\b|^Name: "\{group\}.*\.txt"' })
+    if ($readme) { $failures += "Setup shows a text file: $readme" }
 
     if ($failures) { throw "Display guard checks failed:`n  " + ($failures -join "`n  ") }
-    Write-Output 'PASS: healthy, monitor unplugged, other screen, all lost, virtual only, back by itself, refused with panel on, taken with no screen, panel off, recovered or unknown before the fallback, one attempt, unknown, failing call, never fails as run by Setup, Setup wiring, readme'
+    Write-Output 'PASS: healthy, monitor unplugged, other screen, all lost, virtual only, back by itself, refused with panel on, taken with no screen, panel off, recovered or unknown before the fallback, one attempt, unknown, failing call, never fails as run by Setup, Setup wiring, no readme'
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -59,7 +59,9 @@ impl AudioSender {
                 || self.last_stream != Some(stream),
         };
         let datagram = header.encode(&queued.packet.opus).ok()?;
-        if datagram.len() > shared.max_dgram.load(std::sync::atomic::Ordering::SeqCst) as usize {
+        if datagram.len() + super::v3::media_extra(queued.session_id)
+            > shared.max_dgram.load(std::sync::atomic::Ordering::SeqCst) as usize
+        {
             self.reset_pending = true;
             if let Some(audio) = PIPELINE_STATS.lock().audio.of_stream(queued.stream) {
                 audio.dropped += 1;

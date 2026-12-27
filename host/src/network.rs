@@ -53,7 +53,7 @@ pub struct Adapter {
     pub ipv4: Vec<Ipv4Addr>,
 }
 
-/// Which network the stream listens on (Settings > Troubleshooting).
+/// Which network the stream listens on (Settings > Advanced).
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ListenOn {
@@ -501,6 +501,14 @@ pub fn home_addresses() -> Vec<Ipv4Addr> {
     HOME.get()
 }
 
+/// [`home_addresses`], listed now: for a thread that may wait for it.
+#[cfg(target_os = "macos")]
+pub(crate) fn home_addresses_now() -> Vec<Ipv4Addr> {
+    listed_home()
+        .map(|adapters| home_addresses_of(&adapters))
+        .unwrap_or_default()
+}
+
 /// Debug builds only: the home network addresses of a fresh listing, if
 /// there is one, without starting a listing as [`home_addresses`] does.
 #[cfg(debug_assertions)]
@@ -631,6 +639,10 @@ pub fn log_addresses() {
 #[cfg(debug_assertions)]
 static TEST_ADAPTERS: Mutex<Option<Vec<Adapter>>> = Mutex::new(None);
 
+/// Held by the tests that set them.
+#[cfg(test)]
+pub(crate) static TEST_ADAPTERS_IN_USE: Mutex<()> = Mutex::new(());
+
 /// Debug builds only: has the Address row's hint and the home network
 /// addresses read `adapters` instead of the PC's, until called with `None`.
 /// The last listing of home network addresses is forgotten each time, so no
@@ -642,7 +654,17 @@ pub fn set_test_adapters(adapters: Option<Vec<Adapter>>) {
     HOME.clear();
 }
 
-fn listed() -> Option<Vec<Adapter>> {
+/// Debug builds only: the address of the first network the test's adapters
+/// lead to, if a test set any.
+#[cfg(debug_assertions)]
+pub(crate) fn test_address() -> Option<Option<Ipv4Addr>> {
+    let adapters = TEST_ADAPTERS.lock();
+    let mut networks = adapters.as_ref()?.iter().filter(|a| a.up && a.gateway);
+    Some(networks.find_map(|adapter| adapter.ipv4.first().copied()))
+}
+
+/// The PC's network adapters. `None` when Windows can't say.
+pub(crate) fn listed() -> Option<Vec<Adapter>> {
     #[cfg(debug_assertions)]
     if let Some(adapters) = TEST_ADAPTERS.lock().clone() {
         return Some(adapters);
@@ -659,7 +681,7 @@ pub fn adapters() -> Option<Vec<Adapter>> {
 /// call asks for at most three times: adapters that keep appearing must not
 /// keep the caller listing. u64 elements keep the structures aligned.
 /// The first failure in a row is a warning, the rest debug lines: the
-/// Stream page asks every 30 s.
+/// home page asks every 30 s.
 #[cfg(any(windows, test))]
 fn fill(
     warned: &AtomicBool,
@@ -820,6 +842,7 @@ mod tests {
     #[cfg(debug_assertions)]
     #[test]
     fn a_chosen_network_that_is_not_connected_listens_on_this_pc_only() {
+        let _in_use = TEST_ADAPTERS_IN_USE.lock();
         set_test_adapters(Some(vec![
             named("Wi-Fi", Kind::Wifi, [192, 168, 1, 20]),
             named("Loopback", Kind::Virtual, [127, 0, 0, 1]),
@@ -1374,7 +1397,7 @@ mod tests {
         }
     }
 
-    /// Windows keeps failing while the Stream page asks every 30 s: one
+    /// Windows keeps failing while the home page asks every 30 s: one
     /// warning, then debug lines, until a listing works again.
     #[test]
     fn repeated_failures_warn_once() {

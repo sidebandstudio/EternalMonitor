@@ -103,7 +103,7 @@ mkdir -p "$OUT/state/EternalMonitor"
 echo "{\"bitrate_mbps\": 8, \"target_fps\": 30, \"start_on_boot\": false, \"stream_audio\": false, \"require_pairing\": true, \"auth_token_hex\": \"$TOKEN\"}" \
     > "$OUT/state/EternalMonitor/settings.json"
 start_host() {
-    APPDATA="$OUT/state" COMPUTERNAME="$PC_NAME" ETERNAL_HEADLESS=1 ETERNAL_E2E_LOG=1 ETERNAL_USB_DIRECT="" \
+    APPDATA="$OUT/state" COMPUTERNAME="$PC_NAME" ETERNAL_HEADLESS=1 ETERNAL_TRANSPORT_V3=0 ETERNAL_E2E_LOG=1 ETERNAL_USB_DIRECT="" \
     ETERNAL_CAPTURE=synthetic ETERNAL_AUDIO=synthetic ETERNAL_SYNTH_SIZE=640x360 ETERNAL_ENCODER=libx264 ETERNAL_FPS=30 \
         "$HOST_BIN" "$PORT" >>"$HOST_LOG" 2>&1 &
     HOST_PID=$!
@@ -120,7 +120,7 @@ launch_app() {
     touch "$SIM_LOG"
     SIMCTL_CHILD_EM_AUTOCONNECT="$1" SIMCTL_CHILD_EM_E2E_LOG=1 SIMCTL_CHILD_EM_USB_PORT=0 \
         SIMCTL_CHILD_EM_ROUTE_INTERFACE="$IFACE" SIMCTL_CHILD_EM_ROUTE_ADDRESS="$LAN" \
-        xcrun simctl launch "$UDID" com.eternal.monitor -didSeeOnboarding YES -allowUSB NO -autoReconnect "$AUTO_RECONNECT" \
+        xcrun simctl launch "$UDID" com.eternal.monitor -didSeeOnboarding YES -privateConnection NO -allowUSB NO -autoReconnect "$AUTO_RECONNECT" \
         -autoResumeOnForeground NO -playPCaudio NO
 }
 seen() { grep -q "$1" "$SIM_LOG"; }

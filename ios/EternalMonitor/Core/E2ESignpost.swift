@@ -1,3 +1,4 @@
+import EternalTransportV3
 import Foundation
 import os
 
@@ -50,15 +51,15 @@ enum E2E {
     /// (`eternaldisplay://host:port?t=…`, the QR code's text) also brings its
     /// token. `EM_AUTOCONNECT_FOUND=1` connects as a tap on a PC that Bonjour
     /// listed would.
-    static var autoconnectTarget: (host: String, port: UInt16, token: Data?, found: Bool)? {
+    static var autoconnectTarget: (host: String, port: UInt16, token: Data?, scan: Invitation?, found: Bool)? {
         guard let spec = ProcessInfo.processInfo.environment["EM_AUTOCONNECT"] else { return nil }
         let found = ProcessInfo.processInfo.environment["EM_AUTOCONNECT_FOUND"] == "1"
-        if case .success(let link) = PairingCode.parse(spec) { return (link.host, link.port, link.token, found) }
+        if case .success(let link) = PairingCode.parse(spec) { return (link.host, link.port, link.token, link.scan, found) }
         guard let colon = spec.lastIndex(of: ":"),
               let port = UInt16(spec[spec.index(after: colon)...])
         else { return nil }
         let host = String(spec[..<colon])
-        return host.isEmpty ? nil : (host, port, nil, found)
+        return host.isEmpty ? nil : (host, port, nil, nil, found)
     }
 
     /// Simulator builds: `EM_USB_PORT=port` moves the USB listener off 9877

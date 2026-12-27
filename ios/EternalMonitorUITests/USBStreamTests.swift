@@ -16,26 +16,36 @@ final class USBStreamTests: UITestCase {
 
     func testUSBAutoconnectAndManualDisconnect() {
         let app = launchApp()
-        XCTAssertTrue(app.textFields["connect.host"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["connect.usbStatus"].exists)
+        XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
         cable("START")
         assertTransport("USB", app: app)
         capture("usb-connected", app: app)
-        // A slow screenshot can use up the HUD's timer before the tap.
-        app.tapHUDControl("display.disconnect", until: app.textFields["connect.host"], reveal: .threeFingerTap)
-        XCTAssertTrue(app.buttons["connect.usb"].exists)
-        XCTAssertTrue(app.staticTexts["connect.usbStatus"].label.contains("Paused"))
-        capture("usb-disconnected", app: app)
+        app.tapControl("display.disconnect", until: app.buttons["settings.button"])
+        // The PC keeps dialling over the cable; Disconnect holds until the
+        // cable is asked for again.
+        XCTAssertFalse(app.controlsHandle.waitForExistence(timeout: 3))
+        let useCable = app.buttons["connect.useCable"]
+        XCTAssertTrue(useCable.waitForExistence(timeout: 10), app.debugDescription)
+        useCable.tap()
+        assertTransport("USB", app: app)
+
+        // Or it comes out and goes in again.
+        app.tapControl("display.disconnect", until: useCable)
+        cable("STOP")
+        XCTAssertTrue(useCable.waitForNonExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 3)
+        cable("START")
+        assertTransport("USB", app: app)
     }
 
     func testUSBTakesOverWiFiAndUnplugFallsBack() {
         let app = launchApp(autoconnect: "127.0.0.1:19877")
-        assertTransport("WiFi", app: app)
+        assertTransport("Wi-Fi", app: app)
         cable("START")
         assertTransport("USB", app: app)
         capture("usb-takeover", app: app)
         cable("STOP")
-        assertTransport("WiFi", app: app, timeout: 5)
+        assertTransport("Wi-Fi", app: app, timeout: 5)
         capture("usb-unplug-wifi", app: app)
         cable("START")
         assertTransport("USB", app: app)
@@ -44,21 +54,26 @@ final class USBStreamTests: UITestCase {
 
     private func launchApp(autoconnect: String = "") -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "YES", "-autoReconnect", "YES", "-pictureFit", "fit"]
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "YES", "-autoReconnect", "YES", "-playPCaudio", "NO",
+                               "-pictureFit", "fit"]
         app.launchEnvironment["EM_AUTOCONNECT"] = autoconnect
         app.launchEnvironment["EM_E2E_LOG"] = "1"
+        // Where scripts/test_ios.sh has the PC call: 9877 may be taken by an
+        // app on another simulator.
+        app.launchEnvironment["EM_USB_PORT"] = "19879"
         launchCleanly(app)
         return app
     }
 
     private func assertTransport(_ name: String, app: XCUIApplication, timeout: TimeInterval = 10) {
-        let hud = app.buttons["display.hud"]
-        // A cable can arrive during the host's retry backoff. Wait for the
-        // display before interacting; a premature gesture can hide its HUD.
-        XCTAssertTrue(hud.waitForExistence(timeout: timeout), app.debugDescription)
-        let matches = NSPredicate(format: "exists == true AND label CONTAINS %@", name)
-        expectation(for: matches, evaluatedWith: hud)
-        waitForExpectations(timeout: timeout)
+        // Taking over from the other link closes the panel.
+        let numbers = app.buttons.matching(NSPredicate(format: "identifier == 'display.hud' AND label CONTAINS %@", name)).firstMatch
+        let deadline = Date().addingTimeInterval(timeout)
+        while !numbers.exists, Date() < deadline {
+            if !app.controlPanel.exists { app.touch(app.controlsHandle) }
+            _ = numbers.waitForExistence(timeout: 1)
+        }
+        XCTAssertTrue(numbers.exists, app.debugDescription)
     }
 
     private func cable(_ command: String) {

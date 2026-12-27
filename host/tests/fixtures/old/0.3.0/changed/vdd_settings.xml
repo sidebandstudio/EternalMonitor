@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vdd_settings>
+    <monitors>
+        <count>1</count>
+    </monitors>
+    <global>
+        <g_refresh_rate>60</g_refresh_rate>
+    </global>
+    <resolutions>
+        <resolution>
+            <width>2360</width>
+            <height>1640</height>
+            <refresh_rate>60</refresh_rate>
+        </resolution>
+        <resolution>
+            <width>1920</width>
+            <height>1080</height>
+            <refresh_rate>60</refresh_rate>
+        </resolution>
+    </resolutions>
+</vdd_settings>

@@ -1,5 +1,5 @@
 //! What Windows reports for the bundled virtual display driver's device, and
-//! what the Stream page tells the user to do about it.
+//! what the home page tells the user to do about it.
 //!
 //! The Enable task used to succeed whenever the device reported no problem
 //! code right after it was enabled. The display could still never appear, and
@@ -512,24 +512,45 @@ fn registry_property(devinst: u32, which: u32) -> Result<Option<Vec<u16>>, ()> {
 
 /// Set the mode of the virtual display `device` (a GDI name like
 /// `\\.\DISPLAY5`), and save it for this set of displays. Only that
-/// display changes. Tried with the refresh rate first, then without it.
+/// display changes. With `corner`, its corner goes there in the same change;
+/// where Windows won't have that, it finds the place. Tried with the refresh
+/// rate first, then without it.
 #[cfg(windows)]
-pub fn set_display_mode(device: &str, mode: crate::vdd_settings::VddMode) -> bool {
+pub fn set_display_mode(
+    device: &str,
+    mode: crate::vdd_settings::VddMode,
+    corner: Option<(i32, i32)>,
+) -> bool {
     use windows::core::PCWSTR;
+    use windows::Win32::Foundation::POINTL;
     use windows::Win32::Graphics::Gdi::{
-        ChangeDisplaySettingsExW, CDS_UPDATEREGISTRY, DEVMODEW, DISP_CHANGE_SUCCESSFUL,
-        DM_DISPLAYFREQUENCY, DM_PELSHEIGHT, DM_PELSWIDTH,
+        ChangeDisplaySettingsExW, CDS_UPDATEREGISTRY, DEVMODEW, DEVMODEW_0, DEVMODEW_0_1,
+        DEVMODE_FIELD_FLAGS, DISP_CHANGE_SUCCESSFUL, DM_DISPLAYFREQUENCY, DM_PELSHEIGHT,
+        DM_PELSWIDTH, DM_POSITION,
     };
+    let size = DM_PELSWIDTH | DM_PELSHEIGHT;
+    let place = corner.map_or(DEVMODE_FIELD_FLAGS(0), |_| DM_POSITION);
+    let (x, y) = corner.unwrap_or_default();
     let name: Vec<u16> = device.encode_utf16().chain(Some(0)).collect();
-    [
-        DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY,
-        DM_PELSWIDTH | DM_PELSHEIGHT,
-    ]
-    .into_iter()
-    .any(|fields| {
+    let mut tries = vec![
+        size | DM_DISPLAYFREQUENCY | place,
+        size | place,
+        size | DM_DISPLAYFREQUENCY,
+        size,
+    ];
+    if corner.is_none() {
+        tries.truncate(2);
+    }
+    tries.into_iter().any(|fields| {
         let devmode = DEVMODEW {
             dmSize: std::mem::size_of::<DEVMODEW>() as u16,
             dmFields: fields,
+            Anonymous1: DEVMODEW_0 {
+                Anonymous2: DEVMODEW_0_1 {
+                    dmPosition: POINTL { x, y },
+                    ..Default::default()
+                },
+            },
             dmPelsWidth: mode.width,
             dmPelsHeight: mode.height,
             dmDisplayFrequency: mode.refresh_hz,
@@ -547,37 +568,50 @@ pub fn set_display_mode(device: &str, mode: crate::vdd_settings::VddMode) -> boo
     })
 }
 
-/// The sizes Windows offers for the display `device`.
+/// A mode of the display `device`: the one it has, or one it offers.
 #[cfg(windows)]
-pub fn offered_modes(device: &str) -> Vec<(u32, u32)> {
+fn read_mode(
+    device: &str,
+    which: windows::Win32::Graphics::Gdi::ENUM_DISPLAY_SETTINGS_MODE,
+) -> Option<crate::vdd_settings::VddMode> {
     use windows::core::PCWSTR;
-    use windows::Win32::Graphics::Gdi::{
-        EnumDisplaySettingsW, DEVMODEW, ENUM_DISPLAY_SETTINGS_MODE,
-    };
+    use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW};
     let name: Vec<u16> = device.encode_utf16().chain(Some(0)).collect();
-    let mut sizes = Vec::new();
-    for index in 0..1024 {
-        let mut devmode = DEVMODEW {
-            dmSize: std::mem::size_of::<DEVMODEW>() as u16,
-            ..Default::default()
-        };
-        if !unsafe {
-            EnumDisplaySettingsW(
-                PCWSTR(name.as_ptr()),
-                ENUM_DISPLAY_SETTINGS_MODE(index),
-                &mut devmode,
-            )
-        }
+    let mut devmode = DEVMODEW {
+        dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    };
+    unsafe { EnumDisplaySettingsW(PCWSTR(name.as_ptr()), which, &mut devmode) }
         .as_bool()
-        {
-            break;
-        }
-        let size = (devmode.dmPelsWidth, devmode.dmPelsHeight);
-        if !sizes.contains(&size) {
-            sizes.push(size);
-        }
-    }
-    sizes
+        .then_some(crate::vdd_settings::VddMode {
+            width: devmode.dmPelsWidth,
+            height: devmode.dmPelsHeight,
+            refresh_hz: devmode.dmDisplayFrequency,
+        })
+}
+
+/// The refresh rate the display `device` runs at. `None` when Windows can't
+/// say.
+#[cfg(windows)]
+pub fn running_hz(device: &str) -> Option<u32> {
+    use windows::Win32::Graphics::Gdi::ENUM_CURRENT_SETTINGS;
+    read_mode(device, ENUM_CURRENT_SETTINGS).map(|mode| mode.refresh_hz)
+}
+
+/// The size the display `device` is at. `None` when Windows can't say.
+#[cfg(windows)]
+pub fn running_size(device: &str) -> Option<(u32, u32)> {
+    use windows::Win32::Graphics::Gdi::ENUM_CURRENT_SETTINGS;
+    read_mode(device, ENUM_CURRENT_SETTINGS).map(|mode| (mode.width, mode.height))
+}
+
+/// The modes Windows offers for the display `device`.
+#[cfg(windows)]
+pub fn offered_modes(device: &str) -> Vec<crate::vdd_settings::VddMode> {
+    use windows::Win32::Graphics::Gdi::ENUM_DISPLAY_SETTINGS_MODE;
+    (0..1024)
+        .map_while(|index| read_mode(device, ENUM_DISPLAY_SETTINGS_MODE(index)))
+        .collect()
 }
 
 #[cfg(not(windows))]

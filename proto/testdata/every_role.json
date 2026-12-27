@@ -1,0 +1,31 @@
+{
+  "about": "Every role of a device with every mode of a computer, and what must be true once they have met. The real app meets the real program by this table in scripts/e2e_every_role.sh; host/src/transport/v3/tests/every_role.rs and ios/EternalMonitorTests/EveryRoleTableTests.swift hold each side to it alone. A new role, mode, FEATURE_, MODE_ or ROLE_ needs its place here before the tests pass.",
+  "computers": {"mirror": "MODE_MIRROR", "second": "MODE_SECOND_SCREEN", "tablet": "MODE_TABLET"},
+  "devices": [
+    {"name": "screen", "settings": [{"controlPC": true, "drawingMode": false, "onlyDeck": false}], "asks": ["FEATURE_WANTS_INPUT", "FEATURE_TABLET"]},
+    {"name": "look", "settings": [{"controlPC": false, "drawingMode": false, "onlyDeck": false}], "asks": ["FEATURE_TABLET"]},
+    {"name": "drawing", "settings": [{"controlPC": true, "drawingMode": true, "onlyDeck": false}, {"controlPC": false, "drawingMode": true, "onlyDeck": false}], "asks": ["FEATURE_WANTS_INPUT", "FEATURE_TABLET"]},
+    {"name": "deck", "settings": [{"controlPC": true, "drawingMode": false, "onlyDeck": true}, {"controlPC": true, "drawingMode": true, "onlyDeck": true}, {"controlPC": false, "drawingMode": false, "onlyDeck": true}, {"controlPC": false, "drawingMode": true, "onlyDeck": true}], "asks": ["FEATURE_ONLY_DECK"]}
+  ],
+  "ways": ["wifi", "cable"],
+  "made_up_at_github": {
+    "second": "The display driver. The program's own worker turns a made-up one on and off, so whether Windows shows a new monitor is checked on a PC before a release.",
+    "cable": "The cable. The program calls the simulator on the port the app listens on for it, so Apple's driver and a real cable are checked on a PC before a release."
+  },
+  "rows": [
+    {"computer": "mirror", "device": "screen", "connected": true, "picture": true, "buttons": true, "extra_monitor": false, "hears": ["HOSTCAP_DECK", "HOSTCAP_CONTIGUOUS_FRAME_SEQ"]},
+    {"computer": "mirror", "device": "look", "connected": true, "picture": true, "buttons": true, "extra_monitor": false, "hears": ["HOSTCAP_DECK", "HOSTCAP_CONTIGUOUS_FRAME_SEQ"]},
+    {"computer": "mirror", "device": "drawing", "connected": true, "picture": true, "buttons": true, "extra_monitor": false, "hears": ["HOSTCAP_DECK", "HOSTCAP_CONTIGUOUS_FRAME_SEQ"]},
+    {"computer": "mirror", "device": "deck", "connected": true, "picture": false, "buttons": true, "extra_monitor": false, "hears": ["HOSTCAP_DECK", "HOSTCAP_CONTIGUOUS_FRAME_SEQ"]},
+    {"computer": "second", "device": "screen", "connected": true, "picture": true, "buttons": true, "extra_monitor": true, "hears": ["HOSTCAP_DECK", "HOSTCAP_CONTIGUOUS_FRAME_SEQ"]},
+    {"computer": "second", "device": "look", "connected": true, "picture": true, "buttons": true, "extra_monitor": true, "hears": ["HOSTCAP_DECK", "HOSTCAP_CONTIGUOUS_FRAME_SEQ"]},
+    {"computer": "second", "device": "drawing", "connected": true, "picture": true, "buttons": true, "extra_monitor": true, "hears": ["HOSTCAP_DECK", "HOSTCAP_CONTIGUOUS_FRAME_SEQ"]},
+    {"computer": "second", "device": "deck", "connected": true, "picture": false, "buttons": true, "extra_monitor": false, "hears": ["HOSTCAP_DECK", "HOSTCAP_CONTIGUOUS_FRAME_SEQ"]},
+    {"computer": "tablet", "device": "screen", "connected": true, "picture": false, "buttons": true, "extra_monitor": false, "hears": ["HOSTCAP_DECK", "HOSTCAP_TABLET"]},
+    {"computer": "tablet", "device": "look", "connected": false, "picture": false, "buttons": false, "extra_monitor": false, "hears": [], "says": "Graphics tablet needs input. In Settings on this iPad, turn on \"Touch controls the computer\", then reconnect.", "helps": {"turn_on": "settings.controlPC", "becomes": "screen"}},
+    {"computer": "tablet", "device": "drawing", "connected": true, "picture": false, "buttons": true, "extra_monitor": false, "hears": ["HOSTCAP_DECK", "HOSTCAP_TABLET"]},
+    {"computer": "tablet", "device": "deck", "connected": true, "picture": false, "buttons": true, "extra_monitor": false, "hears": ["HOSTCAP_DECK", "HOSTCAP_CONTIGUOUS_FRAME_SEQ"]}
+  ],
+  "not_a_role": ["FEATURE_WANTS_AUDIO", "FEATURE_SUPPORTS_NACK", "FEATURE_STANDBY_STATUS", "FEATURE_CHECKS_UPDATES", "FEATURE_DRAWS_POINTER", "FEATURE_MEDIA_SIZE", "FEATURE_POWER_BYE", "FEATURE_LIVE_HOST_CAPS", "FEATURE_SCREEN_CONTROLS", "FEATURE_DEVICE_SETTINGS", "FEATURE_DECK", "FEATURE_COMPUTER"],
+  "sealed_roles": {"ROLE_SCREEN": "every device here", "ROLE_COMPANION": "no app asks for it yet"}
+}

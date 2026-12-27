@@ -17,6 +17,7 @@
 //! Evolution rule: bodies are append-only. Decoders MUST ignore trailing bytes
 //! they do not understand, so fields can be appended without a version bump.
 
+use super::talk::{Talk, TalkPiece};
 use super::{CommonPrefix, PacketType, WireError};
 
 /// Size of the control header (common prefix included).
@@ -59,6 +60,28 @@ pub const FEATURE_MEDIA_SIZE: u16 = 1 << 6;
 pub const FEATURE_POWER_BYE: u16 = 1 << 7;
 /// Understands an input-only graphics tablet session. This does not grant input.
 pub const FEATURE_TABLET: u16 = 1 << 8;
+/// The iPad follows [`Heartbeat::host_caps`] during the session (0.4 and
+/// later): it shows and hides its keyboard, touch and sound controls as they
+/// start and stop working. An older iPad only reads the HELLO_ACK's.
+pub const FEATURE_LIVE_HOST_CAPS: u16 = 1 << 9;
+/// The device can ask for the mode, the side, the rotation, the text size and
+/// Fill with a [`ScreenAsk`], and shows the [`ScreenState`] it gets back. It
+/// also answers a call over its cable with a [`CallWish`].
+pub const FEATURE_SCREEN_CONTROLS: u16 = 1 << 10;
+/// The device says how its own settings are with a [`DeviceState`], and
+/// changes them when the computer asks with a [`DeviceAsk`].
+pub const FEATURE_DEVICE_SETTINGS: u16 = 1 << 11;
+/// The device can show buttons that act on the computer, and talks about
+/// them in [`Talk`].
+pub const FEATURE_DECK: u16 = 1 << 12;
+/// The device shows only its buttons in this session, no picture: the host
+/// sends it none and adds no second screen for it. Only with
+/// [`FEATURE_DECK`].
+pub const FEATURE_ONLY_DECK: u16 = 1 << 13;
+/// The device shows what the computer is called and whether it is a Windows
+/// PC or a Mac, from a [`Computer`]. Without it, it knows the network name in
+/// [`HelloAck::host_name`] only.
+pub const FEATURE_COMPUTER: u16 = 1 << 14;
 pub const HOSTCAP_NACK: u16 = 1 << 0;
 pub const HOSTCAP_AUDIO: u16 = 1 << 1;
 pub const HOSTCAP_USB: u16 = 1 << 2;
@@ -89,6 +112,28 @@ pub const HOSTCAP_KEYFRAME_PER_LOSS: u16 = 1 << 8;
 /// This session carries input and control only. Width and height describe
 /// the mapped monitor (zero when missing), not a video stream.
 pub const HOSTCAP_TABLET: u16 = 1 << 9;
+/// The host is a Mac: Command is Command, and keys are named as on a Mac.
+/// Touch, like the keyboard, works only while [`HOSTCAP_KEYBOARD`] is set.
+/// Older iPads ignore the bit.
+pub const HOSTCAP_MAC: u16 = 1 << 10;
+/// The host takes a [`ScreenAsk`] and sends a [`ScreenState`]. Set only for a
+/// device with [`FEATURE_SCREEN_CONTROLS`].
+pub const HOSTCAP_SCREEN_CONTROLS: u16 = 1 << 11;
+/// The host shows the device's settings and can ask to change them. Set only
+/// for a device with [`FEATURE_DEVICE_SETTINGS`].
+pub const HOSTCAP_DEVICE_SETTINGS: u16 = 1 << 12;
+/// The host takes v3 connections ([`crate::v3`]) beside this one.
+pub const HOSTCAP_V3: u16 = 1 << 13;
+/// The host has buttons for the device and takes its presses. Set only for a
+/// paired device with [`FEATURE_DECK`].
+pub const HOSTCAP_DECK: u16 = 1 << 14;
+
+/// [`HelloAck::more`] and [`Heartbeat::more`] bits, where `host_caps` has no
+/// room left.
+///
+/// The host takes [`Fingers`] and hands them to Windows as a touchscreen's.
+/// Without it, fingers work as the mouse, with [`InputEvent`]s.
+pub const MORE_TOUCH: u32 = 1 << 0;
 /// The smallest media datagram an iPad may ask for: the IPv4 minimum
 /// reassembly size, also the smallest packet size the PC's own setting takes.
 pub const MIN_MEDIA_DGRAM: u16 = 576;
@@ -226,6 +271,11 @@ pub struct HelloAck {
     /// [`FailedReason`] token, empty otherwise. Appended after `host_caps`
     /// (0.3.5), at most [`MAX_REASON_LEN`] bytes; older parsers ignore it.
     pub reason: String,
+    /// What the host can do beside `host_caps`: `MORE_*`. Appended after
+    /// `reason` (0.4) and only to an answer without one, so no answer gets
+    /// longer than [`MAX_HELLO_ACK_LEN`]. Zero isn't written, and without it
+    /// the host has none of them.
+    pub more: u32,
 }
 
 /// Longest [`HelloAck::reason`] on the wire, in bytes.
@@ -258,10 +308,12 @@ pub enum FailedReason {
     TooManyCaptureApps,
     SessionDisconnected,
     DriverNotResponding,
+    /// The PC is locked, and pairs nothing until it isn't.
+    Locked,
 }
 
 impl FailedReason {
-    pub const ALL: [FailedReason; 10] = [
+    pub const ALL: [FailedReason; 11] = [
         Self::Capture,
         Self::Encoder,
         Self::Transport,
@@ -272,6 +324,7 @@ impl FailedReason {
         Self::TooManyCaptureApps,
         Self::SessionDisconnected,
         Self::DriverNotResponding,
+        Self::Locked,
     ];
 
     pub fn token(self) -> &'static str {
@@ -286,6 +339,7 @@ impl FailedReason {
             Self::TooManyCaptureApps => "too_many_capture_apps",
             Self::SessionDisconnected => "session_disconnected",
             Self::DriverNotResponding => "driver_not_responding",
+            Self::Locked => "locked",
         }
     }
 
@@ -320,6 +374,9 @@ pub const NOTICE_RESTARTING: u8 = 5;
 /// instead. Sent for a few seconds after the session starts mirroring for
 /// it, over a picture that works.
 pub const NOTICE_SECOND_SCREEN_NEEDS_WINDOWS_11: u8 = 6;
+/// A Mac doesn't let EternalMonitor see its screen yet. The video shows a
+/// sentence saying what to do there; this is for a screen reader.
+pub const NOTICE_SCREEN_RECORDING_OFF: u8 = 7;
 
 /// Host → client, every heartbeat interval while a session is active.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -329,9 +386,16 @@ pub struct Heartbeat {
     /// What the iPad should say over the picture, for as long as it lasts.
     pub notice: u8,
     /// Video frames sent to this session so far, for an iPad that set
-    /// [`FEATURE_MEDIA_SIZE`]; `None` for others. Appended after `notice`,
-    /// which is then always written.
+    /// [`FEATURE_MEDIA_SIZE`] or [`FEATURE_LIVE_HOST_CAPS`]; `None` for
+    /// others. Appended after `notice`, which is then always written.
     pub frames_sent: Option<u32>,
+    /// What works right now, as [`HelloAck::host_caps`] says it at the start,
+    /// for an iPad that set [`FEATURE_LIVE_HOST_CAPS`]; `None` for others.
+    /// Appended after `frames_sent`, and written only with it.
+    pub host_caps: Option<u16>,
+    /// As [`HelloAck::more`]. Appended after `host_caps`, and written only
+    /// with it.
+    pub more: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -347,6 +411,11 @@ pub enum ByeReason {
     /// The PC is shutting down, restarting or signing out. Only to an iPad
     /// with [`FEATURE_POWER_BYE`].
     HostPoweringOff = 6,
+    /// The user disconnected this device on the PC: it stays away until
+    /// someone connects it again. Only to a device with
+    /// [`FEATURE_SCREEN_CONTROLS`]; others hear [`Self::UserDisconnect`],
+    /// which a PC that stops its stream says too.
+    HostDisconnected = 7,
 }
 
 impl ByeReason {
@@ -359,6 +428,7 @@ impl ByeReason {
             4 => Self::Superseded,
             5 => Self::HostSleeping,
             6 => Self::HostPoweringOff,
+            7 => Self::HostDisconnected,
             _ => return None,
         })
     }
@@ -464,6 +534,12 @@ pub struct Pong {
     pub t3_us: u64,
 }
 
+/// In a key event's `modifiers`, beside the held Shift, Control, Option and
+/// Command (bits 0 to 3): the key comes from the on-screen keyboard and stands
+/// for the character it types on a US keyboard, not for its position. The iPad
+/// says it to a Mac only ([`HOSTCAP_MAC`]).
+pub const KEY_TYPED: u8 = 1 << 4;
+
 /// Touch/pencil/mouse/key event, client → host. See the input module for the
 /// coordinate contract (normalized across the displayed video content rect).
 ///
@@ -495,6 +571,55 @@ pub struct InputEvent {
     pub tilt_y: i16,
 }
 
+/// The version of [`Fingers`].
+pub const FINGERS_VERSION: u8 = 1;
+/// As many fingers as Windows takes from one touchscreen.
+pub const MAX_FINGERS_DOWN: usize = 10;
+/// The most one message names: those that are down and those that just lifted.
+pub const MAX_FINGERS: usize = 2 * MAX_FINGERS_DOWN;
+/// The fixed part of a [`Fingers`] body, and what each finger adds.
+pub const FINGERS_FIXED_SIZE: usize = 14;
+pub const FINGER_SIZE: usize = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FingerPhase {
+    Down = 0,
+    /// It lifted, as a tap ends.
+    Lifted = 1,
+    /// It doesn't count any more: the system took it, or the app did.
+    Cancelled = 2,
+}
+
+/// One finger on the picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Finger {
+    /// Which touch it is: another one each time a finger comes down. Wraps.
+    pub contact: u8,
+    pub phase: FingerPhase,
+    /// As [`InputEvent::x_norm`].
+    pub x_norm: u16,
+    pub y_norm: u16,
+    /// Half of what the finger covers, where the picture's width is 65535.
+    /// Zero when the device doesn't know.
+    pub radius: u16,
+}
+
+/// Client → host: how the fingers on the picture are, for a host with
+/// [`MORE_TOUCH`]. It names every finger that is down, and for a moment
+/// those that lifted, so the newest one alone says it all. A finger it
+/// doesn't name isn't there. Sent with every change, twice over Wi-Fi when
+/// one comes down or lifts, and again and again while fingers rest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fingers {
+    /// Goes up in a session with each message, but not for its second copy.
+    /// Latest wins, in wrapping order.
+    pub number: u32,
+    pub client_time_us: u64,
+    /// At most [`MAX_FINGERS`], each contact once.
+    pub fingers: Vec<Finger>,
+}
+
 /// [`Identify`] and [`Identity`] layout version.
 pub const IDENTIFY_VERSION: u8 = 1;
 /// What an [`Identity`] proof signs after the nonce.
@@ -512,6 +637,9 @@ pub const IDENTITY_MAX_ADDRESSES: usize = 4;
 pub struct Identify {
     pub version: u8,
     pub nonce: [u8; 16],
+    /// The v3 key to prove instead ([`crate::v3::pairing::identity_mac`]);
+    /// zeros for none. A host that doesn't hold it proves the pairing token.
+    pub dev_id: Option<[u8; 16]>,
 }
 
 /// Host → client, session_id 0: the port the host receives the stream on and
@@ -531,6 +659,36 @@ pub struct Identity {
 /// Both bodies: version, nonce, port, address count, the address slots
 /// (unused ones zero) and the proof.
 pub const IDENTIFY_BODY_SIZE: usize = 1 + 16 + 2 + 1 + 4 * IDENTITY_MAX_ADDRESSES + 32;
+
+/// Host → client, session_id 0: the answer of a host with v3 to a HELLO2
+/// whose `proto_max` is 3 or more, from an iPad on its cable or one it paired
+/// with. The iPad connects with the v3 key it has for `host_id`, or pairs
+/// with this first ([`crate::v3::pairing::Invitation::from_offer`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Offer {
+    /// The pairing takes the iPad's v2 token too.
+    pub with_token: bool,
+    /// The HELLO2's this answers. The iPad takes no other offer.
+    pub client_nonce: u32,
+    pub host_id: [u8; 16],
+    pub nonce_r: [u8; 16],
+    /// Random, for one pairing.
+    pub secret: [u8; 32],
+    pub host_version: String,
+}
+
+impl std::fmt::Debug for Offer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Offer")
+            .field("with_token", &self.with_token)
+            .field("host_id", &self.host_id)
+            .field("host_version", &self.host_version)
+            .finish_non_exhaustive()
+    }
+}
+
+/// [`Offer`] flags.
+const OFFER_WITH_TOKEN: u8 = 1 << 0;
 
 /// What an [`Identity`] proof signs: `nonce ‖ IDENTIFY_CONTEXT ‖ port (LE) ‖
 /// count ‖ addresses`. Only the first [`IDENTITY_MAX_ADDRESSES`] count.
@@ -560,9 +718,12 @@ pub const POINTER_VISIBLE: u8 = 1 << 0;
 pub const POINTER_MAX_SIDE: u16 = 512;
 /// The fixed fields of a POINTER_SHAPE body, before its bytes.
 pub const POINTER_SHAPE_FIXED_SIZE: usize = 26;
-/// Image bytes in one POINTER_SHAPE datagram.
-pub const POINTER_CHUNK_MAX: usize =
-    super::MAX_DGRAM_SIZE - CONTROL_HEADER_SIZE - POINTER_SHAPE_FIXED_SIZE;
+/// Image bytes in one POINTER_SHAPE datagram, which still fits a datagram
+/// once it is sealed (v3).
+pub const POINTER_CHUNK_MAX: usize = super::MAX_DGRAM_SIZE
+    - CONTROL_HEADER_SIZE
+    - POINTER_SHAPE_FIXED_SIZE
+    - crate::v3::wire::SEALED_CONTROL_EXTRA;
 pub const POINTER_STATE_SIZE: usize = 24;
 
 /// Bytes of a pointer image: `height` rows of `width` premultiplied BGRA
@@ -643,6 +804,258 @@ pub struct PointerState {
     pub host_time_us: u64,
 }
 
+/// What a [`Wish`] is about. [`ScreenState::can`] and [`ScreenState::busy`]
+/// have one bit for each: `1 << kind`.
+pub const SCREEN_MODE: u8 = 1;
+pub const SCREEN_SIDE: u8 = 2;
+pub const SCREEN_TURN: u8 = 3;
+pub const SCREEN_TEXT: u8 = 4;
+pub const SCREEN_FIT: u8 = 5;
+/// Not about the screen: how the device's short tour is getting on. The host
+/// has one of its own, and never at the same time. It never answers this in
+/// [`ScreenState`].
+pub const SCREEN_TOUR: u8 = 6;
+
+/// Where the computer's sound plays. A device with this says after it has
+/// connected whether it plays the sound, and again when that changes: a PC
+/// falls silent only for one that does.
+pub const SCREEN_SOUND: u8 = 7;
+
+/// Values of [`SCREEN_MODE`]. In every kind, 0 is "not known".
+pub const MODE_SECOND_SCREEN: u8 = 1;
+pub const MODE_MIRROR: u8 = 2;
+pub const MODE_TABLET: u8 = 3;
+/// Values of [`SCREEN_SIDE`]: the side of the computer's screens.
+pub const SIDE_LEFT: u8 = 1;
+pub const SIDE_RIGHT: u8 = 2;
+pub const SIDE_ABOVE: u8 = 3;
+pub const SIDE_BELOW: u8 = 4;
+/// Only in [`ScreenState`]: it stands between them, on no side. A device
+/// from before this value shows no side then.
+pub const SIDE_BETWEEN: u8 = 5;
+/// Values of [`SCREEN_TURN`].
+pub const TURN_SIDEWAYS: u8 = 1;
+pub const TURN_UPRIGHT: u8 = 2;
+/// Values of [`SCREEN_TEXT`], the smallest text first.
+pub const TEXT_MORE_ROOM: u8 = 1;
+pub const TEXT_NORMAL: u8 = 2;
+pub const TEXT_BIGGER: u8 = 3;
+/// Values of [`SCREEN_FIT`]: the whole picture with bars, or the whole
+/// screen with the picture's edges cut off.
+pub const FIT_WHOLE_PICTURE: u8 = 1;
+pub const FIT_FILL: u8 = 2;
+/// Values of [`SCREEN_TOUR`]: it began, it was done or skipped, or something
+/// came in between.
+pub const TOUR_ON: u8 = 1;
+pub const TOUR_DONE: u8 = 2;
+pub const TOUR_BROKEN_OFF: u8 = 3;
+/// Values of [`SCREEN_SOUND`]: the device plays nothing, or it does and the
+/// computer keeps to its own choice. The other two are that choice, and the
+/// only ones in [`ScreenState`]: the computer is silent, or it plays too.
+pub const SOUND_NOT_HERE: u8 = 1;
+pub const SOUND_HERE: u8 = 2;
+pub const SOUND_ONLY_HERE: u8 = 3;
+pub const SOUND_ON_BOTH: u8 = 4;
+
+/// The most wishes one [`ScreenAsk`] carries.
+pub const MAX_WISHES: usize = 8;
+
+/// One change the user asked for on the device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wish {
+    /// Goes up with every wish of a session, starting at 1. The higher of two
+    /// is the newer one ([`newer_wish`]), whatever order they arrive in.
+    pub number: u32,
+    /// `SCREEN_MODE` and so on. A host ignores a kind it doesn't know.
+    pub kind: u8,
+    /// One of the kind's values. A host ignores a value it doesn't know.
+    pub value: u8,
+}
+
+/// Whether the wish numbered `a` is newer than `b`, across a wrap.
+pub fn newer_wish(a: u32, b: u32) -> bool {
+    (a.wrapping_sub(b) as i32) > 0
+}
+
+/// Client → host: what the user wants changed. It repeats until a
+/// [`ScreenState::handled`] covers it, and always carries every wish the host
+/// has not answered yet, so a lost, doubled or late one changes nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenAsk {
+    /// 1 to [`MAX_WISHES`].
+    pub wishes: Vec<Wish>,
+}
+
+/// Host → client: how the screen is set now, whoever set it. Latest wins by
+/// `msg_seq`. Sent with every heartbeat, when it changes, and to answer a
+/// [`ScreenAsk`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ScreenState {
+    /// The newest wish of this session the host has read. A wish up to it
+    /// that is neither busy nor true was not possible.
+    pub handled: u32,
+    /// The kinds that can be changed now.
+    pub can: u8,
+    /// The kinds that are changing now.
+    pub busy: u8,
+    /// The modes offered: `1 << mode`.
+    pub modes: u8,
+    pub mode: u8,
+    pub side: u8,
+    pub turn: u8,
+    pub text: u8,
+    pub fit: u8,
+    /// Not from a host before 0.4's second Beta.
+    pub sound: u8,
+}
+
+/// The version of the device settings below. A later one adds kinds; the
+/// layout stays, and each side skips what it doesn't know.
+pub const DEVICE_SETTINGS_VERSION: u8 = 1;
+
+/// What a [`DeviceSetting`] is. On and off are [`DEVICE_ON`] and
+/// [`DEVICE_OFF`], one byte.
+pub const DEVICE_TOUCH: u8 = 1;
+pub const DEVICE_SCREEN_ON: u8 = 2;
+/// With the pencil or a finger on the graphics tablet: `DRAW_*`.
+pub const DEVICE_DRAW_WITH: u8 = 3;
+/// The part of the device the graphics tablet uses, in percent, one byte.
+pub const DEVICE_DRAWING_AREA: u8 = 4;
+/// Pictures a second, one byte. 0 is automatic.
+pub const DEVICE_FRAME_RATE: u8 = 5;
+pub const DEVICE_LIVE_NUMBERS: u8 = 6;
+/// What ⌘ on a keyboard at the device is: `COMMAND_*`.
+pub const DEVICE_COMMAND_KEY: u8 = 7;
+/// The pencil draws in the computer's apps over the picture.
+pub const DEVICE_DRAWING_MODE: u8 = 8;
+/// The device's name, as HELLO2 has it, by the rule in [`crate::name`].
+pub const DEVICE_NAME: u8 = 9;
+/// What fingers on the picture work as: `FINGERS_*`. The device sends
+/// [`Fingers`] or [`InputEvent`]s accordingly, so a host only shows it.
+pub const DEVICE_FINGERS: u8 = 10;
+
+pub const DEVICE_OFF: u8 = 0;
+pub const DEVICE_ON: u8 = 1;
+pub const DRAW_PENCIL: u8 = 1;
+pub const DRAW_FINGER: u8 = 2;
+pub const COMMAND_CONTROL: u8 = 1;
+pub const COMMAND_WINDOWS: u8 = 2;
+pub const FINGERS_MOUSE: u8 = 1;
+pub const FINGERS_TOUCHSCREEN: u8 = 2;
+
+/// The most settings one message carries, and the longest value.
+pub const MAX_DEVICE_SETTINGS: usize = 32;
+pub const MAX_DEVICE_VALUE: usize = MAX_NAME_LEN;
+
+/// One change someone wants on the device, from the computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceWish {
+    /// As [`Wish::number`].
+    pub number: u32,
+    /// The [`DeviceState::revision`] it was chosen from. The device keeps
+    /// what its own user changed after that.
+    pub revision: u32,
+    /// `DEVICE_TOUCH` and so on.
+    pub kind: u8,
+    pub value: Vec<u8>,
+}
+
+/// Host → client: what is wanted of the device's settings. As a
+/// [`ScreenAsk`], it repeats every wish until [`DeviceState::handled`] covers
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceAsk {
+    /// The host's [`DEVICE_SETTINGS_VERSION`].
+    pub version: u8,
+    /// 1 to [`MAX_DEVICE_SETTINGS`].
+    pub wishes: Vec<DeviceWish>,
+}
+
+/// One of the device's settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceSetting {
+    pub kind: u8,
+    /// It can be changed now.
+    pub can: bool,
+    pub value: Vec<u8>,
+}
+
+/// The computer may change the device's settings: it is paired with it.
+pub const DEVICE_ALLOWS: u8 = 1 << 0;
+/// The device sends input in this session, whatever its HELLO2 said.
+pub const DEVICE_SENDS_INPUT: u8 = 1 << 1;
+
+/// Client → host: the device's settings, which it keeps and which are true.
+/// Latest wins by `msg_seq`. Sent when the session starts, when something
+/// changes, to answer a [`DeviceAsk`], and every second or so.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DeviceState {
+    /// The device's [`DEVICE_SETTINGS_VERSION`].
+    pub version: u8,
+    /// `DEVICE_ALLOWS`, `DEVICE_SENDS_INPUT`.
+    pub flags: u8,
+    /// As [`Hello2::preferred_fps`], and it replaces that.
+    pub preferred_fps: u8,
+    /// The newest wish of this session the device has read. A wish up to it
+    /// that isn't true was not possible, or the device's user decided
+    /// otherwise.
+    pub handled: u32,
+    /// Goes up in a session with each change made on the device.
+    pub revision: u32,
+    /// One the device doesn't have isn't there.
+    pub settings: Vec<DeviceSetting>,
+}
+
+/// Values of [`Computer::kind`]. A device shows any other as unknown.
+pub const COMPUTER_WINDOWS: u8 = 1;
+pub const COMPUTER_MAC: u8 = 2;
+
+/// Longest [`Computer::name`] on the wire, in UTF-8 bytes: room for every
+/// name [`crate::name::clean`] allows.
+pub const MAX_COMPUTER_NAME_LEN: usize = 4 * crate::name::MAX_CHARS;
+
+/// Host → client: the computer as its owner knows it. The name is only for
+/// showing; pairing and finding the computer again go by
+/// [`HelloAck::host_name`]. Sent when a session starts and with every
+/// heartbeat, so a new name reaches a connected device within a second.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Computer {
+    /// `COMPUTER_WINDOWS` or `COMPUTER_MAC`.
+    pub kind: u8,
+    pub name: String,
+}
+
+/// Over a cable only the computer can call. This lets both sides say whether
+/// they want the call to become a session, without one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CallWish {
+    /// Client → host: this device is disconnected and holds the line. A
+    /// HELLO2 on it takes this back.
+    Quiet = 0,
+    /// Host → client: the user asks for this device again.
+    Connect = 1,
+    /// Host → client: the answer to [`Self::Quiet`]. The host leaves it to
+    /// the device, and says [`Self::Connect`] if its user asks for it. An
+    /// older host says nothing.
+    Waiting = 2,
+}
+
+impl CallWish {
+    pub fn from_u8(value: u8) -> Option<Self> {
+        Some(match value {
+            0 => Self::Quiet,
+            1 => Self::Connect,
+            2 => Self::Waiting,
+            _ => return None,
+        })
+    }
+}
+
+/// Flags of a [`Talk`] body: a piece follows, and it is its message's last.
+const TALK_PIECE: u8 = 1 << 0;
+const TALK_LAST: u8 = 1 << 1;
+
 /// One parsed control message.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ControlMessage {
@@ -657,10 +1070,19 @@ pub enum ControlMessage {
     Pong(Pong),
     StreamConfig(StreamConfig),
     InputEvent(InputEvent),
+    Fingers(Fingers),
     PointerShape(PointerShapeChunk),
     PointerState(PointerState),
     Identify(Identify),
     Identity(Identity),
+    ScreenAsk(ScreenAsk),
+    ScreenState(ScreenState),
+    Call(CallWish),
+    Offer(Offer),
+    DeviceAsk(DeviceAsk),
+    DeviceState(DeviceState),
+    Talk(Talk),
+    Computer(Computer),
 }
 
 impl ControlMessage {
@@ -677,10 +1099,19 @@ impl ControlMessage {
             Self::Pong(_) => PacketType::Pong,
             Self::StreamConfig(_) => PacketType::StreamConfig,
             Self::InputEvent(_) => PacketType::InputEvent,
+            Self::Fingers(_) => PacketType::Fingers,
             Self::PointerShape(_) => PacketType::PointerShape,
             Self::PointerState(_) => PacketType::PointerState,
             Self::Identify(_) => PacketType::Identify,
             Self::Identity(_) => PacketType::Identity,
+            Self::ScreenAsk(_) => PacketType::ScreenAsk,
+            Self::ScreenState(_) => PacketType::ScreenState,
+            Self::Call(_) => PacketType::Call,
+            Self::Offer(_) => PacketType::Offer,
+            Self::DeviceAsk(_) => PacketType::DeviceAsk,
+            Self::DeviceState(_) => PacketType::DeviceState,
+            Self::Talk(_) => PacketType::Talk,
+            Self::Computer(_) => PacketType::Computer,
         }
     }
 }
@@ -732,13 +1163,16 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
             body.push(name.len() as u8);
             body.extend_from_slice(name.as_bytes());
             let reason = truncated(&a.reason, MAX_REASON_LEN);
-            if a.host_caps != 0 || a.auth_token != [0; 16] || !reason.is_empty() {
+            if a.host_caps != 0 || a.auth_token != [0; 16] || !reason.is_empty() || a.more != 0 {
                 body.extend_from_slice(&a.auth_token);
                 body.extend_from_slice(&a.host_caps.to_le_bytes());
             }
             if !reason.is_empty() {
                 body.push(reason.len() as u8);
                 body.extend_from_slice(reason.as_bytes());
+            } else if a.more != 0 {
+                body.push(0);
+                body.extend_from_slice(&a.more.to_le_bytes());
             }
         }
         ControlMessage::Heartbeat(hb) => {
@@ -751,6 +1185,12 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
             }
             if let Some(frames) = hb.frames_sent {
                 body.extend_from_slice(&frames.to_le_bytes());
+                if let Some(caps) = hb.host_caps {
+                    body.extend_from_slice(&caps.to_le_bytes());
+                    if hb.more != 0 {
+                        body.extend_from_slice(&hb.more.to_le_bytes());
+                    }
+                }
             }
         }
         ControlMessage::Bye(reason) => body.push(*reason as u8),
@@ -814,7 +1254,8 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
         ControlMessage::Identify(i) => {
             body.push(i.version);
             body.extend_from_slice(&i.nonce);
-            body.extend_from_slice(&[0; IDENTIFY_BODY_SIZE - 17]);
+            body.extend_from_slice(&i.dev_id.unwrap_or_default());
+            body.extend_from_slice(&[0; IDENTIFY_BODY_SIZE - 33]);
         }
         ControlMessage::Identity(i) => {
             let count = i.addresses.len().min(IDENTITY_MAX_ADDRESSES);
@@ -847,6 +1288,18 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
                 body.extend_from_slice(&e.tilt_y.to_le_bytes());
             }
         }
+        ControlMessage::Fingers(f) => {
+            let count = f.fingers.len().min(MAX_FINGERS);
+            body.extend_from_slice(&[FINGERS_VERSION, count as u8]);
+            body.extend_from_slice(&f.number.to_le_bytes());
+            body.extend_from_slice(&f.client_time_us.to_le_bytes());
+            for finger in &f.fingers[..count] {
+                body.extend_from_slice(&[finger.contact, finger.phase as u8]);
+                body.extend_from_slice(&finger.x_norm.to_le_bytes());
+                body.extend_from_slice(&finger.y_norm.to_le_bytes());
+                body.extend_from_slice(&finger.radius.to_le_bytes());
+            }
+        }
         ControlMessage::PointerShape(c) => {
             body.extend_from_slice(&[POINTER_VERSION, c.source_type, c.flags, 0]);
             body.extend_from_slice(&c.shape_id.to_le_bytes());
@@ -866,6 +1319,67 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
             body.extend_from_slice(&p.y.to_le_bytes());
             body.extend_from_slice(&p.host_time_us.to_le_bytes());
         }
+        ControlMessage::ScreenAsk(ask) => {
+            let count = ask.wishes.len().min(MAX_WISHES);
+            body.push(count as u8);
+            for wish in &ask.wishes[..count] {
+                body.extend_from_slice(&wish.number.to_le_bytes());
+                body.extend_from_slice(&[wish.kind, wish.value]);
+            }
+        }
+        ControlMessage::ScreenState(s) => {
+            body.extend_from_slice(&s.handled.to_le_bytes());
+            body.extend_from_slice(&[
+                s.can, s.busy, s.modes, s.mode, s.side, s.turn, s.text, s.fit, s.sound,
+            ]);
+        }
+        ControlMessage::Call(wish) => body.push(*wish as u8),
+        ControlMessage::Offer(o) => {
+            body.push(if o.with_token { OFFER_WITH_TOKEN } else { 0 });
+            body.extend_from_slice(&o.client_nonce.to_le_bytes());
+            body.extend_from_slice(&o.host_id);
+            body.extend_from_slice(&o.nonce_r);
+            body.extend_from_slice(&o.secret);
+            body.push(o.host_version.len() as u8);
+            body.extend_from_slice(o.host_version.as_bytes());
+        }
+        ControlMessage::DeviceAsk(ask) => {
+            let count = ask.wishes.len().min(MAX_DEVICE_SETTINGS);
+            body.extend_from_slice(&[ask.version, count as u8]);
+            for wish in &ask.wishes[..count] {
+                body.extend_from_slice(&wish.number.to_le_bytes());
+                body.extend_from_slice(&wish.revision.to_le_bytes());
+                body.push(wish.kind);
+                push_value(&mut body, &wish.value);
+            }
+        }
+        ControlMessage::DeviceState(s) => {
+            let count = s.settings.len().min(MAX_DEVICE_SETTINGS);
+            body.extend_from_slice(&[s.version, s.flags, s.preferred_fps]);
+            body.extend_from_slice(&s.handled.to_le_bytes());
+            body.extend_from_slice(&s.revision.to_le_bytes());
+            body.push(count as u8);
+            for setting in &s.settings[..count] {
+                body.extend_from_slice(&[setting.kind, u8::from(setting.can)]);
+                push_value(&mut body, &setting.value);
+            }
+        }
+        ControlMessage::Talk(talk) => {
+            body.extend_from_slice(&talk.got.to_le_bytes());
+            match &talk.piece {
+                Some(piece) => {
+                    body.push(TALK_PIECE | if piece.last { TALK_LAST } else { 0 });
+                    body.extend_from_slice(&piece.number.to_le_bytes());
+                    body.extend_from_slice(&piece.data);
+                }
+                None => body.push(0),
+            }
+        }
+        ControlMessage::Computer(computer) => {
+            let name = truncated(&computer.name, MAX_COMPUTER_NAME_LEN);
+            body.extend_from_slice(&[computer.kind, name.len() as u8]);
+            body.extend_from_slice(name.as_bytes());
+        }
     }
 
     let mut datagram = vec![0u8; CONTROL_HEADER_SIZE + body.len()];
@@ -879,6 +1393,13 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
     datagram[12..16].copy_from_slice(&msg_seq.to_le_bytes());
     datagram[CONTROL_HEADER_SIZE..].copy_from_slice(&body);
     datagram
+}
+
+/// One byte of length, then the value.
+fn push_value(body: &mut Vec<u8>, value: &[u8]) {
+    let value = &value[..value.len().min(MAX_DEVICE_VALUE)];
+    body.push(value.len() as u8);
+    body.extend_from_slice(value);
 }
 
 /// Parses one control datagram. Enforces the length invariant
@@ -915,7 +1436,7 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
             let screen_pt_w = r.u16()?;
             let screen_pt_h = r.u16()?;
             let refresh_hz = r.u8()?;
-            let device_name = r.name()?;
+            let device_name = r.name(MAX_NAME_LEN)?;
             let (device_id, preferred_fps, auth_token, pairing_code) = if r.remaining() >= 29 {
                 (r.u64()?, r.u8()?, r.take(16)?.try_into().unwrap(), r.u32()?)
             } else {
@@ -952,7 +1473,7 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
             let report_interval_ms = r.u16()?;
             let liveness_timeout_ms = r.u16()?;
             let stream_config = StreamConfig::decode(r.take(STREAM_CONFIG_SIZE)?)?;
-            let host_name = r.name()?;
+            let host_name = r.name(MAX_NAME_LEN)?;
             let (auth_token, host_caps) = if r.remaining() >= 18 {
                 (r.take(16)?.try_into().unwrap(), r.u16()?)
             } else {
@@ -984,6 +1505,7 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
                 auth_token,
                 host_caps,
                 reason,
+                more: r.more()?,
             })
         }
         PacketType::Heartbeat => ControlMessage::Heartbeat(Heartbeat {
@@ -999,6 +1521,12 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
             } else {
                 None
             },
+            host_caps: if r.remaining() >= 2 {
+                Some(r.u16()?)
+            } else {
+                None
+            },
+            more: r.more()?,
         }),
         PacketType::Bye => ControlMessage::Bye(
             ByeReason::from_u8(r.u8()?).ok_or(WireError::InvalidField("bye_reason"))?,
@@ -1091,6 +1619,41 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
                 tilt_y: if input_ver == 2 { r.i16()? } else { 0 },
             })
         }
+        PacketType::Fingers => {
+            if r.u8()? != FINGERS_VERSION {
+                return Err(WireError::InvalidField("fingers_version"));
+            }
+            let count = usize::from(r.u8()?);
+            if count > MAX_FINGERS {
+                return Err(WireError::InvalidField("fingers_count"));
+            }
+            let number = r.u32()?;
+            let client_time_us = r.u64()?;
+            let mut fingers: Vec<Finger> = Vec::with_capacity(count);
+            for _ in 0..count {
+                let finger = Finger {
+                    contact: r.u8()?,
+                    phase: match r.u8()? {
+                        0 => FingerPhase::Down,
+                        1 => FingerPhase::Lifted,
+                        2 => FingerPhase::Cancelled,
+                        _ => return Err(WireError::InvalidField("finger_phase")),
+                    },
+                    x_norm: r.u16()?,
+                    y_norm: r.u16()?,
+                    radius: r.u16()?,
+                };
+                if fingers.iter().any(|f| f.contact == finger.contact) {
+                    return Err(WireError::InvalidField("finger_contact"));
+                }
+                fingers.push(finger);
+            }
+            ControlMessage::Fingers(Fingers {
+                number,
+                client_time_us,
+                fingers,
+            })
+        }
         PacketType::PointerShape => {
             pointer_version(r.u8()?)?;
             let source_type = r.u8()?;
@@ -1144,8 +1707,13 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
         PacketType::Identify => {
             let version = r.u8()?;
             let nonce = r.take(16)?.try_into().unwrap();
-            r.take(IDENTIFY_BODY_SIZE - 17)?;
-            ControlMessage::Identify(Identify { version, nonce })
+            let dev_id = r.take(16)?.try_into().unwrap();
+            r.take(IDENTIFY_BODY_SIZE - 33)?;
+            ControlMessage::Identify(Identify {
+                version,
+                nonce,
+                dev_id: (dev_id != [0; 16]).then_some(dev_id),
+            })
         }
         PacketType::Identity => {
             let version = r.u8()?;
@@ -1165,6 +1733,104 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
                 proof: r.take(32)?.try_into().unwrap(),
             })
         }
+        PacketType::ScreenAsk => {
+            let count = usize::from(r.u8()?);
+            if !(1..=MAX_WISHES).contains(&count) {
+                return Err(WireError::InvalidField("wish_count"));
+            }
+            let mut wishes = Vec::with_capacity(count);
+            for _ in 0..count {
+                wishes.push(Wish {
+                    number: r.u32()?,
+                    kind: r.u8()?,
+                    value: r.u8()?,
+                });
+            }
+            ControlMessage::ScreenAsk(ScreenAsk { wishes })
+        }
+        PacketType::ScreenState => ControlMessage::ScreenState(ScreenState {
+            handled: r.u32()?,
+            can: r.u8()?,
+            busy: r.u8()?,
+            modes: r.u8()?,
+            mode: r.u8()?,
+            side: r.u8()?,
+            turn: r.u8()?,
+            text: r.u8()?,
+            fit: r.u8()?,
+            sound: r.u8().unwrap_or(0),
+        }),
+        PacketType::Call => ControlMessage::Call(
+            CallWish::from_u8(r.u8()?).ok_or(WireError::InvalidField("call_wish"))?,
+        ),
+        PacketType::Offer => ControlMessage::Offer(Offer {
+            with_token: r.u8()? & OFFER_WITH_TOKEN != 0,
+            client_nonce: r.u32()?,
+            host_id: r.take(16)?.try_into().unwrap(),
+            nonce_r: r.take(16)?.try_into().unwrap(),
+            secret: r.take(32)?.try_into().unwrap(),
+            host_version: r.name(MAX_NAME_LEN)?,
+        }),
+        PacketType::DeviceAsk => {
+            let version = r.u8()?;
+            let count = usize::from(r.u8()?);
+            if !(1..=MAX_DEVICE_SETTINGS).contains(&count) {
+                return Err(WireError::InvalidField("wish_count"));
+            }
+            let mut wishes = Vec::with_capacity(count);
+            for _ in 0..count {
+                wishes.push(DeviceWish {
+                    number: r.u32()?,
+                    revision: r.u32()?,
+                    kind: r.u8()?,
+                    value: r.device_value()?,
+                });
+            }
+            ControlMessage::DeviceAsk(DeviceAsk { version, wishes })
+        }
+        PacketType::DeviceState => {
+            let (version, flags, preferred_fps) = (r.u8()?, r.u8()?, r.u8()?);
+            let (handled, revision) = (r.u32()?, r.u32()?);
+            let count = usize::from(r.u8()?);
+            if count > MAX_DEVICE_SETTINGS {
+                return Err(WireError::InvalidField("setting_count"));
+            }
+            let mut settings = Vec::with_capacity(count);
+            for _ in 0..count {
+                settings.push(DeviceSetting {
+                    kind: r.u8()?,
+                    can: r.u8()? & 1 != 0,
+                    value: r.device_value()?,
+                });
+            }
+            ControlMessage::DeviceState(DeviceState {
+                version,
+                flags,
+                preferred_fps,
+                handled,
+                revision,
+                settings,
+            })
+        }
+        PacketType::Talk => {
+            let got = r.u32()?;
+            let flags = r.u8()?;
+            let piece = if flags & TALK_PIECE != 0 {
+                let number = r.u32()?;
+                Some(TalkPiece {
+                    number,
+                    last: flags & TALK_LAST != 0,
+                    data: r.take(r.remaining())?.to_vec(),
+                })
+            } else {
+                None
+            };
+            ControlMessage::Talk(Talk { got, piece })
+        }
+        PacketType::Computer => ControlMessage::Computer(Computer {
+            kind: r.u8()?,
+            name: r.name(MAX_COMPUTER_NAME_LEN)?,
+        }),
         PacketType::Media | PacketType::MediaFec | PacketType::Audio | PacketType::Error => {
             return Err(WireError::InvalidField("packet_type"));
         }
@@ -1253,10 +1919,27 @@ impl<'a> Reader<'a> {
         ]))
     }
 
-    /// Length-prefixed UTF-8 string with the [`MAX_NAME_LEN`] cap.
-    fn name(&mut self) -> Result<String, WireError> {
+    /// The last field so far of an answer, which one from before it lacks.
+    fn more(&mut self) -> Result<u32, WireError> {
+        if self.remaining() >= 4 {
+            self.u32()
+        } else {
+            Ok(0)
+        }
+    }
+
+    fn device_value(&mut self) -> Result<Vec<u8>, WireError> {
         let len = usize::from(self.u8()?);
-        if len > MAX_NAME_LEN {
+        if len > MAX_DEVICE_VALUE {
+            return Err(WireError::InvalidField("value_len"));
+        }
+        Ok(self.take(len)?.to_vec())
+    }
+
+    /// Length-prefixed UTF-8 string of at most `max` bytes.
+    fn name(&mut self, max: usize) -> Result<String, WireError> {
+        let len = usize::from(self.u8()?);
+        if len > max {
             return Err(WireError::InvalidField("name_len"));
         }
         let bytes = self.take(len)?;
@@ -1378,6 +2061,115 @@ mod tests {
         }
     }
 
+    fn fingers(count: u8) -> Fingers {
+        Fingers {
+            number: 7,
+            client_time_us: 8,
+            fingers: (0..count)
+                .map(|contact| Finger {
+                    contact,
+                    phase: FingerPhase::Down,
+                    x_norm: 1,
+                    y_norm: 2,
+                    radius: 3,
+                })
+                .collect(),
+        }
+    }
+
+    /// `more` is only ever added at the end: a host without any of it writes
+    /// what hosts wrote before, and a reader that stops there reads the rest.
+    #[test]
+    fn what_a_host_can_do_beyond_its_caps_comes_last() {
+        for message in all_messages() {
+            let (without, with) = match message {
+                ControlMessage::HelloAck(ack) if ack.reason.is_empty() => {
+                    let ack = HelloAck {
+                        host_caps: HOSTCAP_NACK,
+                        ..ack
+                    };
+                    let more = HelloAck {
+                        more: MORE_TOUCH,
+                        ..ack.clone()
+                    };
+                    (
+                        ControlMessage::HelloAck(ack),
+                        ControlMessage::HelloAck(more),
+                    )
+                }
+                ControlMessage::Heartbeat(beat) => {
+                    let beat = Heartbeat {
+                        frames_sent: Some(1),
+                        host_caps: Some(HOSTCAP_KEYBOARD),
+                        ..beat
+                    };
+                    let more = Heartbeat {
+                        more: MORE_TOUCH,
+                        ..beat
+                    };
+                    (
+                        ControlMessage::Heartbeat(beat),
+                        ControlMessage::Heartbeat(more),
+                    )
+                }
+                _ => continue,
+            };
+            let (old, new) = (encode_control(1, 1, &without), encode_control(1, 1, &with));
+            assert_eq!(
+                new[CONTROL_HEADER_SIZE..][..old.len() - CONTROL_HEADER_SIZE],
+                old[CONTROL_HEADER_SIZE..]
+            );
+            assert_eq!(parse_control(&old).unwrap().1, without);
+            assert_eq!(parse_control(&new).unwrap().1, with);
+        }
+        // An answer with a reason is no session's, and stays as short as it was.
+        let mut failed = standby_ack(HelloStatus::Failed, "display_changing");
+        let bare = encode_control(0, 1, &ControlMessage::HelloAck(failed.clone()));
+        failed.more = u32::MAX;
+        assert_eq!(
+            encode_control(0, 1, &ControlMessage::HelloAck(failed)),
+            bare
+        );
+    }
+
+    #[test]
+    fn a_message_names_each_finger_once_and_no_more_than_fit() {
+        let whole = |fingers: Fingers| {
+            let datagram = encode_control(1, 1, &ControlMessage::Fingers(fingers));
+            (datagram.clone(), parse_control(&datagram).map(|(_, m)| m))
+        };
+        let (datagram, parsed) = whole(fingers(MAX_FINGERS as u8 + 5));
+        assert_eq!(
+            datagram.len(),
+            CONTROL_HEADER_SIZE + FINGERS_FIXED_SIZE + MAX_FINGERS * FINGER_SIZE
+        );
+        assert_eq!(
+            parsed,
+            Ok(ControlMessage::Fingers(fingers(MAX_FINGERS as u8)))
+        );
+        let mut twice = fingers(3);
+        twice.fingers[2].contact = 0;
+        assert_eq!(
+            whole(twice).1,
+            Err(WireError::InvalidField("finger_contact"))
+        );
+        for (at, value, field) in [
+            (0, FINGERS_VERSION + 1, "fingers_version"),
+            (1, MAX_FINGERS as u8 + 1, "fingers_count"),
+            (FINGERS_FIXED_SIZE + 1, 3, "finger_phase"),
+        ] {
+            let (mut datagram, _) = whole(fingers(2));
+            datagram[CONTROL_HEADER_SIZE + at] = value;
+            assert_eq!(
+                parse_control(&datagram),
+                Err(WireError::InvalidField(field))
+            );
+        }
+        let (mut datagram, _) = whole(fingers(2));
+        datagram[CONTROL_HEADER_SIZE + 1] = 3;
+        assert_eq!(parse_control(&datagram), Err(WireError::Truncated));
+    }
+
     fn all_messages() -> Vec<ControlMessage> {
         vec![
             ControlMessage::Hello2(Hello2 {
@@ -1411,18 +2203,23 @@ mod tests {
                 auth_token: [0; 16],
                 host_caps: 0,
                 reason: String::new(),
+                more: 0,
             }),
             ControlMessage::Heartbeat(Heartbeat {
                 host_time_us: 987_654_321,
                 stream_config: sample_config(),
                 notice: NOTICE_NONE,
                 frames_sent: None,
+                host_caps: None,
+                more: 0,
             }),
             ControlMessage::Heartbeat(Heartbeat {
                 host_time_us: 987_654_321,
                 stream_config: sample_config(),
                 notice: NOTICE_NONE,
                 frames_sent: Some(0),
+                host_caps: None,
+                more: 0,
             }),
             ControlMessage::Bye(ByeReason::AppBackground),
             ControlMessage::Bye(ByeReason::HostSleeping),
@@ -1464,6 +2261,12 @@ mod tests {
             ControlMessage::Identify(Identify {
                 version: IDENTIFY_VERSION,
                 nonce: [7; 16],
+                dev_id: None,
+            }),
+            ControlMessage::Identify(Identify {
+                version: IDENTIFY_VERSION,
+                nonce: [7; 16],
+                dev_id: Some([8; 16]),
             }),
             ControlMessage::Identity(Identity {
                 version: IDENTIFY_VERSION,
@@ -1472,6 +2275,7 @@ mod tests {
                 addresses: vec![[192, 0, 2, 7], [198, 51, 100, 7]],
                 proof: [9; 32],
             }),
+            ControlMessage::Fingers(fingers(MAX_FINGERS as u8)),
             ControlMessage::InputEvent(InputEvent {
                 input_ver: 1,
                 kind: 0,
@@ -1508,7 +2312,111 @@ mod tests {
                 y: 1439,
                 host_time_us: 5_000_001,
             }),
+            ControlMessage::ScreenAsk(ScreenAsk {
+                wishes: vec![
+                    Wish {
+                        number: 7,
+                        kind: SCREEN_MODE,
+                        value: MODE_MIRROR,
+                    },
+                    Wish {
+                        number: 9,
+                        kind: SCREEN_FIT,
+                        value: FIT_FILL,
+                    },
+                ],
+            }),
+            ControlMessage::ScreenState(ScreenState {
+                handled: 9,
+                can: 1 << SCREEN_MODE | 1 << SCREEN_FIT,
+                busy: 1 << SCREEN_MODE,
+                modes: 1 << MODE_SECOND_SCREEN | 1 << MODE_MIRROR,
+                mode: MODE_MIRROR,
+                side: SIDE_ABOVE,
+                turn: TURN_UPRIGHT,
+                text: TEXT_NORMAL,
+                fit: FIT_FILL,
+                sound: SOUND_ON_BOTH,
+            }),
+            ControlMessage::Call(CallWish::Connect),
+            ControlMessage::Offer(Offer {
+                with_token: true,
+                client_nonce: 7,
+                host_id: [1; 16],
+                nonce_r: [2; 16],
+                secret: [3; 32],
+                host_version: "0.4.0".into(),
+            }),
+            ControlMessage::DeviceAsk(DeviceAsk {
+                version: DEVICE_SETTINGS_VERSION,
+                wishes: vec![
+                    DeviceWish {
+                        number: 3,
+                        revision: 2,
+                        kind: DEVICE_TOUCH,
+                        value: vec![DEVICE_ON],
+                    },
+                    DeviceWish {
+                        number: 4,
+                        revision: 2,
+                        kind: DEVICE_NAME,
+                        value: "Küche 🎨".into(),
+                    },
+                ],
+            }),
+            ControlMessage::DeviceState(DeviceState {
+                version: DEVICE_SETTINGS_VERSION,
+                flags: DEVICE_ALLOWS | DEVICE_SENDS_INPUT,
+                preferred_fps: 60,
+                handled: 4,
+                revision: 3,
+                settings: vec![
+                    DeviceSetting {
+                        kind: DEVICE_TOUCH,
+                        can: true,
+                        value: vec![DEVICE_ON],
+                    },
+                    DeviceSetting {
+                        kind: DEVICE_DRAWING_AREA,
+                        can: false,
+                        value: vec![70],
+                    },
+                ],
+            }),
+            ControlMessage::Computer(Computer {
+                kind: COMPUTER_MAC,
+                name: "Living room".to_string(),
+            }),
         ]
+    }
+
+    #[test]
+    fn a_long_computer_name_is_cut_between_characters_and_a_longer_one_refused() {
+        let sent = |name: &str| {
+            encode_control(
+                1,
+                1,
+                &ControlMessage::Computer(Computer {
+                    kind: COMPUTER_WINDOWS,
+                    name: name.to_string(),
+                }),
+            )
+        };
+        let (_, parsed) = parse_control(&sent(&format!("a{}", "\u{1F5A5}".repeat(60)))).unwrap();
+        let ControlMessage::Computer(computer) = parsed else {
+            panic!("{parsed:?}");
+        };
+        assert_eq!(computer.name, format!("a{}", "\u{1F5A5}".repeat(39)));
+
+        let mut long = sent(&"a".repeat(MAX_COMPUTER_NAME_LEN));
+        long[CONTROL_HEADER_SIZE + 1] += 1;
+        assert_eq!(
+            parse_control(&long),
+            Err(WireError::InvalidField("name_len"))
+        );
+        let mut garbled = sent("abc");
+        garbled[CONTROL_HEADER_SIZE + 2] = 0xFF;
+        assert!(parse_control(&garbled).is_err());
     }
 
     fn shape_chunk() -> PointerShapeChunk {
@@ -1646,6 +2554,157 @@ mod tests {
         }
     }
 
+    fn wishes(count: usize) -> Vec<Wish> {
+        (1..=count as u32)
+            .map(|number| Wish {
+                number,
+                kind: SCREEN_SIDE,
+                value: SIDE_LEFT,
+            })
+            .collect()
+    }
+
+    /// An older host says nothing about the sound, and the rest still counts.
+    #[test]
+    fn a_screen_state_without_the_sound_is_read() {
+        let state = |sound| {
+            ControlMessage::ScreenState(ScreenState {
+                handled: 9,
+                fit: FIT_FILL,
+                sound,
+                ..Default::default()
+            })
+        };
+        let mut datagram = encode_control(1, 1, &state(SOUND_ON_BOTH));
+        datagram.pop();
+        let shorter = (datagram.len() - CONTROL_HEADER_SIZE) as u16;
+        datagram[6..8].copy_from_slice(&shorter.to_le_bytes());
+        assert_eq!(parse_control(&datagram).unwrap().1, state(0));
+    }
+
+    /// The count is checked before anything is read by it, and a kind or
+    /// value this version doesn't know still parses: the host skips it.
+    #[test]
+    fn a_screen_ask_is_bounded_and_leaves_unknown_wishes_to_the_host() {
+        let full = ControlMessage::ScreenAsk(ScreenAsk {
+            wishes: wishes(MAX_WISHES),
+        });
+        let mut datagram = encode_control(1, 1, &full);
+        assert_eq!(parse_control(&datagram).unwrap().1, full);
+        for count in [0, MAX_WISHES as u8 + 1, u8::MAX] {
+            datagram[CONTROL_HEADER_SIZE] = count;
+            assert_eq!(
+                parse_control(&datagram),
+                Err(WireError::InvalidField("wish_count")),
+                "{count}"
+            );
+        }
+        // Never sent: more than fit.
+        let sent = encode_control(
+            1,
+            1,
+            &ControlMessage::ScreenAsk(ScreenAsk {
+                wishes: wishes(MAX_WISHES + 3),
+            }),
+        );
+        assert_eq!(parse_control(&sent).unwrap().1, full);
+
+        let unknown = ControlMessage::ScreenAsk(ScreenAsk {
+            wishes: vec![Wish {
+                number: 1,
+                kind: 200,
+                value: 201,
+            }],
+        });
+        let datagram = encode_control(1, 1, &unknown);
+        assert_eq!(parse_control(&datagram).unwrap().1, unknown);
+    }
+
+    #[test]
+    fn a_later_wish_is_newer_also_after_the_numbers_wrap() {
+        assert!(newer_wish(2, 1));
+        assert!(!newer_wish(1, 1));
+        assert!(!newer_wish(1, 2));
+        assert!(newer_wish(0, u32::MAX));
+        assert!(!newer_wish(u32::MAX, 0));
+    }
+
+    /// Counts and lengths are checked before anything is read by them. What
+    /// this version doesn't know still parses, whatever its value is.
+    #[test]
+    fn device_settings_are_bounded_and_unknown_ones_are_skippable() {
+        let unknown = ControlMessage::DeviceState(DeviceState {
+            version: 9,
+            settings: vec![DeviceSetting {
+                kind: 200,
+                can: true,
+                value: vec![7; MAX_DEVICE_VALUE],
+            }],
+            ..Default::default()
+        });
+        let mut datagram = encode_control(1, 1, &unknown);
+        assert_eq!(parse_control(&datagram).unwrap().1, unknown);
+        // The value's length, after the kind and its flags.
+        let length = datagram.len() - MAX_DEVICE_VALUE - 1;
+        datagram[length] += 1;
+        assert_eq!(
+            parse_control(&datagram),
+            Err(WireError::InvalidField("value_len"))
+        );
+        datagram[length] = 1;
+        datagram[CONTROL_HEADER_SIZE + 11] = MAX_DEVICE_SETTINGS as u8 + 1;
+        assert_eq!(
+            parse_control(&datagram),
+            Err(WireError::InvalidField("setting_count"))
+        );
+
+        let wish = DeviceWish {
+            number: 1,
+            revision: 0,
+            kind: DEVICE_SCREEN_ON,
+            value: vec![DEVICE_OFF],
+        };
+        let mut datagram = encode_control(
+            1,
+            1,
+            &ControlMessage::DeviceAsk(DeviceAsk {
+                version: DEVICE_SETTINGS_VERSION,
+                wishes: vec![wish],
+            }),
+        );
+        for count in [0, MAX_DEVICE_SETTINGS as u8 + 1, u8::MAX] {
+            datagram[CONTROL_HEADER_SIZE + 1] = count;
+            assert_eq!(
+                parse_control(&datagram),
+                Err(WireError::InvalidField("wish_count")),
+                "{count}"
+            );
+        }
+        // Every setting at its longest still fits one datagram.
+        let most = ControlMessage::DeviceState(DeviceState {
+            settings: vec![
+                DeviceSetting {
+                    kind: DEVICE_NAME,
+                    can: true,
+                    value: vec![b'x'; 4],
+                };
+                MAX_DEVICE_SETTINGS
+            ],
+            ..Default::default()
+        });
+        assert!(encode_control(1, 1, &most).len() < 576);
+    }
+
+    #[test]
+    fn an_unknown_call_wish_is_refused() {
+        let mut datagram = encode_control(0, 1, &ControlMessage::Call(CallWish::Quiet));
+        datagram[CONTROL_HEADER_SIZE] = 3;
+        assert_eq!(
+            parse_control(&datagram),
+            Err(WireError::InvalidField("call_wish"))
+        );
+    }
+
     #[test]
     fn a_heartbeat_notice_is_appended_only_when_there_is_one() {
         let heartbeat = |notice| {
@@ -1654,6 +2713,8 @@ mod tests {
                 stream_config: sample_config(),
                 notice,
                 frames_sent: None,
+                host_caps: None,
+                more: 0,
             })
         };
         // No notice: the bytes every earlier iPad already reads.
@@ -1709,6 +2770,8 @@ mod tests {
                 stream_config: sample_config(),
                 notice,
                 frames_sent,
+                host_caps: None,
+                more: 0,
             })
         };
         let plain = encode_control(7, 1, &heartbeat(NOTICE_NONE, None));
@@ -1725,6 +2788,35 @@ mod tests {
         assert_eq!(
             parse_control(&locked).unwrap().1,
             heartbeat(NOTICE_PC_LOCKED, Some(9))
+        );
+    }
+
+    /// Appended too: an iPad that didn't ask gets the same bytes as before.
+    #[test]
+    fn live_host_caps_follow_the_frame_count() {
+        let heartbeat = |frames_sent, host_caps| {
+            ControlMessage::Heartbeat(Heartbeat {
+                host_time_us: 1,
+                stream_config: sample_config(),
+                notice: NOTICE_NONE,
+                frames_sent,
+                host_caps,
+                more: 0,
+            })
+        };
+        let counted = encode_control(7, 1, &heartbeat(Some(9), None));
+        let live = encode_control(7, 1, &heartbeat(Some(9), Some(HOSTCAP_MAC | 1)));
+        assert_eq!(live.len(), counted.len() + 2);
+        assert_eq!(live[8..counted.len()], counted[8..]);
+        assert_eq!(&live[counted.len()..], &[1, 4]);
+        assert_eq!(
+            parse_control(&live).unwrap().1,
+            heartbeat(Some(9), Some(HOSTCAP_MAC | 1))
+        );
+        // Never without the count it follows.
+        assert_eq!(
+            encode_control(7, 1, &heartbeat(None, Some(1))),
+            encode_control(7, 1, &heartbeat(None, None))
         );
     }
 
@@ -1763,6 +2855,7 @@ mod tests {
             auth_token: [0; 16],
             host_caps: 0,
             reason: String::new(),
+            more: 0,
         });
         // encode_control would happily serialize it; the parser must reject.
         let datagram = encode_control(0, 1, &ack);
@@ -1869,6 +2962,7 @@ mod tests {
             auth_token: [0; 16],
             host_caps: 0,
             reason: reason.to_string(),
+            more: 0,
         }
     }
 

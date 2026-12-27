@@ -1,4 +1,5 @@
 import CryptoKit
+import EternalTransportV3
 import Foundation
 import Network
 import os
@@ -211,48 +212,79 @@ enum MovedPC {
 
     /// As `confirm`, with the PC's signed answer: the port it receives the
     /// stream on and its home network addresses, one of them `host`.
-    static func identify(host: String, port: UInt16, token: Data, link: any MediaLink, attempts: Int = 8,
+    static func identify(host: String, port: UInt16, token: Data, key: ClientKey? = nil, link: any MediaLink, attempts: Int = 8,
                          interval: Double = 0.25) async -> WireIdentity? {
-        var generator = SystemRandomNumberGenerator()
-        let nonce = Data((0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
-        let request = Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identify(WireIdentify(nonce: nonce)))
-        let key = SymmetricKey(data: token)
+        guard case .same(let identity) = await ask(host: host, port: port, token: token, key: key, link: link, attempts: attempts,
+                                                   interval: interval) else { return nil }
+        return identity
+    }
+
+    /// What came of asking a PC to show it holds a pairing.
+    enum Answer {
+        /// It does, and signed where it receives the stream.
+        case same(WireIdentity)
+        /// EternalMonitor answered and can't: another PC, or this one after
+        /// its pairings were reset or this iPad was removed.
+        case other
+        case silent
+        /// This iPad can't read what the PC has to show.
+        case unreadable
+    }
+
+    /// `key` is what to prove when `token` stands for a PC with a sealed
+    /// connection.
+    static func ask(host: String, port: UInt16, token: Data, key: ClientKey? = nil, link: any MediaLink, attempts: Int = 8,
+                    interval: Double = 0.25) async -> Answer {
+        if PairingStore.privateHost(token) != nil, key == nil { return .other }
+        let question = key.map { ProofQuestion(key: $0) } ?? ProofQuestion(token: token)
         let asked = IPv4Address(host)?.rawValue
         let box = LinkBox(link)
-        return await withCheckedContinuation { continuation in
-            let done = OSAllocatedUnfairLock(initialState: false)
-            let finish: @Sendable (WireIdentity?) -> Void = { result in
-                guard done.withLock({ finished in defer { finished = true }; return !finished }) else { return }
-                box.link.controlQueue.async {
-                    box.link.onControlDatagram = nil
-                    box.link.onListenerReady = nil
-                    box.link.onError = nil
-                    box.link.stop()
+        // The caller no longer needs the answer: nothing more is sent.
+        let stop = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let done = OSAllocatedUnfairLock(initialState: false)
+                let finish: @Sendable (Answer) -> Void = { result in
+                    guard done.withLock({ finished in defer { finished = true }; return !finished }) else { return }
+                    box.link.controlQueue.async {
+                        box.link.onControlDatagram = nil
+                        box.link.onListenerReady = nil
+                        box.link.onError = nil
+                        box.link.stop()
+                    }
+                    continuation.resume(returning: result)
                 }
-                continuation.resume(returning: result)
-            }
-            link.onControlDatagram = { data in
-                guard case .identity(let identity)? = Wire.parseControl(data)?.message,
-                      identity.version == WireIdentify.version, identity.nonce == nonce else { return }
-                let signed = WireIdentity.message(nonce: nonce, port: identity.port, addresses: identity.addresses)
-                guard HMAC<SHA256>.isValidAuthenticationCode(identity.proof, authenticating: signed, using: key) else {
-                    return finish(nil)
+                stop.withLock { $0 = { finish(.silent) } }
+                let doubted = OSAllocatedUnfairLock(initialState: false)
+                let (seconds, attoseconds) = PrivateConnection.patience.components
+                let patience = Double(seconds) + Double(attoseconds) / 1e18
+                link.onControlDatagram = { data in
+                    guard let (identity, isProof) = question.read(data) else { return }
+                    guard isProof else {
+                        guard PrivateConnection.isOn else { return finish(.other) }
+                        // Anyone could say that. The PC itself may still answer.
+                        if doubted.withLock({ doubted in defer { doubted = true }; return doubted }) { return }
+                        return box.link.controlQueue.asyncAfter(deadline: .now() + patience) { finish(.other) }
+                    }
+                    // The PC signs where it receives the stream. An answer for
+                    // another address isn't the saved PC at this one.
+                    if identity.port == port, let asked, identity.addresses.contains(asked) { finish(.same(identity)) }
                 }
-                // The PC signs where it receives the stream. An answer for
-                // another address isn't the saved PC at this one.
-                if identity.port == port, let asked, identity.addresses.contains(asked) { finish(identity) }
-            }
-            link.onError = { _ in finish(nil) }
-            link.onListenerReady = { _ in
-                for attempt in 0..<attempts {
-                    box.link.controlQueue.asyncAfter(deadline: .now() + interval * Double(attempt)) {
-                        if !done.withLock({ $0 }) { box.link.send(request) }
+                link.onError = { _ in finish(.silent) }
+                link.onListenerReady = { _ in
+                    for attempt in 0..<attempts {
+                        box.link.controlQueue.asyncAfter(deadline: .now() + interval * Double(attempt)) {
+                            guard !done.withLock({ $0 }) else { return }
+                            box.link.send(question.datagram)
+                        }
                     }
                 }
+                // A link that never gets ready ends here too.
+                DispatchQueue.global().asyncAfter(deadline: .now() + interval * Double(attempts) + 0.5) { finish(.silent) }
+                if Task.isCancelled || !link.start(host: host) { finish(.silent) }
             }
-            // A link that never gets ready ends here too.
-            DispatchQueue.global().asyncAfter(deadline: .now() + interval * Double(attempts) + 0.5) { finish(nil) }
-            if !link.start(host: host) { finish(nil) }
+        } onCancel: {
+            stop.withLock { $0 }?()
         }
     }
 
@@ -260,5 +292,69 @@ enum MovedPC {
     private final class LinkBox: @unchecked Sendable {
         let link: any MediaLink
         init(_ link: any MediaLink) { self.link = link }
+    }
+}
+
+/// Asks a PC to show that it holds this iPad's pairing, and reads its answers.
+/// One without the pairing answers with a proof that is none, which anyone
+/// else could send as well.
+struct ProofQuestion {
+    let datagram: Data
+    private let nonce: Data
+    private let proves: (_ proof: Data, _ message: Data) -> Bool
+
+    init(key: ClientKey) {
+        self.init(devId: Data(key.devId.bytes)) { key.proves($0, of: $1) }
+    }
+
+    /// A pairing from before v3.
+    init(token: Data) { self.init(token: token, nonce: Self.random(16)) }
+
+    /// The question to a PC on the cable, one for each of `tokens`: they all
+    /// are the same datagram.
+    static func overCable(_ tokens: [Data]) -> [(key: Data, asks: ProofQuestion)] {
+        let nonce = random(16)
+        return tokens.map { ($0, ProofQuestion(token: $0, nonce: nonce)) }
+    }
+
+    private init(token: Data, nonce: Data) {
+        self.init(nonce: nonce, devId: nil) {
+            HMAC<SHA256>.isValidAuthenticationCode($0, authenticating: $1, using: SymmetricKey(data: token))
+        }
+    }
+
+    private static func random(_ count: Int) -> Data {
+        var generator = SystemRandomNumberGenerator()
+        return Data((0..<count).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
+    }
+
+    private init(nonce: Data = Self.random(16), devId: Data?, proves: @escaping (Data, Data) -> Bool) {
+        self.nonce = nonce
+        datagram = Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identify(WireIdentify(nonce: nonce, devId: devId)))
+        self.proves = proves
+    }
+
+    /// Nil for anything but an answer to this question.
+    func read(_ data: Data) -> (identity: WireIdentity, isProof: Bool)? {
+        guard case .identity(let identity)? = Wire.parseControl(data)?.message,
+              identity.version == WireIdentify.version, identity.nonce == nonce else { return nil }
+        let signed = WireIdentity.message(nonce: nonce, port: identity.port, addresses: identity.addresses)
+        return (identity, proves(identity.proof, signed))
+    }
+
+    func isProof(_ data: Data) -> Bool? { read(data)?.isProof }
+
+    /// Whether it is the proof of a PC that receives at `address:port`. Over
+    /// the cable there is neither.
+    func isProof(_ data: Data, address: Data?, port: UInt16) -> Bool {
+        guard let (identity, isProof) = read(data), isProof, identity.port == port else { return false }
+        return address.map(identity.addresses.contains) ?? identity.addresses.isEmpty
+    }
+
+    /// What an iPad with `token` says over the cable instead of it, in the
+    /// HELLO2 with this nonce.
+    static func cableWord(_ token: Data, clientNonce: UInt32) -> Data {
+        let nonce = withUnsafeBytes(of: clientNonce.littleEndian) { Data($0) }
+        return Data(HMAC<SHA256>.authenticationCode(for: Data("EM v3 cable".utf8) + nonce, using: SymmetricKey(data: token)).prefix(16))
     }
 }

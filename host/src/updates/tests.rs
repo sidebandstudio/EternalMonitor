@@ -25,8 +25,7 @@ fn release(version: &str) -> Release {
         version: version.into(),
         installer: production_installer(version),
         sha256: SHA.into(),
-        recommended: true,
-        note: None,
+        news: BTreeMap::new(),
         rollout: None,
     }
 }
@@ -116,8 +115,10 @@ fn manifest_must_name_a_stable_github_installer_with_a_sha256() {
     }
 }
 
+/// `news` is optional and read leniently: what can't be shown is left out,
+/// and the update itself is offered in any case.
 #[test]
-fn manifest_reads_the_optional_recommended_flag_and_note() {
+fn manifest_reads_what_the_release_says_about_itself() {
     let endpoints = Endpoints::production();
     let with = |windows: serde_json::Value| {
         let mut entry = serde_json::json!({
@@ -131,64 +132,140 @@ fn manifest_reads_the_optional_recommended_flag_and_note() {
         let data = serde_json::json!({ "schema": 1, "windows": entry, "ipad": { "later": 1 } });
         parse_manifest(data.to_string().as_bytes(), &endpoints).unwrap()
     };
-    // Missing: recommended, no note. Unknown fields are ignored.
-    let plain = with(serde_json::json!({ "channel": "stable", "size": 9 }));
+    // Unknown fields, and those only older versions read, are ignored.
+    let plain = with(serde_json::json!({ "size": 9, "note": "Fixes it.", "recommended": true }));
     assert_eq!(plain, release("0.3.2"));
-    let soft = with(serde_json::json!({
-        "recommended": false,
-        "note": "  Fixes the second screen on laptops.  ",
-    }));
-    assert!(!soft.recommended);
+    let told = with(serde_json::json!({ "news": {
+        "en": { "reason": "  Write with the Pencil. ", "things": [
+            ["new", "Write with the Pencil"], ["fixed", "Sound comes back"],
+            ["other", "x"], ["new", 7], ["new"], "new", ["better", "Two\nlines"],
+        ] },
+        "de": { "reason": "Schreib mit dem Pencil." },
+        "ja": { "things": [] },
+        "tlh": { "reason": "Qapla'" },
+    } }));
+    let english = &told.news["en"];
+    assert_eq!(english.reason, "Write with the Pencil.");
     assert_eq!(
-        soft.note.as_deref(),
-        Some("Fixes the second screen on laptops.")
+        english.things,
+        [
+            (Kind::New, "Write with the Pencil".to_string()),
+            (Kind::Fixed, "Sound comes back".to_string()),
+        ]
     );
-    // A note that isn't one short line, or a field of the wrong type, is
-    // dropped instead of stopping the update.
+    assert_eq!(told.news.keys().collect::<Vec<_>>(), ["de", "en"]);
+
     for bad in [
-        serde_json::json!({ "note": "" }),
-        serde_json::json!({ "note": "   " }),
-        serde_json::json!({ "note": "Two\nlines" }),
-        // Separators and invisible format characters, as the iPad and
-        // check-versions.sh refuse them.
-        serde_json::json!({ "note": "Two\u{2028}lines" }),
-        serde_json::json!({ "note": "Two\u{2029}paragraphs" }),
-        serde_json::json!({ "note": "Zero\u{200B}width" }),
-        serde_json::json!({ "note": "Reversed \u{202E}text" }),
-        serde_json::json!({ "note": "Soft\u{00AD}hyphen" }),
-        serde_json::json!({ "note": "\u{FEFF}Fixes audio." }),
-        serde_json::json!({ "note": "Bell\u{7}" }),
-        serde_json::json!({ "note": "x".repeat(201) }),
-        serde_json::json!({ "note": 7, "recommended": "yes" }),
-        serde_json::json!({ "note": null, "recommended": null }),
+        "",
+        "   ",
+        "Two\nlines",
+        // Separators and invisible format characters.
+        "Two\u{2028}lines",
+        "Two\u{2029}paragraphs",
+        "Zero\u{200B}width",
+        "Reversed \u{202E}text",
+        "Soft\u{00AD}hyphen",
+        "\u{FEFF}Sound comes back.",
+        "Bell\u{7}",
+        &"x".repeat(201),
     ] {
-        assert_eq!(with(bad.clone()), release("0.3.2"), "{bad}");
+        let news = serde_json::json!({ "news": { "en": { "reason": bad } } });
+        assert_eq!(with(news), release("0.3.2"), "{bad:?}");
     }
-    assert_eq!(
-        with(serde_json::json!({ "note": "x".repeat(200) }))
-            .note
-            .map(|n| n.len()),
-        Some(200)
-    );
+    for bad in [
+        serde_json::json!(null),
+        serde_json::json!("soon"),
+        serde_json::json!(["en"]),
+        serde_json::json!({ "en": "soon" }),
+        serde_json::json!({ "en": { "reason": 7 } }),
+    ] {
+        assert_eq!(
+            with(serde_json::json!({ "news": bad })),
+            release("0.3.2"),
+            "{bad}"
+        );
+    }
 }
 
-/// `update-state.json` written by a build without the new fields still loads.
+/// `update-state.json` as the versions before wrote it still loads, and its
+/// Later counts as the first one.
 #[test]
-fn saved_state_from_before_the_popup_still_loads() {
-    let old = serde_json::json!({
-        "checked_at": 10,
-        "latest": {
-            "version": "0.3.3",
-            "installer": production_installer("0.3.3"),
-            "sha256": SHA,
-        },
-        "later": null,
-        "notified": "0.3.3",
-        "pending": null,
-    });
-    let saved: Saved = serde_json::from_value(old).unwrap();
+fn saved_state_of_older_versions_still_loads() {
+    let old = |later: serde_json::Value| {
+        let old = serde_json::json!({
+            "checked_at": 10,
+            "latest": {
+                "version": "0.3.3",
+                "installer": production_installer("0.3.3"),
+                "sha256": SHA,
+                "recommended": true,
+                "note": "Fixes it.",
+            },
+            "later": later,
+            "notified": "0.3.3",
+            "popup": ["0.3.3", 10],
+            "beta_notified": 10,
+            "pending": null,
+        });
+        serde_json::from_value::<Saved>(old).unwrap()
+    };
+    let saved = old(serde_json::json!(null));
     assert_eq!(saved.latest, Some(release("0.3.3")));
-    assert_eq!(saved.popup, None);
+    assert!(state(saved).notice(11).is_some());
+    let waited = state(old(serde_json::json!(["0.3.3", 10])));
+    assert_eq!(waited.notice(10 + 7 * DAY - 1), None);
+    assert!(waited.notice(10 + 7 * DAY).is_some());
+}
+
+/// What each version saved (`tests/fixtures/old`) is still there after this
+/// one saved it, but for what only its old notices needed.
+#[test]
+fn saved_state_of_every_version_is_kept() {
+    use serde_json::Value;
+    fn without_the_old_notices(state: &Value) -> Value {
+        let mut state = state.clone();
+        for gone in ["notified", "popup", "beta_notified"] {
+            state.as_object_mut().unwrap().remove(gone);
+        }
+        for release in ["latest", "beta"] {
+            if let Some(release) = state.get_mut(release).and_then(Value::as_object_mut) {
+                release.remove("recommended");
+                release.remove("note");
+            }
+        }
+        state
+    }
+    /// All of `old` is in `new`, which may have more.
+    fn is_in(old: &Value, new: &Value) -> bool {
+        match (old, new) {
+            (Value::Object(old), Value::Object(new)) => old
+                .iter()
+                .all(|(key, old)| new.get(key).is_some_and(|new| is_in(old, new))),
+            _ => old == new,
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("eternal-old-updates-{}", std::process::id()));
+    let mine = dir.join("update-state.json");
+    let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/old");
+    let mut versions = 0;
+    for version in std::fs::read_dir(old).unwrap() {
+        let file = version.unwrap().path().join("changed/update-state.json");
+        let read = |path: &Path| std::fs::read(path).ok();
+        let Some(before) = read(&file) else {
+            continue; // Before updates came through the app.
+        };
+        save(Some(&mine), &load(Some(&file)));
+        let before: Value = serde_json::from_slice(&before).unwrap();
+        let after: Value = serde_json::from_slice(&read(&mine).unwrap()).unwrap();
+        assert!(
+            is_in(&without_the_old_notices(&before), &after),
+            "{}: {after:#}",
+            file.display()
+        );
+        versions += 1;
+    }
+    assert!(versions >= 8, "{versions}");
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 fn github(tag: &str, body: &str, url: &str, size: u64, extra: serde_json::Value) -> Vec<u8> {
@@ -452,7 +529,7 @@ fn download_case(endpoints: &Endpoints, release: &Release) -> Result<PathBuf, Up
         std::process::id(),
         &sha_of(release.installer.as_bytes())[..12]
     ));
-    let result = download(endpoints, release, &dir, |_, _| {});
+    let result = download(endpoints, release, &dir, |_, _| true);
     if result.is_err() {
         let leftovers = std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
         assert_eq!(leftovers, 0, "a failed download must leave nothing to run");
@@ -468,7 +545,8 @@ fn download_follows_redirects_and_verifies_the_installer() {
     let mut progress = Vec::new();
     let dir = std::env::temp_dir().join(format!("eternal-update-ok-{}", std::process::id()));
     let path = download(&endpoints, &release, &dir, |received, total| {
-        progress.push((received, total))
+        progress.push((received, total));
+        true
     })
     .unwrap();
     assert_eq!(progress.last(), Some(&(17, 17)));
@@ -477,7 +555,7 @@ fn download_follows_redirects_and_verifies_the_installer() {
     let folder = path.parent().unwrap();
     assert_eq!(folder.parent(), Some(dir.as_path()));
     assert_eq!(folder.file_name().unwrap().len(), 16);
-    let again = download(&endpoints, &release, &dir, |_, _| {}).unwrap();
+    let again = download(&endpoints, &release, &dir, |_, _| true).unwrap();
     assert_ne!(again.parent(), path.parent());
     assert!(!path.exists(), "the previous update's folder is removed");
     assert!(eternal_updater::open_verified(&again, &release.sha256).is_ok());
@@ -576,35 +654,18 @@ fn state(saved: Saved) -> State {
 }
 
 #[test]
-fn check_shows_banner_and_notifies_once_per_version() {
+fn a_check_that_finds_a_new_version_offers_it() {
     let mut s = state(Saved::default());
     assert!(s.due(1000, STARTUP_INTERVAL));
     assert_eq!(s.notice(1000), None);
     s.begin_check(false);
     assert_eq!(s.check, CheckStatus::Checking);
-    assert_eq!(
-        s.finish_check(1000, false, Ok(release("0.3.2"))),
-        Some("0.3.2".into())
-    );
+    s.finish_check(1000, false, Ok(release("0.3.2")));
     assert_eq!(s.check, CheckStatus::Available);
     assert_eq!(s.notice(1000), Some(Notice::Available("0.3.2".into())));
     assert!(!s.due(1000 + STARTUP_INTERVAL - 1, STARTUP_INTERVAL));
     assert!(!s.due(1000 + DAY - 1, CHECK_INTERVAL));
     assert!(s.due(1000 + DAY, CHECK_INTERVAL));
-    // The same version is announced only once, even after a restart.
-    assert_eq!(
-        s.finish_check(1000 + DAY, false, Ok(release("0.3.2"))),
-        None
-    );
-    let mut restarted = state(s.saved.clone());
-    assert_eq!(
-        restarted.finish_check(1000 + 2 * DAY, false, Ok(release("0.3.2"))),
-        None
-    );
-    assert_eq!(
-        restarted.finish_check(1000 + 3 * DAY, false, Ok(release("0.3.3"))),
-        Some("0.3.3".into())
-    );
 }
 
 #[test]
@@ -615,7 +676,7 @@ fn failed_checks_are_throttled_and_keep_the_last_good_answer() {
     assert_eq!(s.check, CheckStatus::Failed);
     assert_eq!(s.notice(10 + DAY), Some(Notice::Available("0.3.2".into())));
     assert!(!s.due(11 + DAY, STARTUP_INTERVAL));
-    // The installed version is current: no banner, "up to date".
+    // The installed version is current: no offer, "up to date".
     s.finish_check(10 + 2 * DAY, false, Ok(release("0.3.1")));
     assert_eq!(s.check, CheckStatus::UpToDate);
     assert_eq!(s.notice(10 + 2 * DAY), None);
@@ -628,7 +689,7 @@ fn automatic_setting_is_respected() {
         !s.due(1000, STARTUP_INTERVAL),
         "no automatic checks when off"
     );
-    assert_eq!(s.finish_check(1000, false, Ok(release("0.3.2"))), None);
+    s.finish_check(1000, false, Ok(release("0.3.2")));
     assert_eq!(
         s.notice(1000),
         None,
@@ -636,131 +697,179 @@ fn automatic_setting_is_respected() {
     );
     // Check now shows the answer even with automatic checks off.
     s.begin_check(true);
-    assert_eq!(s.finish_check(1001, true, Ok(release("0.3.2"))), None);
+    s.finish_check(1001, true, Ok(release("0.3.2")));
     assert_eq!(s.notice(1001), Some(Notice::Available("0.3.2".into())));
 }
 
+/// Later: a week, then a month, then only the small "Update" at the top.
 #[test]
-fn later_is_remembered_per_version_for_a_day() {
+fn later_waits_a_week_then_a_month_then_stays_small() {
     let path =
         std::env::temp_dir().join(format!("eternal-update-state-{}.json", std::process::id()));
+    let offered = Some(Notice::Available("0.3.2".into()));
     let mut s = state(Saved::default());
     s.finish_check(1000, false, Ok(release("0.3.2")));
-    s.later(2000);
+    assert_eq!(s.later(2000), Some(Again::InAWeek));
     assert_eq!(s.notice(2001), None);
+    assert!(!s.quiet(2001));
+    // Settings still says it is ready.
+    assert!(s.available().is_some());
     save(Some(&path), &s.saved);
 
-    // Restarting within the day keeps it hidden and does not notify again.
-    let mut restarted = state(load(Some(&path)));
-    assert_eq!(restarted.notice(2000 + DAY - 1), None);
-    assert_eq!(
-        restarted.finish_check(2000 + DAY - 1, false, Ok(release("0.3.2"))),
-        None
-    );
-    // A day later it comes back.
-    assert_eq!(
-        restarted.notice(2000 + DAY),
-        Some(Notice::Available("0.3.2".into()))
-    );
-    // A newer version is not hidden by "Later" on the old one.
-    let mut newer = state(load(Some(&path)));
-    assert_eq!(
-        newer.finish_check(2100, false, Ok(release("0.3.3"))),
-        Some("0.3.3".into())
-    );
-    assert_eq!(newer.notice(2100), Some(Notice::Available("0.3.3".into())));
-    // Check now overrides "Later".
-    restarted.later(5000);
-    restarted.finish_check(5001, true, Ok(release("0.3.2")));
-    restarted.manual_check = true;
-    assert_eq!(
-        restarted.notice(5001),
-        Some(Notice::Available("0.3.2".into()))
-    );
+    // A restart keeps the week.
+    let mut s = state(load(Some(&path)));
     std::fs::remove_file(path).unwrap();
-}
-
-#[test]
-fn popup_shows_once_per_version_then_at_most_every_three_days() {
-    let mut s = state(Saved::default());
-    assert_eq!(s.popup(1000), None, "nothing found yet");
-    s.finish_check(1000, false, Ok(release("0.3.2")));
-    let shown = s.popup(1000).unwrap();
-    assert_eq!(shown.title(), "EternalMonitor 0.3.2 is ready");
-    assert_eq!(shown.message(), "Updating is highly recommended.");
-    assert_eq!(shown.note, None);
-    // Later (or Update now, or Escape) closes it for three days, across
-    // restarts, while the banner stays.
-    s.popup_closed(2000);
-    assert_eq!(s.popup(2000), None);
-    assert_eq!(s.notice(2000), Some(Notice::Available("0.3.2".into())));
-    let mut restarted = state(s.saved.clone());
-    assert_eq!(restarted.popup(2000 + 3 * DAY - 1), None);
-    assert!(restarted.popup(2000 + 3 * DAY).is_some());
-    restarted.popup_closed(2000 + 3 * DAY);
-    assert_eq!(restarted.popup(2000 + 5 * DAY), None);
-    assert!(restarted.popup(2000 + 6 * DAY).is_some());
-    // A newer version shows at once.
-    restarted.finish_check(2000 + 6 * DAY, false, Ok(release("0.3.3")));
-    assert_eq!(
-        restarted.popup(2000 + 6 * DAY).map(|p| p.version),
-        Some("0.3.3".into())
+    assert_eq!(s.notice(2000 + 7 * DAY - 1), None);
+    assert_eq!(s.notice(2000 + 7 * DAY), offered);
+    assert_eq!(s.later(10 * DAY), Some(Again::InAMonth));
+    assert_eq!(s.notice(40 * DAY - 1), None);
+    assert_eq!(s.notice(40 * DAY), offered);
+    assert_eq!(s.later(40 * DAY), Some(Again::Never));
+    assert_eq!(s.notice(400 * DAY), None);
+    assert!(s.quiet(400 * DAY));
+    // The small button brings the line back, until the next Later.
+    s.reopened = true;
+    assert_eq!(s.notice(41 * DAY), offered);
+    assert!(!s.quiet(41 * DAY));
+    assert_eq!(s.later(41 * DAY), Some(Again::Never));
+    assert!(s.quiet(41 * DAY));
+    // Check now shows it too.
+    s.begin_check(true);
+    s.finish_check(42 * DAY, true, Ok(release("0.3.2")));
+    assert_eq!(s.notice(42 * DAY), offered);
+    // Installed: the next one starts over.
+    let done = State::new(
+        "0.3.2",
+        true,
+        Saved {
+            pending: Some(("0.3.1".into(), "0.3.2".into())),
+            ..s.saved.clone()
+        },
     );
+    assert_eq!(done.saved.laters, 0);
 }
 
-/// A close time ahead of the clock counts as closed now: the next popup is
-/// three days from the current clock, never at once and never "not for years".
+/// Another version doesn't end the pause of the one before, but it is asked
+/// about again even after the last Later.
 #[test]
-fn a_clock_set_back_or_far_ahead_waits_three_days_from_now() {
+fn a_newer_version_waits_out_the_pause_and_is_offered_again() {
     let mut s = state(Saved::default());
     s.finish_check(1000, false, Ok(release("0.3.2")));
-    s.popup_closed(10 * DAY);
-    // The clock goes back one second.
-    assert_eq!(s.popup(10 * DAY - 1), None);
-    assert_eq!(s.saved.popup, Some(("0.3.2".into(), 10 * DAY - 1)));
-    assert_eq!(s.popup(13 * DAY - 2), None);
-    assert!(s.popup(13 * DAY - 1).is_some());
-    // Closed while the clock was years ahead, then corrected.
-    s.saved.popup = Some(("0.3.2".into(), u64::MAX / 2));
-    assert_eq!(s.popup(20 * DAY), None);
-    // Saved that way, so a restart keeps the same three days.
-    let mut restarted = state(s.saved.clone());
-    assert_eq!(restarted.saved.popup, Some(("0.3.2".into(), 20 * DAY)));
-    assert_eq!(restarted.popup(23 * DAY - 1), None);
-    assert!(restarted.popup(23 * DAY).is_some());
+    s.later(1000);
+    s.finish_check(2000, false, Ok(release("0.3.3")));
+    assert_eq!(s.notice(2000), None);
+    let next = Some(Notice::Available("0.3.3".into()));
+    assert_eq!(s.notice(1000 + 7 * DAY), next);
+
+    s.saved.laters = 3;
+    s.saved.later = Some(("0.3.2".into(), 1000));
+    // The small "Update" at the top stays until then.
+    assert!(s.quiet(2000));
+    assert_eq!(s.notice(1000 + 30 * DAY), next);
+    assert!(!s.quiet(1000 + 30 * DAY));
+    assert_eq!(s.later(31 * DAY), Some(Again::InAMonth));
 }
 
+/// A Later from a clock that was far ahead doesn't hide the offer for years.
 #[test]
-fn popup_follows_the_banner_and_the_manifest_wording() {
+fn later_survives_a_clock_that_was_wrong() {
     let mut s = state(Saved::default());
-    let soft = Release {
-        recommended: false,
-        note: Some("Fixes audio on some PCs.".into()),
-        ..release("0.3.2")
-    };
-    s.finish_check(1000, false, Ok(soft));
-    let popup = s.popup(1000).unwrap();
-    assert_eq!(popup.message(), "An update is available.");
-    assert_eq!(popup.note.as_deref(), Some("Fixes audio on some PCs."));
-    // The banner's Later hides the popup with it for that day.
-    s.later(1000);
-    assert_eq!(s.popup(1000 + DAY - 1), None);
-    assert!(s.popup(1000 + DAY).is_some());
-    // Not while an update is already under way.
-    s.update_now(true);
-    assert_eq!(s.popup(1000 + DAY), None);
-    s.cancel();
-    assert!(s.popup(1000 + DAY).is_some());
-    // Up to date: nothing.
-    s.finish_check(1000 + DAY, false, Ok(release("0.3.1")));
-    assert_eq!(s.popup(1000 + DAY), None);
+    s.finish_check(1000, false, Ok(release("0.3.2")));
+    s.later(100 * DAY);
+    assert_eq!(s.notice(100 * DAY - 60), None);
+    s.later(u64::MAX / 2);
+    assert!(s.notice(100 * DAY).is_some());
+}
 
-    // With automatic checks off, Check now shows the banner but no popup.
-    let mut off = State::new("0.3.1", false, Saved::default());
-    off.begin_check(true);
-    off.finish_check(1000, true, Ok(release("0.3.2")));
-    assert!(off.notice(1000).is_some());
-    assert_eq!(off.popup(1000), None);
+/// Closing the window asks once per version, and only when an update could
+/// run at once.
+#[test]
+fn closing_the_window_asks_about_the_update_once() {
+    let mut s = state(Saved::default());
+    assert!(!s.asks_at_close(1000));
+    s.finish_check(1000, false, Ok(release("0.3.2")));
+    s.streaming = true;
+    assert!(!s.asks_at_close(1000));
+    s.streaming = false;
+    assert!(s.asks_at_close(1000));
+    assert!(!s.asks_at_close(1001));
+    let mut restarted = state(s.saved.clone());
+    assert!(!restarted.asks_at_close(1002));
+    restarted.finish_check(1003, false, Ok(release("0.3.3")));
+    assert!(restarted.asks_at_close(1003));
+    // After Later it doesn't.
+    let mut s = state(Saved::default());
+    s.finish_check(1000, false, Ok(release("0.3.2")));
+    s.later(1000);
+    assert!(!s.asks_at_close(1001));
+}
+
+/// Update and close: the app doesn't come back, and closes even when the
+/// update can't start.
+#[test]
+fn update_and_close_closes_in_any_case() {
+    let ready = || {
+        let mut s = state(Saved::default());
+        s.finish_check(1000, false, Ok(release("0.3.2")));
+        assert!(matches!(s.update_and_close(), Some(Command::Download(_))));
+        s
+    };
+    let mut s = ready();
+    s.download_finished(Ok(PathBuf::from("setup.exe")));
+    let Some(Command::Install(_, _, words)) = s.take_ready(false) else {
+        panic!("no install");
+    };
+    assert!(words.stays_closed);
+    s.install_started();
+    assert!(s.close);
+
+    let mut s = ready();
+    s.download_finished(Err(UpdateError::Network("offline".into())));
+    assert!(s.close);
+    let mut s = ready();
+    s.download_finished(Ok(PathBuf::from("setup.exe")));
+    taken(&mut s, false).unwrap();
+    s.install_failed(&UpdateError::Launch("denied".into()));
+    assert!(s.close);
+    // Cancelled: the app stays, and a later update opens it again.
+    let mut s = ready();
+    s.cancel();
+    assert!(!s.close && !s.then_close);
+}
+
+/// Another release took its place: the app closes without either, once.
+#[test]
+fn update_and_close_is_over_when_the_release_was_replaced() {
+    let replaced = |downloaded: bool| {
+        let mut s = state(Saved::default());
+        s.finish_check(1000, false, Ok(release("0.3.2")));
+        let Some(Command::Download(chosen)) = s.update_and_close() else {
+            panic!("no download");
+        };
+        if downloaded {
+            s.download_finished(Ok(PathBuf::from("setup.exe")));
+        }
+        s.finish_check(1001, false, Ok(release("0.3.3")));
+        if downloaded {
+            assert_eq!(taken(&mut s, false), None);
+        } else {
+            assert!(!s.download_starts(&chosen));
+        }
+        s
+    };
+    for downloaded in [false, true] {
+        let mut s = replaced(downloaded);
+        assert!(std::mem::take(&mut s.close), "it closes");
+        assert_eq!((&s.phase, &s.saved.pending), (&Phase::Idle, &None));
+        // Should it still be there, an ordinary update opens it again.
+        assert!(s.update_now().is_some());
+        s.download_finished(Ok(PathBuf::from("setup.exe")));
+        let Some(Command::Install(_, _, words)) = s.take_ready(false) else {
+            panic!("no install");
+        };
+        assert!(!words.stays_closed);
+        assert!(!s.close);
+    }
 }
 
 /// The manifest's `windows.rollout` with the example's start,
@@ -779,10 +888,14 @@ fn staged(version: &str) -> Release {
 
 /// An install placed `share` of the way through the week's ramp.
 fn install_at(share: f64) -> Saved {
+    install_at_for(share, "0.3.2")
+}
+
+fn install_at_for(share: f64, version: &str) -> Saved {
     let id = (0u32..)
         .map(|i| format!("{i:032x}"))
         .find(|id| {
-            let at = crate::remote_config::bucket(id, "0.3.2") as f64 / u64::MAX as f64;
+            let at = crate::remote_config::bucket(id, version) as f64 / u64::MAX as f64;
             (at - share).abs() < 0.01
         })
         .unwrap();
@@ -792,26 +905,19 @@ fn install_at(share: f64) -> Saved {
     }
 }
 
-/// A staged release reaches each install's banner, popup and notification
-/// on its day. Settings, Check now, Update now and a version mismatch never
+/// A staged release reaches each install's prompt on its day. Settings, Check now, Update now and a version mismatch never
 /// wait for it.
 #[test]
 fn a_staged_release_waits_only_for_the_automatic_prompt() {
     let turn = ROLLOUT_START + 7 * DAY / 2;
     let mut s = state(install_at(0.5));
-    assert_eq!(s.finish_check(turn - DAY, false, Ok(staged("0.3.2"))), None);
+    s.finish_check(turn - DAY, false, Ok(staged("0.3.2")));
     assert_eq!(s.check, CheckStatus::Available);
     assert_eq!(s.notice(turn - DAY), None);
-    assert_eq!(s.popup(turn - DAY), None);
     assert!(s.available().is_some(), "Settings says it is ready");
-    // Its turn comes between checks: the banner and popup show at once,
-    // the notification at the next check.
+    // Its turn comes between checks: the prompt shows at once.
     assert_eq!(s.notice(turn + 60), Some(Notice::Available("0.3.2".into())));
-    assert!(s.popup(turn + 60).is_some());
-    assert_eq!(
-        s.finish_check(turn + 60, false, Ok(staged("0.3.2"))),
-        Some("0.3.2".into())
-    );
+    s.finish_check(turn + 60, false, Ok(staged("0.3.2")));
 
     // Check now shows it whatever the turn, and Update now works.
     let mut asked = state(install_at(0.9));
@@ -825,23 +931,17 @@ fn a_staged_release_waits_only_for_the_automatic_prompt() {
     waiting.finish_check(ROLLOUT_START, false, Ok(staged("0.3.2")));
     assert_eq!(waiting.notice(ROLLOUT_START), None);
     assert!(matches!(
-        waiting.update_now(false),
+        waiting.update_now(),
         Some(Command::Download(r)) if r.version == "0.3.2"
     ));
 
     // The last day: everyone.
     let mut last = state(install_at(0.99));
     let end = ROLLOUT_START + 7 * DAY;
-    assert_eq!(
-        last.finish_check(end, false, Ok(staged("0.3.2"))),
-        Some("0.3.2".into())
-    );
+    last.finish_check(end, false, Ok(staged("0.3.2")));
     // Without a rollout, at once, as before.
     let mut plain = state(install_at(0.99));
-    assert_eq!(
-        plain.finish_check(ROLLOUT_START, false, Ok(release("0.3.2"))),
-        Some("0.3.2".into())
-    );
+    plain.finish_check(ROLLOUT_START, false, Ok(release("0.3.2")));
 }
 
 /// Review round 2: a start 15 days out counted as a typo (shown today) and
@@ -853,7 +953,6 @@ fn a_prompt_that_showed_keeps_showing_for_that_release() {
     let mut s = state(install_at(0.5));
     s.finish_check(today, false, Ok(staged("0.3.2")));
     assert_eq!(s.notice(today), Some(Notice::Available("0.3.2".into())));
-    assert!(s.popup(today).is_some());
     assert_eq!(s.saved.rollout_reached.as_deref(), Some("0.3.2"));
     for later in [today + DAY, today + 5 * DAY, ROLLOUT_START, today - DAY] {
         assert_eq!(
@@ -868,9 +967,8 @@ fn a_prompt_that_showed_keeps_showing_for_that_release() {
     // The next staged release waits for its own turn.
     let mut next = state(s.saved.clone());
     let before = ROLLOUT_START - DAY;
-    assert_eq!(next.finish_check(before, false, Ok(staged("0.3.3"))), None);
+    next.finish_check(before, false, Ok(staged("0.3.3")));
     assert_eq!(next.notice(before), None);
-    assert_eq!(next.popup(before), None);
     assert_eq!(next.saved.rollout_reached.as_deref(), Some("0.3.2"));
 }
 
@@ -884,7 +982,6 @@ fn a_saved_rollout_out_of_range_is_no_rollout() {
         serde_json::from_value::<Saved>(serde_json::json!({
             "checked_at": 10,
             "latest": latest,
-            "notified": "0.3.2",
         }))
         .unwrap()
     };
@@ -899,12 +996,11 @@ fn a_saved_rollout_out_of_range_is_no_rollout() {
     ] {
         let loaded = saved(bad.clone());
         assert_eq!(loaded.latest.as_ref().unwrap().rollout, None, "{bad}");
-        assert_eq!(loaded.notified.as_deref(), Some("0.3.2"), "the rest loads");
-        let mut s = state(Saved {
+        assert_eq!(loaded.checked_at, Some(10), "the rest loads");
+        let s = state(Saved {
             rollout_id: Some("0".repeat(32)),
             ..loaded
         });
-        s.saved.notified = None;
         assert!(s.notice(ROLLOUT_START).is_some(), "{bad}");
     }
     // In range, and extreme starts, load and never overflow.
@@ -990,7 +1086,7 @@ fn an_ipad_app_older_than_0_3_2_is_told_to_update() {
         IPAD_OUT_OF_DATE,
         (
             "Your iPad app is out of date",
-            "Update it in TestFlight. It's highly recommended."
+            "Update it on your iPad, and you get everything new."
         )
     );
 }
@@ -1001,8 +1097,8 @@ fn update_waits_for_the_stream_to_stop() {
     s.finish_check(1000, false, Ok(release("0.3.2")));
     let start = Instant::now();
 
-    assert!(s.update_now(true).is_none());
-    assert_eq!(s.notice(1000), Some(Notice::Queued("0.3.2".into())));
+    s.when_done();
+    assert_eq!(s.notice(1000), Some(Notice::Queued));
     assert!(s.tick(true, start).is_none());
     assert!(s.tick(false, start).is_none());
     // A quick reconnect restarts the wait.
@@ -1013,18 +1109,15 @@ fn update_waits_for_the_stream_to_stop() {
         Some(Command::Download(r)) if r.version == "0.3.2"
     ));
     s.progress(50, 200);
-    assert_eq!(
-        s.notice(1000),
-        Some(Notice::Downloading("0.3.2".into(), Some(0.25)))
-    );
+    assert_eq!(s.notice(1000), Some(Notice::Downloading(Some(0.25))));
     s.download_finished(Ok(PathBuf::from("setup.exe")));
     // A stream started during the download: wait again, keep the file.
-    assert!(s.take_ready(true).is_none());
+    assert!(taken(&mut s, true).is_none());
     assert_eq!(s.phase, Phase::Queued(Some(PathBuf::from("setup.exe"))));
     assert!(s.tick(false, start + Duration::from_secs(10)).is_none());
     assert!(s.tick(false, start + Duration::from_secs(14)).is_none());
     assert_eq!(s.phase, Phase::Ready(PathBuf::from("setup.exe")));
-    let (path, release) = s.take_ready(false).unwrap();
+    let (path, release) = taken(&mut s, false).unwrap();
     assert_eq!(
         (path.to_str(), release.version.as_str()),
         (Some("setup.exe"), "0.3.2")
@@ -1035,7 +1128,7 @@ fn update_waits_for_the_stream_to_stop() {
 
 /// A check can replace the offered release while one is downloading or
 /// waiting for a stream to end. The file never goes to the helper with
-/// another release's hash: the update stops at its handoff and the banner
+/// another release's hash: the update stops at its handoff and the window
 /// offers the new answer.
 #[test]
 fn a_release_found_mid_update_stops_it_and_is_offered() {
@@ -1049,37 +1142,34 @@ fn a_release_found_mid_update_stops_it_and_is_offered() {
     let mut s = state(Saved::default());
     s.finish_check(1000, false, Ok(a.clone()));
     s.begin_check(false);
-    assert!(matches!(s.update_now(false), Some(Command::Download(r)) if r == a));
+    assert!(matches!(s.update_now(), Some(Command::Download(r)) if r == a));
     s.finish_check(1001, false, Ok(b.clone()));
-    assert_eq!(
-        s.notice(1001),
-        Some(Notice::Downloading("0.3.2".into(), None))
-    );
+    assert_eq!(s.notice(1001), Some(Notice::Downloading(None)));
     s.download_finished(Ok(path_a.clone()));
-    assert_eq!(s.take_ready(false), None);
+    assert_eq!(taken(&mut s, false), None);
     assert_eq!((&s.phase, &s.chosen), (&Phase::Idle, &None));
     assert_eq!(s.saved.pending, None);
     assert_eq!(s.gate.holder(), None);
     assert_eq!(s.notice(1001), Some(Notice::Available("0.3.3".into())));
-    assert!(matches!(s.update_now(false), Some(Command::Download(r)) if r == b));
+    assert!(matches!(s.update_now(), Some(Command::Download(r)) if r == b));
 
     // The same answer again changes nothing.
     let mut s = state(Saved::default());
     s.finish_check(1000, false, Ok(a.clone()));
-    s.update_now(false);
+    s.update_now();
     s.download_finished(Ok(path_a.clone()));
-    assert!(s.take_ready(true).is_none(), "waits for the stream");
+    assert!(taken(&mut s, true).is_none(), "waits for the stream");
     s.finish_check(1001, false, Ok(a.clone()));
     let start = Instant::now();
     assert!(s.tick(false, start).is_none());
     assert!(s.tick(false, start + Duration::from_secs(4)).is_none());
-    assert_eq!(s.take_ready(false), Some((path_a.clone(), a.clone())));
+    assert_eq!(taken(&mut s, false), Some((path_a.clone(), a.clone())));
 
     // Taken back while the download waited for the stream: nothing is
     // offered and nothing downloads.
     let mut s = state(Saved::default());
     s.finish_check(1000, false, Ok(a.clone()));
-    s.update_now(true);
+    s.when_done();
     s.finish_check(1001, false, Ok(release("0.3.1")));
     let start = Instant::now();
     assert!(s.tick(false, start).is_none());
@@ -1088,7 +1178,72 @@ fn a_release_found_mid_update_stops_it_and_is_offered() {
     assert_eq!(s.notice(1001), None);
 }
 
-/// After a failed update the banner offers Try again while the launch check
+/// "When I'm done" and "Do it now" start what was chosen, or nothing.
+#[test]
+fn a_queued_update_never_becomes_another_one() {
+    let chosen = release("0.3.2");
+    let news = Release {
+        news: BTreeMap::from([("en".into(), Default::default())]),
+        ..chosen.clone()
+    };
+    let another_file = Release {
+        installer: production_installer("0.3.3"),
+        ..chosen.clone()
+    };
+    let another_hash = Release {
+        sha256: "1".repeat(64),
+        ..chosen.clone()
+    };
+    let download = |command| match command? {
+        Command::Download(release) => Some(release),
+        _ => panic!("no download"),
+    };
+    let starts = |s: &mut State, at_once: bool| {
+        if at_once {
+            return s.force_now();
+        }
+        let start = Instant::now();
+        assert!(s.tick(false, start).is_none());
+        s.tick(false, start + Duration::from_secs(4))
+    };
+    for at_once in [false, true] {
+        for (found, same) in [
+            (chosen.clone(), true),
+            (news.clone(), true),
+            (release("0.3.3"), false),
+            (another_file.clone(), false),
+            (another_hash.clone(), false),
+        ] {
+            let mut s = state(Saved::default());
+            s.finish_check(1000, false, Ok(chosen.clone()));
+            s.when_done();
+            s.finish_check(1001, false, Ok(found.clone()));
+            let downloads = download(starts(&mut s, at_once));
+            if same {
+                assert_eq!(downloads, Some(chosen.clone()));
+                assert_eq!(s.notice(1001), Some(Notice::Downloading(None)));
+            } else {
+                assert_eq!(downloads, None, "{found:?}");
+                assert_eq!((&s.phase, &s.chosen), (&Phase::Idle, &None));
+                let offers = Some(Notice::Available(found.version.clone()));
+                assert_eq!(s.notice(1001), offers, "it is asked about");
+            }
+        }
+
+        // A finished version was chosen, and a Beta comes, asked for since.
+        let mut s = State::new("0.3.4", true, Saved::default());
+        s.finish_check(1000, false, Ok(release("0.3.5")));
+        s.when_done();
+        s.beta_updates = true;
+        let next = "0.3.6-beta.20261201.40";
+        s.finish_beta(Ok(beta(next)));
+        s.finish_check(1001, true, Ok(release("0.3.5")));
+        assert_eq!(download(starts(&mut s, at_once)), None);
+        assert_eq!(s.notice(1001), Some(Notice::Available(next.into())));
+    }
+}
+
+/// After a failed update the window offers Try again while the launch check
 /// of the saved release runs. Until it answers, Try again starts nothing; a
 /// download already asked for checks the release again before it starts.
 #[test]
@@ -1104,21 +1259,21 @@ fn try_again_waits_for_the_launch_check_of_a_saved_release() {
     };
     // Withdrawn on the website.
     let mut s = failed();
-    assert!(failed_message(&s).starts_with("The update was cancelled"));
+    assert_eq!(failed_as(&s), Failure::Stopped);
     assert!(s.rechecking());
-    assert!(s.update_now(false).is_none(), "Try again waits");
+    assert!(s.update_now().is_none(), "Try again waits");
     assert!(matches!(s.phase, Phase::Failed(_)));
     s.finish_check(now + 1, false, Ok(release("0.3.1")));
     assert!(!s.rechecking());
-    assert!(s.update_now(false).is_none(), "nothing newer to install");
+    assert!(s.update_now().is_none(), "nothing newer to install");
     // Replaced by a newer release: that one is installed.
     let mut s = failed();
     s.finish_check(now + 1, false, Ok(release("0.3.3")));
-    assert!(matches!(s.update_now(false), Some(Command::Download(r)) if r.version == "0.3.3"));
+    assert!(matches!(s.update_now(), Some(Command::Download(r)) if r.version == "0.3.3"));
     // Offline: the saved release, as before.
     let mut s = failed();
     s.finish_check(now + 1, false, Err(UpdateError::Network("offline".into())));
-    assert!(matches!(s.update_now(false), Some(Command::Download(r)) if r.version == "0.3.2"));
+    assert!(matches!(s.update_now(), Some(Command::Download(r)) if r.version == "0.3.2"));
 
     // Through the worker: a download asked for before a check replaced the
     // release stops without a request and the new answer is offered. The
@@ -1126,7 +1281,7 @@ fn try_again_waits_for_the_launch_check_of_a_saved_release() {
     let site = serve(Box::new(|_, _| (404, vec![], Vec::new())));
     let mut s = failed();
     s.finish_check(now + 1, false, Err(UpdateError::Network("offline".into())));
-    let Some(Command::Download(chosen)) = s.update_now(false) else {
+    let Some(Command::Download(chosen)) = s.update_now() else {
         panic!("no download");
     };
     s.finish_check(now + 2, false, Ok(release("0.3.3")));
@@ -1166,42 +1321,34 @@ fn a_worker_that_cannot_start_does_not_hold_the_saved_release() {
 fn update_now_while_streaming_can_be_forced_or_cancelled() {
     let mut s = state(Saved::default());
     s.finish_check(1000, false, Ok(release("0.3.2")));
-    s.update_now(true);
+    s.when_done();
     s.cancel();
     assert_eq!(s.notice(1000), Some(Notice::Available("0.3.2".into())));
-    s.update_now(true);
+    s.when_done();
     assert!(matches!(s.force_now(), Some(Command::Download(_))));
     s.download_finished(Ok(PathBuf::from("setup.exe")));
-    assert!(s.take_ready(true).is_some(), "forced: the stream may end");
+    assert!(taken(&mut s, true).is_some(), "forced: the stream may end");
 }
 
 #[test]
 fn failures_show_a_plain_message_and_can_be_retried() {
     let mut s = state(Saved::default());
     s.finish_check(1000, false, Ok(release("0.3.2")));
-    assert!(s.update_now(false).is_some());
-    assert!(s.update_now(false).is_none(), "one download at a time");
+    assert!(s.update_now().is_some());
+    assert!(s.update_now().is_none(), "one download at a time");
     s.download_finished(Err(UpdateError::UnsafeDownload("SHA-256 mismatch".into())));
-    assert_eq!(
-        s.notice(1000),
-        Some(Notice::Failed(
-            "The downloaded update did not pass its safety check, so it was not installed.".into()
-        ))
-    );
-    assert!(s.update_now(false).is_some(), "Try again");
+    assert_eq!(s.notice(1000), Some(Notice::Failed(Failure::Damaged)));
+    assert!(s.update_now().is_some(), "Try again");
     s.download_finished(Ok(PathBuf::from("setup.exe")));
-    s.take_ready(false).unwrap();
+    taken(&mut s, false).unwrap();
     s.install_failed(&UpdateError::Launch("denied".into()));
     assert_eq!(s.saved.pending, None);
-    assert_eq!(
-        s.notice(1000),
-        Some(Notice::Failed("The update could not start.".into()))
-    );
+    assert_eq!(s.notice(1000), Some(Notice::Failed(Failure::Start)));
     for error in [
         UpdateError::Network("x".into()),
         UpdateError::BadManifest("x".into()),
     ] {
-        assert!(error.message().contains("internet connection"));
+        assert_eq!(Failure::from(&error), Failure::Download);
     }
 }
 
@@ -1213,19 +1360,12 @@ fn relaunch_reports_whether_the_update_finished() {
         ..Saved::default()
     };
     let updated = State::new("0.3.2", true, pending("0.3.1", "0.3.2"));
-    assert_eq!(updated.notice(0), Some(Notice::Updated("0.3.2".into())));
+    assert_eq!(updated.notice(0), Some(Notice::Updated));
     assert_eq!(updated.saved.pending, None);
+    assert_eq!(updated.updated_from.as_deref(), Some("0.3.1"));
 
     let failed = State::new("0.3.1", true, pending("0.3.1", "0.3.2"));
-    match failed.notice(0) {
-        Some(Notice::Failed(message)) => {
-            assert!(
-                message.contains("you still have version 0.3.1"),
-                "{message}"
-            )
-        }
-        other => panic!("{other:?}"),
-    }
+    assert_eq!(failed.notice(0), Some(Notice::Failed(Failure::Unknown)));
     assert_eq!(failed.saved.pending, None, "reported once");
 }
 
@@ -1295,6 +1435,14 @@ fn the_app_closes_only_after_the_helper_takes_over() {
         0,
         "the stuck helper is stopped"
     );
+}
+
+/// What the worker is given to install, without the words of the window.
+fn taken(state: &mut State, streaming: bool) -> Option<(PathBuf, Release)> {
+    match state.take_ready(streaming)? {
+        Command::Install(path, release, _) => Some((path, release)),
+        _ => panic!("not an install"),
+    }
 }
 
 /// Setup installs into its own folder and the helper starts the exe that
@@ -1440,16 +1588,16 @@ fn helper_arguments_survive_windows_quoting() {
 fn a_stream_that_starts_during_the_handoff_sends_the_update_back_to_waiting() {
     let mut s = state(Saved::default());
     s.finish_check(1000, false, Ok(release("0.3.2")));
-    s.update_now(false);
+    s.update_now();
     s.download_finished(Ok(PathBuf::from("setup.exe")));
-    let (path, _) = s.take_ready(false).unwrap();
+    let (path, _) = taken(&mut s, false).unwrap();
     assert_eq!(s.phase, Phase::Installing);
     // The worker found an iPad had connected; it gives the installer back.
     s.requeue(path.clone());
     assert_eq!(s.phase, Phase::Queued(Some(path)));
     assert_eq!(s.saved.pending, None);
     assert!(!s.close, "nothing closes");
-    assert_eq!(s.notice(1000), Some(Notice::Queued("0.3.2".into())));
+    assert_eq!(s.notice(1000), Some(Notice::Queued));
     // When the stream stops, the same verified download is used again.
     let start = Instant::now();
     assert!(s.tick(false, start).is_none());
@@ -1510,7 +1658,7 @@ fn worker(state: State, session: SharedSession) -> Worker {
         path: None,
         endpoints: Endpoints::production(),
         session,
-        wake: Arc::new(|_| {}),
+        wake: Arc::new(|| {}),
     }
 }
 
@@ -1525,7 +1673,7 @@ fn stop_and_update_ends_the_stream_and_hands_over() {
     let ready = |force: bool| {
         let mut s = state(Saved::default());
         s.finish_check(1000, false, Ok(release("0.3.2")));
-        s.update_now(true);
+        s.when_done();
         if force {
             s.force_now();
         }
@@ -1535,13 +1683,13 @@ fn stop_and_update_ends_the_stream_and_hands_over() {
             // just before the handoff.
             s.phase = Phase::Ready(setup.clone());
         }
-        let (path, release) = s.take_ready(false).unwrap();
+        let (path, release) = taken(&mut s, false).unwrap();
         (s, path, release)
     };
 
     let (s, path, release) = ready(false);
     let waiting = worker(s, streaming_session(peer));
-    waiting.install(&path, &release);
+    waiting.install(&path, &release, &WindowWords::default());
     assert_eq!(
         waiting.state.lock().phase,
         Phase::Queued(Some(setup.clone()))
@@ -1550,7 +1698,7 @@ fn stop_and_update_ends_the_stream_and_hands_over() {
 
     let (s, path, release) = ready(true);
     let forced = worker(s, streaming_session(peer));
-    forced.install(&path, &release);
+    forced.install(&path, &release, &WindowWords::default());
     let state = forced.state.lock();
     assert!(
         !matches!(state.phase, Phase::Queued(_)),
@@ -1559,16 +1707,14 @@ fn stop_and_update_ends_the_stream_and_hands_over() {
     );
     // There is no helper next to the test binary, so the handoff itself fails
     // after the stream has ended; the app shows that and stays open.
-    assert_eq!(
-        state.phase,
-        Phase::Failed("The update could not start.".into())
-    );
+    assert_eq!(state.phase, Phase::Failed(Failure::Start));
     let mut session = forced.session.lock();
     assert!(!session.is_active(), "the stream ended");
     let sent = session.tick(&StreamSource, false, Instant::now());
     assert!(sent.client_lost);
     assert!(sent.replies.is_empty());
-    let (to, datagram) = sent.goodbye.expect("a goodbye");
+    let goodbye = sent.goodbye.expect("a goodbye");
+    let (to, datagram) = (goodbye.peer, goodbye.bye);
     assert_eq!(to, peer);
     assert!(matches!(
         parse_control(&datagram),
@@ -1587,22 +1733,19 @@ fn stop_and_update_ends_the_stream_and_hands_over() {
 fn a_failed_helper_keeps_the_app_open_with_a_message() {
     let mut s = state(Saved::default());
     s.finish_check(1000, false, Ok(release("0.3.2")));
-    s.update_now(false);
+    s.update_now();
     s.download_finished(Ok(PathBuf::from("setup.exe")));
-    s.take_ready(false).unwrap();
+    taken(&mut s, false).unwrap();
     assert!(!s.close, "nothing closes before the helper answers");
-    assert_eq!(s.notice(1000), Some(Notice::Installing("0.3.2".into())));
+    assert_eq!(s.notice(1000), Some(Notice::Installing));
     s.install_failed(&UpdateError::Launch("the update helper stopped".into()));
     assert!(!s.close);
     assert_eq!(s.saved.pending, None);
-    assert_eq!(
-        s.notice(1000),
-        Some(Notice::Failed("The update could not start.".into()))
-    );
+    assert_eq!(s.notice(1000), Some(Notice::Failed(Failure::Start)));
     // Try again, and this time the helper answers.
-    s.update_now(false);
+    s.update_now();
     s.download_finished(Ok(PathBuf::from("setup.exe")));
-    s.take_ready(false).unwrap();
+    taken(&mut s, false).unwrap();
     s.install_started();
     assert!(s.close);
 }
@@ -1618,7 +1761,7 @@ fn an_update_and_a_restart_never_hand_over_together() {
         let mut s = state(Saved::default());
         s.gate = gate.clone();
         s.finish_check(1000, false, Ok(release("0.3.2")));
-        s.update_now(false);
+        s.update_now();
         s.download_finished(Ok(PathBuf::from("setup.exe")));
         s
     };
@@ -1626,13 +1769,13 @@ fn an_update_and_a_restart_never_hand_over_together() {
     // A restart first: the update stays ready, saying it installs.
     gate.claim(Handoff::Restart).unwrap();
     let mut s = ready();
-    assert_eq!(s.take_ready(false), None);
+    assert_eq!(taken(&mut s, false), None);
     assert_eq!(s.phase, Phase::Ready(PathBuf::from("setup.exe")));
     assert_eq!(s.saved.pending, None);
-    assert_eq!(s.notice(1000), Some(Notice::Installing("0.3.2".into())));
+    assert_eq!(s.notice(1000), Some(Notice::Installing));
     // The restart failed and this copy stays: the update goes ahead.
     gate.release(Handoff::Restart);
-    assert!(s.take_ready(false).is_some());
+    assert!(taken(&mut s, false).is_some());
 
     // The update first: a restart is refused until it fails.
     assert_eq!(gate.claim(Handoff::Restart), Err(Handoff::Update));
@@ -1642,14 +1785,14 @@ fn an_update_and_a_restart_never_hand_over_together() {
     // An iPad connected just before the handoff: back to waiting, and a
     // restart may go meanwhile.
     let mut s = ready();
-    let (path, _) = s.take_ready(false).unwrap();
+    let (path, _) = taken(&mut s, false).unwrap();
     assert_eq!(gate.holder(), Some(Handoff::Update));
     s.requeue(path);
     assert_eq!(gate.holder(), None);
 
     // A helper that took over keeps it while this copy closes.
     let mut s = ready();
-    s.take_ready(false).unwrap();
+    taken(&mut s, false).unwrap();
     s.install_started();
     assert!(s.close);
     assert_eq!(gate.claim(Handoff::Restart), Err(Handoff::Update));
@@ -1696,6 +1839,24 @@ fn mismatch_names_the_older_side() {
     assert_eq!(log.recent(), Some(OlderSide::Ipad));
     log.clear();
     assert_eq!(log.recent(), None);
+}
+
+#[test]
+fn an_updater_that_is_off_never_checks_offers_or_installs() {
+    let updater = Updater::off();
+    assert_eq!(updater.notice(), None);
+    assert_eq!(updater.available_version(), None);
+    assert!(!updater.installs_in_place());
+    // Every request goes nowhere: there is no worker to check, download or
+    // start Setup, and nothing is saved.
+    updater.set_auto(true);
+    updater.check_now();
+    updater.update_now();
+    updater.force_now();
+    assert!(!updater.tick(false));
+    assert_eq!(updater.notice(), None);
+    assert_eq!(updater.available_version(), None);
+    assert!(updater.path.is_none());
 }
 
 // ── Recovery from a failed start or update ──────────────────────────────────
@@ -1859,9 +2020,9 @@ fn pending_saved(from: &str, to: &str, result: Option<&str>) -> (Saved, PathBuf)
     (saved, dir)
 }
 
-fn failed_message(state: &State) -> String {
+fn failed_as(state: &State) -> Failure {
     match state.notice(0) {
-        Some(Notice::Failed(message)) => message,
+        Some(Notice::Failed(failure)) => failure,
         other => panic!("{other:?}"),
     }
 }
@@ -1876,7 +2037,7 @@ fn a_finished_update_is_logged_with_setup_s_exit_code() {
         log.contains("INFO") && log.contains("Update finished from=0.3.4 to=0.3.5 setup_exit=0"),
         "{log}"
     );
-    assert_eq!(state.notice(0), Some(Notice::Updated("0.3.5".into())));
+    assert_eq!(state.notice(0), Some(Notice::Updated));
     assert_eq!(
         (&state.saved.pending, &state.saved.pending_result),
         (&None, &None)
@@ -1913,7 +2074,7 @@ fn a_setup_that_failed_after_installing_the_new_version_is_reported() {
         log.contains("INFO") && log.contains("Update finished from=0.3.4 to=0.3.5 setup_exit=0"),
         "{log}"
     );
-    assert_eq!(notice, Some(Notice::Updated("0.3.5".into())));
+    assert_eq!(notice, Some(Notice::Updated));
     // 20, the driver repair, after the new version was installed.
     let (log, notice) = case("0.3.5", Some("setup_exit=20\n"));
     assert!(
@@ -1922,24 +2083,14 @@ fn a_setup_that_failed_after_installing_the_new_version_is_reported() {
         "{log}"
     );
     assert!(!log.contains("Update finished from"), "{log}");
-    assert_eq!(
-        notice,
-        Some(Notice::Incomplete(
-            "EternalMonitor updated, but the virtual display driver couldn't be repaired. Second screen may not work. Reinstall from the website to fix it.".into()
-        ))
-    );
+    assert_eq!(notice, Some(Notice::Incomplete(LeftOut::SecondScreen)));
     // Any other failure after the new version was installed.
     let (log, notice) = case("0.3.5", Some("setup_exit=4\n"));
     assert!(
         log.contains("Update finished with problems from=0.3.4 to=0.3.5 setup_exit=4"),
         "{log}"
     );
-    assert_eq!(
-        notice,
-        Some(Notice::Incomplete(
-            "Some parts of the update didn't finish. Reinstall from the website.".into()
-        ))
-    );
+    assert_eq!(notice, Some(Notice::Incomplete(LeftOut::Other)));
     // 5 and still the old version: did not finish, as before.
     let (log, notice) = case("0.3.4", Some("setup_exit=5\n"));
     assert!(
@@ -1947,15 +2098,15 @@ fn a_setup_that_failed_after_installing_the_new_version_is_reported() {
             && log.contains("Update did not finish from=0.3.4 to=0.3.5 setup_exit=5"),
         "{log}"
     );
-    assert!(matches!(notice, Some(Notice::Failed(m)) if m.starts_with("The update was cancelled")));
+    assert_eq!(notice, Some(Notice::Failed(Failure::Stopped)));
     // No result from an older helper and the new version: finished.
     let (log, notice) = case("0.3.5", None);
     assert!(
         log.contains("INFO") && log.contains("Update finished from=0.3.4 to=0.3.5"),
         "{log}"
     );
-    assert_eq!(notice, Some(Notice::Updated("0.3.5".into())));
-    // The banner shows once: OK clears it.
+    assert_eq!(notice, Some(Notice::Updated));
+    // It shows once: OK clears it.
     let (saved, dir) = pending_saved("0.3.4", "0.3.5", Some("setup_exit=20\n"));
     let mut state = State::new("0.3.5", true, saved);
     std::fs::remove_dir_all(dir).unwrap();
@@ -1968,16 +2119,11 @@ fn unverified_display_tasks_warn_once_without_reoffering_the_installed_version()
     let (saved, dir) = pending_saved("0.3.4", "0.3.5", Some("setup_exit=21\n"));
     let mut state = State::new("0.3.5", true, saved);
     std::fs::remove_dir_all(dir).unwrap();
-    assert_eq!(
-        state.notice(0),
-        Some(Notice::Incomplete(
-            "Some parts of the update didn't finish. Reinstall from the website.".into()
-        ))
-    );
+    assert_eq!(state.notice(0), Some(Notice::Incomplete(LeftOut::Other)));
     assert_eq!(state.saved.pending, None);
     assert_eq!(state.saved.pending_result, None);
     state.later(0);
-    assert_eq!(state.finish_check(1000, false, Ok(release("0.3.5"))), None);
+    state.finish_check(1000, false, Ok(release("0.3.5")));
     assert_eq!(state.notice(1000), None);
     state.finish_check(2000, false, Ok(release("0.3.6")));
     assert_eq!(state.notice(2000), Some(Notice::Available("0.3.6".into())));
@@ -1992,68 +2138,67 @@ fn a_failed_update_is_logged_and_explained_from_the_helper_s_result() {
         std::fs::remove_dir_all(dir).unwrap();
         let state = state.unwrap();
         assert_eq!(state.saved.pending, None, "reported once");
-        (log, failed_message(&state))
+        (log, failed_as(&state))
     };
-    // No result file: an older helper, as before.
-    let (log, message) = case(None);
+    // No result file: an older helper.
+    let (log, failure) = case(None);
     assert!(
         log.contains("WARN")
             && log.contains("Update did not finish from=0.3.4 to=0.3.5 reason=\"no-result\""),
         "{log}"
     );
-    assert!(
-        message.contains("you still have version 0.3.4") && message.contains("click Yes"),
-        "{message}"
-    );
-    // Declined permission prompt or Cancel before installing.
-    let (log, message) = case(Some("setup_exit=2\n"));
-    assert!(log.contains("setup_exit=2 files_in_use=false"), "{log}");
-    assert!(
-        message.starts_with("The update was cancelled, so you still have version 0.3.4."),
-        "{message}"
-    );
-    // Cancel while installing.
-    let (_, message) = case(Some("setup_exit=5\n"));
-    assert!(message.starts_with("The update was cancelled"), "{message}");
-    // The same code after a file in use.
-    let (log, message) = case(Some("setup_exit=5\nfiles_in_use=1\n"));
-    assert!(log.contains("setup_exit=5 files_in_use=true"), "{log}");
-    assert!(
-        message.starts_with("Another program was using EternalMonitor's files")
-            && message.contains("Restart the PC"),
-        "{message}"
-    );
-    // Another copy did not close, so Setup never ran.
-    let (log, message) = case(Some("reason=another-copy-open\n"));
-    assert!(log.contains("reason=another-copy-open"), "{log}");
-    assert!(
-        message.starts_with("Another copy of EternalMonitor was still open"),
-        "{message}"
-    );
-    let (_, message) = case(Some("reason=host-still-open\n"));
-    assert!(
-        message.starts_with("Another copy of EternalMonitor was still open"),
-        "{message}"
-    );
-    // Setup failed.
-    let (log, message) = case(Some("setup_exit=4\n"));
-    assert!(log.contains("setup_exit=4"), "{log}");
-    assert!(
-        message.starts_with("The installer could not finish"),
-        "{message}"
-    );
-    let (_, message) = case(Some("reason=setup-not-started\n"));
-    assert!(
-        message.starts_with("The installer could not finish"),
-        "{message}"
-    );
+    assert_eq!(failure, Failure::Unknown);
+    for (result, line, expected) in [
+        // Declined permission prompt or Cancel before installing.
+        (
+            "setup_exit=2\n",
+            "setup_exit=2 files_in_use=false",
+            Failure::Refused,
+        ),
+        // Cancel while installing.
+        (
+            "setup_exit=5\n",
+            "setup_exit=5 files_in_use=false",
+            Failure::Stopped,
+        ),
+        // The same code after a file in use.
+        (
+            "setup_exit=5\nfiles_in_use=1\n",
+            "setup_exit=5 files_in_use=true",
+            Failure::FilesInUse,
+        ),
+        // Another copy did not close, so Setup never ran.
+        (
+            "reason=another-copy-open\n",
+            "reason=another-copy-open",
+            Failure::StillOpen,
+        ),
+        (
+            "reason=host-still-open\n",
+            "reason=host-still-open",
+            Failure::StillOpen,
+        ),
+        ("setup_exit=4\n", "setup_exit=4", Failure::Setup),
+        (
+            "reason=setup-not-started\n",
+            "reason=setup-not-started",
+            Failure::Start,
+        ),
+    ] {
+        let (log, failure) = case(Some(result));
+        assert!(log.contains(line), "{log}");
+        assert_eq!(failure, expected, "{result}");
+    }
 }
 
 #[test]
 fn the_launch_reports_a_previous_update_once_before_the_window() {
     let (mut saved, dir) = pending_saved("0.3.4", "0.3.5", Some("setup_exit=5\n"));
     let previous = take_pending("0.3.4", &mut saved);
-    assert!(matches!(&previous, Some(Previous::Failed(m)) if m.contains("cancelled")));
+    assert_eq!(
+        previous,
+        Some(("0.3.4".into(), Previous::Failed(Failure::Stopped)))
+    );
     assert_eq!(
         (saved.pending.clone(), saved.pending_result.clone()),
         (None, None)
@@ -2062,7 +2207,7 @@ fn the_launch_reports_a_previous_update_once_before_the_window() {
     let mut state = None;
     let log = logged(|| state = Some(State::resume("0.3.4", true, saved, previous)));
     assert!(!log.contains("Update did not finish"), "{log}");
-    assert!(failed_message(&state.unwrap()).contains("cancelled"));
+    assert_eq!(failed_as(&state.unwrap()), Failure::Stopped);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -2070,12 +2215,12 @@ fn the_launch_reports_a_previous_update_once_before_the_window() {
 fn the_handoff_records_where_the_helper_writes_its_result() {
     let mut s = state(Saved::default());
     s.finish_check(10, false, Ok(release("0.3.2")));
-    s.update_now(false);
+    s.update_now();
     let setup = PathBuf::from("updates")
         .join("0a1b")
         .join("EternalMonitor-Setup-0.3.2.exe");
     s.download_finished(Ok(setup.clone()));
-    s.take_ready(false).unwrap();
+    taken(&mut s, false).unwrap();
     assert_eq!(
         s.saved.pending_result,
         Some(setup.with_file_name(eternal_updater::RESULT_FILE))
@@ -2103,7 +2248,6 @@ fn a_saved_release_is_checked_again_before_it_is_offered() {
     let mut stale = state(saved(now - RECHECK_OFFER));
     assert!(stale.launch_check(now));
     assert_eq!(stale.notice(now), None);
-    assert_eq!(stale.popup(now), None);
     // The website took the release back: it is not offered.
     stale.finish_check(now + 1, false, Ok(release("0.3.1")));
     assert_eq!(stale.notice(now + 1), None);
@@ -2131,17 +2275,10 @@ fn the_update_funnel_is_logged_without_identifiers() {
     let mut s = state(Saved::default());
     let log = logged(|| {
         s.finish_check(10, false, Ok(release("0.3.2")));
-        s.popup_shown("0.3.2");
-        s.popup_shown("0.3.2");
-        s.update_now(false);
+        s.update_now();
     });
     assert!(
         log.contains("Update available version=0.3.2 manual=false"),
-        "{log}"
-    );
-    assert_eq!(
-        log.matches("Update popup shown version=0.3.2").count(),
-        1,
         "{log}"
     );
     assert!(
@@ -2172,8 +2309,7 @@ fn beta(version: &str) -> Release {
         version: version.into(),
         installer: beta_installer(),
         sha256: SHA.into(),
-        recommended: false,
-        note: Some(BETA_NOTE.into()),
+        news: BTreeMap::new(),
         rollout: None,
     }
 }
@@ -2300,12 +2436,6 @@ fn the_beta_release_names_its_version_and_hash_in_the_body_nightly_writes() {
         let listing = parse_beta(&data, &endpoints).unwrap();
         assert_eq!((listing.release, listing.size), (beta(BETA), 9));
     }
-    let shown = Popup {
-        version: BETA.into(),
-        recommended: false,
-        note: Some(BETA_NOTE.into()),
-    };
-    assert_eq!(shown.message(), "An update is available.");
 }
 
 #[test]
@@ -2432,18 +2562,14 @@ fn a_beta_with_a_missing_or_malformed_version_or_hash_is_refused() {
 fn a_stable_install_is_never_offered_a_beta() {
     for current in ["0.3.4", "0.3.4-rc.1"] {
         let mut s = State::new(current, true, Saved::default());
-        assert!(!s.beta_channel(), "{current}");
+        assert!(!s.beta_updates, "{current}");
         // Even with a Beta saved (an install that was a Beta before).
         s.finish_beta(Ok(beta(BETA)));
-        assert_eq!(s.finish_check(1000, false, Ok(release("0.3.3"))), None);
+        s.finish_check(1000, false, Ok(release("0.3.3")));
         assert_eq!(s.notice(1000), None);
-        assert_eq!(s.popup(1000), None);
-        assert!(s.update_now(false).is_none());
+        assert!(s.update_now().is_none());
         // The next stable release is offered as before.
-        assert_eq!(
-            s.finish_check(1000 + DAY, false, Ok(release("0.3.5"))),
-            Some("0.3.5".into())
-        );
+        s.finish_check(1000 + DAY, false, Ok(release("0.3.5")));
         assert_eq!(
             s.notice(1000 + DAY),
             Some(Notice::Available("0.3.5".into()))
@@ -2454,18 +2580,12 @@ fn a_stable_install_is_never_offered_a_beta() {
 #[test]
 fn a_beta_install_is_offered_the_newer_beta_and_never_an_older_one() {
     let mut s = beta_state(Saved::default());
-    assert!(s.beta_channel());
+    assert!(s.beta_updates);
     s.finish_beta(Ok(beta(BETA)));
-    assert_eq!(
-        s.finish_check(1000, false, Ok(release("0.3.4"))),
-        Some(BETA.into())
-    );
+    s.finish_check(1000, false, Ok(release("0.3.4")));
     assert_eq!(s.check, CheckStatus::Available);
     assert_eq!(s.notice(1000), Some(Notice::Available(BETA.into())));
-    let popup = s.popup(1000).unwrap();
-    assert_eq!(popup.title(), format!("EternalMonitor {BETA} is ready"));
-    assert_eq!(popup.note.as_deref(), Some(BETA_NOTE));
-    match s.update_now(false) {
+    match s.update_now() {
         Some(Command::Download(release)) => assert_eq!(release, beta(BETA)),
         _ => panic!("Update now downloads the Beta"),
     }
@@ -2478,14 +2598,10 @@ fn a_beta_install_is_offered_the_newer_beta_and_never_an_older_one() {
     ] {
         let mut s = beta_state(Saved::default());
         s.finish_beta(Ok(beta(version)));
-        assert_eq!(
-            s.finish_check(1000, false, Ok(release("0.3.4"))),
-            None,
-            "{version}"
-        );
+        s.finish_check(1000, false, Ok(release("0.3.4")));
         assert_eq!(s.check, CheckStatus::UpToDate, "{version}");
         assert_eq!(s.notice(1000), None, "{version}");
-        assert!(s.update_now(false).is_none(), "{version}");
+        assert!(s.update_now().is_none(), "{version}");
     }
 }
 
@@ -2493,10 +2609,7 @@ fn a_beta_install_is_offered_the_newer_beta_and_never_an_older_one() {
 fn a_newer_stable_release_wins_over_the_beta() {
     let mut s = beta_state(Saved::default());
     s.finish_beta(Ok(beta(BETA)));
-    assert_eq!(
-        s.finish_check(1000, false, Ok(release("0.3.5"))),
-        Some("0.3.5".into())
-    );
+    s.finish_check(1000, false, Ok(release("0.3.5")));
     assert_eq!(s.notice(1000), Some(Notice::Available("0.3.5".into())));
     assert_eq!(
         s.available().map(|release| release.installer.clone()),
@@ -2551,6 +2664,167 @@ fn a_refused_beta_is_not_offered_and_offline_keeps_the_last_one() {
     assert_eq!(s.saved.beta, None);
 }
 
+/// "You have the latest version" is said only when everything asked for
+/// answered.
+#[test]
+fn a_beta_that_could_not_be_looked_for_is_no_latest_version() {
+    let offline = || Err(UpdateError::Network("offline".into()));
+    let mut wants = State::new("0.3.4", true, Saved::default());
+    wants.beta_updates = true;
+    for mut s in [wants, beta_state(Saved::default())] {
+        s.finish_beta(offline());
+        s.finish_check(1000, true, Ok(release("0.3.4")));
+        assert_eq!(s.check, CheckStatus::Failed);
+        assert_eq!(s.notice(1000), None);
+        // Asked again with GitHub back.
+        s.finish_beta(Ok(beta(OLD_BETA)));
+        s.finish_check(2000, true, Ok(release("0.3.4")));
+        if s.current == OLD_BETA {
+            assert_eq!(s.check, CheckStatus::UpToDate);
+        } else {
+            assert_eq!(s.check, CheckStatus::Available);
+        }
+        // What was found before is offered as ever.
+        s.finish_beta(Ok(beta(BETA)));
+        s.finish_check(3000, true, Ok(release("0.3.4")));
+        s.finish_beta(offline());
+        s.finish_check(4000, true, Ok(release("0.3.4")));
+        assert_eq!(s.check, CheckStatus::Available);
+        assert_eq!(s.notice(4000), Some(Notice::Available(BETA.into())));
+        // Betas were turned off while the check ran.
+        s.finish_beta(offline());
+        s.beta_updates = false;
+        s.finish_check(5000, true, Ok(release("0.3.4")));
+        assert_eq!(s.check, CheckStatus::UpToDate);
+    }
+}
+
+/// A finished version whose user turned on "Get Beta updates": the same
+/// offer and the same refusals as on a Beta, and the way back.
+#[test]
+fn a_finished_version_that_wants_betas_gets_only_signed_ones() {
+    let stable = |saved| {
+        let mut s = State::new("0.3.4", true, saved);
+        s.beta_updates = true;
+        s
+    };
+    let payload = b"MZ fake beta installer";
+    let (_, fetched) = fetch_site(BetaSite::signed(BETA, payload));
+    let mut s = stable(Saved::default());
+    s.finish_beta(Ok(fetched.unwrap()));
+    s.finish_check(1000, true, Ok(release("0.3.4")));
+    // Asked, never by itself.
+    assert_eq!(s.notice(1000), Some(Notice::Available(BETA.into())));
+    assert_eq!(s.phase, Phase::Idle);
+    assert!(matches!(s.update_now(), Some(Command::Download(r)) if r.version == BETA));
+    s.cancel();
+
+    // Signed by somebody else: the production key refuses the test key's.
+    let (endpoints, _) = serve_beta(Arc::new(Mutex::new(BetaSite::signed(BETA, payload))));
+    let forged = fetch_beta(&Endpoints {
+        beta_key: BETA_PUBLIC_KEY,
+        ..endpoints
+    });
+    let mut refused = stable(Saved::default());
+    refused.finish_beta(forged);
+    refused.finish_check(1000, true, Ok(release("0.3.4")));
+    assert_eq!(refused.notice(1000), None);
+    // Nor one older than the newest seen.
+    s.finish_beta(Ok(beta("0.3.5-beta.20261106.22")));
+    s.finish_check(2000, true, Ok(release("0.3.4")));
+    assert_eq!(s.notice(2000), None);
+
+    // Installed, and then the finished version of it comes, in its turn.
+    let mut saved = s.saved.clone();
+    saved.pending = Some(("0.3.4".into(), BETA.into()));
+    saved.rollout_id = install_at_for(0.5, "0.3.5").rollout_id;
+    let mut s = State::new(BETA, true, saved);
+    assert_eq!(s.notice(2000), Some(Notice::Updated));
+    s.later(2000);
+    s.finish_beta(Ok(beta(BETA)));
+    s.finish_check(ROLLOUT_START, false, Ok(staged("0.3.5")));
+    assert_eq!(s.notice(ROLLOUT_START), None);
+    let turn = ROLLOUT_START + 4 * DAY;
+    assert_eq!(s.notice(turn), Some(Notice::Available("0.3.5".into())));
+    // Taken back before anyone clicked.
+    s.finish_check(turn, false, Ok(release("0.3.4")));
+    assert_eq!(s.notice(turn), None);
+    s.finish_check(turn, false, Ok(release("0.3.5")));
+    assert!(s.update_now().is_some());
+
+    // Back on a finished version the next Beta is offered, and with the
+    // switch off only the next finished version.
+    let mut saved = s.saved.clone();
+    saved.pending = Some((BETA.into(), "0.3.5".into()));
+    let mut s = State::new("0.3.5", true, saved);
+    s.beta_updates = true;
+    s.later(turn);
+    let next = "0.3.6-beta.20261201.40";
+    s.finish_beta(Ok(beta(next)));
+    s.finish_check(turn, false, Ok(release("0.3.5")));
+    assert_eq!(s.notice(turn), Some(Notice::Available(next.into())));
+    s.beta_updates = false;
+    assert_eq!(s.notice(turn), None);
+    s.finish_check(turn, false, Ok(release("0.3.6")));
+    assert_eq!(s.notice(turn), Some(Notice::Available("0.3.6".into())));
+}
+
+/// Through the worker: with the switch off no request goes to the Betas.
+/// The pages an automatic check of `version` asks the website and GitHub for.
+fn asked_by(version: &str, gets_betas: bool) -> Vec<String> {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let site = serve(Box::new(move |_, path| {
+        seen.lock().push(path.to_string());
+        (404, vec![], Vec::new())
+    }));
+    let mut s = State::new(version, true, Saved::default());
+    s.beta_updates = gets_betas;
+    let mut worker = worker(
+        s,
+        Arc::new(Mutex::new(crate::transport::session::Session::new(1))),
+    );
+    worker.endpoints = Endpoints::local(&site).unwrap();
+    let (tx, rx) = mpsc::channel();
+    tx.send(Command::Check { manual: false }).unwrap();
+    drop(tx);
+    worker.run(rx);
+    let asked = asked.lock().clone();
+    assert!(asked.contains(&"/latest.json".to_string()), "{asked:?}");
+    asked
+}
+
+#[test]
+fn a_finished_version_never_asks_for_betas_by_itself() {
+    for wants in [false, true] {
+        let asked = asked_by("0.3.4", wants);
+        let betas = asked.iter().any(|path| path.contains("beta"));
+        assert_eq!(betas, wants, "{asked:?}");
+    }
+}
+
+/// From the settings a finished version left behind to what the next one asks
+/// for, at its first start and at every one after it.
+#[test]
+fn old_settings_of_a_finished_version_never_lead_to_the_beta() {
+    use crate::settings::SettingsFile;
+    for beta_updates in ["true", "false"] {
+        let old = format!(
+            r#"{{"bitrate_mbps":15,"target_fps":60,"start_on_boot":true,"check_for_updates":true,"beta_updates":{beta_updates}}}"#
+        );
+        let mut settings: SettingsFile = serde_json::from_str(&old).unwrap();
+        for start in 1..=2 {
+            assert!(!settings.try_beta, "start {start} of {old}");
+            let asked = asked_by("0.4.0", settings.gets_betas("0.4.0"));
+            println!("start {start}, beta_updates {beta_updates}: asked for {asked:?}");
+            assert!(!asked.iter().any(|path| path.contains("beta")), "{asked:?}");
+            // As the window saves them.
+            let saved = serde_json::to_string(&settings).unwrap();
+            settings = serde_json::from_str(&saved).unwrap();
+        }
+    }
+}
+
 #[test]
 fn turning_beta_updates_off_offers_only_stable_releases() {
     let mut s = beta_state(Saved::default());
@@ -2558,12 +2832,8 @@ fn turning_beta_updates_off_offers_only_stable_releases() {
     s.finish_check(1000, false, Ok(release("0.3.4")));
     assert_eq!(s.notice(1000), Some(Notice::Available(BETA.into())));
     s.beta_updates = false;
-    assert!(!s.beta_channel());
     assert_eq!(s.notice(1000), None);
-    assert_eq!(
-        s.finish_check(1000 + DAY, false, Ok(release("0.3.5"))),
-        Some("0.3.5".into())
-    );
+    s.finish_check(1000 + DAY, false, Ok(release("0.3.5")));
     assert_eq!(
         s.notice(1000 + DAY),
         Some(Notice::Available("0.3.5".into()))
@@ -2571,79 +2841,18 @@ fn turning_beta_updates_off_offers_only_stable_releases() {
 }
 
 #[test]
-fn betas_are_announced_at_most_once_a_day_and_never_during_a_stream() {
-    const HOUR: u64 = 60 * 60;
-    let mut s = beta_state(Saved::default());
-    s.finish_beta(Ok(beta(BETA)));
-    assert_eq!(
-        s.finish_check(1000, false, Ok(release("0.3.4"))),
-        Some(BETA.into())
-    );
-    s.popup_closed(1000);
-    // A newer Beta the same day is on the banner, without a notification or
-    // the popup.
-    let next = "0.3.5-beta.20261107.27";
-    s.finish_beta(Ok(beta(next)));
-    assert_eq!(
-        s.finish_check(1000 + HOUR, false, Ok(release("0.3.4"))),
-        None
-    );
-    assert_eq!(s.notice(1000 + HOUR), Some(Notice::Available(next.into())));
-    assert_eq!(s.popup(1000 + DAY - 1), None);
-    // A day on, both come back, also after a restart.
-    let mut s = beta_state(s.saved.clone());
-    assert!(s.popup(1000 + DAY).is_some());
-    assert_eq!(
-        s.finish_check(1000 + DAY, false, Ok(release("0.3.4"))),
-        Some(next.into())
-    );
-    // Not while a stream runs; a check after it announces it.
-    let third = "0.3.5-beta.20261109.28";
-    s.finish_beta(Ok(beta(third)));
-    s.streaming = true;
-    assert_eq!(
-        s.finish_check(1000 + 2 * DAY, false, Ok(release("0.3.4"))),
-        None
-    );
-    s.streaming = false;
-    assert_eq!(
-        s.finish_check(1000 + 2 * DAY + HOUR, false, Ok(release("0.3.4"))),
-        Some(third.into())
-    );
-    // Announced "in the future" (the clock went back) counts as now.
-    s.saved.beta_notified = Some(u64::MAX / 2);
-    s.finish_beta(Ok(beta("0.3.5-beta.20261120.40")));
-    assert_eq!(s.finish_check(20 * DAY, false, Ok(release("0.3.4"))), None);
-    assert_eq!(s.saved.beta_notified, Some(20 * DAY));
-    assert_eq!(
-        s.finish_check(21 * DAY, false, Ok(release("0.3.4"))),
-        Some("0.3.5-beta.20261120.40".into())
-    );
-    // A stable release keeps its own rules, streaming or not.
-    s.streaming = true;
-    assert_eq!(
-        s.finish_check(21 * DAY + HOUR, false, Ok(release("0.3.5"))),
-        Some("0.3.5".into())
-    );
-}
-
-#[test]
-fn later_on_a_beta_covers_newer_betas_for_a_day_but_not_a_stable_release() {
+fn later_on_a_beta_covers_the_next_nights_too() {
     let mut s = beta_state(Saved::default());
     s.finish_beta(Ok(beta(BETA)));
     s.finish_check(1000, false, Ok(release("0.3.4")));
-    s.later(1000);
-    assert_eq!(s.notice(1000), None);
+    assert_eq!(s.later(1000), Some(Again::InAWeek));
     let next = "0.3.5-beta.20261108.27";
     s.finish_beta(Ok(beta(next)));
-    assert_eq!(s.finish_check(2000, false, Ok(release("0.3.4"))), None);
-    assert_eq!(s.notice(1000 + DAY - 1), None);
-    assert_eq!(s.notice(1000 + DAY), Some(Notice::Available(next.into())));
-    s.later(1000 + DAY);
-    s.finish_check(2000 + DAY, false, Ok(release("0.3.5")));
+    s.finish_check(2000, false, Ok(release("0.3.4")));
+    assert_eq!(s.notice(1000 + 7 * DAY - 1), None);
     assert_eq!(
-        s.notice(2000 + DAY),
-        Some(Notice::Available("0.3.5".into()))
+        s.notice(1000 + 7 * DAY),
+        Some(Notice::Available(next.into()))
     );
 }
 
@@ -2655,7 +2864,7 @@ fn relaunch_after_a_beta_update_reports_whether_it_finished() {
         ..Saved::default()
     };
     let updated = State::new(BETA, true, saved.clone());
-    assert_eq!(updated.notice(0), Some(Notice::Updated(BETA.into())));
+    assert_eq!(updated.notice(0), Some(Notice::Updated));
     let failed = State::new(OLD_BETA, true, saved);
     assert!(
         matches!(failed.notice(0), Some(Notice::Failed(_))),
@@ -2972,11 +3181,7 @@ fn a_signed_beta_that_is_not_newer_is_not_offered() {
             s.saved.beta.as_ref().map(|r| r.version.as_str()),
             Some(version)
         );
-        assert_eq!(
-            s.finish_check(1000, false, Ok(release("0.3.4"))),
-            None,
-            "{version}"
-        );
+        s.finish_check(1000, false, Ok(release("0.3.4")));
         assert_eq!(s.notice(1000), None, "{version}");
     }
 }
@@ -3034,7 +3239,7 @@ fn the_worker_reads_the_beta_only_for_a_beta_build_and_again_before_downloading(
             path: None,
             endpoints: endpoints.clone(),
             session: Arc::new(Mutex::new(crate::transport::session::Session::new(1))),
-            wake: Arc::new(|_| {}),
+            wake: Arc::new(|| {}),
         }
         .run(rx);
     };
@@ -3055,7 +3260,7 @@ fn the_worker_reads_the_beta_only_for_a_beta_build_and_again_before_downloading(
         state.lock().notice(now_secs()),
         Some(Notice::Available(BETA.into()))
     );
-    let Some(Command::Download(chosen)) = state.lock().update_now(false) else {
+    let Some(Command::Download(chosen)) = state.lock().update_now() else {
         panic!("Update now downloads the Beta");
     };
     let next = "0.3.5-beta.20261108.27";
@@ -3215,4 +3420,52 @@ fn a_stale_fix_cannot_hide_the_matching_verified_beta() {
         })
         .is_err()
     );
+}
+
+/// Before the cable takes an iPad: only an old reading is repeated, once
+/// however often it is asked for, and never against the user's choice.
+#[test]
+fn the_settings_are_read_again_before_the_cable_takes_an_ipad() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let reads = Arc::new(AtomicUsize::new(0));
+    let served = reads.clone();
+    let base = serve(Box::new(move |_, _| {
+        served.fetch_add(1, Ordering::SeqCst);
+        (404, vec![], vec![])
+    }));
+    const HOUR: u64 = 60 * 60;
+    for (hours, auto, expected, checked) in [
+        (7, true, 1, false),
+        (5, true, 0, false),
+        (7, false, 0, false),
+        // The daily check is due: that reads them, too.
+        (25, true, 1, true),
+    ] {
+        let at = now_secs() - hours * HOUR;
+        let state = State::new(
+            "0.3.4",
+            auto,
+            Saved {
+                checked_at: Some(at),
+                ..Saved::default()
+            },
+        );
+        let worker = Worker {
+            endpoints: Endpoints::local(&base).unwrap(),
+            ..worker(
+                state,
+                Arc::new(Mutex::new(crate::transport::session::Session::new(1))),
+            )
+        };
+        let state = worker.state.clone();
+        let (tx, rx) = mpsc::channel();
+        for _ in 0..3 {
+            tx.send(Command::Settings).unwrap();
+        }
+        drop(tx);
+        reads.store(0, Ordering::SeqCst);
+        worker.run(rx);
+        assert_eq!(reads.load(Ordering::SeqCst), expected, "{hours} h, {auto}");
+        assert_eq!(state.lock().saved.checked_at != Some(at), checked);
+    }
 }

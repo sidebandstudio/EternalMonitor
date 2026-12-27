@@ -56,35 +56,84 @@ final class PairingTests: XCTestCase {
         XCTAssertNil(try store.token(address: "missing:9876"))
     }
 
-    @MainActor func testSheetValidationWrongCodeRetryAndLeadingZero() async {
-        let model = PairingSheetModel()
+    @MainActor func testAWrongCodeClearsAndCanBeTypedAgainAtOnce() async {
+        let model = PairingModel()
+        // The PC asking for a code isn't a refusal.
         model.reject(.unauthorized)
         XCTAssertNil(model.error)
-        for invalid in ["12345", "1234567", "١٢٣٤٥٦", "12 456", "abcdef"] {
-            model.code = invalid
-            XCTAssertNil(model.submit())
-            XCTAssertFalse(model.submitting)
-        }
-        model.code = "001234"
-        XCTAssertEqual(model.submit(), 1234)
-        XCTAssertTrue(model.submitting)
-        XCTAssertNil(model.submit())
-        model.reject(.unauthorized)
-        XCTAssertTrue(model.error?.contains("didn’t match") == true)
+        XCTAssertEqual(model.refusals, 0)
+        model.enter("12345")
+        XCTAssertNil(model.submit(), "five digits")
         XCTAssertFalse(model.submitting)
-        model.code = "567890"
-        XCTAssertEqual(model.submit(), 567890)
+        model.enter("001234")
+        XCTAssertEqual(model.submit(), 1234, "a leading zero")
+        XCTAssertTrue(model.submitting)
+        XCTAssertNil(model.submit(), "one at a time")
+        // Nothing changes the code while the PC checks it.
+        model.enter("9")
+        model.delete()
+        XCTAssertEqual(model.code, "001234")
+
+        model.reject(.unauthorized)
+        XCTAssertNotNil(model.error)
+        XCTAssertFalse(model.submitting)
+        XCTAssertEqual(model.refusals, 1, "one shake")
+        XCTAssertEqual(model.code, "")
+        XCTAssertEqual(model.refused, "001234")
+
+        // The next digit starts over and takes the message away.
+        model.enter("5")
+        XCTAssertEqual(model.code, "5")
         XCTAssertNil(model.error)
+        model.enter("67890")
+        XCTAssertEqual(model.submit(), 567890)
         model.timedOut()
         XCTAssertFalse(model.submitting)
-        XCTAssertTrue(model.error?.contains("did not respond") == true)
+        XCTAssertNotNil(model.error)
+        XCTAssertEqual(model.code, "")
+        XCTAssertEqual(model.refusals, 1, "a PC that didn't answer didn't refuse the code")
     }
 
-    @MainActor func testRateLimitedSheetWaitsFullMinute() async {
-        let model = PairingSheetModel()
+    /// The screen says now that the code goes as it is. The one typed before
+    /// wasn't looked at, so it isn't called wrong, and it isn't sent.
+    @MainActor func testACodeIsTypedAgainOnceItsScreenSaysHowItGoes() async {
+        let model = PairingModel()
+        model.enter("123456")
+        XCTAssertEqual(model.submit(), 123456)
+        model.goes(open: true)
+        model.reject(.unauthorized)
+        XCTAssertTrue(model.isOpen)
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.refusals, 0)
+        XCTAssertEqual(model.code, "")
+        XCTAssertNil(model.submit())
+        model.enter("123456")
+        XCTAssertEqual(model.submit(), 123456)
+        model.goes(open: true)
+        model.reject(.unauthorized)
+        XCTAssertEqual(model.refusals, 1, "this one was")
+    }
+
+    @MainActor func testOnlyDigitsCountAndAPastedCodeReplacesWhatWasThere() async {
+        let model = PairingModel()
+        model.enter("abc")
+        XCTAssertEqual(model.code, "")
+        model.enter("12")
+        model.enter("65 43 21")
+        XCTAssertEqual(model.code, "654321")
+        model.enter("1234567")
+        XCTAssertEqual(model.code, "123456")
+        model.delete()
+        XCTAssertEqual(model.code, "12345")
+        model.enter("٦")
+        XCTAssertEqual(model.submit(), 123456, "digits of another script")
+    }
+
+    @MainActor func testTooManyTriesWaitsAFullMinute() async {
+        let model = PairingModel()
         let now = Date(timeIntervalSince1970: 1000)
-        model.code = "123456"
         model.reject(.rateLimited, now: now)
+        model.enter("123456")
         XCTAssertEqual(model.remaining(at: now), 60)
         XCTAssertEqual(model.remaining(at: now.addingTimeInterval(59.1)), 1)
         XCTAssertNil(model.submit(now: now.addingTimeInterval(59.9)))
@@ -143,11 +192,10 @@ final class PairingControlTests: XCTestCase {
     }
 }
 
-/// On iPadOS 27 the number pad opens over the Pair button, so the sixth
-/// digit pairs by itself. These drive the real sheet's code field.
+/// The sixth digit pairs by itself. These drive the real screen.
 @MainActor
-final class PairingSheetAutoSubmitTests: XCTestCase {
-    private let model = PairingSheetModel()
+final class PairingScreenTests: XCTestCase {
+    private let model = PairingModel()
     private var window: UIWindow!
     private var calls = 0
     private var sent: [UInt32] = []
@@ -155,7 +203,7 @@ final class PairingSheetAutoSubmitTests: XCTestCase {
     override func setUp() async throws {
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
         // Submits as ConnectionManager.submitPairing does.
-        window.rootViewController = UIHostingController(rootView: PairingSheet(model: model, submit: { [unowned self] in
+        window.rootViewController = UIHostingController(rootView: PairingScreen(model: model, pc: Computer(name: "Studio"), submit: { [unowned self] in
             calls += 1
             if let code = model.submit() { sent.append(code) }
         }, cancel: {}))
@@ -169,7 +217,7 @@ final class PairingSheetAutoSubmitTests: XCTestCase {
     }
 
     private func type(_ code: String) {
-        model.code = code
+        model.enter(code)
         spin(0.3)
     }
 
@@ -177,68 +225,27 @@ final class PairingSheetAutoSubmitTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 
-    func testSixthDigitPairsOnceAndNotWhileWaiting() {
+    func testTheSixthDigitPairsOnceAndARefusedCodeCanBeRetyped() {
         type("12345")
         XCTAssertEqual(calls, 0)
-        XCTAssertNil(model.error)
-        type("123456")
+        type("6")
         XCTAssertEqual(sent, [123456])
         XCTAssertTrue(model.submitting)
-        // A seventh digit is trimmed and sends nothing.
-        type("1234567")
-        XCTAssertEqual(model.code, "123456")
+        type("7")
         XCTAssertEqual(calls, 1)
-
-        // A refused code stays in the field without going again, even when
-        // it is typed again.
+        // Typed again while the refused digits still shake.
         model.reject(.unauthorized)
-        spin(0.3)
-        type("12345")
-        type("123456")
-        XCTAssertEqual(calls, 1)
-        // Pasting with spaces completes it too.
-        type("")
-        type("65 43 21")
-        XCTAssertEqual(model.code, "654321")
-        XCTAssertEqual(sent, [123456, 654321])
-
-        // Not during the "Try again in N s" wait.
-        model.reject(.rateLimited)
-        type("65432")
-        type("654320")
-        XCTAssertEqual(calls, 2)
-        XCTAssertEqual(sent, [123456, 654321])
-    }
-
-    /// Select all and paste, or AutoFill, swaps one whole code for another.
-    func testAReplacedCodePairsAfterARefusal() {
-        type("123456")
-        model.reject(.unauthorized)
-        spin(0.3)
         type("654321")
         XCTAssertEqual(sent, [123456, 654321])
-    }
-
-    /// A correction finished while the first code is being checked goes once
-    /// that one is refused, if it is still in the field.
-    func testACorrectionWhileCheckingPairsAfterTheRefusal() {
-        type("123456")
-        type("12345")
-        type("123457")
-        XCTAssertEqual(calls, 1)
+        // The same code goes again too: it was typed again.
         model.reject(.unauthorized)
-        spin(0.3)
-        XCTAssertEqual(sent, [123456, 123457])
-        XCTAssertTrue(model.submitting)
-
-        // One changed back to the code being checked doesn't go again when
-        // that check times out.
-        type("12345")
-        type("123457")
-        model.timedOut()
-        spin(0.3)
-        XCTAssertEqual(calls, 2)
-        XCTAssertEqual(sent, [123456, 123457])
+        spin(0.1)
+        type("654321")
+        XCTAssertEqual(calls, 3)
+        // Not during the "Try again in N s" wait.
+        model.reject(.rateLimited)
+        type("654320")
+        XCTAssertEqual(calls, 3)
     }
 
     /// A code finished during the "Try again in N s" wait goes when it ends.
@@ -246,12 +253,26 @@ final class PairingSheetAutoSubmitTests: XCTestCase {
         type("123456")
         // As if the PC had refused 58.5 s ago, so the wait ends shortly.
         model.reject(.rateLimited, now: Date().addingTimeInterval(-58.5))
-        type("65432")
         type("654321")
         XCTAssertEqual(calls, 1)
         spin(1.5)
         XCTAssertEqual(sent, [123456, 654321])
         spin(1)
         XCTAssertEqual(calls, 2)
+    }
+
+    /// Digits typed on a hardware keyboard reach the screen without a field
+    /// to tap first.
+    func testAHardwareKeyboardTypesTheCode() throws {
+        func responder(in view: UIView) -> UIView? {
+            view.isFirstResponder ? view : view.subviews.lazy.compactMap { responder(in: $0) }.first
+        }
+        // The keyboard comes once the screen has faded in.
+        for _ in 0..<50 where responder(in: window) == nil { spin(0.1) }
+        let keys = try XCTUnwrap(responder(in: window) as? UIView & UIKeyInput)
+        keys.insertText("1")
+        keys.insertText("2")
+        keys.deleteBackward()
+        XCTAssertEqual(model.code, "1")
     }
 }

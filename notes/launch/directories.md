@@ -39,8 +39,7 @@ It's free and open source under MIT, with no account. Both apps come in 11
 languages. The iPad app installs through a public TestFlight beta.
 
 **Platforms.** Windows 10 (1809 or later) and 11, 64-bit. iPadOS 17 or later.
-USB needs Apple's Apple Devices app, on Windows 10 22H2 or Windows 11. Second
-screen is built for Windows 11 and only works on some Windows 10 PCs; mirroring
+For USB, plug in the cable. Second screen is built for Windows 11 and only works on some Windows 10 PCs; mirroring
 works on both.
 
 **Tags.** second monitor, extended display, screen mirroring, tablet as display,

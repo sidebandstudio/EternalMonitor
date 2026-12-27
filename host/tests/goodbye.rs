@@ -5,14 +5,18 @@
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use eternal_host::control::SharedControl;
 use eternal_host::transport::link::{read_datagram, read_preamble, write_datagram, PeerId};
 use eternal_host::transport::session::{ConfigSource, StageFailure, StreamStop};
 use eternal_host::transport::{self};
 use eternal_wire::v2::control::{
-    encode_control, parse_control, ByeReason, ControlMessage, Hello2, StreamConfig, CAP_DECODE_H264,
+    encode_control, parse_control, ByeReason, ControlMessage, Hello2, ScreenState, StreamConfig,
+    CAP_DECODE_H264, MODE_TABLET, SCREEN_MODE,
 };
 use tokio::sync::mpsc;
+
+#[path = "support/free_port.rs"]
+mod free_port;
+use free_port::on_a_free_port;
 
 /// The tests share ETERNAL_USB_DIRECT; run them one at a time.
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -62,14 +66,6 @@ fn is_bye(bytes: &[u8], reason: ByeReason) -> bool {
     matches!(parse_control(bytes), Ok((_, ControlMessage::Bye(said))) if said == reason)
 }
 
-/// The transport binds every address, so the port must be free on all.
-fn free_udp_port() -> u16 {
-    std::net::UdpSocket::bind("0.0.0.0:0")
-        .and_then(|s| s.local_addr())
-        .map(|a| a.port())
-        .unwrap()
-}
-
 /// How the stream ends.
 #[derive(Clone, Copy)]
 enum End {
@@ -82,7 +78,23 @@ enum End {
     /// The encoder kept failing: it closed its channel as it exited, and the
     /// supervisor, on hearing why, gave up (the storm brake).
     GaveUp,
+    /// The iPad becomes a graphics tablet.
+    Mode,
 }
+
+/// The screen as the iPad hears it with [`End::Mode`].
+const TABLET: ScreenState = ScreenState {
+    handled: 0,
+    can: 1 << SCREEN_MODE,
+    busy: 1 << SCREEN_MODE,
+    modes: 0x0E,
+    mode: MODE_TABLET,
+    side: 0,
+    turn: 0,
+    text: 0,
+    fit: 0,
+    sound: 0,
+};
 
 /// How the transport stops after the stream ended.
 enum Stop {
@@ -93,10 +105,16 @@ enum Stop {
     EncoderEof,
 }
 
-/// Runs the transport with a UDP iPad, ends the stream the given way, stops
-/// the transport the given way and counts the goodbyes the iPad received
-/// with `reason`.
+/// How many goodbyes with `reason` a UDP iPad received: the stream ended and
+/// the transport stopped the given way.
 fn udp_goodbyes(end: End, stop: Stop, reason: ByeReason) -> usize {
+    let heard = udp_heard(end, stop);
+    let goodbyes = heard.iter().filter(|bytes| is_bye(bytes, reason));
+    goodbyes.count()
+}
+
+/// Everything that iPad received.
+fn udp_heard(end: End, stop: Stop) -> Vec<Vec<u8>> {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     eternal_host::clock::init();
     // Never reach a real iPad: this unreachable endpoint stands in for USB.
@@ -107,8 +125,7 @@ fn udp_goodbyes(end: End, stop: Stop, reason: ByeReason) -> usize {
         .unwrap();
     runtime.block_on(async {
         let ipad = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let port = free_udp_port();
-        let shared = SharedControl::new(port, 10_000_000);
+        let (port, shared) = on_a_free_port(10_000_000);
         shared.pairing.lock().required = false;
         shared.running.store(true, Ordering::SeqCst);
         let peer = PeerId::udp(ipad.local_addr().unwrap());
@@ -142,6 +159,10 @@ fn udp_goodbyes(end: End, stop: Stop, reason: ByeReason) -> usize {
                     StreamStop::GaveUp(StageFailure::Encoder),
                 );
             }
+            End::Mode => {
+                let why = StreamStop::ModeChange(Some(TABLET));
+                eternal_host::diagnostics::stop_session(&shared, why);
+            }
             End::Update => assert!(shared.session.lock().begin_update(true)),
             End::Quit => eternal_host::diagnostics::log_session_end_at_quit(&shared),
             End::Restart => {
@@ -171,13 +192,13 @@ fn udp_goodbyes(end: End, stop: Stop, reason: ByeReason) -> usize {
             "the goodbye was not left behind"
         );
         let mut bytes = [0; 2048];
-        let mut goodbyes = 0;
+        let mut heard = Vec::new();
         while let Ok(Ok((len, _))) =
             tokio::time::timeout(Duration::from_millis(100), ipad.recv_from(&mut bytes)).await
         {
-            goodbyes += usize::from(is_bye(&bytes[..len], reason));
+            heard.push(bytes[..len].to_vec());
         }
-        goodbyes
+        heard
     })
 }
 
@@ -237,8 +258,7 @@ fn a_stop_during_startup_still_says_goodbye() {
         .unwrap();
     let goodbyes = runtime.block_on(async {
         let ipad = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let port = free_udp_port();
-        let shared = SharedControl::new(port, 10_000_000);
+        let (port, shared) = on_a_free_port(10_000_000);
         shared.pairing.lock().required = false;
         // The new generation's `running`, re-armed before its threads start.
         shared.running.store(true, Ordering::SeqCst);
@@ -288,6 +308,28 @@ fn a_restart_tells_the_ipad_to_connect_again() {
     );
 }
 
+/// The iPad hears the new mode before the first goodbye, so it follows the
+/// change and never takes it for a lost PC.
+#[test]
+fn a_change_of_mode_is_said_before_the_goodbye() {
+    let heard: Vec<ControlMessage> = udp_heard(End::Mode, Stop::Shutdown)
+        .iter()
+        .filter_map(|bytes| Some(parse_control(bytes).ok()?.1))
+        .filter(|said| {
+            matches!(
+                said,
+                ControlMessage::ScreenState(_) | ControlMessage::Bye(_)
+            )
+        })
+        .collect();
+    let state = ControlMessage::ScreenState(TABLET);
+    let bye = ControlMessage::Bye(ByeReason::Error);
+    assert_eq!(
+        heard,
+        [&state, &state, &state, &bye, &bye, &bye].map(Clone::clone)
+    );
+}
+
 /// Over USB the goodbye is queued for a writer task; the transport must wait
 /// for it to be written, and not wait long. The tunnel itself belongs to the
 /// process-wide USB hub, which keeps it open across pipeline stops, so the
@@ -317,8 +359,7 @@ fn usb_goodbye(end: End, reason: ByeReason) {
             "ETERNAL_USB_DIRECT",
             listener.local_addr().unwrap().to_string(),
         );
-        let port = free_udp_port();
-        let shared = SharedControl::new(port, 10_000_000);
+        let (port, shared) = on_a_free_port(10_000_000);
         shared.pairing.lock().required = false;
         shared.running.store(true, Ordering::SeqCst);
         let (_nal_tx, nal_rx) = mpsc::channel(4);
@@ -350,7 +391,7 @@ fn usb_goodbye(end: End, reason: ByeReason) {
         tokio::time::sleep(Duration::from_millis(40)).await;
         match end {
             End::Update => assert!(shared.session.lock().begin_update(true)),
-            End::Quit | End::Restart | End::GaveUp => {
+            End::Quit | End::Restart | End::GaveUp | End::Mode => {
                 eternal_host::diagnostics::log_session_end_at_quit(&shared)
             }
         }

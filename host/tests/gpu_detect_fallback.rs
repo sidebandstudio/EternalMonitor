@@ -49,6 +49,8 @@ fn notice_after_stage(gpu: GpuInfo, chosen: Option<&str>) -> (bool, bool) {
             width,
             height,
             cached: false,
+            #[cfg(target_os = "macos")]
+            surface: None,
         });
         std::thread::sleep(Duration::from_millis(20));
     }

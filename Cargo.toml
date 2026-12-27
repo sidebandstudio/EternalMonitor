@@ -1,12 +1,25 @@
 # docs/ contains the static website (GitHub Pages). Never write build output here.
 [workspace]
-members = ["host", "proto", "updater"]
+members = ["camera", "credstore", "host", "proto", "updater"]
 exclude = ["vendor"]
 resolver = "2"
 
 [profile.release]
 strip = "symbols"
 opt-level = 3
+
+# The transport tests do thousands of handshakes. Unoptimized, curve25519-dalek
+# and what it calls made them take four minutes on x86. Only these dependencies
+# are optimized in debug builds; the workspace's own crates still build fast.
+[profile.dev.package]
+curve25519-dalek.opt-level = 3
+snow.opt-level = 3
+sha2.opt-level = 3
+blake2.opt-level = 3
+chacha20.opt-level = 3
+chacha20poly1305.opt-level = 3
+poly1305.opt-level = 3
+subtle.opt-level = 3
 
 # Patched copies of upstream crates; vendor/README.md says why.
 [patch.crates-io]

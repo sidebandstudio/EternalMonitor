@@ -82,7 +82,7 @@ PY
     rm -f "$sim_log"
 
     echo "==> [$mode] host on 127.0.0.1:$PORT (synthetic pointer, ${SIZE}, ${FPS} fps)"
-    APPDATA="$dir/state" ETERNAL_HEADLESS=1 ETERNAL_E2E_LOG=1 ETERNAL_CAPTURE=synthetic \
+    APPDATA="$dir/state" ETERNAL_HEADLESS=1 ETERNAL_TRANSPORT_V3=0 ETERNAL_E2E_LOG=1 ETERNAL_CAPTURE=synthetic \
     ETERNAL_SYNTH_POINTER=1 ETERNAL_SYNTH_SIZE="$SIZE" ETERNAL_ENCODER=libx264 ETERNAL_FPS="$FPS" \
         "$ROOT/target/release/eternal-host" "$PORT" >"$dir/host.log" 2>&1 &
     HOST_PID=$!
@@ -91,7 +91,7 @@ PY
     echo "==> [$mode] app, EM_DRAWS_POINTER=$draws"
     SIMCTL_CHILD_EM_AUTOCONNECT="127.0.0.1:$PORT" SIMCTL_CHILD_EM_E2E_LOG=1 \
     SIMCTL_CHILD_EM_USB_PORT=0 SIMCTL_CHILD_EM_DRAWS_POINTER="$draws" \
-        xcrun simctl launch "$UDID" com.eternal.monitor -didSeeOnboarding YES -allowUSB NO \
+        xcrun simctl launch "$UDID" com.eternal.monitor -didSeeOnboarding YES -privateConnection NO -allowUSB NO \
         -playPCaudio NO -targetFPS "$FPS" >/dev/null
 
     local waited=0

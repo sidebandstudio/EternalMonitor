@@ -17,7 +17,7 @@ enum RemoteConfig {
     static let maxAge: TimeInterval = 14 * 24 * 60 * 60
 
     /// `ipad.rollout: {"start": "2026-11-02T00:00:00Z", "days": 3}`: installs
-    /// see the TestFlight banner and popup spread evenly over `days`.
+    /// see the TestFlight banner spread evenly over `days`.
     /// Settings always shows the waiting update.
     struct Rollout: Equatable {
         let start: Date

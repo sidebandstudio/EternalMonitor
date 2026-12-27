@@ -23,7 +23,12 @@ use eternal_host::encoder::{
 };
 use eternal_host::gpu::GpuInfo;
 use eternal_host::stats::PIPELINE_STATS;
+use eternal_host::transport::link::PeerId;
+use eternal_host::transport::session::ConfigSource;
 use eternal_wire::h264::{contains_nal_type, nal_type, parse_annex_b_units};
+use eternal_wire::v2::control::{
+    ControlMessage, Hello2, StreamConfig, CAP_DECODE_H264, CAP_DECODE_HEVC,
+};
 use ffmpeg_next::codec::Id;
 
 /// The encode stage's state is process-wide: PIPELINE_STATS, the encoders
@@ -164,6 +169,50 @@ fn amf_opens(_: &Serial, name: &str) -> bool {
     encoder.open().is_ok()
 }
 
+/// Connects an iPad, which decodes H.264 and HEVC.
+fn connect_ipad(shared: &SharedControl) {
+    struct Host;
+    impl ConfigSource for Host {
+        fn stream_config(&self) -> StreamConfig {
+            StreamConfig {
+                stream_epoch: 1,
+                width: LARGE.0 as u16,
+                height: LARGE.1 as u16,
+                fps: 60,
+                codec: 0,
+                flags: 0,
+                bitrate_bps: 8_000_000,
+            }
+        }
+
+        fn host_name(&self) -> String {
+            "test".into()
+        }
+    }
+    let hello = ControlMessage::Hello2(Hello2 {
+        proto_min: 2,
+        proto_max: 2,
+        client_nonce: 1,
+        listen_port: 0,
+        decoder_caps: CAP_DECODE_H264 | CAP_DECODE_HEVC,
+        feature_caps: 0,
+        screen_px_w: 2388,
+        screen_px_h: 1668,
+        screen_pt_w: 1194,
+        screen_pt_h: 834,
+        refresh_hz: 60,
+        device_name: "encoder test".into(),
+        device_id: 0,
+        preferred_fps: 0,
+        auth_token: [0; 16],
+        pairing_code: 0,
+    });
+    let peer = PeerId::udp(([127, 0, 0, 1], 50_000).into());
+    let mut session = shared.session.lock();
+    session.handle_control(peer, 0, hello, &Host, Instant::now());
+    assert!(session.client_supports_hevc());
+}
+
 struct StageRun {
     packets: Vec<NALUnit>,
     software_fallback: bool,
@@ -206,6 +255,9 @@ fn run_stage_once(
     let (tx, mut rx) = tokio::sync::mpsc::channel(NAL_CHANNEL_CAPACITY);
     let shared = SharedControl::new(0, 8_000_000);
     shared.running.store(true, Ordering::SeqCst);
+    connect_ipad(&shared);
+    // On where the test runs on a Mac.
+    shared.hevc_enabled.store(false, Ordering::SeqCst);
     PIPELINE_STATS.lock().mark_pipeline_started();
     let gpu = GpuInfo {
         encoder_name: encoder.to_string(),
@@ -243,6 +295,8 @@ fn run_stage_once(
             data: Arc::new(data),
             width,
             height,
+            #[cfg(target_os = "macos")]
+            surface: None,
             cached: false,
         });
     };
@@ -683,6 +737,53 @@ fn amf_hevc_follows_capture_mode_changes() {
     assert_follows_mode_changes(&run, Id::HEVC);
 }
 
+/// AMF's H.264 encoder refuses 5120 pixels, so the processor encoded such a
+/// monitor. The card encodes it as HEVC, at its full size, without HEVC
+/// being chosen in Settings.
+#[test]
+fn a_very_wide_screen_streams_from_the_card_as_hevc() {
+    let serial = serial();
+    if !amf_available(&serial, "hevc_amf") {
+        return;
+    }
+    let wide = (5120, 1440);
+    let run = run_stage(&serial, "h264_amf", |_| wide, None);
+    assert!(!run.software_fallback, "the processor encoded it");
+    assert_eq!(run.codec_name, "HEVC (AMF)");
+    assert_hevc_keyframe(&run.packets[0], "the first packet");
+    let pictures = decode(Id::HEVC, &run.packets.iter().collect::<Vec<_>>());
+    assert!(!pictures.is_empty());
+    for (width, height, _) in pictures {
+        assert_eq!((width, height), wide);
+    }
+}
+
+/// The same monitor turned to portrait, which the reference Radeon refuses
+/// as HEVC too. The processor encodes it from the first frame on, and the
+/// window doesn't ask for a driver update, which wouldn't help. A card that
+/// takes it streams it as HEVC.
+#[test]
+fn a_very_tall_screen_streams_without_a_driver_note() {
+    let serial = serial();
+    if !amf_available(&serial, "hevc_amf") {
+        return;
+    }
+    let tall = (1440, 5120);
+    PIPELINE_STATS.lock().driver_update_vendors.clear();
+    let run = run_stage(&serial, "h264_amf", |_| tall, None);
+    assert!(!run.software_fallback, "reported as a fallback");
+    assert_eq!(PIPELINE_STATS.lock().driver_update_vendors, []);
+    let codec = if run.codec_name == "H.264 (x264)" {
+        Id::H264
+    } else {
+        assert_eq!(run.codec_name, "HEVC (AMF)");
+        Id::HEVC
+    };
+    eprintln!("1440x5120: {}", run.codec_name);
+    let pictures = decode(codec, &run.packets.iter().collect::<Vec<_>>());
+    assert_eq!(pictures[0], (tall.0, tall.1, 0), "the first frame is lost");
+}
+
 #[test]
 fn amf_hevc_honours_keyframe_requests() {
     let serial = serial();
@@ -728,6 +829,7 @@ fn keyframe_on_a_still_desktop_once(serial: &Serial, encoder: &str) -> Option<St
     let (tx, mut rx) = tokio::sync::mpsc::channel(NAL_CHANNEL_CAPACITY);
     let shared = SharedControl::new(0, 8_000_000);
     shared.running.store(true, Ordering::SeqCst);
+    connect_ipad(&shared);
     PIPELINE_STATS.lock().mark_pipeline_started();
     let gpu = GpuInfo {
         encoder_name: encoder.to_string(),
@@ -760,6 +862,8 @@ fn keyframe_on_a_still_desktop_once(serial: &Serial, encoder: &str) -> Option<St
             height,
             // The warm-up's frames are new; the resent one is the cache.
             cached: number == RESENT,
+            #[cfg(target_os = "macos")]
+            surface: None,
         });
     };
 

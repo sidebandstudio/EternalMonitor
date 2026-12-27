@@ -6,11 +6,18 @@
 //! `EM_UPDATER_EXE=<path>` checks another build instead of this one.
 #![cfg(windows)]
 
-/// KnownDLLs the helper may import, plus core API sets (resolved by the
+/// KnownDLLs the helper may import, user32 and gdi32 for its window, plus core API sets (resolved by the
 /// loader's API set schema, never from a folder).
 fn allowed(dll: &str) -> bool {
     let dll = dll.to_ascii_lowercase();
-    ["kernel32.dll", "ntdll.dll", "oleaut32.dll"].contains(&dll.as_str())
+    [
+        "gdi32.dll",
+        "kernel32.dll",
+        "ntdll.dll",
+        "oleaut32.dll",
+        "user32.dll",
+    ]
+    .contains(&dll.as_str())
         || dll.starts_with("api-ms-win-core-")
 }
 
@@ -168,6 +175,8 @@ fn the_allowlist_is_explicit() {
         "KERNEL32.dll",
         "ntdll.dll",
         "OLEAUT32.dll",
+        "USER32.dll",
+        "GDI32.dll",
         "api-ms-win-core-synch-l1-2-0.dll",
     ] {
         assert!(allowed(dll), "{dll}");
@@ -179,6 +188,7 @@ fn the_allowlist_is_explicit() {
         "ucrtbase.dll",
         "version.dll",
         "comctl32.dll",
+        "dwmapi.dll",
     ] {
         assert!(!allowed(dll), "{dll}");
     }

@@ -8,7 +8,7 @@
 //! thread reads the firewall policy at startup and every [`RECHECK`] and logs
 //! the result when it changes.
 //!
-//! The Stream page warns only when the block is certain for the network an
+//! The home page warns only when the block is certain for the network an
 //! iPad would use, and only for what Setup or one switch removes: this
 //! exe's own unscoped Block rule, or "Blocks all incoming connections", on
 //! every profile in use, with a home network address and no iPad connected.
@@ -343,7 +343,7 @@ pub struct Report {
     pub lan: bool,
 }
 
-/// What the Stream page may say: a block certain on every network in use,
+/// What the home page may say: a block certain on every network in use,
 /// and one Setup or a single switch removes. A rule for every program is
 /// only logged.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -719,6 +719,15 @@ pub fn read_count() -> u64 {
 /// The last reading, if the last read worked. `None` off Windows.
 pub fn latest() -> Option<Report> {
     LATEST.lock().ok()?.clone()
+}
+
+/// Debug builds only: the home page shows `report` as the last reading.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn set_test_report(report: Option<Report>) {
+    if let Ok(mut latest) = LATEST.lock() {
+        *latest = report;
+    }
 }
 
 /// Takes one read's result: stores and logs a report when it changes, and
@@ -1522,7 +1531,7 @@ mod tests {
     }
 
     /// The fields the verdict can't do without fail the whole reading,
-    /// which clears what the Stream page shows.
+    /// which clears what the home page shows.
     #[test]
     fn a_failed_action_or_profile_read_fails_the_reading() {
         for broken in ["direction", "action", "enabled", "protocol", "profiles"] {
@@ -1778,7 +1787,7 @@ mod tests {
     }
 
     /// A read that fails drops the last reading, so a block that is gone
-    /// can't stay on the Stream page.
+    /// can't stay on the home page.
     #[test]
     fn a_failed_read_clears_the_last_reading() {
         let blocked = report(&[on(PUBLIC)], &[prompt_block(PUBLIC)]);

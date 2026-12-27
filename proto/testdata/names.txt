@@ -1,0 +1,29 @@
+# What somebody typed | the name it becomes, the same on the computer and on
+# the iPad. \u{..} stands for a character that is hard to see here.
+Main PC|Main PC
+  Main \u{9} PC\u{d}\u{a}|Main PC
+a\u{0}b\u{1b}[31m|a b [31m
+Main\u{a0}\u{3000}PC|Main PC
+\u{202e}CP niaM\u{2066}|CP niaM
+Main \u{202e}PC\u{2069}|Main PC
+<b>{pc}</b> %s %@ $(x)|<b>{pc}</b> %s %@ $(x)
+حاسوب سامي|حاسوب سامي
+山田のPC|山田のPC
+\u{1f468}\u{200d}\u{1f4bb} PC|\u{1f468}\u{200d}\u{1f4bb} PC
+Main PC \u{1f5a5}\u{fe0f}|Main PC \u{1f5a5}\u{fe0f}
+\u{200b}Main PC|\u{200b}Main PC
+\u{301}|\u{301}
+|
+   |
+ \u{200f} \u{a}|
+\u{200b}|
+\u{3164}|
+\u{ad} \u{feff} \u{2060}|
+\u{200d}\u{fe0f}|
+\u{2800}\u{2800}|
+\u{e0001}\u{e007f}|
+\u{115f}\u{1160}\u{ffa0}|
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx yyy|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u{1f468}\u{200d}\u{1f4bb} PC|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u{1f468}…

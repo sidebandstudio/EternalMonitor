@@ -105,10 +105,24 @@ impl Deadline {
 pub const PACE_THRESHOLD_FRAGS: usize = 16;
 /// Datagrams per burst between gaps.
 pub const BATCH_SIZE: usize = 32;
-/// The whole frame must be on the wire within this budget.
+/// The whole frame must be on the wire within this budget, unless it is so
+/// large that its gaps alone would take longer: see [`budget`].
 pub const MAX_SPREAD: Duration = Duration::from_millis(3);
+/// The budget of the largest frames, less than a frame period at 120 fps.
+pub const MAX_LARGE_SPREAD: Duration = Duration::from_millis(8);
 /// Nominal gap between batches (recomputed against the hard budget).
 pub const BATCH_GAP: Duration = Duration::from_micros(250);
+
+/// How long a frame of `frags` datagrams may take. Each batch gets its gap
+/// and as much again to be sent in. Under one budget for every size, a frame
+/// of 700 datagrams ran out of it a third of the way and the rest left in
+/// one burst.
+fn budget(frags: usize) -> Duration {
+    let batches = u32::try_from(frags / BATCH_SIZE).unwrap_or(u32::MAX);
+    (2 * BATCH_GAP)
+        .saturating_mul(batches)
+        .clamp(MAX_SPREAD, MAX_LARGE_SPREAD)
+}
 
 /// Tracks the pacing schedule for one frame's send loop.
 pub struct FramePacer {
@@ -138,9 +152,9 @@ impl FramePacer {
             return Duration::ZERO;
         }
         // Hard budget: whatever the OS did to previous gaps, never let pacing
-        // push the frame past MAX_SPREAD total.
+        // push the frame past its budget.
         let elapsed = now.duration_since(self.started);
-        if elapsed + BATCH_GAP > MAX_SPREAD {
+        if elapsed + BATCH_GAP > budget(self.total_frags) {
             return Duration::ZERO;
         }
         BATCH_GAP
@@ -210,6 +224,28 @@ mod tests {
                 Duration::ZERO,
                 "no further pacing once the budget is spent (datagram {i})"
             );
+        }
+    }
+
+    /// Sending a batch takes a while too: here as long as the gap after it.
+    #[test]
+    fn a_large_frame_is_spread_to_its_end() {
+        let start = Instant::now();
+        for (frags, longest) in [(170, 3), (400, 7), (687, 8)] {
+            let mut pacer = FramePacer::new(frags, start);
+            let (mut now, mut burst, mut largest) = (start, 0, 0);
+            for _ in 0..frags {
+                now += BATCH_GAP / BATCH_SIZE as u32;
+                burst += 1;
+                largest = largest.max(burst);
+                let pause = pacer.after_send(now);
+                if pause > Duration::ZERO {
+                    burst = 0;
+                }
+                now += pause;
+            }
+            assert!(now - start <= Duration::from_millis(longest) + BATCH_GAP * 11);
+            assert!(largest <= frags / 3, "{frags}: a burst of {largest}");
         }
     }
 

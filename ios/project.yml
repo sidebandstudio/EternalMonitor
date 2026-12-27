@@ -15,6 +15,9 @@ packages:
   Opus:
     url: https://github.com/alta/swift-opus.git
     revision: 6f3cb6bd3ffed1fe5f06d00a962d5c191a50daf8
+  # The sealed connection (transport v3).
+  EternalTransportV3:
+    path: EternalTransportV3
 
 targets:
   EternalMonitor:
@@ -22,17 +25,22 @@ targets:
     platform: iOS
     sources:
       - path: EternalMonitor
+      # What each release says is new, shared with the Windows and Mac app.
+      - path: ../i18n/whats-new
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: Opus
         product: Copus
+      - package: EternalTransportV3
     settings:
       base:
         INFOPLIST_FILE: EternalMonitor/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: com.eternal.monitor
-        TARGETED_DEVICE_FAMILY: "2"
+        TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_XR: "NO"
-        MARKETING_VERSION: "0.3.9"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "0.4.0"
+        CURRENT_PROJECT_VERSION: "10"
         DEVELOPMENT_TEAM: "9X79V37Q89"
         CODE_SIGN_STYLE: Automatic
         # Empty except in the TestFlight upload, which signs manually with the
@@ -67,11 +75,16 @@ targets:
       - path: ../proto/testdata
         type: folder
         buildPhase: resources
+      # The PC's side of a sealed connection, and a key store in memory.
+      - path: EternalTransportV3/Tests/EternalTransportV3Tests/Support.swift
+      - path: EternalTransportV3/Tests/EternalTransportV3Tests/InMemoryKeyStore.swift
     dependencies:
       - target: EternalMonitor
+      - package: EternalTransportV3
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSPrincipalClass: TestDefaults
         PRODUCT_BUNDLE_IDENTIFIER: com.eternal.monitor.tests
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/EternalMonitor.app/EternalMonitor"
         BUNDLE_LOADER: "$(TEST_HOST)"

@@ -2,6 +2,10 @@ import Foundation
 
 /// Pure keyboard state. The connection assigns event IDs to all input kinds.
 struct KeyboardRelayMachine {
+    /// Marks the keys of a shortcut typed on the software keyboard, so that a
+    /// Mac presses the key that types the character on its own layout. A PC
+    /// isn't told.
+    var marksTypedKeys = false
     private(set) var sticky = Set<UInt16>()
     private var pressed = Set<UInt16>()
     private var hardwareModifiers: [UInt16: UInt16] = [:]
@@ -103,6 +107,13 @@ struct KeyboardRelayMachine {
         return [event(usage, down: true), event(usage, down: false)] + releaseSticky()
     }
 
+    /// A key that stands for the character it types on a US keyboard.
+    private func typedEvent(_ usage: UInt16, down: Bool) -> WireInputEvent {
+        var typed = event(usage, down: down)
+        if marksTypedKeys { typed.modifiers |= WireInputEvent.keyTyped }
+        return typed
+    }
+
     /// ASCII physical keys for shortcuts from the software keyboard.
     static func asciiKey(_ unit: UInt16) -> (usage: UInt16, shift: Bool)? {
         switch unit {
@@ -132,7 +143,7 @@ struct KeyboardRelayMachine {
                 let shiftHeld = sticky.union(hardwareModifiers.values).contains { Self.modifierBit($0) == 1 }
                 let addShift = key.shift && !shiftHeld
                 if addShift { result.append(event(0xe1, down: true)) }
-                result += [event(key.usage, down: true), event(key.usage, down: false)]
+                result += [typedEvent(key.usage, down: true), typedEvent(key.usage, down: false)]
                 if addShift { result.append(event(0xe1, down: false)) }
                 result += releaseSticky()
             } else {

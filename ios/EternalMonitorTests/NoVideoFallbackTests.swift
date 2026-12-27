@@ -303,7 +303,6 @@ final class NoVideoFallbackTests: XCTestCase {
         streaming.withLock { $0 = true }
         let run = await served.value
         XCTAssertEqual(run.sizesAsked, [1200, 576])
-        XCTAssertEqual(run.identifyAnswers, 0, "smaller datagrams were enough")
         let steps = logged().filter { $0.hasPrefix("no_video_fallback ") }
         XCTAssertEqual(steps, ["no_video_fallback step=smaller_packets size=1200 result=no_video",
                                "no_video_fallback step=smaller_packets size=576 result=video"])

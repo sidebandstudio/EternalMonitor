@@ -29,9 +29,8 @@
 | На компьютер | На iPad или iPhone |
 | --- | --- |
 | **Windows 10 или 11**<br>[Скачать для Windows](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe) | **iPad**<br>[Загрузить в App Store](https://apps.apple.com/app/id6774838098) |
-| **Mac с чипом Apple**<br>[Скачать для Mac](https://eternalmonitor.dev/ru/download.html#mac) | **iPhone и iPhone Duo**<br>[Скачать через TestFlight](https://eternalmonitor.dev/ru/download.html#iphone) |
+| **Mac с чипом Apple**<br>[Скачать для Mac](https://eternalmonitor.dev/ru/download.html#mac) | **iPhone и iPhone Duo**<br>[Загрузить в App Store](https://apps.apple.com/app/id6774838098) |
 
-Для Mac или iPhone установите [0.4 Beta](https://eternalmonitor.dev/ru/download.html?channel=beta) на оба устройства. В ней есть и веб-камера, и Deck.
 Установщик для Windows подписан, а его SHA-256 указан на [странице каждого выпуска](https://github.com/sidebandstudio/EternalMonitor/releases/latest).
 
 ## Что он умеет

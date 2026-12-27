@@ -1,8 +1,8 @@
 # Beta testing (organizer notes)
 
 Notes for coordinating a beta test across mixed hardware. Testers follow
-`SETUP.md`, and the installer adds the shorter `scripts/QUICKSTART.txt` to the
-Start menu. This file is for you, the person handing the build out.
+`SETUP.md`, and the app itself shows how to connect. This file is for you, the
+person handing the build out.
 
 ## Hand out the installer, not the zip
 
@@ -30,11 +30,11 @@ back to Stable by running the Stable installer over it.
   `0.3.4-beta.20261030.12`, shown in Settings and in diagnostics. `<next>` is
   the host's version when it is ahead of the stable release in
   `docs/latest.json`, else that release's next patch. It sorts below `0.3.4`,
-  so Beta users get the next Stable release from the normal update prompt, and
-  Stable users are never offered a Beta build.
-- **Updates on Beta:** a Beta build also reads the `beta` release below and
+  so Beta users get the next Stable release from the normal update prompt.
+  Stable users are offered a Beta build only when they asked for it.
+- **Updates on Beta:** a Beta build, or a Stable one with **Get Beta updates** on, also reads the `beta` release below and
   offers the newer of that Beta and the next Stable release, with the same
-  banner, popup and helper as a Stable update. Beta updates are signed and
+  question and helper as a Stable update. Beta updates are signed and
   verified against a public key pinned in the app: the release must carry
   `beta-manifest.txt` and its Ed25519 signature `beta-manifest.sig`, and the
   manifest's version, SHA-256 and size must match the release body
@@ -52,8 +52,12 @@ back to Stable by running the Stable installer over it.
   `--verify-only` checks what is published. A signed Beta older than one an
   install has already seen is refused, so taking a bad Beta back means
   signing a newer build, not re-signing an older one.
-  A new Beta is announced at most once a day, never during a stream. Settings, General, **Get Beta updates** (shown only on a
-  Beta build) turns this off. Taking a Stable release leaves the Beta channel.
+  Later covers the Betas of the next nights too. Settings, **Try the Beta**,
+  **Get Beta updates** turns this on in a Stable build, where it is off until
+  someone asks for it, and off in a Beta build. A choice made there stays when
+  a Stable release replaces the Beta. For everybody else the switch is on
+  in the Beta and off after that release, on purpose: many install a Beta for
+  one fix and don't want the next one.
   Betas built before this arrived can't update themselves, so their testers
   install one newer Beta by hand.
 - **On GitHub:** each build is a pre-release tagged `beta-<YYYYMMDD>-<sha>`,
@@ -135,16 +139,17 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   BUILD=106 scripts/testflight-local.sh --dry-run
 ```
 
-App Store Connect has required Xcode 26 and the iOS 26 SDK since April 28, 2026.
-The hosted workflow selects Xcode 26.3. A local upload requires a separately
-installed supported Xcode and an explicit `DEVELOPER_DIR`; the simulator suite
+App Store Connect has required Xcode 26 and the iOS 26 SDK since April 28, 2026,
+and the app fills the screens of iPhone Duo from the iOS 27.1 SDK on.
+The hosted workflow selects Xcode 27.1. A local upload requires a separately
+installed Xcode 27.1 or later and an explicit `DEVELOPER_DIR`; the simulator suite
 uses Xcode 16.4 and iOS 18.6. [Apple's SDK requirements](https://developer.apple.com/news/upcoming-requirements/)
 
 Place the key at `~/private_keys/AuthKey_<ID>.p8`, then select an unused build
 number above the last uploaded build:
 
 ```bash
-DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer \
+DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer \
   ASC_KEY_ID=<ID> ASC_ISSUER_ID=<issuer-uuid> BUILD=<unused-number> \
   scripts/testflight-local.sh
 ```
@@ -195,7 +200,8 @@ a first build:
 1. TestFlight tab, wait for the build to finish processing (usually a few
    minutes; you get an email).
 2. Check the build's export-compliance status. The app declares
-   `ITSAppUsesNonExemptEncryption` as false for the current unencrypted stream.
+   `ITSAppUsesNonExemptEncryption` as false. A stream between two 0.4 devices
+  is encrypted. Check the declaration again if the app’s use of encryption changes.
 3. Create an external testing group, add the build, and fill in "What to
    Test" from `ios/TESTFLIGHT_NOTES.md`. Regenerate that file with
    `python3 scripts/testflight_notes.py` after changing the current release notes.
@@ -230,6 +236,9 @@ even if the App Store has a newer build.
    It also reads https://eternalmonitor.dev/latest.json and refuses anything
    older than what is live there, since this checkout's copy may be behind;
    `--skip-live-check` goes ahead when the site cannot be read.
+   What the update brings, in all 11 languages, comes from
+   `i18n/whats-new/<version>.json`. `scripts/check_whats_new.py` checks that
+   file, and CI fails when the host's version has none.
 2. It runs `scripts/check-versions.sh`, which fails when the two files
    disagree (CI runs it on every pull request), and prints the git commands
    for the pull request.
@@ -266,8 +275,8 @@ together. v0.3 keeps the v2 prefix and negotiates new features.
 ## Second screen vs mirror
 
 By default the iPad mirrors the primary screen. To test the iPad as a real extended desktop:
-at the top of the host's Stream page, next to **Use the iPad as**, click **Second screen** (also under
-Settings → How the iPad shows your PC). A running stream restarts by itself. Dragging a window past the edge of the main screen should
+on the host's home page, click **Second screen** (also in the small window next
+to the clock). A running stream restarts by itself. Dragging a window past the edge of the main screen should
 land it on the iPad. The virtual monitor is created **on demand and only while the iPad is
 connected** — there is intentionally no second display when idle, so don't expect to see it in
 Windows Display settings before connecting. The iPad shows the mirrored main screen first and
@@ -309,14 +318,13 @@ Use `docs/hardware-verification.md` for the complete checklist and expected resu
 
 ## USB tester setup
 
-Install the Apple Devices app from the Microsoft Store and keep it open while
-streaming; its device service runs only while the app runs. Use a data cable,
-unlock the iPad and accept Trust This Computer. Keep the EternalMonitor app
-open. The host shows a notice when an iPad is plugged in and Apple Devices is
-closed or missing. On Windows the service listens at 127.0.0.1:27015; the app
-listens on iPad loopback port 9877. Do not open that iPad port to the LAN. If
-the iPad does not appear after Apple Devices opens, unplug and replug the
-cable, and record the host's USB card text.
+Use a data cable, unlock the iPad and accept Trust This Computer. Keep the
+EternalMonitor app open, and the first time the PC's window too. Try it with
+Apple Devices closed, open and not installed. With it closed, the host reaches
+the iPad by itself. With it open, the host uses Apple's service, which listens
+at 127.0.0.1:27015. The app listens on iPad loopback port 9877. Do not open
+that iPad port to the LAN. If the cable doesn't connect, record what the host's
+window says and which way the log names (`usb_way`, `usb_trouble`).
 
 ## GPU coverage
 
@@ -356,7 +364,7 @@ video is not proof that the requested hardware encoder worked.
 
 1. GPU, active codec/input format, capture display/resolution, both versions,
    iPad model/iPadOS, WiFi/USB and requested/effective FPS.
-2. Copy logs from the host's Performance page, or collect
+2. Copy logs from the host's Performance page (Settings → Advanced), or collect
    `%APPDATA%\EternalMonitor\logs\eternal-host-session.log` and `.1`/`.2`.
 3. App diagnostics and a recording or screenshot of the visible failure.
 4. For an AMF H.264 investigation, explicitly enable `ETERNAL_AMF_DIAG=1` before
@@ -375,7 +383,8 @@ LAN address. Use the packet/repair, encoder and decoder diagnostics to distingui
 network trouble from resource pressure or a codec problem.
 
 Video NACK repair, USB framing and audio are implemented. They do not replace the
-pending hardware campaign. FEC and encryption remain deferred; pairing is access
-control on a trusted network, not confidentiality. HEVC and BGRA remain opt-in.
+pending hardware campaign. FEC remains deferred. With a version older than 0.4 on
+either side the connection is not encrypted; pairing is then access control on a
+trusted network, not confidentiality. HEVC and BGRA remain opt-in.
 Neither the simulator's software decoder nor its refresh rate proves hardware
 decoding or 120 Hz on a physical iPad.

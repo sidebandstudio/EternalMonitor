@@ -23,8 +23,8 @@ impl Handoff {
     /// The line shown where the user asked for the other one.
     pub fn refusal(self) -> &'static str {
         match self {
-            Self::Update => "An update is installing; try again in a minute.",
-            Self::Restart => "EternalMonitor is restarting.",
+            Self::Update => crate::i18n::tr("An update is installing. Try again in a minute."),
+            Self::Restart => crate::i18n::tr("EternalMonitor is restarting."),
         }
     }
 }

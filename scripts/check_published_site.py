@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Check that eternalmonitor.dev serves what an installer from this tag links to.
 
-The installed QUICKSTART.txt links to known-issues.html, and both apps read
-latest.json. GitHub Pages publishes them from main's docs/ folder, so a tag
+The website links to known-issues.html, and both apps read latest.json. GitHub Pages publishes them from main's docs/ folder, so a tag
 built before that deploy would ship links that 404. The release workflow runs
 this before building the installer:
 

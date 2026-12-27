@@ -1,0 +1,16 @@
+{
+  "bitrate_mbps": 50.0,
+  "target_fps": 120,
+  "max_dgram": 1400,
+  "target_ip": null,
+  "encoder_override": null,
+  "encoder_input": "auto",
+  "check_for_updates": false,
+  "capture_display": "virtual",
+  "hevc_enabled": false,
+  "stream_audio": true,
+  "require_pairing": true,
+  "auth_token_hex": "5a1ec0de5a1ec0de5a1ec0de5a1ec0de",
+  "vdd_match_resolution": true,
+  "start_on_boot": false
+}

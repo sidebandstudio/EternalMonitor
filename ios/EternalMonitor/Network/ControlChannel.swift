@@ -16,8 +16,10 @@ final class ControlChannel {
         let reportIntervalMs: UInt16
         let livenessTimeoutMs: UInt16
         let streamConfig: StreamConfig
-        let hostCaps: UInt16
-        let authToken: Data
+        /// Followed through the session with `Heartbeat.hostCaps`.
+        var hostCaps: UInt16
+        var more: UInt32 = 0
+        var authToken: Data
     }
 
     var onSessionEstablished: ((SessionInfo) -> Void)?
@@ -27,6 +29,8 @@ final class ControlChannel {
     var onPCNotStreaming: ((HelloStatus, String) -> Void)?
     /// The last refusal's version mismatch, if any. Read inside `onRejected`.
     private(set) var lastMismatch: VersionMismatch?
+    /// The name of the PC that turned this iPad down, if it gave one.
+    private(set) var refusedBy = ""
     /// HELLO2 went unanswered for the whole retry budget.
     var onHandshakeTimeout: (() -> Void)?
     var onHelloAttempt: ((Int, Int) -> Void)?
@@ -34,6 +38,16 @@ final class ControlChannel {
     /// Out-of-band stream-parameter change (bitrate, codec, resolution).
     var onStreamConfig: ((StreamConfig) -> Void)?
     var onBye: ((ByeReason) -> Void)?
+    /// How the screen is, from a PC with `HelloAck.hostCapScreenControls`,
+    /// and the message's number.
+    var onScreenState: ((ScreenState, UInt32) -> Void)?
+    /// The PC wants some of this device's settings changed.
+    var onDeviceAsk: ((DeviceAsk) -> Void)?
+    /// A message about the buttons, from a PC with `HelloAck.hostCapDeck`.
+    var onDeck: ((Data) -> Void)?
+    /// What the computer is called, when the session starts and with every
+    /// heartbeat.
+    var onComputer: ((WireComputer) -> Void)?
     var onDiagnostic: ((String) -> Void)?
     /// Snapshot provider for periodic receiver reports.
     var reportProvider: (() -> ReceiverReport)?
@@ -45,6 +59,8 @@ final class ControlChannel {
 
     private var sessionId: UInt32 = 0
     private var hostCaps: UInt16 = 0
+    /// As `HelloAck.more`, followed like `hostCaps`.
+    private var more: UInt32 = 0
     private var msgSeq: UInt32 = 0
     private var clientNonce: UInt32 = 0
     /// The latest HELLO2's nonce, kept after its answer.
@@ -59,6 +75,8 @@ final class ControlChannel {
     private var pingTimer: DispatchSourceTimer?
     private var burstPingsRemaining = 0
     private var estimator = ClockEstimator()
+    private var talk = TalkEnd()
+    private var talkTimer: DispatchWorkItem?
 
     /// Client clock (µs) of the last host heartbeat; 0 = none yet. Read by the
     /// ConnectionManager's watchdog.
@@ -69,6 +87,16 @@ final class ControlChannel {
     struct ClockSnapshot {
         var offsetUs: Int64?
         var rttUs: UInt64?
+        /// The last round trip alone, however long it was.
+        var lastRttUs: UInt64?
+        /// When the oldest question without an answer went out.
+        var askedUs: UInt64?
+
+        /// How long the host's answers take now.
+        func answersAfterMs(nowUs: UInt64) -> Double {
+            let waiting = askedUs.map { nowUs > $0 ? nowUs - $0 : 0 } ?? 0
+            return Double(max(lastRttUs ?? 0, waiting)) / 1000
+        }
     }
 
     /// Monotonic client clock in microseconds (same domain as CACurrentMediaTime).
@@ -134,7 +162,7 @@ final class ControlChannel {
     func startHandshake(listenPort: UInt16, identity: ClientIdentity) {
         queue.async { [self] in
             sessionId = 0
-            hostCaps = 0
+            (hostCaps, more) = (0, 0)
             msgSeq = 0
             helloAttempts = 0
             waitingForStream = false
@@ -227,6 +255,7 @@ final class ControlChannel {
         case .heartbeat(let heartbeat):
             guard header.sessionId == sessionId, sessionId != 0 else { return }
             lastHeartbeatAtUs.withLock { $0 = Self.clientNowUs() }
+            if let caps = heartbeat.hostCaps { (hostCaps, more) = (caps, heartbeat.more) }
             onHeartbeat?(heartbeat)
         case .bye(let reason):
             guard header.sessionId == sessionId, sessionId != 0 else { return }
@@ -236,7 +265,9 @@ final class ControlChannel {
             let t4 = Self.clientNowUs()
             estimator.addExchange(t1: pong.t1Us, t2: pong.t2Us, t3: pong.t3Us, t4: t4)
             clockSnapshot.withLock {
-                $0 = ClockSnapshot(offsetUs: estimator.offsetUs, rttUs: estimator.rttUs)
+                let open = $0.askedUs.flatMap { $0 > pong.t1Us ? $0 : nil }
+                $0 = ClockSnapshot(offsetUs: estimator.offsetUs, rttUs: estimator.rttUs,
+                                   lastRttUs: t4 > pong.t1Us ? t4 - pong.t1Us : 0, askedUs: open)
             }
         case .streamConfig(let config):
             // The host sends this the moment the stream changes (an ABR step,
@@ -253,6 +284,23 @@ final class ControlChannel {
             guard header.sessionId == sessionId, sessionId != 0,
                   hostCaps & HelloAck.hostCapPointer != 0 else { return }
             pointer?.handle(state, msgSeq: header.msgSeq)
+        case .screenState(let state):
+            guard header.sessionId == sessionId, sessionId != 0,
+                  hostCaps & HelloAck.hostCapScreenControls != 0 else { return }
+            onScreenState?(state, header.msgSeq)
+        case .deviceAsk(let ask):
+            guard header.sessionId == sessionId, sessionId != 0,
+                  hostCaps & HelloAck.hostCapDeviceSettings != 0 else { return }
+            onDeviceAsk?(ask)
+        case .talk(let heard):
+            guard header.sessionId == sessionId, sessionId != 0,
+                  hostCaps & HelloAck.hostCapDeck != 0 else { return }
+            let messages = talk.hear(heard, at: Self.uptime)
+            sendTalk()
+            for message in messages { onDeck?(message) }
+        case .computer(let computer):
+            guard header.sessionId == sessionId, sessionId != 0 else { return }
+            onComputer?(computer)
         default:
             break
         }
@@ -288,13 +336,17 @@ final class ControlChannel {
             lastMismatch = helloTemplate.flatMap {
                 VersionMismatch.classify(hostProtocol: ack.acceptedVersion, iPadMin: $0.protoMin, iPadMax: $0.protoMax)
             }
+            refusedBy = ack.hostName
             onRejected?(ack.status)
             return
         }
         guard sessionId == 0 else { return } // duplicate ack retransmit
         if ack.hostCaps & HelloAck.hostCapTablet != 0 {
             let offered = helloTemplate?.featureCaps ?? 0
-            guard offered & Hello2.featureTablet != 0, offered & Hello2.featureWantsInput != 0 else {
+            // The PC still advertises its tablet mode when we ask for just the buttons.
+            let onlyDeck = offered & Hello2.featureOnlyDeck != 0 && ack.hostCaps & HelloAck.hostCapDeck != 0
+            let tablet = offered & Hello2.featureTablet != 0 && offered & Hello2.featureWantsInput != 0
+            guard onlyDeck || tablet else {
                 clientNonce = 0
                 onRejected?(.tabletNeedsInput)
                 return
@@ -303,7 +355,8 @@ final class ControlChannel {
         }
 
         sessionId = ack.sessionId
-        hostCaps = ack.hostCaps
+        (hostCaps, more) = (ack.hostCaps, ack.more)
+        talk = TalkEnd()
         pointer?.reset()
         SupportDiagnostics.notePCName(ack.hostName)
         onDiagnostic?("Session \(ack.sessionId) established with \(ack.hostName)")
@@ -318,6 +371,7 @@ final class ControlChannel {
             livenessTimeoutMs: ack.livenessTimeoutMs,
             streamConfig: ack.streamConfig,
             hostCaps: ack.hostCaps,
+            more: ack.more,
             authToken: ack.authToken
         ))
     }
@@ -328,6 +382,52 @@ final class ControlChannel {
         queue.async { [self] in
             guard sessionId != 0, hostCaps & HelloAck.hostCapNack != 0, nack.isValid else { return }
             sendMessage(.nack(nack))
+        }
+    }
+
+    func sendScreenAsk(_ ask: ScreenAsk) {
+        queue.async { [self] in
+            guard sessionId != 0, hostCaps & HelloAck.hostCapScreenControls != 0 else { return }
+            sendMessage(.screenAsk(ask))
+        }
+    }
+
+    func sendDeviceState(_ state: DeviceState) {
+        queue.async { [self] in
+            guard sessionId != 0, hostCaps & HelloAck.hostCapDeviceSettings != 0 else { return }
+            sendMessage(.deviceState(state))
+        }
+    }
+
+    /// Says something about the buttons. It arrives once, or never if the
+    /// session ends first.
+    func sendDeck(_ message: Data) {
+        queue.async { [self] in
+            guard sessionId != 0, hostCaps & HelloAck.hostCapDeck != 0 else { return }
+            talk.say(message, at: Self.uptime)
+            sendTalk()
+        }
+    }
+
+    /// The PC goes on with a new session, where nothing was said yet. On the
+    /// channel's queue.
+    func startTalkOver() {
+        talkTimer?.cancel()
+        talkTimer = nil
+        talk = TalkEnd()
+    }
+
+    private static var uptime: TimeInterval { Double(clientNowUs()) / 1_000_000 }
+
+    /// Sends what is due, and comes back for the rest.
+    private func sendTalk() {
+        guard sessionId != 0 else { return }
+        while let next = talk.next(at: Self.uptime) { sendMessage(.talk(next)) }
+        talkTimer?.cancel()
+        talkTimer = talk.due.map { due in
+            let timer = DispatchWorkItem { [weak self] in self?.sendTalk() }
+            queue.asyncAfter(deadline: .now() + max(0, due - Self.uptime), execute: timer)
+            return timer
         }
     }
 
@@ -422,7 +522,9 @@ final class ControlChannel {
 
     private func pingTick() {
         guard sessionId != 0 else { return }
-        sendMessage(.ping(WirePing(t1Us: Self.clientNowUs())))
+        let now = Self.clientNowUs()
+        clockSnapshot.withLock { if $0.askedUs == nil { $0.askedUs = now } }
+        sendMessage(.ping(WirePing(t1Us: now)))
         if burstPingsRemaining > 0 {
             burstPingsRemaining -= 1
             if burstPingsRemaining == 0 {
@@ -443,6 +545,8 @@ final class ControlChannel {
             reportTimer = nil
             pingTimer?.cancel()
             pingTimer = nil
+            talkTimer?.cancel()
+            talkTimer = nil
             helloTemplate = nil
             helloBytes = Data()
             clientNonce = 0
@@ -472,6 +576,14 @@ final class ControlChannel {
                 if (event.kind == 4 || event.kind == 5) && hostCaps & HelloAck.hostCapKeyboard == 0 { continue }
                 sendMessage(.inputEvent(event))
             }
+        }
+    }
+
+    /// How the fingers are, `copies` times. As hot as `sendInputs`.
+    func sendFingers(_ fingers: Fingers, copies: Int) {
+        queue.async { [self] in
+            guard sessionId != 0, more & HelloAck.moreTouch != 0 else { return }
+            for _ in 0..<copies { sendMessage(.fingers(fingers)) }
         }
     }
 

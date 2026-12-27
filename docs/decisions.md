@@ -97,15 +97,63 @@ The host owns the ladder because it owns the encoder; the client just
 reports what it sees. Loss or keyframe-request pressure steps down,
 sustained clean reports step up, and the GUI slider caps the ladder.
 
+A slow Wi-Fi loses little at first: it queues. The reports name the newest
+picture that has begun to arrive, so the host knows from its own clock how
+long pictures wait, with any client. The client sends them on a beat, so the
+host also knows when a report itself was held up. When the wait grows, the
+bitrate goes straight to what arrives, and only keyframes are repaired
+meanwhile, because everything sent again waits in the same queue. A queue
+that stays for three seconds costs one step, and no second one before the
+bitrate has gone up again. If pictures wait as long after the step, it is not
+the host's queue: a longer way, a VPN, or other devices that fill the access
+point. Then the host gives the step back and counts that wait as normal, until
+there was none for 30 seconds. A step up that ends in such a queue is tried
+again after 30 seconds, then 60, then 120.
+
+While Wi-Fi rests for a moment, what arrives says nothing about what it
+carries. So after a hiccup of up to three seconds, once pictures are in time
+for as long as they were late, the bitrate goes back to one step below what
+it was, in one go. After another one within 30 seconds, and after a longer
+wait, it climbs a step at a time, as after any loss.
+
 ## Discovery
 
 ### mDNS/DNS-SD, best effort, manual IP as the guaranteed path
 
 The host advertises `_eternaldisplay._udp` (TXT: `version`, `proto=2`,
-`platform`), re-upserting every 60 s. The v0.1.x refresh unregistered
+`platform`, `name`), re-upserting every 60 s. The v0.1.x refresh unregistered
 first, which created a periodic discovery hole. Exit sends goodbye packets.
+On a Mac, macOS announces the service (`dns_sd.h`) and the app has no
+responder: a second one that answers for the Mac's own name makes macOS rename
+the Mac. Devices read the name from System Settings, not the host name.
 Multicast-filtering networks still exist, so manual IP and the QR code stay
 first-class.
+
+### A computer has two names
+
+The network name finds it: it is in the Bonjour service name and in the
+HELLO_ACK, and iPads keep pairings and saved addresses under it. The other
+name is the one its owner gave it, only for showing. It is the TXT entry
+`name`, and a COMPUTER message at the start of a session and with each
+heartbeat to a device with `FEATURE_COMPUTER`, for a cable and for a rename
+in between. So a rename breaks nothing, and older apps go on with the network
+name. Both sides cut the shown name to 40 characters, take out line breaks and
+direction marks, and refuse one without a visible character. That rule is
+`eternal_wire::name`, and `proto/testdata/names.txt` holds the device to it. A
+device's own name, changed on its page in the window, follows it too, and has 64
+bytes at most: HELLO2 has no room for more. The device remembers the computer's
+name with its kind, also from `platform`, for when the computer isn't there; its
+list shows what each service announces. One that says neither is shown as
+before. Two of the same name and kind have the network name beside them
+everywhere.
+
+Until its owner changes it, a Windows PC is called after its account's first
+name ("Sam's PC", or "Sam's laptop" with a battery), and a Mac as in System
+Settings. An account that may be nobody's, or whose first name can't be told
+from the family name, leaves the network name. The name is announced without
+asking; the box to change it says who sees it. On a Mac the rename changes
+the TXT record of the service macOS announces (`bonjour.rs`), never the
+service itself.
 
 ## Virtual display
 
@@ -156,6 +204,28 @@ wait out a disambiguation window. Edges are sent twice with one event id and
 deduped host-side, which buys loss tolerance without retransmit machinery.
 Injection maps through the captured output's desktop rectangle, so
 multi-monitor and virtual-display layouts land clicks on the right screen.
+
+### Fingers as a touchscreen say how they are, not what changed
+
+With **Fingers work as** on Touchscreen, the iPad doesn't interpret anything.
+Each `FINGERS` message names every finger that is down and those that lifted
+in the last 300 ms, and it is repeated ten times a second while a finger
+rests. The newest message counts, so a lost one needs no answer, and a finger
+that is no longer named ends without a tap. The host gives Windows all fingers
+in one synthetic touch frame, moves first, then lifts, then new ones, and
+names resting fingers again itself, because Windows drops a contact it hears
+nothing of.
+
+Windows takes every end of a finger that comes in a frame for a lift, and so
+for a tap: one marked as cancelled, and one it dropped, too. Only when the
+synthetic device goes away do its fingers end without one. So after half a
+second of silence, at the end of a session, when the picture changes its size
+and when the iPad cancels a finger, the host gives the device back, which ends
+every finger, and makes a new one for the next touch (2 to 3 ms).
+
+The host tells the iPad in `more`, a second set of capability bits at the end
+of HELLO_ACK, HEARTBEAT and the v3 accept, that it takes fingers. Older apps
+skip bytes they don't know. Without the bit, the iPad stays with the mouse.
 
 ## Versioning & release
 
@@ -303,13 +373,14 @@ FFmpeg low-delay encoder uses CELT, which has no SILK in-band FEC; unavailable D
 options are not reported as active. Compact reset silence packets cover quiet
 periods. See `docs/audio-codec.md` for the probes, pins and license notices.
 
-### Pairing controls access; encryption is deferred
+### Pairing controls access
 
 A CSPRNG host token, rotating six-digit code, IP cooldown and Keychain persistence
 prevent an unauthenticated LAN peer from casually taking control. USB trusts
 physical access. This model does not hide the code, token or stream from a network
-observer. Adding encryption requires a separate authenticated key-exchange design;
-the current app is for trusted local networks.
+observer. Between versions 0.4 and newer the connection is encrypted with a key of
+the device's own. With an older version on either side it is only for trusted local
+networks.
 
 ### Keep Network.framework as the default UDP backend
 
@@ -344,6 +415,33 @@ Auto and BGRA remain opt-in because the required native BGRA gate did not
 pass on both GPUs. Private campaign evidence is in
 `EternalMonitor-Handoff/evidence/windows-colors-a0823cc/`.
 
+### Open NVENC on Direct3D 11, with one input picture and few references
+
+FFmpeg's NVENC wrapper makes a CUDA context for a session that comes without a
+device. At 2732x2048 such a session took 534 MB of dedicated and 229 MB of
+shared graphics memory on an RTX 5080 (H.264, driver of December 2026), more
+than the rest of the app together. The same session on a Direct3D 11 device
+took 310 + 146 MB, with one input picture instead of FFmpeg's four 246 + 56 MB,
+and with three reference pictures 123 + 56 MB. Pictures still come from ordinary
+memory, so nothing changes for a PC whose screen is on another card.
+
+One input picture is enough because each picture is out before the next goes in
+(`delay` 0, no B-frames). Left alone the driver keeps as many references as the
+level allows, and uses at most three: H.264 comes out byte for byte the same
+with three, and needs about a tenth more for scrolling text with one (104 MB)
+or two (114 MB). HEVC is the same with one (97 MB). Recovery after a loss asks
+for an IDR, which needs none.
+
+A card or driver that does not take this goes back to CUDA by itself, until
+Restart: when the session does not open, when an open one fails, and while a
+call to one hangs (`encoder/nvenc.rs`). `ETERNAL_FAULT_DIRECT3D=open`, or a
+number of pictures, tries that out.
+
+Keeping the pictures on the graphics card from capture to NVENC would save the
+copy through ordinary memory, not much graphics memory. It is a separate,
+larger change: capture and encoder would share a device, and the pictures of
+a PC with two cards would still need today's way.
+
 ### Give NVIDIA's encoders BGRA by default
 
 NVIDIA's encoders take BGRA under Encoder input's new Automatic. With
@@ -357,17 +455,31 @@ keep YUV420P (NV12 on Quick Sync), because AMD's encoder takes no BGRA in the
 pinned SDK. A BGRA open that fails opens YUV420P at once. YUV420, Auto and
 BGRA stay available, and a picked one wins.
 
-Automatic applies to fresh settings and to a pick. Every earlier version saved
-yuv420 whether or not anyone picked it, so a saved yuv420 can't tell a
-default from a choice made to fix wrong colours. Working PCs keep today's
-behaviour, so settings from an earlier version keep the input they name, and
-Troubleshooting says Automatic is faster on NVIDIA. Automatic is saved as
-`yuv420` with `encoder_input_automatic`. After a downgrade, 0.3.2 and 0.3.3
-ignore the marker and stream their default YUV420, instead of resetting every
-setting or reading Auto, which gives BGRA to any encoder that advertises it,
-Quick Sync HEVC included, with no fallback. Their save drops the marker, so
-the PC stays on YUV420 after the next upgrade. A picked Auto is saved as plain
-`auto`.
+Automatic applies to fresh settings and to a pick. It is saved as `yuv420` with
+`encoder_input_automatic`. After a downgrade, 0.3.2 and 0.3.3 ignore the mark
+and stream their default YUV420, instead of resetting every setting or reading
+Auto, which gives BGRA to any encoder that advertises it, Quick Sync HEVC
+included, with no fallback. Their save drops the mark, so the PC stays on YUV420
+after the next upgrade. A picked Auto is saved as plain `auto`.
+
+Every version before 0.3.4 saved yuv420 whether or not anyone picked it. At
+first an update kept it, because a saved yuv420 can't tell a default from a
+choice made to fix wrong colours. That left the slow way to everyone who had
+updated: at a second screen of 2670x1878 and 120 pictures a second, a fast PC
+took about 7 ms to convert and encode each one, of the 8.3 ms it has, and
+pictures were lost whenever a window moved. Since 0.4 such a yuv420 becomes
+Automatic once, at the first start (`SettingsFile::leave_old_input`). AMD, Quick
+Sync and x264 get the same input as before either way, and BGRA still goes back
+to YUV420 where it doesn't open.
+
+- Only a PC that had a version before 0.3.4 is changed: its settings folder was
+  made before 0.3.4 came out. On a newer one Automatic was the start, so YUV420
+  was picked, and stays.
+- On an older PC, YUV420 picked in 0.3.4 or later looks the same in the file as
+  one nobody touched. It changes too, and stays once it is picked again.
+- `encoder-input.txt` beside the settings says that it was done. A mark in
+  `settings.json` would be lost with the first save after a downgrade, and the
+  change would come again.
 
 ### Gate streaming FPS on reference hardware, not hosted VMs
 
@@ -482,10 +594,348 @@ So the host learns of a stall, credits a repair only when the browser has it, an
 can tell where a new stream begins. A browser that does not count repairs gets no
 credit for them.
 
+## v0.4 decisions: the Mac host
+
+### Promise only what works
+
+The host names what it can do in the HELLO_ACK (`host_caps`). On a Mac those
+things come and go: Accessibility is needed for touch, Pencil and keyboard,
+Screen Recording for the picture and the sound. So a Mac names
+only what works at that moment, and an iPad that sets `FEATURE_LIVE_HOST_CAPS`
+also gets the current set in every heartbeat, so its controls appear and go away
+during a session. An older iPad reads them when it connects, and learns of a
+change at its next connection. `HOSTCAP_MAC` lets the iPad name the keys as a Mac
+does and send Command as Command.
+
+Without Screen Recording the host streams a still picture of one sentence that
+says what to do. It is ordinary video, so every iPad version shows it, and nobody
+sees the test picture. A heartbeat notice carries the same fact for VoiceOver.
+
+A locked Mac is not a lost ability: it keeps its controls, says it is locked, and
+macOS decides what input the lock screen takes, which is none from here.
+
+### Another process silences the computer
+
+While its sound plays on the device, a Mac is silent. A Core Audio process tap
+could do that, and ends with the app, but needs a second permission, and without
+it delivers silence rather than an error. Muting the output needs none, and
+ScreenCaptureKit takes the sound before the output's volume. A mute outlives the
+app that set it, though. So a second copy of the program sets it, and takes it back
+when its standard input ends: when the device leaves, the app quits, or the app
+crashes. It leaves alone what the user muted before or turned up since, and follows
+the sound to another output.
+
+On Windows the same helper mutes the output and never touches its volume. Windows
+keeps a mute over a restart, so the helper notes on the disk what it is about to
+take, and mutes nothing that it can't note. It starts apart from the app, since
+ending a program can end the ones it started, and it answers before Windows signs
+out. If it is ended all the same, the note gives the sound back: at once while the
+app runs, otherwise when the app or Windows starts next (`RunOnce`), and the
+uninstaller does it too. Windows may write an unmute to the disk only later, so
+the note stays two minutes longer than the mute. Headphones that left while muted
+are awaited for a month.
+
+What Windows can't tell at the moment, such as while its sound service starts, is
+no answer: the mute stays noted and is taken back once it can be read.
+
+Windows has one mute per output for all its users. So the PC plays while another
+user sits at it, though the first one's programs run on.
+
+One case stays: the app and the helper are both killed, and nobody signs in or
+starts the app again. The PC is then muted until someone unmutes it, as its own
+volume icon shows. The same holds for headphones that are unplugged while muted
+when the program is uninstalled.
+
+Whether a muted output still gives loopback its sound depends on the output:
+[mute applies to the stream](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/ksproperty-audioloopback)
+on some and not on others. So the host listens after muting. If a program plays, as
+its session's own meter says, and nothing arrives for half a second, it listens to
+the programs instead of the output (process loopback, Windows 10 2004 and later).
+If nothing arrives that way either, it takes the mute back and the PC plays along:
+sound on both is better than on neither. It remembers this for the output until the
+app closes, says so once in the log, and tries again when the user switches from
+both to the device alone.
+
+### Our own VideoToolbox session, not FFmpeg's
+
+Measured in October 2026 on an M1 Max with macOS 15.7, at 2670x1878:
+
+| | FFmpeg | Own `VTCompressionSession` |
+| --- | --- | --- |
+| Frames held in the encoder | 4-15 | 2-5 |
+| Encode latency, HEVC at 60 fps (median) | 134 ms | 35-40 ms |
+| HEVC level at 120 fps | 5.1, one too low | 5.2, legal |
+| Changing the bitrate | reopen: 60-150 ms without packets | one property, under 1 ms, no gap |
+| ScreenCaptureKit's surfaces | copied | taken as they are |
+
+Low-latency rate control stays off: at this size it drops every frame that
+arrives while it is busy. `RealTime=false` through FFmpeg stalled for up to 33 s
+under load. H.264 stops at 60 fps, since full size at 120 has no legal level
+below 6.0 and the hardware reaches about 85.
+
+### What CGEvent needs
+
+Read back field by field from built events, without posting any:
+
+- A tablet event's subtype is set before its other fields. Set later, it wipes
+  them; without it they are not stored.
+- Device IDs are 16-bit. Mouse pressure is 8-bit and tablet pressure about
+  16-bit, so both are set: some apps read one, some the other.
+- Tilt runs from -1 to 1 for 60 degrees either way.
+- Modifiers and Caps Lock are "flags changed" events, not key down and up, and
+  events from a private source carry no flags unless the host sets them. That
+  goes for the pointer's events too: an app reads Cmd-click, Shift-drag and
+  Control-scroll from the click, the drag and the scroll themselves.
+- Text comes one UTF-16 unit at a time. The first half of a pair waits for the
+  second, and both go out as one event.
+- Key codes name positions, not letters, as USB's do. A hardware keyboard types
+  its own labels when the Mac uses the same layout.
+- A shortcut from the on-screen keyboard is sent as the key's US position too. For
+  a Mac the iPad marks it, and the host looks for the key that types the character
+  on the layout in use: first with Command, where Russian, Greek or Arabic layouts
+  type Latin letters, then without. A digit or sign gets the Shift that layout
+  needs. If no key types it, the US position stands, unless a sign would
+  become a letter's shortcut there: then nothing is pressed. Windows only knows
+  the position.
+- macOS wants its input source calls on the main thread. The main thread reads the
+  layout at start and when macOS says it changed; the input thread uses the last
+  one read. A key goes up as the one that went down, whatever the layout is then.
+
+### The second screen's three sizes on a Mac
+
+A second screen has the same three sizes as on a PC, More room, Normal and Bigger
+text. An iPad starts at Normal, an iPhone Duo at Bigger: at Normal the menu bar and
+the pointer are hard to see on its small screen. The display is made with all three as modes, so a new
+size doesn't take the display away and the windows stay where they are. macOS
+draws Normal and Bigger text at two pixels a point and the picture is scaled to
+the device's own pixels, so text stays sharp.
+
+macOS doesn't always start a display in the mode wanted, and may pick one without
+Retina. So the app sets the size itself and checks that macOS took it. If it
+didn't, the display is replaced once by one with only that size. A size picked in
+System Settings is kept for that device, like the side.
+
+macOS 26 reportedly can't remove a display whose mode was changed, until the
+process that made it exits. This still needs a check on a real macOS 26; if a
+display stays behind there, a small helper process that owns them is the way out.
+
+### What the second screen leaves behind
+
+Nothing of its arrangement is saved. The app remembers which side of the Mac each
+device stands on (`ipad-sides.json`) and puts the new display there each time, for
+the login session, never permanently. It moves only that display, except where it
+stood between two of the Mac's own screens: those close the gap. macOS keeps one
+arrangement for each set of screens, so the one with only the Mac's own screens
+isn't touched and is back as soon as the second screen is gone. When macOS moves
+the display while the screens settle, the side is asked for again a few times, for
+about 12 seconds. Once it has stood there, a move is the user's, made in System
+Settings, and is kept.
+
+### Trying again, and when to stop
+
+A second screen that macOS doesn't make, or takes away again, is tried four times
+with growing pauses (2, 5 and 15 s), because each try makes every screen blink.
+The device mirrors the main screen meanwhile. Then the window says so and offers
+Try again. A display that stood for a minute counts as good and starts the count
+anew, and so does another device, or one that comes back after a minute or more. A
+connection that only breaks off for a moment doesn't. Whatever happens, eight
+failures in an hour are the end until the user clicks Try again, or turns the second
+screen or streaming off and on.
+
+A stream that keeps failing is restarted six times in a minute at most, as on
+Windows. There it then ends until someone clicks Start. A Mac's video encoder can be
+stuck for a minute and come back by itself, so on a Mac with a device connected the
+tries go on, one a minute, and the window says so. The device is told that the Mac
+restarts, and connects again. A minute of running well ends this.
+
+A pause that macOS makes in capture (locked, asleep, another user) is waited out.
+Stop Sharing in macOS' own menu is the user's wish: streaming stops, and only
+Start brings it back.
+
+With no device connected nothing is captured, so macOS shows no recording sign.
+While one is connected the app opts out of App Nap. The display and the Mac still
+go to sleep as the user set them, which is what the Windows host does.
+
+### Every quit is the same
+
+After Cmd+Q, Quit in the Dock, a sign-out and a shutdown, macOS ends the process
+itself and never comes back to `main`. So on a Mac the teardown runs from
+`eframe`'s `on_exit`, which all of them reach. A termination signal closes the
+window first, and runs the teardown without it if it doesn't close in 5 seconds.
+
+### The screen controls on a Mac
+
+The iPad's panel asks the computer to change the screen, and the computer says what
+is so (`SCREEN_ASK`, `SCREEN_STATE`). A Mac takes part with what it can do:
+
+- It offers second screen and mirror, the side of the desk, and Fill in mirror.
+  Its state never names the tablet, turning or text size, so the panel doesn't show
+  them. The panel leaves sound out while the capabilities don't name it: a Mac's
+  sound comes with the same permission as its picture.
+- Every wish goes the same way as this window's own buttons: the mode and Fill as on
+  the home page, the side through `capture::put_device`, and asking for the second
+  screen again after macOS refused it through `capture::try_second_screen_again`. A
+  restart alone would leave the count of failed tries as it is.
+- The second screen is not "on its way" while the Mac is locked or its display is
+  asleep. It only comes after that, and the heartbeat's notice already says why.
+- `session_caps()` in `transport/session.rs` makes the capabilities for the HELLO_ACK
+  and for the heartbeats that replace them. It takes `HOSTCAP_SCREEN_CONTROLS` away
+  for a device that can't ask, so no heartbeat offers it the panel.
+- The iPad follows the capabilities for as long as the session lasts. The panel's
+  words come from `ScreenControls.isMac`, which stays between two sessions.
+
+### No "Fix it" on a Mac
+
+Its repairs are for Windows: the firewall, the cable, the display driver, the
+graphics card, and settings of the encoders there. A Mac's window therefore shows
+none of its buttons. What a Mac needs has a notice with its own button: a permission,
+"Try again" for the second screen, or "Reopen EternalMonitor".
+
+## v0.4 decisions: Windows
+
+### Text sizes at the iPad's own pixels
+
+The second screen's three text sizes used to be three sizes of the display, two of
+which the iPad enlarged. Text looked soft at Normal, where new iPads start. Now the
+display has the iPad's own pixels at all three, and Windows draws text at 100, 150
+or 200 %, as on any monitor. The Duo's outer screen has 100, 125 and 150 %.
+
+- Windows' settings page sets the scale of one display with two calls Microsoft
+  doesn't document. `display_scale` uses the same two. No answer for half a second, or a
+  scale that isn't there half a second later, gives the smaller sizes back for that iPad.
+  The next connection tries once more, then only picking a text size does, until the app
+  starts anew. On a locked PC Windows can refuse anything, so there it is tried again
+  once the PC is unlocked, up to three times. Where Windows answers and has fewer than
+  three scales, the smaller sizes stay until the app starts anew.
+- Windows keeps the scale for the display, not for the iPad: every iPad looks like the
+  same monitor to it. So the app sets it each time it sets the mode, and puts back
+  what it found before it turns the display off, for an iPad that needs no scale, and
+  when it quits. If the app is ended by force, Windows keeps the last one until then.
+- The scale of the PC's own monitors is never set: `set_step` checks that the display
+  is the virtual one, and that no other shows the same picture ("Duplicate these
+  displays"), which would get the scale too.
+- What someone sets in Windows' display settings stays. The app sees it within two
+  seconds, keeps it for that iPad, and highlights the text size it is nearest to, More
+  room for anything below Normal. A click on that one sets exactly it, in the window and
+  on the iPad. A size picked under Advanced or tried by "Fix it" means those pixels, and
+  Windows' scale is left alone.
+- After an update an iPad keeps what was chosen: Normal and Bigger get sharp, and one
+  at its own size keeps its size and its scale. `vdd-resolutions.json` still holds the
+  size an earlier version sets for the same choice. Bigger on the Duo's outer screen was
+  twice its own pixels, more than the 150 % it has now: who chose it before keeps 200 %.
+- More pixels take more work. With only the processor to encode, the smaller sizes
+  stay. A graphics card that sends less than 90 % of the pictures for three seconds of
+  movement, three times within ten minutes and at least a minute apart, gets them back
+  too: a game, a battery or a PC that just woke up holds a fast one back for a while. The
+  first five seconds after a change of the resolution, the encoder or the capture don't
+  count, nor does a time when the encoder waits for the connection.
+- The smaller size stays for ten minutes, twice as long each further time. Then the
+  iPad's own pixels are tried again, but only while nothing on the screen has changed
+  and nobody has touched the iPad for three seconds, so nobody sees the change. The next
+  connection tries them at once, as does someone who picks a text size. After a time as
+  too slow, one slow stretch is enough, until the PC has kept up with three minutes of
+  movement.
+- That took up to four minutes on a PC that needed 6.8 of its 8.3 ms to convert and
+  encode a picture at 120 a second, and began anew with each connection. So the time a
+  picture takes is measured too. If it is more than 70 % of what there is, even in the
+  best second so far, no game is to blame: the three slow stretches may follow each
+  other at once, nine seconds of movement, and the next connection and another text size
+  start with the smaller size. A card that was faster before the game started has the
+  minutes from above. The way back is the same quiet moment after ten minutes, another
+  encoder or frame rate, or Restart, which a changed setting needs anyway. It is not
+  saved: a new version or another graphics card starts the app anew.
+- Half the pictures at full size would keep the text sharp too. But 60 is the default,
+  so 120 is there only where someone chose it, and with Smoother the first bad moment
+  already rests at 60 on AMD and Intel. So the size gives way, as before.
+- Someone who chose Smoother wants it smooth. Encoders that open again for another frame
+  rate (AMD, Intel, libx265) rest at Automatic's when fewer than three quarters of the
+  pictures come. At the iPad's own pixels the PC can be the reason, if the screen showed
+  enough and fewer were encoded. The first time Smoother rests all the same, as one bad
+  moment says little. Again within five minutes of that rest, the PC gets the smaller
+  size instead. If Smoother has to rest there about as soon, it has the iPad's own pixels
+  back and rests: less work didn't help. A film, and one with a resolution of its own, only makes
+  it rest.
+- A rest of Smoother lasts a minute, and twice as long each further time, up to ten
+  minutes. After two minutes of movement at its frame rate the next rest is a short one
+  again: a moment now and then is no PC that is too slow. A rest for a slow connection
+  needs three such minutes. It ends only once the bitrate is back, so after two the
+  picture would change up to thirty times an hour on a connection that falls every four
+  minutes.
+- Windows doesn't say who set a scale. The app notes the one it had and its own in
+  `vdd-scale.json` before it sets it, and puts the first back only while the display
+  still has exactly its own. The note stays until the display is seen with the first
+  again. After an app that was ended by force, the next run does that
+  once it has the display on. A scale someone sets while the app doesn't run stays.
+
+### The cable without Apple Devices
+
+Before 0.4 Windows reached an iPad only while Apple's app Apple Devices was open,
+which few people knew. Now the PC reaches the iPad by itself
+(`host/src/transport/cable/`):
+
+- **The order.** Apple's service answers and lists the iPad: it is used, as before.
+  Otherwise our own way. An iPad has 15 seconds from the moment Windows has it
+  ready; the clock stands still while Windows sets it up and while the iPad is
+  locked or waits for Trust. After that one window offers Apple Devices.
+- **Which iPads.** One that has used our app over a cable on this PC, or any while
+  someone has our window open, on whatever page, and no iPad is connected. A device
+  that only shows the buttons doesn't count as one. When an iPad is connected over
+  Wi-Fi and only one is on a cable, that one is tried too, and let go without a word
+  if our app doesn't answer within 15 seconds, or if nobody unlocks it and taps Trust
+  within a minute. Every other iPad stays as Windows has it. The known ones are kept
+  in `cable.json` beside the settings, not by their serial numbers but by what those
+  become with a secret of this PC. "Forget all iPads" deletes that file, and lasts
+  until an iPad connects over a cable the next time.
+- **Which iPhones.** They run the app too, but many only charge at the PC. One that has
+  used our app over a cable here is taken like such an iPad, and any while our window
+  is open and waits for an iPhone. On a PC that has met no device yet, a single iPhone
+  is tried while our window is open, and let go without a word: it may be the owner's
+  first. Nothing is fetched for it and nothing of Apple's starts. While the window
+  waits for an iPad, or one is connected over Wi-Fi, an unknown iPhone isn't touched,
+  because our event makes it connect anew. An iPad beside an iPhone on Wi-Fi isn't
+  either.
+- **What it changes for others.** Windows has one event for all Apple devices.
+  While we hold it, an iPhone or a second iPad that is plugged in shows its second
+  interface too, and its photos are gone from Windows for 5 to 15 seconds. Letting
+  go once our iPad is open doesn't help: its interface goes away within two seconds.
+- **Only one side at a time.** Apple's service can't see an iPad we hold, and we
+  can't reach one it holds. Someone who opens Apple Devices gets a line with a
+  button that hands the iPad over. We never end another program. After the sign-in
+  Apple's service gets up to 30 seconds if Windows starts it by itself, and one
+  answer that fails is no reason to take an iPad from it.
+- **No driver of our own.** Everything goes through what Windows brings for an iPad
+  by itself. What isn't documented is in `undocumented.rs`, one sentence each, and
+  when one of them fails, the window comes up. Nothing waits for a driver that
+  doesn't answer: opening, closing, reading and writing have threads of their own.
+- **A way out of everything that stops.** An iPad that owes an answer for three
+  seconds gets one more call. The iPad answers it, not the app, so a quiet one is
+  left alone: no stream, the app in the background, a still picture. One that goes on
+  speaking for two seconds and answers nothing is awake and hears nothing any more:
+  its interface is opened again. One that says nothing at all may only be locked, so
+  its connection stays, the log says so, and our window says to unlock it. An iPad
+  that doesn't come back with its second interface is tried three times. When
+  Windows' driver itself hangs, the window says to unplug the cable, because Apple
+  Devices can't have the iPad then either. Unplugging the cable and plugging it in
+  again starts everything from the beginning. Only an iPad that is missing for a
+  moment after the PC slept, and is back in the same socket within ten seconds,
+  wasn't plugged in: one that somebody disconnected stays disconnected.
+- **One write at a time.** The driver takes several at once, but then the iPad soon
+  hears nothing more until its interface is opened again. The empty write that ends
+  a full packet counts too. The stand-in in the tests refuses a second one.
+- **Apple Devices from the Microsoft Store** goes through the interface of winget,
+  after a click on Install beside the Store's terms. Windows reads the description
+  of that interface from `Microsoft.Management.Deployment.winmd` next to the app
+  (from microsoft/winget-cli, MIT; its license ships beside it).
+- **A switch for everybody**: `cable_uses_apple_devices` in `docs/remote-config.md`
+  turns our own way off without an update, also in an app that runs. Turning it back
+  on needs a restart of the app.
+- Older iPad apps say that Apple Devices is missing when a PC doesn't offer
+  `HOSTCAP_USB`. A PC with its own way always offers it.
+
 ## Deferred
 
 - Physical iPad and full reference-PC campaign results: tracked in the hardware runbook.
-- FEC, encryption, zero-copy GPU capture and dirty-rectangle encoding.
-- Native macOS screen capture via ScreenCaptureKit; macOS currently supplies synthetic capture.
+- FEC, zero-copy GPU capture and dirty-rectangle encoding.
+- On a Mac: updates, and a Mirror choice of its own.
 - A first-party signed display driver.
 - Public App Store distribution; testers use TestFlight or source builds.

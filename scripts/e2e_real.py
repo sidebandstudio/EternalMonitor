@@ -221,7 +221,7 @@ def main():
                         raise ValueError('No startup pairing code in the real host log')
                     time.sleep(.2)
                 env.update(EM_PAIRING_CODE=match[1], EM_PAIRING_HOST='100.81.59.48:19876')
-                remote('gui', 'Stream', scenario + '-pairing', output=row / 'pairing-card.json')
+                remote('gui', 'Home', scenario + '-pairing', output=row / 'pairing-card.json')
                 run([str(ROOT / 'scripts/pixels.sh'), str(evidence / 'windows' / (scenario + '-pairing.png')),
                      '--assert-ui'], output=row / 'pairing-pixels.json')
                 run([str(ROOT / 'scripts/e2e_pairing.sh')], env=env, output=row / 'run.log')
@@ -251,7 +251,7 @@ def main():
                                      '--assert-ui'], output=row / 'autostart-pixels.json')
                                 gui_checked = True
                             if scenario in ('R-audio', 'R-gui') and not gui_checked and milestones.count('E2E_STATS') >= 4:
-                                for view in (('Stream', 'Settings', 'QR') if scenario == 'R-gui' else ('Stream',)):
+                                for view in (('Home', 'Settings', 'Performance') if scenario == 'R-gui' else ('Home',)):
                                     name = scenario + '-' + view.lower()
                                     remote('gui', view, name, '--connected', output=row / (view.lower() + '-controls.json'))
                                     run([str(ROOT / 'scripts/pixels.sh'), str(evidence / 'windows' / (name + '.png')),

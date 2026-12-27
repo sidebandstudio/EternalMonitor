@@ -40,6 +40,155 @@ final class PCNoticeTests: XCTestCase {
         XCTAssertNil(manager.appleDevicesUnreachable)
     }
 
+    /// Fingers are a touchscreen's only while the PC says that it takes them.
+    func testFingersGoToAPCThatTakesThem() async throws {
+        for (key, value) in ["controlPC": true, "drawingMode": false] {
+            let saved = UserDefaults.standard.object(forKey: key)
+            addTeardownBlock { UserDefaults.standard.set(saved, forKey: key) }
+            UserDefaults.standard.set(value, forKey: key)
+        }
+        let manager = ConnectionManager()
+        addTeardownBlock { await MainActor.run { manager.cancel() } }
+        let host = FakeUDPHost()
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let accepted = await Task.detached { host.acceptSession(hostCaps: HelloAck.hostCapPen) }.value
+        XCTAssertTrue(accepted, "the iPad never sent HELLO2")
+        try await until("accepted") { manager.hostInfo != nil }
+        func numbers(_ number: UInt32, copies: Int) async -> [UInt32] {
+            let finger = Finger(contact: 1, phase: .down, xNorm: 5, yNorm: 6, radius: 7)
+            manager.sendFingers(Fingers(number: number, clientTimeUs: 1, fingers: [finger]), again: copies == 2)
+            return await Task.detached {
+                host.receivedMessages(within: 0.7).compactMap { if case .fingers(let said) = $0 { said.number } else { nil } }
+            }.value
+        }
+        XCTAssertFalse(manager.sessionHasTouchscreen, "an older PC says nothing of it")
+        let old = await numbers(1, copies: 2)
+        XCTAssertEqual(old, [])
+
+        host.sendHeartbeat(framesSent: 0, hostCaps: HelloAck.hostCapPen, more: HelloAck.moreTouch)
+        try await until("a touchscreen") { manager.sessionHasTouchscreen }
+        let edge = await numbers(2, copies: 2), moved = await numbers(3, copies: 1)
+        XCTAssertEqual([edge, moved], [[2, 2], [3]])
+
+        // Windows gave no touch device.
+        host.sendHeartbeat(framesSent: 0, hostCaps: HelloAck.hostCapPen)
+        try await until("a mouse again") { !manager.sessionHasTouchscreen }
+        let refused = await numbers(4, copies: 2)
+        XCTAssertEqual(refused, [])
+    }
+
+    /// Drawing mode and the graphics tablet have only the Pencil, whatever the
+    /// PC offers.
+    func testNoTouchscreenWhereOnlyThePencilWorks() async throws {
+        let saved = UserDefaults.standard.object(forKey: "drawingMode")
+        addTeardownBlock { UserDefaults.standard.set(saved, forKey: "drawingMode") }
+        for (name, drawing, caps) in [("drawing", true, HelloAck.hostCapPen),
+                                      ("tablet", false, HelloAck.hostCapPen | HelloAck.hostCapTablet)] {
+            UserDefaults.standard.set(drawing, forKey: "drawingMode")
+            let manager = ConnectionManager()
+            defer { manager.cancel() }
+            let host = FakeUDPHost()
+            manager.connect(host: "127.0.0.1", port: host.port)
+            let accepted = await Task.detached { host.acceptSession(hostCaps: caps) }.value
+            XCTAssertTrue(accepted, name)
+            try await until("accepted: \(name)") { manager.hostInfo != nil }
+            host.sendHeartbeat(framesSent: 0, hostCaps: caps, more: HelloAck.moreTouch)
+            try await until("offered: \(name)") { manager.hostInfo?.more == HelloAck.moreTouch }
+            XCTAssertTrue(manager.sessionWantsInput, name)
+            XCTAssertFalse(manager.sessionHasTouchscreen, name)
+        }
+    }
+
+    /// A Mac's controls come and go with what it says works, during one
+    /// session; what this iPad sends follows.
+    func testAMacsControlsFollowItsHeartbeats() async throws {
+        let manager = ConnectionManager()
+        addTeardownBlock { await MainActor.run { manager.cancel() } }
+        let host = FakeUDPHost()
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let blocked = HelloAck.hostCapMac
+        let working = blocked | HelloAck.hostCapKeyboard | HelloAck.hostCapPen
+        let accepted = await Task.detached { host.acceptSession(hostCaps: blocked) }.value
+        XCTAssertTrue(accepted, "the iPad never sent HELLO2")
+        XCTAssertNotEqual((host.lastHello?.featureCaps ?? 0) & Hello2.featureLiveHostCaps, 0)
+        try await until("accepted") { manager.hostInfo?.hostCaps == blocked }
+        XCTAssertTrue(manager.sessionHostIsMac)
+        XCTAssertTrue(manager.sessionWantsInput)
+        XCTAssertFalse(manager.sessionHasControl || manager.sessionHasKeyboard || manager.sessionHasPen
+            || manager.sessionHasAudio)
+
+        // Accessibility is given: everything shows, and a key goes out.
+        let key = WireInputEvent(kind: 4, phase: 0, buttons: 0, eventId: 0, xNorm: 0, yNorm: 0,
+                                 keycode: 0x04, clientTimeUs: 0)
+        manager.sendInputs([key])
+        host.sendHeartbeat(framesSent: 0, hostCaps: working)
+        try await until("in control") { manager.sessionHasControl }
+        XCTAssertTrue(manager.sessionHasKeyboard && manager.sessionHasPen)
+        manager.sendInputs([key])
+        let keys = await Task.detached {
+            host.receivedMessages(within: 1).filter { if case .inputEvent = $0 { true } else { false } }
+        }.value
+        XCTAssertFalse(keys.isEmpty, "a key once the Mac takes them")
+
+        // A heartbeat that doesn't say changes nothing.
+        host.sendHeartbeat(notice: Heartbeat.noticePCLocked)
+        try await until("locked") { manager.pcLocked }
+        XCTAssertTrue(manager.sessionHasControl)
+
+        // Taken away again, and Screen Recording with it.
+        host.sendHeartbeat(notice: Heartbeat.noticeScreenRecordingOff, framesSent: 0, hostCaps: blocked)
+        try await until("no control") { !manager.sessionHasControl }
+        XCTAssertTrue(manager.macNeedsScreenRecording)
+        XCTAssertFalse(manager.screenIsSettled, "the tour waits for the Mac's own picture")
+        XCTAssertFalse(manager.pcLocked || manager.sessionHasKeyboard)
+        manager.cancel()
+        XCTAssertFalse(manager.macNeedsScreenRecording, "the next session starts without it")
+    }
+
+    /// While its stream restarts, a PC doesn't say what works: the Pencil,
+    /// keyboard and sound stay, and a stroke's end still goes out.
+    func testARestartTakesNothingAway() async throws {
+        let manager = ConnectionManager()
+        addTeardownBlock { await MainActor.run { manager.cancel() } }
+        let host = FakeUDPHost()
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let caps = HelloAck.hostCapMac | HelloAck.hostCapKeyboard | HelloAck.hostCapPen | HelloAck.hostCapAudio
+        let accepted = await Task.detached { host.acceptSession(hostCaps: caps) }.value
+        XCTAssertTrue(accepted, "the iPad never sent HELLO2")
+        try await until("accepted") { manager.hostInfo?.hostCaps == caps }
+        var pencil = PencilRelayMachine()
+        let tip = PencilReading(point: .init(x: 100, y: 100), force: 1, maximumForce: 4,
+                                altitude: 1, azimuth: 0, timeUs: 1)
+        manager.sendInputs(pencil.began(tip))
+
+        host.sendHeartbeat(notice: Heartbeat.noticeRestarting, framesSent: 1)
+        host.sendHeartbeat(notice: Heartbeat.noticePCLocked, framesSent: 1)
+        try await until("both heard") { manager.pcLocked }
+        XCTAssertEqual(manager.hostInfo?.hostCaps, caps)
+        XCTAssertTrue(manager.sessionHasPen && manager.sessionHasKeyboard && manager.sessionHasAudio)
+        manager.sendInputs(pencil.ended(nil, cancelled: false))
+        let phases = await Task.detached {
+            host.receivedMessages(within: 1).compactMap { message -> UInt8? in
+                if case .inputEvent(let event) = message, event.inputVer == 2 { event.phase } else { nil }
+            }
+        }.value
+        XCTAssertEqual(phases.first, 0, "the tip went down")
+        XCTAssertEqual(phases.last, 2, "and came up")
+    }
+
+    /// A PC never says it is a Mac: touch works whatever else it can do.
+    func testAPCKeepsTouchWithoutAKeyboard() async throws {
+        let manager = ConnectionManager()
+        addTeardownBlock { await MainActor.run { manager.cancel() } }
+        let host = FakeUDPHost()
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let accepted = await Task.detached { host.acceptSession(hostCaps: HelloAck.hostCapAudio) }.value
+        XCTAssertTrue(accepted, "the iPad never sent HELLO2")
+        try await until("accepted") { manager.hostInfo != nil }
+        XCTAssertTrue(manager.sessionHasControl && manager.sessionHasAudio)
+        XCTAssertFalse(manager.sessionHostIsMac || manager.sessionHasKeyboard)
+    }
+
     /// Connecting to another PC drops what the last one said, at once and
     /// whether or not the new one answers.
     func testSwitchingPCsDropsTheOtherPCsSighting() async throws {
@@ -60,6 +209,14 @@ final class PCNoticeTests: XCTestCase {
         manager.connect(host: "127.0.0.1", port: first.port)
         XCTAssertNotNil(manager.appleDevicesUnreachable)
         manager.cancel()
+    }
+
+    /// Apple Devices is a Windows app. A Mac needs none.
+    func testAMacWithoutItsUSBServiceIsNotSentToTheMicrosoftStore() async throws {
+        let manager = ConnectionManager()
+        addTeardownBlock { await MainActor.run { manager.cancel() } }
+        try await session(manager, FakeUDPHost(), caps: HelloAck.hostCapMac)
+        XCTAssertNil(manager.appleDevicesUnreachable)
     }
 
     /// A sighting is one sample: it applies from when it was seen until it

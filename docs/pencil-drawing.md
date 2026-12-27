@@ -36,10 +36,19 @@ or USB transport. The host skips capture, audio and encoding. It sends no
 independent pointer stream. The iPad enters the tablet surface without
 waiting for a first frame and keeps its media receiver closed.
 
+## On a Mac
+
+On a Mac the Pencil is a tablet pen: pointer events that carry pressure and
+tilt, with the pen entering and leaving range around them. Apps that read
+tablet pressure use it; the rest see a mouse. The rules below about Windows'
+pen device don't apply, and there is no graphics tablet mode. Control needs
+Accessibility, as [keyboard and pointer](keyboard-input.md#on-a-mac) does.
+
 ## Clip Studio Paint setup
 
 1. Install matching host and iPad builds with Pencil support.
-2. Enable **Drawing mode** in the iPad settings, then reconnect. Connect the
+2. Enable **Drawing mode** under **iPad settings** in the PC window. With an older app on one side it is
+   in the iPad's own Settings, under **Apple Pencil**, and needs a reconnect. Connect the
    iPad to the PC with a data-capable USB cable and confirm the stream says USB.
 3. Set the PC's frame-rate limit to 60 or 120 fps as supported by the display,
    encoder and iPad. Drawing mode requests the iPad's highest refresh rate over
@@ -52,15 +61,31 @@ waiting for a first frame and keeps its media receiver closed.
    tilt enabled for one of its properties.
 
 Drawing mode enables remote input, ignores fingers on the canvas, and mutes
-stream audio. Keyboard and trackpad controls remain available. The small
-drawing controls button reveals the toolbar without a three-finger gesture.
-The mode applies at the next connection. Outside drawing mode, a Pencil stroke
-also suppresses concurrent finger gestures until those fingers lift.
+stream audio. Keyboard and trackpad controls remain available. The bar at the
+top edge opens the controls, and leaves while you draw.
+The mode applies at the next connection. Changed under **iPad settings**, or on
+the iPad while it is connected, it makes that connection by itself. **Connect by
+cable** stays as it is on the iPad. Outside drawing mode, a Pencil stroke
+also suppresses concurrent finger gestures until those fingers lift, whatever
+[fingers work as](keyboard-input.md#what-fingers-work-as).
 
 Apple Pencil 1st generation, 2nd generation and Pro support pressure on their
 compatible iPads. **Apple Pencil USB-C does not have a pressure sensor.** A USB
 connection from iPad to PC cannot add pressure sensing to that Pencil. Hover
 availability depends on the Pencil and iPad hardware.
+
+A Pencil without a pressure sensor draws at a steady 500 of 1000, from the first
+point of the first stroke. UIKit doesn't name the Pencil, so the app goes by the
+readings. A Pencil with a sensor marks the first force of a stroke as an estimate
+that will be updated, and its forces vary. One without was seen to report a
+constant 1, about a quarter of the maximum. Any other force above 0 counts as a
+sensor until the app restarts, and from then on the app sends what is measured.
+iPhone Duo takes only the USB-C Pencil, so there the app starts out knowing that
+the sensor is missing.
+`PencilPressure` in `ios/EternalMonitor/Input/PencilRelay.swift` holds the rule
+for the picture, Drawing mode, the graphics tablet and Pencil as a mouse. On the
+iPad, **Diagnostics** shows what the Pencil reported for the last stroke, and the
+log has the first eight strokes after each start.
 
 Older hosts continue to receive the existing mouse-style Pencil events outside
 drawing mode. A current host that cannot create the Windows pen device turns
@@ -78,6 +103,30 @@ does not throttle them to the video's frame rate or send predicted points,
 which CSP could not undo once painted. Coordinates use the same aspect-fit
 rectangle as the renderer. A stroke that leaves the displayed image clamps to
 its edge; a new stroke in a letterbox bar does not start drawing.
+
+On Windows, with **Drawing mode** off, a tap lands where it began
+(`host/src/input/pen_taps.rs`). The press goes out at once. The moves after it
+wait on the PC while the tip stays within 1/500 of the picture's width of that
+place, about 0.5 mm on an 11-inch iPad, for at most 150 ms. A tip that lifts by
+then has tapped, and those moves land on the place of the press. Otherwise they
+follow in order at their own places. No sample is dropped, and each keeps its own
+pressure and tilt, so a stroke that begins slowly is drawn whole. A dot of less
+than that size loses its shape, which is why the rule is off in Drawing mode, on
+a graphics tablet, and with an iPad app that doesn't say whether Drawing mode is
+on.
+
+A tip that never left that place and ends without a lift, because iPadOS took
+the touch away or the connection is gone, leaves nothing behind. Windows ignores
+that a contact is marked as cancelled. It takes the end for a lift, which clicks
+or, after a tip that rested, opens a menu. So the host creates a new pen device
+and destroys the old one, whose contact goes with it. If Windows gives no new
+device, the contact ends as it does everywhere else: marked as cancelled, where
+Windows last had it.
+
+A second tap is not moved onto the first: that would move the dots and short
+lines of handwriting too. Windows itself takes it as a double-tap up to 6 pixels
+away. On the reference PC that was the same at 100, 150 and 200 %, and it is
+about 0.6 mm where the picture has the iPad's own pixels.
 
 USB uses the existing reliable tunnel, TCP_NODELAY in both directions, and
 single copies of input edges. A coalesced sample batch crosses the control

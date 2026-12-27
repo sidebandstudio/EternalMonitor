@@ -312,6 +312,46 @@ fn image_path(process: &OwnedHandle) -> io::Result<String> {
     Ok(String::from_utf16_lossy(&buffer[..size as usize]))
 }
 
+/// The command line a process was started with, as Windows keeps it.
+pub fn command_line(process: &OwnedHandle) -> io::Result<String> {
+    use windows::Wdk::System::Threading::{
+        NtQueryInformationProcess, ProcessCommandLineInformation,
+    };
+    use windows::Win32::Foundation::UNICODE_STRING;
+    // The struct, then the text it points to: at most 64 KB. Aligned for it.
+    let mut buffer = vec![0u64; 8 * 1024 + 8];
+    let size = std::mem::size_of_val(&buffer[..]) as u32;
+    unsafe {
+        NtQueryInformationProcess(
+            HANDLE(process.as_raw_handle()),
+            ProcessCommandLineInformation,
+            buffer.as_mut_ptr().cast(),
+            size,
+            &mut 0,
+        )
+        .ok()
+        .map_err(io::Error::other)?;
+        let text = &*buffer.as_ptr().cast::<UNICODE_STRING>();
+        if text.Buffer.is_null() {
+            return Ok(String::new());
+        }
+        let text = std::slice::from_raw_parts(text.Buffer.0, usize::from(text.Length) / 2);
+        Ok(String::from_utf16_lossy(text))
+    }
+}
+
+/// Ends a process found by [`processes_running`], whose handle may only wait.
+/// While that is open, its ID belongs to no other process.
+pub fn end(process: &OwnedHandle) -> io::Result<()> {
+    use windows::Win32::System::Threading::{GetProcessId, OpenProcess, PROCESS_TERMINATE};
+    unsafe {
+        let pid = GetProcessId(HANDLE(process.as_raw_handle()));
+        let ending = OpenProcess(PROCESS_TERMINATE, false, pid).map_err(io::Error::other)?;
+        let ending = OwnedHandle::from_raw_handle(ending.0);
+        TerminateProcess(HANDLE(ending.as_raw_handle()), 0).map_err(io::Error::other)
+    }
+}
+
 /// Every running process whose image is the file `app` names, opened so the
 /// caller can wait for it. Its final path matches, or, where the path is
 /// spelled another way (a short name, a junction), the file's identity does;
@@ -345,8 +385,9 @@ pub fn processes_running(app: &Path) -> io::Result<Vec<OwnedHandle>> {
     Ok(pids[..count]
         .iter()
         .filter(|&&pid| pid != 0 && pid != me)
-        // Processes of other users and protected ones cannot be opened;
-        // they cannot be this user's EternalMonitor.
+        // Protected processes cannot be opened, nor can those of other users
+        // unless this one has an administrator's rights. Only a process of
+        // this very file counts, whoever runs it: Setup needs the file free.
         .filter_map(|&pid| open_process(pid).ok())
         .filter(|process| {
             image_path(process).is_ok_and(|path| path.eq_ignore_ascii_case(&target_path))
@@ -358,10 +399,13 @@ pub fn processes_running(app: &Path) -> io::Result<Vec<OwnedHandle>> {
 /// Starts `exe` from its own folder with `command_line` (program name first),
 /// inheriting no handles. Unlike `std::process::Command`, which passes on
 /// every inheritable handle.
-pub fn start(exe: &Path, command_line: &str) -> io::Result<()> {
-    start_suspended(exe, command_line, 0, None)?
-        .resume()
-        .map(drop)
+pub fn start(exe: &Path, command_line: &str) -> io::Result<OwnedHandle> {
+    start_suspended(exe, command_line, 0, None)?.resume()
+}
+
+pub fn pid(process: &OwnedHandle) -> u32 {
+    use windows::Win32::System::Threading::GetProcessId;
+    unsafe { GetProcessId(HANDLE(process.as_raw_handle())) }
 }
 
 /// Starts `exe` suspended and lets it run only if Windows mapped the very file

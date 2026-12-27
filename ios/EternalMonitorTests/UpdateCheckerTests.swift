@@ -27,109 +27,21 @@ final class UpdateCheckerTests: XCTestCase {
         """.utf8)
     }
 
-    func testManifestReadsTheOptionalRecommendedFlagAndNote() throws {
-        // Missing: recommended, no note. Unknown keys are ignored.
-        let plain = try XCTUnwrap(UpdateManifest.parse(ipadManifest("")))
+    func testManifestReadsTheOptionalNote() throws {
+        // Unknown keys are ignored.
+        let plain = try XCTUnwrap(UpdateManifest.parse(ipadManifest(#","recommended":false"#)))
         XCTAssertEqual(plain, UpdateManifest.IPad(version: "0.3.2", build: 170, testflight: nil))
-        XCTAssertTrue(plain.isRecommended)
         XCTAssertNil(plain.note)
+        XCTAssertEqual(UpdateManifest.parse(ipadManifest(#","note":"  Fixes Pencil pressure.  ""#))?.note, "Fixes Pencil pressure.")
 
-        let soft = try XCTUnwrap(UpdateManifest.parse(ipadManifest(#","recommended":false,"note":"  Fixes Pencil pressure.  ""#)))
-        XCTAssertFalse(soft.isRecommended)
-        XCTAssertEqual(soft.note, "Fixes Pencil pressure.")
-
-        // A note that isn't one short line, or a field of the wrong type, is
-        // dropped instead of hiding the update.
+        // A note that isn't one short line is dropped instead of hiding the update.
         let long = String(repeating: "x", count: 201)
         for extra in [#","note":"""#, #","note":"   ""#, #","note":"Two\nlines""#, #","note":"\#(long)""#,
-                      #","note":7,"recommended":"yes""#, #","note":null,"recommended":null"#] {
-            let parsed = try XCTUnwrap(UpdateManifest.parse(ipadManifest(extra)), extra)
-            XCTAssertNil(parsed.note, extra)
-            XCTAssertTrue(parsed.isRecommended, extra)
+                      #","note":7"#, #","note":null"#] {
+            XCTAssertNil(try XCTUnwrap(UpdateManifest.parse(ipadManifest(extra)), extra).note, extra)
         }
         let longest = String(repeating: "x", count: 200)
         XCTAssertEqual(UpdateManifest.parse(ipadManifest(#","note":"\#(longest)""#))?.note?.count, 200)
-    }
-
-    func testPopupShowsOncePerBuildThenAtMostEveryThreeDays() {
-        let installed = InstalledApp(version: "0.3.1", build: 166)
-        let available = UpdateManifest.IPad(version: "0.3.2", build: 170, testflight: nil)
-        let now = Date(timeIntervalSince1970: 1_000_000)
-        let day: TimeInterval = 86_400
-        let make = { (available: UpdateManifest.IPad?, closed: (build: Int, at: Date)?, at: Date) in
-            UpdatePopupModel.make(available: available, installed: installed, automatic: true, closed: closed, now: at)
-        }
-        let popup = make(available, nil, now)
-        XCTAssertEqual(popup, UpdatePopupModel(version: "0.3.2", build: 170, recommended: true, note: nil))
-        XCTAssertEqual(popup?.title, "A new version of EternalMonitor is ready")
-        XCTAssertEqual(popup?.message, "Updating is highly recommended.")
-
-        let closed = (build: 170, at: now)
-        XCTAssertNil(make(available, closed, now.addingTimeInterval(3 * day - 1)))
-        XCTAssertNotNil(make(available, closed, now.addingTimeInterval(3 * day)))
-        // A clock set back counts as closed now: not at once, and back three days from this clock.
-        let rolledBack = now.addingTimeInterval(-1)
-        XCTAssertNil(make(available, closed, rolledBack), "a clock set back must not show it at once")
-        XCTAssertNil(make(available, closed, now.addingTimeInterval(-60)))
-        let next = UpdateManifest.IPad(version: "0.3.2", build: 171, testflight: nil)
-        XCTAssertNotNil(make(next, closed, now), "a newer build shows at once")
-        XCTAssertNil(make(nil, nil, now))
-        XCTAssertNil(make(UpdateManifest.IPad(version: "0.3.1", build: 166, testflight: nil), nil, now))
-        XCTAssertNil(UpdatePopupModel.make(available: available, installed: installed, automatic: false, closed: nil, now: now))
-
-        let soft = UpdateManifest.IPad(version: "0.3.2", build: 170, testflight: nil, recommended: false, note: "Fixes Pencil pressure.")
-        XCTAssertEqual(make(soft, nil, now)?.message, "An update is available.")
-        XCTAssertEqual(make(soft, nil, now)?.note, "Fixes Pencil pressure.")
-    }
-
-    @MainActor
-    func testCheckerRemembersThePopupAndTheNote() throws {
-        let suite = "UpdateCheckerTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let installed = InstalledApp(version: "0.3.1", build: 166)
-        let data = Data(#"{"schema":1,"ipad":{"version":"0.3.2","build":170,"recommended":false,"note":"Fixes Pencil pressure."}}"#.utf8)
-        let checker = UpdateChecker(defaults: defaults, source: .injected(data), installed: installed)
-        checker.checkIfDue()
-        let now = Date()
-        XCTAssertEqual(checker.popup(now: now)?.note, "Fixes Pencil pressure.")
-        checker.closePopup(now: now)
-        XCTAssertNil(checker.popup(now: now))
-        XCTAssertNotNil(checker.banner, "Later on the popup leaves the banner")
-
-        let relaunched = UpdateChecker(defaults: defaults, source: .disabled, installed: installed)
-        XCTAssertNil(relaunched.popup(now: now.addingTimeInterval(60)))
-        let later = relaunched.popup(now: now.addingTimeInterval(UpdatePopupModel.closeInterval))
-        XCTAssertEqual(later?.message, "An update is available.")
-        XCTAssertEqual(later?.note, "Fixes Pencil pressure.")
-    }
-
-    @MainActor
-    func testAClockSetBackOrFarAheadWaitsThreeDaysFromNow() throws {
-        let suite = "UpdateCheckerTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let installed = InstalledApp(version: "0.3.1", build: 166)
-        let data = Data(#"{"schema":1,"ipad":{"version":"0.3.2","build":170}}"#.utf8)
-        let now = Date(timeIntervalSince1970: 2_000_000_000)
-        let checker = UpdateChecker(defaults: defaults, source: .injected(data), installed: installed, now: now)
-        checker.checkIfDue(now: now)
-
-        // Closed, then the clock goes back one second.
-        checker.closePopup(now: now)
-        let back = now.addingTimeInterval(-1)
-        checker.checkIfDue(now: back)
-        XCTAssertNil(checker.popup(now: back))
-        XCTAssertNil(checker.popup(now: back.addingTimeInterval(UpdatePopupModel.closeInterval - 1)))
-        XCTAssertNotNil(checker.popup(now: back.addingTimeInterval(UpdatePopupModel.closeInterval)))
-
-        // Closed while the clock was ten years ahead, then corrected: three days at most.
-        checker.closePopup(now: now.addingTimeInterval(10 * 365 * 86_400))
-        let relaunched = UpdateChecker(defaults: defaults, source: .disabled, installed: installed, now: now)
-        XCTAssertEqual(relaunched.popupClosed?.at, now, "rewritten as closed now")
-        XCTAssertEqual(defaults.object(forKey: "updatePopupClosedAt") as? Date, now)
-        XCTAssertNil(relaunched.popup(now: now.addingTimeInterval(UpdatePopupModel.closeInterval - 1)))
-        XCTAssertNotNil(relaunched.popup(now: now.addingTimeInterval(UpdatePopupModel.closeInterval)))
     }
 
     func testThisAppTellsThePCItChecksForUpdates() {
@@ -175,7 +87,7 @@ final class UpdateCheckerTests: XCTestCase {
             available: .init(version: "0.4.0", build: 201, testflight: nil, note: "  Reconnects after Wi-Fi comes back.  "),
             installed: .init(version: "0.3.7", build: 200), automatic: true, dismissed: nil, now: Date()
         )
-        XCTAssertEqual(banner?.detail, "Version 0.4.0, build 201 for iPad. Reconnects after Wi-Fi comes back.")
+        XCTAssertEqual(banner?.detail, "Version 0.4.0, build 201 for \(DeviceNoun.current). Reconnects after Wi-Fi comes back.")
     }
 
     func testBannerModel() {
@@ -287,12 +199,9 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertNil(VersionMismatch.classify(hostProtocol: 2, iPadMin: 2, iPadMax: 2))
         XCTAssertEqual(VersionMismatch.classify(hostProtocol: 3, iPadMin: 2, iPadMax: 2), .iPadOlder)
         XCTAssertEqual(VersionMismatch.classify(hostProtocol: 2, iPadMin: 3, iPadMax: 4), .pcOlder)
-        XCTAssertTrue(VersionMismatch.iPadOlder.opensIPadUpdate)
-        XCTAssertFalse(VersionMismatch.pcOlder.opensIPadUpdate)
-        XCTAssertFalse(VersionMismatch.pcLegacy.opensIPadUpdate)
-        XCTAssertTrue(VersionMismatch.iPadOlder.message.contains("Update the iPad app: open TestFlight"))
-        XCTAssertTrue(VersionMismatch.pcOlder.message.contains("click Update now on the PC"))
-        XCTAssertTrue(VersionMismatch.pcLegacy.message.contains("eternalmonitor.dev"))
+        // The PC's screen has an Update now only since 0.2.
+        XCTAssertTrue(Trouble(VersionMismatch.pcOlder).detail.english.contains("Update now"))
+        XCTAssertFalse(Trouble(VersionMismatch.pcLegacy).detail.english.contains("Update now"))
     }
 
     /// Apple turns away store builds that mention TestFlight.
@@ -303,9 +212,8 @@ final class UpdateCheckerTests: XCTestCase {
         }
         XCTAssertEqual(Distribution.current, .testFlight, "test builds stay TestFlight")
         for mismatch in [VersionMismatch.iPadOlder, .pcOlder, .pcLegacy] {
-            XCTAssertFalse(mismatch.message(for: .appStore).contains("TestFlight"), "\(mismatch)")
+            XCTAssertFalse(Trouble(mismatch).detail.english.contains("TestFlight"), "\(mismatch)")
         }
-        XCTAssertTrue(VersionMismatch.iPadOlder.message(for: .appStore).contains("open the App Store and tap Update"))
     }
 
     /// The manifest's iPad entry is a TestFlight build. An App Store build
@@ -328,7 +236,6 @@ final class UpdateCheckerTests: XCTestCase {
         store.checkIfDue(now: Date().addingTimeInterval(5 * 60 * 60))
         XCTAssertNil(store.available)
         XCTAssertNil(store.banner)
-        XCTAssertNil(store.popup)
         XCTAssertEqual(store.windowsVersion, "0.3.2")
         XCTAssertTrue(store.pcNeedsUpdate("0.3.1"))
     }

@@ -21,9 +21,14 @@ TIMEOUT_SECS="${EM_TIMEOUT:-120}"
 # EM_CODEC=hevc runs the same system test over H.265: the host prefers HEVC
 # (ETERNAL_HEVC=1 → libx265 via the variant table) and the app's VideoToolbox
 # session software-decodes it in the simulator.
+# EM_ENCODER=videotoolbox streams through the macOS host's direct
+# VideoToolbox encoder instead of libx264 (needs a Mac with a hardware encoder).
 CODEC="${EM_CODEC:-h264}"
 TRANSPORT="${EM_TRANSPORT:-udp}"
 AUDIO="${EM_AUDIO:-0}"
+# EM_PRIVATE=1 pairs with the host's QR code and seals the connection. Over
+# the cable alone it pairs by itself.
+PRIVATE="${EM_PRIVATE:-0}"
 case "$TRANSPORT" in udp|usb|takeover) ;; *) echo "Invalid EM_TRANSPORT: $TRANSPORT" >&2; exit 2;; esac
 SIZE="${EM_SIZE:-640x360}"
 SYNTH_W="${SIZE%x*}"
@@ -116,6 +121,8 @@ cleanup() {
     [ -n "$PROXY_PID" ] && kill "$PROXY_PID" 2>/dev/null || true
     stop_host || status=1
     [ -n "$UDID" ] && stop_app
+    # A QR code isn't kept.
+    if [ -f "$HOST_LOG" ]; then sed -i '' '/^E2E_QR /d' "$HOST_LOG"; fi
     # The live log is a hard link into the app container. Detach the retained
     # copy before another test launch truncates the simulator's log in place.
     if [ -f "$APP_LOG" ]; then
@@ -153,18 +160,9 @@ sys.exit(1)
 fi
 
 if [ "${EM_SKIP_BUILD:-0}" != 1 ]; then
-echo "==> Generating Xcode project"
-(cd "$ROOT/ios" && xcodegen generate >/dev/null)
-
-echo "==> Building optimized app for simulator measurements"
-xcodebuild build \
-    -project "$ROOT/ios/EternalMonitor.xcodeproj" \
-    -scheme EternalMonitor -configuration Release \
-    -destination "platform=iOS Simulator,id=$UDID" \
-    -derivedDataPath "$ROOT/ios/build/e2e" \
-    CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -quiet
+"$ROOT/scripts/build_stream_app.sh" "platform=iOS Simulator,id=$UDID"
 echo "==> Building host"
-(cd "$ROOT" && cargo build -q --release -p eternal-host --features usb-direct --locked)
+(cd "$ROOT" && cargo build -q --release -p eternal-host --features usb-direct,test-hooks --locked)
 fi
 APP="$ROOT/ios/build/e2e/Build/Products/Release-iphonesimulator/EternalMonitor.app"
 [ -d "$APP" ] || { echo "FAIL: app bundle not found at $APP"; exit 1; }
@@ -212,21 +210,25 @@ HEVC_FLAG=0
 [ "$CODEC" = "hevc" ] && HEVC_FLAG=1
 if [ -z "$REMOTE_HOST" ]; then
 mkdir -p "$OUT/state/EternalMonitor"
-python3 - "$OUT/state/EternalMonitor/settings.json" "${EM_BITRATE_MBPS:-15}" "$AUDIO" <<'PY'
+# The pairings of an earlier run: their keys went with it.
+rm -rf "$OUT/state/EternalMonitor/credentials"
+python3 - "$OUT/state/EternalMonitor/settings.json" "${EM_BITRATE_MBPS:-15}" "$AUDIO" "$PRIVATE" <<'PY'
 import json,sys
 with open(sys.argv[1], 'w') as f:
     json.dump(dict(bitrate_mbps=float(sys.argv[2]), target_fps=60, start_on_boot=False,
-                   stream_audio=sys.argv[3]=='1', require_pairing=False), f)
+                   stream_audio=sys.argv[3]=='1', require_pairing=False,
+                   transport_v3=sys.argv[4]=='1'), f)
 PY
 echo "==> Starting host on 127.0.0.1:$PORT (synthetic ${SYNTH_W}x${SYNTH_H}, codec=$CODEC, headless)"
 APPDATA="$OUT/state" \
+ETERNAL_KEYRING_IN_MEMORY=1 \
 ETERNAL_HEADLESS=1 \
 ETERNAL_E2E_LOG=1 \
 ETERNAL_USB_DIRECT="$USB_DIRECT" \
 ETERNAL_CAPTURE=synthetic \
 ETERNAL_AUDIO=synthetic \
 ETERNAL_SYNTH_SIZE="${SYNTH_W}x${SYNTH_H}" \
-ETERNAL_ENCODER=libx264 \
+ETERNAL_ENCODER="${EM_ENCODER:-libx264}" \
 ETERNAL_HEVC="$HEVC_FLAG" \
 ETERNAL_FPS="${ETERNAL_FPS:-60}" \
     "$ROOT/target/release/eternal-host" "$PORT" >"$HOST_LOG" 2>&1 &
@@ -248,12 +250,26 @@ PY
 MONITOR_PID=$!
 fi
 
-echo "==> Launching app: transport=$TRANSPORT, autoconnect=$AUTOCONNECT"
+PRIVATE_ARGS=(-privateConnection NO)
+if [ "$PRIVATE" = 1 ]; then
+    PRIVATE_ARGS=(-privateConnection YES)
+    if [ -n "$AUTOCONNECT" ]; then
+        for _ in $(seq 60); do
+            grep -q '^E2E_QR ' "$HOST_LOG" && break
+            sleep 0.5
+        done
+        AUTOCONNECT=$(sed -n 's/^E2E_QR //p' "$HOST_LOG" | tail -1 | sed -E "s#//[^?]*#//$CONNECT_HOST:$PORT#")
+        [ -n "$AUTOCONNECT" ] || { echo "FAIL: the host showed no QR code"; exit 1; }
+    fi
+fi
+
+echo "==> Launching app: transport=$TRANSPORT, autoconnect=${AUTOCONNECT%%\?*}, private=$PRIVATE"
 LAUNCH_RESULT=$(SIMCTL_CHILD_EM_AUTOCONNECT="$AUTOCONNECT" \
 SIMCTL_CHILD_EM_E2E_LOG=1 \
 SIMCTL_CHILD_EM_UDP_BACKEND="${EM_UDP_BACKEND:-}" \
     bounded 60 xcrun simctl launch "$UDID" com.eternal.monitor -didSeeOnboarding YES -allowUSB YES \
-        -playPCaudio "$AUDIO" -targetFPS "${EM_TARGET_FPS:-60}")
+        -playPCaudio "$AUDIO" -targetFPS "${EM_TARGET_FPS:-60}" \
+        "${PRIVATE_ARGS[@]}")
 APP_PID="${LAUNCH_RESULT##*: }"
 [[ "$APP_PID" =~ ^[0-9]+$ ]] || { echo "Missing app PID: $LAUNCH_RESULT" >&2; exit 1; }
 if [ "${EM_SOAK:-0}" = 1 ]; then
@@ -328,12 +344,18 @@ if [ "$TRANSPORT" = takeover ] && ! grep -q 'superseding session in place' "$HOS
     echo "FAIL: host did not preserve the session during USB takeover"; exit 1
 fi
 
+if [ "$PRIVATE" = 1 ] && ! grep -q 'Paired an iPad' "$HOST_LOG"; then
+    echo "FAIL: the connection wasn't private"; exit 1
+fi
+
 if ! grep -q "w=$VIDEO_W h=$VIDEO_H" <<<"$last_stats"; then
     echo "FAIL: decoded resolution mismatch: $last_stats (expected ${VIDEO_W}x${VIDEO_H})"
     exit 1
 fi
 
-if [ -z "$REMOTE_HOST" ] && [ "$CODEC" = "hevc" ] && ! grep -q "libx265" "$HOST_LOG"; then
+HEVC_ENCODER=libx265
+[ "${EM_ENCODER:-}" = videotoolbox ] && HEVC_ENCODER="HEVC (VideoToolbox)"
+if [ -z "$REMOTE_HOST" ] && [ "$CODEC" = "hevc" ] && ! grep -qF "$HEVC_ENCODER" "$HOST_LOG"; then
     echo "FAIL: hevc requested but the host never opened an HEVC encoder session"
     echo "----- host log -----"; tail -30 "$HOST_LOG"
     exit 1

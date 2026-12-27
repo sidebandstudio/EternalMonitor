@@ -27,6 +27,11 @@ pub fn permits(
                     return false;
                 }
             }
+            Injection::Touch(contact) => {
+                if !inside((contact.x, contact.y)) {
+                    return false;
+                }
+            }
             Injection::MoveAbs { x, y }
             | Injection::LeftDown { x, y }
             | Injection::LeftUp { x, y }

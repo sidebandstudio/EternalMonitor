@@ -1,330 +1,117 @@
-//! Settings, grouped by what they change.
+//! Settings: what people change themselves, grouped by what it is for.
+//! Everything with a number or a technical name is under Advanced
+//! (`settings_advanced`).
 
-use std::time::Instant;
+use eframe::egui::{RichText, Ui};
 
-use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText, Sense, Ui};
-
+use super::connection_check;
 use super::fonts::name_family;
-use super::page_performance::page_header;
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
-use super::{AnalyzerApp, ScreenMode, StatsSnapshot};
+use super::{AnalyzerApp, ClientSnapshot, Platform, StatsSnapshot};
 use crate::i18n::{self, tr, trf, Lang};
-use crate::vdd_settings::Orientation;
+use crate::pairing::NewPairing;
+use crate::transport::session::Connections;
+use crate::transport::v3::NoList;
 
 impl AnalyzerApp {
-    pub(super) fn settings_page(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
-        page_header(
-            ui,
-            tr("Settings"),
-            tr("Changes save automatically."),
-            |_| {},
-        );
-        self.restart_notice(ui);
-
-        // ── Display ─────────────────────────────────────────────────────────
-        widgets::section_label(ui, tr("Display"));
-        widgets::list_card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let mut refresh = false;
-            let windows_10 = crate::capture::second_screen::windows_unsupported(&self.control.shared);
-            widgets::setting_row(
-                ui,
-                if self.tablet_mode() { tr("Map tablet to") } else { tr("How the iPad shows your PC") },
-                if self.tablet_mode() { tr("Choose the display your iPad controls.") } else { display_description(windows_10) },
-                300.0,
-                |ui| {
-                    refresh = widgets::icon_button(ui, super::icons::Icon::Refresh, tr("Refresh displays")).clicked();
-                    self.display_picker(ui, 250.0);
-                },
-            );
-            if refresh {
-                self.refresh_outputs();
-            }
-            widgets::divider(ui);
-            let mut vdd_match = self.settings_vdd_match;
-            let extending = self.screen_mode() == ScreenMode::Second;
-            widgets::setting_row(
-                ui,
-                tr("Match the iPad's resolution"),
-                vdd_match_description(extending),
-                64.0,
-                |ui| {
-                    widgets::toggle(ui, &mut vdd_match, "Match the second screen to the iPad's resolution");
-                },
-            );
-            if vdd_match != self.settings_vdd_match {
-                self.set_vdd_match(vdd_match);
-            }
-            widgets::divider(ui);
-            let mut orientation = self.settings_vdd_orientation;
-            widgets::setting_row(
-                ui,
-                tr("Orientation"),
-                orientation_description(vdd_match),
-                230.0,
-                |ui| {
-                    ui.add_enabled_ui(vdd_match, |ui| {
-                        widgets::segmented(
-                            ui,
-                            "orientation",
-                            &mut orientation,
-                            &[
-                                (Orientation::Landscape, tr("Landscape")),
-                                (Orientation::Portrait, tr("Portrait")),
-                            ],
-                        );
-                    });
-                },
-            );
-            if orientation != self.settings_vdd_orientation {
-                self.set_vdd_orientation(orientation);
-            }
-            widgets::divider(ui);
-            self.resolution_row(ui, vdd_match);
-            widgets::divider(ui);
-            let fps_env = self.overrides.target_fps.env();
-            let mut fps = match fps_env {
-                Some(_) => self.overrides.target_fps.value,
-                None => self.settings_fps_target,
-            };
-            widgets::setting_row(
-                ui,
-                tr("Frame rate"),
-                &env_or(fps_env, "Pictures per second. Higher feels smoother but needs a faster network. The iPad can ask for less."),
-                230.0,
-                |ui| {
-                    ui.add_enabled_ui(fps_env.is_none(), |ui| {
-                        widgets::segmented(
-                            ui,
-                            "fps",
-                            &mut fps,
-                            &[(30, "30"), (60, "60"), (90, "90"), (120, "120")],
-                        );
-                    });
-                },
-            );
-            if self.overrides.target_fps.env().is_none() {
-                self.set_fps(fps);
-            }
-            widgets::divider(ui);
-            let mut bitrate = self.settings_bitrate_mbps;
-            widgets::setting_row(
-                ui,
-                tr("Video quality limit"),
-                "Higher is sharper but needs a stronger network. The stream lowers it by itself when the network is busy.",
-                290.0,
-                |ui| {
-                    ui.add_sized(
-                        vec2(64.0, 24.0),
-                        egui::Label::new(mono(format!("{bitrate:.0} Mbps"), 13.0)),
-                    );
-                    widgets::slider(ui, &mut bitrate, 4.0..=50.0, 1.0, 210.0, "Maximum bitrate");
-                },
-            );
-            if bitrate != self.settings_bitrate_mbps {
-                self.set_bitrate_mbps(bitrate);
-            }
-        });
-        ui.add_space(GAP - 6.0);
-
-        // ── Audio ───────────────────────────────────────────────────────────
-        widgets::section_label(ui, tr("Audio"));
-        widgets::list_card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let enabled = self
-                .control
-                .shared
-                .audio_enabled
-                .load(std::sync::atomic::Ordering::SeqCst);
-            let mut audio = enabled;
-            widgets::setting_row(
-                ui,
-                tr("Stream PC audio"),
-                "Plays this PC's sound on the iPad. Video keeps streaming if audio fails.",
-                64.0,
-                |ui| {
-                    widgets::toggle(ui, &mut audio, "Stream PC audio");
-                },
-            );
-            if audio != enabled {
-                self.set_stream_audio(audio);
-            }
-        });
-        ui.add_space(GAP - 6.0);
-
-        // ── Security ────────────────────────────────────────────────────────
-        widgets::section_label(ui, tr("Security"));
-        widgets::list_card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let required = self.control.shared.pairing.lock().required;
-            let mut require = required;
-            widgets::setting_row(
-                ui,
-                tr("Require pairing"),
-                "New iPads on Wi-Fi type the pairing code shown on the Stream page once. USB needs no code.",
-                64.0,
-                |ui| {
-                    widgets::toggle(ui, &mut require, "Require pairing");
-                },
-            );
-            if require != required {
-                self.set_require_pairing(require);
-            }
-            if !require {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(PAIRING_OFF_WARNING)
-                            .size(SMALL)
-                            .color(WARNING),
-                    )
-                    .wrap(),
-                );
-                ui.add_space(10.0);
-            }
-            widgets::divider(ui);
-            let mut forget = false;
-            widgets::setting_row(
-                ui,
-                tr("Forget all iPads"),
-                "Creates a new pairing key. Every iPad has to pair again.",
-                190.0,
-                |ui| {
-                    forget = widgets::button(ui, Tone::Danger, None, tr("Forget all iPads")).clicked();
-                },
-            );
-            if forget {
-                self.forget_all_ipads();
-            }
-            if let Some(error) = &self.settings_error {
-                ui.add(egui::Label::new(RichText::new(error).size(SMALL).color(DANGER)).wrap());
-                ui.add_space(10.0);
-            }
-        });
-        ui.add_space(GAP - 6.0);
-
-        // ── General ─────────────────────────────────────────────────────────
-        widgets::section_label(ui, tr("General"));
-        widgets::list_card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            widgets::setting_row(ui, tr("Language"), "", 250.0, |ui| {
-                self.language_picker(ui, 230.0);
-            });
-            widgets::divider(ui);
-            let mut setup = false;
-            widgets::setting_row(
-                ui,
-                tr("Setup"),
-                "Go through the first-run choices again: language, startup, how the iPad connects and what it shows.",
-                210.0,
-                |ui| {
-                    setup = widgets::button(ui, Tone::Secondary, None, tr("Run setup again")).clicked();
-                },
-            );
-            if setup {
-                self.open_setup();
-            }
-            widgets::divider(ui);
-            if cfg!(windows) {
-                let mut boot = self.settings_start_on_boot;
-                widgets::setting_row(
-                    ui,
-                    tr("Start with Windows"),
-                    "Opens EternalMonitor when you sign in, so your iPad can connect right away.",
-                    64.0,
-                    |ui| {
-                        widgets::toggle(ui, &mut boot, "Start on Windows startup");
-                    },
-                );
-                if boot != self.settings_start_on_boot {
-                    self.set_start_on_boot(boot);
-                }
-                widgets::divider(ui);
-                let mut keep_running = self.settings_keep_running_in_tray;
-                widgets::setting_row(
-                    ui,
-                    tr("Keep running in the system tray"),
-                    tr("Closing the window keeps your iPad connected. Right-click the tray icon to control the stream or quit."),
-                    64.0,
-                    |ui| {
-                        widgets::toggle(ui, &mut keep_running, "Keep running in the system tray");
-                    },
-                );
-                if keep_running != self.settings_keep_running_in_tray {
-                    self.settings_keep_running_in_tray = keep_running;
-                    self.settings_dirty_at = Some(Instant::now());
-                    #[cfg(windows)]
-                    self.tray.set_enabled(keep_running);
-                }
-                widgets::divider(ui);
-            }
-            self.update_settings(ui);
-        });
-        ui.add_space(GAP - 6.0);
-
-        widgets::section_label(ui, "Support diagnostics");
-        widgets::list_card().show(ui, |ui| {
-            let mut upload = crate::telemetry::enabled();
-            widgets::setting_row(ui, "Automatically share diagnostics", "Sends device details, errors and stream statistics to EternalMonitor support. Includes network addresses and the names of graphics cards and displays. PC, user, iPad and audio device names are removed. Screen content, audio and pairing credentials are left out.", 64.0, |ui| { widgets::toggle(ui, &mut upload, "Automatically share diagnostics"); });
-            if upload != crate::telemetry::enabled() { crate::telemetry::set_enabled(upload); }
-            ui.label(muted(crate::telemetry::summary()));
-        });
-        ui.add_space(GAP - 6.0);
-
-        self.troubleshooting_section(ui, snap);
-        ui.add_space(GAP - 6.0);
-
-        // ── About ───────────────────────────────────────────────────────────
-        widgets::section_label(ui, tr("About"));
-        widgets::card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 14.0;
-                let (rect, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
-                if let Some((_, _, texture)) = &self.logo {
-                    ui.painter().image(
-                        texture.id(),
-                        rect,
-                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                        Color32::WHITE,
-                    );
-                }
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(heading("EternalMonitor"));
-                    let about = format!(
-                        "{} · Built by Sideband Studio",
-                        trf(
-                            "Version {version}",
-                            &[("version", env!("CARGO_PKG_VERSION"))]
-                        )
-                    );
-                    let response = ui.label(muted(&about));
-                    widgets::automation_id(&response, &about);
-                });
-            });
-            ui.add_space(10.0);
-            let mut feedback = false;
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 18.0;
-                widgets::link(ui, "sideband.studio", "https://sideband.studio");
-                widgets::link(
-                    ui,
-                    tr("Source code"),
-                    "https://github.com/sidebandstudio/EternalMonitor",
-                );
-                feedback = widgets::link_button(ui, tr("Send feedback"), super::icons::Icon::Mail)
-                    .clicked();
-                widgets::link(ui, "hello@sideband.studio", "mailto:hello@sideband.studio");
-            });
-            if feedback {
-                self.open_feedback();
-            }
-        });
+    pub(super) fn settings_page(
+        &mut self,
+        ui: &mut Ui,
+        snap: &StatsSnapshot,
+        client: &ClientSnapshot,
+    ) {
+        let heading = ui.label(title(tr("Settings")));
+        widgets::automation_id(&heading, tr("Settings"));
+        widgets::group(ui, tr("Everyday"), |ui| self.everyday_rows(ui));
+        let devices = tr("Your iPads");
+        widgets::group(ui, devices, |ui| self.ipad_rows(ui));
+        widgets::group(ui, tr("Try the Beta"), |ui| self.beta_rows(ui));
+        widgets::group(ui, tr("Help"), |ui| self.help_rows(ui));
+        ui.add_space(GAP);
+        self.advanced(ui, snap, client);
+        ui.add_space(8.0);
     }
-}
 
-impl AnalyzerApp {
+    fn everyday_rows(&mut self, ui: &mut Ui) {
+        if cfg!(windows) {
+            let mut start = self.settings_start_on_boot;
+            widgets::setting_row(
+                ui,
+                tr("Open when Windows starts"),
+                tr("Your iPad can connect without you touching the PC."),
+                64.0,
+                |ui| {
+                    widgets::toggle(ui, &mut start, "Open when Windows starts");
+                },
+            );
+            if start != self.settings_start_on_boot {
+                self.set_start_on_boot(start);
+            }
+            if self.start_refused {
+                let refused = tr("Windows didn't allow this change. Try again.");
+                widgets::row_note(ui, refused, WARNING);
+            }
+            widgets::rule(ui);
+            let mut keep_running = self.settings_keep_running_in_tray;
+            widgets::setting_row(
+                ui,
+                tr("Keep running when I close the window"),
+                tr("Find it next to the clock."),
+                64.0,
+                |ui| {
+                    widgets::toggle(
+                        ui,
+                        &mut keep_running,
+                        "Keep running when I close the window",
+                    );
+                },
+            );
+            if keep_running != self.settings_keep_running_in_tray {
+                self.settings_keep_running_in_tray = keep_running;
+                self.persist_settings();
+                #[cfg(windows)]
+                self.tray.set_enabled(keep_running);
+            }
+            widgets::rule(ui);
+        }
+        // The Mac host has no updates yet.
+        if self.platform == Platform::Windows {
+            let mut automatic = self.settings_check_updates;
+            widgets::setting_row(
+                ui,
+                tr("Check for updates automatically"),
+                tr("Tells you when a new version is ready. You choose when to install it."),
+                64.0,
+                |ui| {
+                    widgets::toggle(ui, &mut automatic, "Check for updates automatically");
+                },
+            );
+            if automatic != self.settings_check_updates {
+                self.set_check_updates(automatic);
+            }
+            widgets::rule(ui);
+        }
+        widgets::setting_row(ui, tr("Language"), "", 210.0, |ui| {
+            self.language_picker(ui, 200.0);
+        });
+        widgets::rule(ui);
+        let open = tr("Open");
+        let mut clicked = false;
+        widgets::setting_row(
+            ui,
+            tr(super::page_agents::AGENTS_TITLE),
+            tr("Tell your agent what to change, instead of clicking."),
+            widgets::button_width(ui, None, open),
+            |ui| {
+                clicked = widgets::button(ui, Tone::Secondary, None, open).clicked();
+            },
+        );
+        if clicked {
+            self.open_agents(ui);
+        }
+    }
+
     /// "System language" and the eleven languages, each by its own name.
     fn language_picker(&mut self, ui: &mut Ui, width: f32) {
         let chosen = self.language_choice();
@@ -339,7 +126,8 @@ impl AnalyzerApp {
             widgets::combo_rich(ui.id().with("language"), label(chosen), width).show_ui(ui, |ui| {
                 ui.set_min_width(width);
                 for option in std::iter::once(None).chain(Lang::ALL.map(Some)) {
-                    let response = ui.selectable_label(option == chosen, label(option));
+                    let item = eframe::egui::Button::selectable(option == chosen, label(option));
+                    let response = widgets::menu_item(ui, item);
                     widgets::automation_id_as(&response, id(option), label(option).text());
                     if response.clicked() {
                         choice = Some(option.map_or(i18n::SYSTEM, Lang::code));
@@ -351,136 +139,240 @@ impl AnalyzerApp {
             self.set_language(&ui.ctx().clone(), choice);
         }
     }
-}
 
-/// Under Require pairing while it is off.
-pub(super) const PAIRING_OFF_WARNING: &str = "Pairing is off, so any iPad on your network can connect, and use this PC's mouse and keyboard, without a code. Turn it on unless every device on this network is yours.";
-
-/// The Video encoder choices in words a user knows: the maker of the
-/// graphics card, or the processor.
-pub(super) fn choice_label(label: &str) -> String {
-    match label {
-        "Auto" => "Automatic".into(),
-        "NVENC" => "NVIDIA".into(),
-        "AMF" => "AMD".into(),
-        "QSV" => "Intel".into(),
-        "x264" => "Software (processor)".into(),
-        other => other.into(),
-    }
-}
-
-/// A row's description, or which environment variable fixes its value.
-pub(super) fn env_or(env: Option<&str>, description: &str) -> String {
-    match env {
-        Some(name) => format!("Set by {name} on this PC, which wins over this setting."),
-        None => description.to_string(),
-    }
-}
-
-/// What "Match the iPad's resolution" does, and when a change applies: the
-/// driver reads the modes when the second screen starts, and restarting
-/// the stream keeps the second screen that is already there.
-/// What the display choice does, and on Windows 10 that Second screen
-/// can't run there.
-pub(super) fn display_description(windows_10: bool) -> &'static str {
-    if windows_10 {
-        "Mirror my screen shows your main screen. You can also mirror one particular monitor. Second screen needs Windows 11, so on this PC the iPad shows your main screen instead."
-    } else {
-        "Mirror my screen shows your main screen. Second screen adds the iPad as an extra screen while it is connected. You can also mirror one particular monitor."
-    }
-}
-
-impl AnalyzerApp {
-    /// The second screen's size for the connected iPad: its own, a smaller
-    /// one at the same shape, or a common one in another shape.
-    fn resolution_row(&mut self, ui: &mut Ui, matching: bool) {
-        let shared = &self.control.shared;
-        let menu = crate::capture::vdd_resolution_menu(shared);
-        let connected = menu.is_some();
-        let (sizes, current, odd) = menu.as_ref().map_or((Vec::new(), None, None), |menu| {
-            (menu.sizes.clone(), Some(menu.current), menu.odd)
-        });
-        let selected_text = current.map_or_else(
-            || tr("Native").to_string(),
-            |size| resolution_label(size, sizes.first() == Some(&size)),
-        );
-        let mut clicked = None;
+    fn ipad_rows(&mut self, ui: &mut Ui) {
+        self.paired_rows(ui);
+        self.ask_for_a_code_row(ui);
+        self.older_ipads_row(ui);
+        let forget = tr("Forget");
+        let mut clicked = false;
         widgets::setting_row(
             ui,
-            tr("Resolution"),
-            resolution_description(matching, connected),
-            220.0,
+            tr("Forget all iPads"),
+            tr("Each one types a new code next time."),
+            widgets::button_width(ui, None, forget),
             |ui| {
-                ui.add_enabled_ui(matching && !sizes.is_empty(), |ui| {
-                    let combo =
-                        widgets::combo(ui.id().with("vdd-resolution"), &selected_text, 200.0)
-                            // Ten sizes and the display's own all in view,
-                            // where the window has the room.
-                            .height(460.0)
-                            .show_ui(ui, |ui| {
-                                ui.set_min_width(200.0);
-                                for (index, &size) in sizes.iter().enumerate() {
-                                    let label = resolution_label(size, index == 0);
-                                    // The size the display is at, outside the
-                                    // list: shown, not offered.
-                                    let entry = ui.add_enabled_ui(odd != Some(size), |ui| {
-                                        ui.selectable_label(current == Some(size), label)
-                                    });
-                                    if entry.inner.clicked() {
-                                        clicked = Some(size);
-                                    }
-                                }
-                            });
-                    widgets::name_combo(ui, &combo.response, &selected_text);
-                });
+                clicked = widgets::button(ui, Tone::Secondary, None, forget).clicked();
             },
         );
-        if let Some(size) = clicked {
-            crate::capture::click_vdd_resolution(shared, size);
+        if clicked {
+            self.forget_all_ipads();
+        }
+        if let Some(error) = &self.pairing_error {
+            widgets::row_note(ui, error, DANGER);
+        }
+        self.camera_row(ui);
+    }
+
+    /// Without older apps every device needs one, whatever this says.
+    fn ask_for_a_code_row(&mut self, ui: &mut Ui) {
+        if self.control.shared.session.lock().connections() == Connections::V3 {
+            return;
+        }
+        let platform = self.platform;
+        let required = self.control.shared.pairing.lock().required;
+        let mut ask = required;
+        let label = tr("Ask new iPads for a code");
+        widgets::setting_row(
+            ui,
+            label,
+            tr("Only over Wi-Fi. A cable never needs one."),
+            64.0,
+            |ui| {
+                widgets::toggle(ui, &mut ask, label);
+            },
+        );
+        if ask != required {
+            self.set_require_pairing(ask);
+        }
+        if !ask {
+            let warning = platform.says(tr(NO_CODE_WARNING), tr(MAC_NO_CODE_WARNING));
+            widgets::row_note(ui, warning, WARNING);
+        }
+        widgets::rule(ui);
+    }
+
+    /// Each iPad with keys of its own. One that connects as before has none.
+    fn paired_rows(&mut self, ui: &mut Ui) {
+        let devices = match crate::transport::v3::paired(&self.control.shared) {
+            None => return,
+            Some(Err(why)) => return self.no_list_row(ui, why),
+            Some(Ok(devices)) => devices,
+        };
+        for device in devices {
+            let this = NewPairing {
+                name: device.name,
+                slot: Some(device.slot),
+            };
+            self.pairing_row(ui, &this, device.connected);
+            widgets::rule(ui);
         }
     }
+
+    /// One paired device, with a way to remove it that asks first.
+    pub(super) fn pairing_row(&mut self, ui: &mut Ui, this: &NewPairing, connected: bool) {
+        let remove = tr("Remove");
+        if self.removing.as_ref() == Some(this) {
+            let (title, text) = self.remove_question(this);
+            let width = widgets::buttons_width(ui, &[remove, tr("Cancel")]);
+            let mut answer = None;
+            ui.push_id((this.slot, "question"), |ui| {
+                widgets::setting_row(ui, &title, &text, width, |ui| {
+                    answer = widgets::remove_or_cancel(ui);
+                });
+            });
+            if let Some(yes) = answer {
+                self.removing = None;
+                if yes {
+                    self.remove_ipad(this);
+                }
+            }
+            return;
+        }
+        let name = self.shown_name(this);
+        let state = if connected { tr("Connected") } else { "" };
+        let width = widgets::button_width(ui, None, remove);
+        let mut clicked = false;
+        ui.push_id(this.slot, |ui| {
+            widgets::setting_row(ui, name, state, width, |ui| {
+                let button = widgets::button(ui, Tone::Secondary, None, remove);
+                let name = format!("{remove}, {name}");
+                widgets::automation_id_as(&button, "Remove", &name);
+                clicked = button.clicked();
+            });
+        });
+        if clicked {
+            self.removing = Some(this.clone());
+        }
+    }
+
+    fn no_list_row(&mut self, ui: &mut Ui, why: NoList) {
+        let (title, text) = connection_check::no_list_text(self.platform, why);
+        let start_over = (why == NoList::Unreadable).then(|| tr("Start over"));
+        let width = start_over.map_or(0.0, |label| widgets::button_width(ui, None, label));
+        let mut clicked = false;
+        widgets::setting_row(ui, title, text, width, |ui| {
+            clicked = start_over
+                .is_some_and(|label| widgets::button(ui, Tone::Secondary, None, label).clicked());
+        });
+        widgets::rule(ui);
+        if clicked {
+            self.start_pairing_over();
+        }
+    }
+
+    fn older_ipads_row(&mut self, ui: &mut Ui) {
+        let Some(takes) = crate::transport::v3::takes_older(&self.control.shared) else {
+            return;
+        };
+        let days = {
+            let pairing = self.control.shared.pairing.lock();
+            pairing.ipads.days_left(crate::ipads::now_s())
+        };
+        let text = match (takes, days) {
+            (true, Some(days)) => trf(
+                "They can't connect privately yet. Days until this turns off by itself: {number}",
+                &[("number", &days.to_string())],
+            ),
+            (true, None) => tr("They can't connect privately yet. This turns off by itself once all your iPads have a newer app.").to_owned(),
+            (false, _) => tr("They can't connect privately. Update EternalMonitor on the iPad, then it connects.").to_owned(),
+        };
+        let mut take = takes;
+        widgets::setting_row(ui, tr("Let older iPad apps connect"), &text, 64.0, |ui| {
+            widgets::toggle(ui, &mut take, "Let older iPad apps connect");
+        });
+        widgets::rule(ui);
+        if take != takes {
+            crate::transport::v3::take_older(&self.control.shared, take);
+            self.save_new_token();
+        }
+    }
+
+    fn help_rows(&mut self, ui: &mut Ui) {
+        let platform = self.platform;
+        // It repairs Windows Firewall, the cable and the driver.
+        if platform == Platform::Windows {
+            let fix = tr("Fix a problem");
+            let mut clicked = false;
+            widgets::setting_row(
+                ui,
+                tr("Something not working?"),
+                tr("Looks for the cause and fixes what it can."),
+                widgets::button_width(ui, None, fix),
+                |ui| {
+                    clicked = widgets::button(ui, Tone::Secondary, None, fix).clicked();
+                },
+            );
+            if clicked {
+                self.fix_a_problem(None);
+            }
+            widgets::rule(ui);
+        }
+        if super::whats_new::exists(platform) {
+            self.whats_new_row(ui);
+            widgets::rule(ui);
+        }
+        let write = tr("Write to us");
+        let mut clicked = false;
+        widgets::setting_row(
+            ui,
+            tr("Send feedback"),
+            tr("A real person reads it."),
+            widgets::button_width(ui, None, write),
+            |ui| {
+                clicked = widgets::button(ui, Tone::Secondary, None, write).clicked();
+            },
+        );
+        if clicked {
+            self.open_feedback();
+        }
+        // A switch that is on would say that something is sent.
+        if platform == Platform::Mac && !crate::telemetry::available() {
+            return;
+        }
+        widgets::rule(ui);
+        let shared = crate::telemetry::enabled();
+        let mut share = shared;
+        widgets::setting_row(
+            ui,
+            tr("Share technical details"),
+            tr("Helps us fix bugs. Never what is on your screen."),
+            64.0,
+            |ui| {
+                widgets::toggle(ui, &mut share, "Share technical details");
+            },
+        );
+        if share != shared {
+            crate::telemetry::set_enabled(share);
+        }
+        // Close under the text it belongs to.
+        ui.add_space(-6.0);
+        let label = if self.diagnostics_open {
+            tr("Hide the list")
+        } else {
+            tr("See what is shared")
+        };
+        if widgets::quiet_link(ui, label).clicked() {
+            self.diagnostics_open = !self.diagnostics_open;
+        }
+        ui.add_space(11.0);
+        widgets::fold(ui, "diagnostics", self.diagnostics_open, |ui| {
+            widgets::row_note(ui, platform.says(
+                tr("Shared: error messages, stream numbers, the kind of PC, screens, graphics card and iPad, and network addresses."),
+                tr("Shared: error messages, stream numbers, the kind of Mac, screens and iPad, and network addresses."),
+            ), TEXT_MUTED);
+            ui.add_space(-6.0);
+            widgets::row_note(ui, platform.says(
+                tr("Never shared: what is on your screen, sound, codes, and the names of you, your PC, your iPad and your speakers."),
+                tr("Never shared: what is on your screen, sound, codes, and the names of you, your Mac, your iPad and your speakers."),
+            ), TEXT_MUTED);
+            ui.add_space(-6.0);
+            widgets::row_note(ui, &crate::telemetry::summary(), TEXT_FAINT);
+        });
+    }
 }
 
-/// `2266 × 1488 (native)`, or a common shape's name after its size.
-fn resolution_label((width, height): (u32, u32), native: bool) -> String {
-    let size = format!("{width} × {height}");
-    if native {
-        return trf("{size} (native)", &[("size", &size)]);
-    }
-    let shape = [(16, 9), (16, 10), (4, 3)]
-        .into_iter()
-        .find(|&(w, h)| width * h == height * w || width * w == height * h);
-    match shape {
-        Some((w, h)) if height > width => format!("{size} ({h}:{w})"),
-        Some((w, h)) => format!("{size} ({w}:{h})"),
-        None => size,
-    }
-}
+/// Under Ask new iPads for a code while it is off.
+pub(super) const NO_CODE_WARNING: &str = "Any iPad on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.";
 
-pub(super) fn resolution_description(matching: bool, connected: bool) -> &'static str {
-    if !matching {
-        "Used by Second screen. Turn on Match the iPad's resolution to choose one."
-    } else if !connected {
-        "Used by Second screen. Connect the iPad to choose its size. Each iPad keeps its own."
-    } else {
-        "Used by Second screen. A smaller size makes everything larger at the same Windows scale, and a little less sharp. Other shapes show with bars. Each iPad keeps the size picked here. One set in Windows lasts for that session."
-    }
-}
-
-/// What Orientation does, and when a change applies: at once on a second
-/// screen that is on, which turns off and on in the new shape.
-pub(super) fn orientation_description(matching: bool) -> &'static str {
-    if matching {
-        "Used by Second screen. Portrait makes it a tall screen, for a chat or a long page, with the iPad held upright. A change turns the second screen off and on again."
-    } else {
-        "Used by Second screen. Turn on Match the iPad's resolution to choose one."
-    }
-}
-
-pub(super) fn vdd_match_description(extending: bool) -> &'static str {
-    if extending {
-        "Makes the second screen exactly as sharp and smooth as the iPad's display. A change applies the next time the second screen starts, when the iPad connects again."
-    } else {
-        "Used by Second screen. Makes it exactly as sharp and smooth as the iPad's display. A change applies the next time the second screen starts."
-    }
-}
+const MAC_NO_CODE_WARNING: &str = "Any iPhone or iPad on your network can now connect and use this Mac's mouse and keyboard. Turn this on unless every device on your network is yours.";

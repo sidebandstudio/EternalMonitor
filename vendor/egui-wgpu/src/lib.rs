@@ -108,13 +108,8 @@ pub struct RenderState {
     /// Wgpu adapter used for rendering.
     pub adapter: wgpu::Adapter,
 
-    /// All the available adapters.
-    ///
-    /// This is not available on web.
-    /// On web, we always select WebGPU is available, then fall back to WebGL if not.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub available_adapters: Vec<wgpu::Adapter>,
-
+    // EternalMonitor patch: no `available_adapters`. A DX12 adapter holds a device open on
+    // its card, so the list kept one on every card for as long as the window lived.
     /// Wgpu instance used for creating surfaces and adapters.
     pub instance: wgpu::Instance,
 
@@ -285,8 +280,6 @@ impl RenderState {
         Ok(Self {
             instance,
             adapter,
-            #[cfg(not(target_arch = "wasm32"))]
-            available_adapters,
             device,
             queue,
             target_format,
@@ -432,7 +425,6 @@ pub fn replacement_candidates(
 #[cfg(not(target_arch = "wasm32"))]
 pub struct NewDevice {
     adapter: wgpu::Adapter,
-    available_adapters: Vec<wgpu::Adapter>,
     device: wgpu::Device,
     queue: wgpu::Queue,
 }
@@ -496,7 +488,6 @@ impl RenderState {
         watch(&device);
         Ok(NewDevice {
             adapter,
-            available_adapters,
             device,
             queue,
         })
@@ -529,7 +520,6 @@ impl RenderState {
         Self {
             instance: instance.clone(),
             adapter: new.adapter,
-            available_adapters: new.available_adapters,
             device: new.device,
             queue: new.queue,
             target_format,

@@ -189,6 +189,19 @@ final class PictureFitTests: XCTestCase {
                        SIMD2<Float>(1, 1))
     }
 
+    /// Bars are what the other mode would take away. PCs round their sizes,
+    /// and that isn't one.
+    func testBarsAreThereWhenTheShapesDiffer() {
+        let wide = CGSize(width: 1210, height: 834), tall = CGSize(width: 834, height: 1210)
+        for (view, video, bars) in [(wide, CGSize(width: 2420, height: 1668), false), (wide, CGSize(width: 1920, height: 1324), false),
+                                    (wide, CGSize(width: 1920, height: 1080), true), (tall, CGSize(width: 2420, height: 1668), true),
+                                    (tall, CGSize(width: 1668, height: 2420), false), (wide, .zero, false)] {
+            for fit in [PictureFit.fit, .fill] {
+                XCTAssertEqual(ContentRectMapper(viewSize: view, videoSize: video, fit: fit).hasBars, bars, "\(video) in \(view), \(fit)")
+            }
+        }
+    }
+
     func testNoVideoMeansNoFillMapping() {
         let empty = ContentRectMapper(viewSize: CGSize(width: 100, height: 100), videoSize: .zero, fit: .fill)
         XCTAssertEqual(empty.visibleRect, .zero)

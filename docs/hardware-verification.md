@@ -55,7 +55,7 @@ requests each one as soon as it sees the gap. That is about 1.2–1.4 Mbps, 8–
 of the 15 Mbps ceiling. A short reorder wait before the first request is a
 follow-up; it was not tuned for this candidate.
 
-**Apple Devices notice.** With an iPad on the cable, closing Apple Devices
+**Apple Devices notice, before 0.4.** With an iPad on the cable, closing Apple Devices
 shows "Your iPad is plugged in, but Apple Devices is not running" and an Open
 Apple Devices button, which restarted the service and cleared the notice.
 Screenshots: `apple-devices/`.
@@ -222,7 +222,7 @@ with each failure; include a short screen recording when timing or feel matters.
 | HEVC hardware decoding | Explicitly enable HEVC; diagnostics and host both report HEVC and hardware decoding | Both codec lines and the first session/decoder error |
 | LAN discovery | On the same 10.0.0.x LAN, Scan finds the PC and stays stable for four minutes; quitting the host removes it promptly | Both LAN addresses, firewall profile, scan recording and host mDNS log |
 | QR and pairing | Fresh app prompts for the code; two wrong codes stay rejected; correct code connects. QR carries the token and skips the sheet. Regenerating the token requires pairing again. Six wrong attempts within a minute show a 60-second wait. | Host pairing/session log and sheet screenshots; redact tokens and QR codes before sharing |
-| USB service and trust | On a PC that has never trusted the iPad, open Apple Devices, plug in and accept Trust. The host shows the Apple Devices notice while the app is closed or missing, and the iPad connects once it runs. | USB card and notice text, whether TCP 27015 listens, cable/trust state |
+| USB and trust | On a PC that has never trusted the iPad, with Apple Devices closed, plug in and accept Trust. The host says to unlock the iPad meanwhile, and the iPad connects within 15 seconds after that. Repeat with Apple Devices open. | Window text, `usb_way` and `usb_trouble` in the log, cable/trust state |
 | USB power | Rear USB-C with a C-to-C data cable has already charged this iPad during extended-desktop streaming. Recheck battery percentage and charging state with the intended cable, brightness and workload. The former rear USB-A connection supplied too little power. | Cable/port, brightness, battery before/after and charging diagnostics |
 | USB takeover and fallback | Connect over WiFi, then plug in: USB takes over within three seconds. Unplug: WiFi returns within five seconds. Repeat without duplicate sessions. Manual Disconnect stays disconnected. | Host link/session log, app link badge recording and timestamps |
 | Audio | PC music reaches the iPad with <150 ms perceived offset; changing Windows output recovers; iPad mute works without stopping video | Endpoint name, packet loss/buffer diagnostics, recording of the clap test |

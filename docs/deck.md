@@ -1,0 +1,168 @@
+# The deck
+
+Buttons on the phone or tablet that act on the computer: volume, microphone,
+music, shortcuts, programs, folders, web pages and OBS. They are a page of the
+panel over the picture, or all the device shows (**Full screen**).
+
+## Who knows what
+
+The computer owns everything about the buttons (`host/src/deck`). The device
+draws what it is told and sends which button was pressed.
+
+- **Sources** (`source.rs`) offer buttons and carry them out. Every source is
+  reached the same way: `offers`, `face` (name, picture and state) and `press`.
+  A new one is a type that implements `Source` and one line where the
+  computer's sources are listed. The rest of the deck needs no change.
+- **The pages** (`book.rs`) are in `deck.json` beside `settings.json`.
+- **`Deck`** (`mod.rs`) is the way in for the window, the device and anything
+  else in the program: `view` reads the pages, `change` changes them and says
+  what came of it, `press` presses.
+
+Every source has a thread of its own (`work.rs`), so a player that doesn't
+answer holds up nothing but its own buttons. After three seconds those say "No
+answer". The computer is asked for its volume and the like only while someone
+sees the buttons, four times a second.
+
+The deck's own thread writes the file. Nothing else does: the loop that sends
+the picture only takes what is ready. If the file can't be written, the window
+and the device say that the change is gone after a restart.
+
+## The file
+
+```json
+{
+  "version": 1,
+  "next": 7,
+  "pages": [
+    { "id": 1, "buttons": [
+      { "id": 2, "do": { "by": "sound", "what": "volume" } },
+      { "id": 3, "name": "Play", "picture": "star",
+        "do": { "by": "keys", "what": "own", "with": { "mods": ["ctrl"], "key": "P" } } }
+    ] }
+  ]
+}
+```
+
+It says what a button does by name, never how, so it holds nothing of this
+computer but the programs someone chose. A button of a source this version
+lacks stays where it is and says so. What a later version adds is kept. A file
+with a higher `version` is left alone.
+
+Numbers are never used twice: a press meant for a button that is gone reaches
+no other.
+
+## Between device and computer
+
+The device offers `FEATURE_DECK`, and `FEATURE_ONLY_DECK` when it wants no
+picture. A paired device hears `HOSTCAP_DECK` in the answer. Then both sides
+send `TALK` packets (0x24), an ordered and complete conversation inside the
+session: pieces of a datagram each, repeated until the other side has them
+(`proto/src/v2/talk.rs`). Every session has a talk of its own (`talks.rs`), and
+it ends with the session.
+
+The messages are JSON objects with one name each (`messages.rs` and
+`ios/EternalMonitor/Core/Deck.swift`). A side skips names it doesn't know.
+
+| From the device | |
+| --- | --- |
+| `hello` | the version, the language of its texts, and whether the buttons are all it shows (`full`) |
+| `look` | whether someone sees the buttons |
+| `press` | the press's number, the button, which part, when, and what the person saw (`saw`) |
+| `want` | pictures it doesn't have yet |
+| `find` | what could be added |
+| `change` | one change to the pages |
+
+| From the computer | |
+| --- | --- |
+| `pages` | the pages and their buttons |
+| `state` | how buttons are now, those that changed. `tap` is what a press sends back as `saw` |
+| `pc` | whether it takes presses, and why not |
+| `done` | what came of a press or a change |
+| `offers` | what could be added |
+| `unsaved` | that the change just made couldn't be saved |
+| `show` | nothing but the buttons, or the screen again (`full`). Only for a device that said `full` in its `hello` |
+| a picture | a 1, the length of its id, the id, a PNG |
+
+A press is looked at once more right before it is carried out. Nothing happens
+if it is older than two seconds, if its session has ended, or while the
+computer is locked. The device says "Not sent" only for a press that never left
+it, and "No answer" when it can't know.
+
+**Deck** on the computer's home page sends `show`. The device does what its own
+button does: it comes back in a new session, with or without
+`FEATURE_ONLY_DECK`. The choice is said again in that session if the message was
+lost with the old one, for ten seconds. An older app gets no such card.
+
+Each picture goes to a device once. Titles and names are cut to what a button
+could ever show, and a list too long for one message ends with a note.
+
+The device can add what the computer offered, a
+shortcut or a web page. It can't name a program or a file.
+
+## OBS
+
+`obs.rs` and `obs/` talk to the WebSocket server OBS has brought since version
+28, on this computer only. Someone turns it on in OBS and pastes its password
+once. It is kept in `obs.json` beside `settings.json`: on Windows sealed for
+this user of this computer, elsewhere in a file only this user can read. It is
+never logged, and of an answer only its code is.
+
+Going live and ending the stream take a second press, half a second to four
+seconds after the first, so a double tap does neither. Ending a recording takes
+one press, and the next second starts no new one. A press that saw something
+else than what is true now does nothing. While OBS tries to reach the service
+again, the button says "Reconnecting". What OBS says happened to a recording or
+stream counts as it is: asked right then, it can still answer as before.
+
+## On Windows and on a Mac
+
+`windows.rs` and `mac.rs` list the computer's sources. Both find programs, keep
+their icons and open things through `explorer.rs`; how each system does it is a
+`System`.
+
+`speakers.rs` turns speakers and microphones off and on again; `mac/sound.rs`
+and `windows/sound.rs` only tell it of the computer's devices. The microphone
+button turns off every real microphone. On brings back those it turned off, and
+no other; if all were off for another reason, the one in use. A microphone goes
+live only when somebody taps for it: those turned off here stay off when the
+program ends, and `microphones-off.json` beside the settings tells the next
+start which ones they are. After uninstalling they stay off too, until somebody
+turns them on in Windows. Whoever quits meanwhile is asked once
+(`gui/quit_ask.rs`), but not when the computer shuts down or an update installs.
+
+Windows brings a program to the front only for one that is in front itself or
+just had input, so `windows/programs.rs` gives itself a mouse that didn't move.
+
+A Mac's buttons ask for no permission.
+
+- **Sound** (`mac/sound.rs`): the volume the Mac's own keys change. A device
+  without a mute switch is turned off through its volume, which comes back
+  afterwards. A monitor or speaker without a volume the Mac can set says to use
+  its own buttons.
+- **Programs** (`mac/programs.rs`): those in the two Applications folders, the
+  user's own and Finder. A button keeps the program's bundle identifier, so an
+  update or another folder doesn't matter.
+- **Shortcuts and playing** (`mac.rs`) are keys, and need Accessibility like
+  everything else that controls the Mac. Without it the buttons say so. The
+  program never asks from here. Option alone types a character on a Mac, so it
+  isn't enough for a shortcut.
+- **What plays** isn't shown. macOS tells it only through a private interface.
+  The first button is therefore Play or pause, without title and cover.
+
+## Trying it
+
+`Deck::sample` is a computer that is always the same, for tests and pictures
+(`host/tests/gui_buttons.rs`, and `gui_quit.rs` for the question when quitting).
+In a Debug build of the app, `EM_UI_PREVIEW=deck`,
+`deck-panel` and `role` show the buttons without a computer.
+
+These run only by hand, on a computer somebody is signed in to:
+
+- `a_real_computer_answers` makes the sound quieter and turns it off for a
+  moment, never louder, and puts it back. The microphone and the player only
+  with `EM_DECK_ALL`.
+- `a_signed_in_computer_opens_and_presses` opens the calculator and presses a
+  shortcut only it hears.
+- `a_real_obs_does_what_a_press_asks` wants an OBS nothing hangs on. It records
+  for a moment and never goes live.
+- `DeckRealPCTests` presses a real PC's buttons from a real iPad.

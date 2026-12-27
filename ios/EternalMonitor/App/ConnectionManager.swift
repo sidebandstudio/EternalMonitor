@@ -1,4 +1,6 @@
+import EternalTransportV3
 import Foundation
+import struct Network.IPv4Address
 @preconcurrency import CoreVideo
 import QuartzCore
 import Combine
@@ -80,10 +82,26 @@ struct ConnectionDebugState {
 
 @MainActor
 final class ConnectionManager: ObservableObject {
-    @Published var state: ConnectionState = .disconnected
+    /// Only a private connection carries it: see `cameraWay`.
+    let camera: CameraModel
+    @Published var state: ConnectionState = .disconnected {
+        didSet {
+            #if DEBUG
+            if state == .connected && oldValue != .connected { UITestProbe.shared.connected() }
+            #endif
+            if state == .connected, isSwitchingDeck {
+                switchingDeck?.cancel()
+                isSwitchingDeck = false
+            }
+        }
+    }
     @Published var fps: Double = 0
     @Published var transportMode: String = "WiFi"
     @Published var connectionError: String?
+    /// `connectionError` as a scan left it.
+    private var scanError: String?
+    /// What is in the way is a code that led nowhere, not a computer.
+    var scanFailed: Bool { connectionError != nil && connectionError == scanError }
     /// A connection problem in plain words, with its next action. Shown in
     /// place of `connectionError` when set.
     @Published var problem: ConnectionProblem? {
@@ -96,39 +114,109 @@ final class ConnectionManager: ObservableObject {
     /// A paired PC is being watched for and this iPad connects by itself when
     /// the PC shows up on the network (see `PCReturn`).
     @Published private(set) var watchingForPC = false
+    /// What the connect screens say about the attempt, from what really
+    /// happened: the PC's name, once this iPad knows it, and how far it got.
+    @Published private(set) var attemptPCName: String?
+    /// The same computer as its owner knows it, for showing.
+    var attemptComputer: Computer? { attemptPCName.map(computers.computer) }
+    /// The computer that accepted the session.
+    var sessionComputer: Computer? { hostInfo.map { computers.computer(attemptPCName ?? $0.hostName) } }
+    /// The computer the buttons are from, also while it is away and another
+    /// one is asked.
+    var deckComputer: Computer? {
+        sessionComputer ?? (deck.deck.computer.isEmpty ? attemptComputer : computers.computer(deck.deck.computer))
+    }
+    /// The name of the PC that was tapped last or answered since, and its
+    /// address. Another one may be saved for that address.
+    private var knownBy: (address: String, name: String)?
+    /// The PC was used or paired before, so it is worth waiting for.
+    @Published private(set) var attemptPCKnown = false
+    /// The private PCs of its name, if any: it connects sealed or not at all.
+    /// These are the ones that `forgetThisPC` forgets.
+    @Published private(set) var attemptPrivatePCs: [Id16] = []
+    @Published private(set) var pcSeen = false
+    /// Bonjour lists the PC being waited for, and it is asked whether it is
+    /// back. One that isn't asked can't be noticed, and Try again stays.
+    @Published private(set) var isAskingPC = false
+    /// The PC answered a while ago and is still there, without a picture.
+    @Published private(set) var pictureIsSlow = false
+    /// The attempt puts back what was there before, without a tap.
+    @Published private(set) var isReturning = false
+    private var startingReturn = false
+    /// A running session stopped, and this iPad is finding out why.
+    @Published private(set) var lostPC: LostPC?
+    private var lostCheck: Task<Void, Never>?
+    /// The PC of the current or last attempt showed before that it holds its
+    /// pairing, so this iPad can ask it again and connect by itself.
+    @Published private(set) var attemptPCProves = false
+    /// The attempt's address is one of a home network.
+    @Published private(set) var attemptIsAtHome = true
+    /// Waiting for the cable: the user asked for it, or used it last.
+    @Published private(set) var cableWait: CableWait?
+    enum CableWait { case asked, returning }
+    /// The cable just took over from Wi-Fi.
+    @Published private(set) var nowUsingCable = false
+    private var cableTookOver = false
+    /// The PC whose picture the cable took over, until the cable has one.
+    private var wifiBeforeCable: (host: String, port: UInt16)?
+    private var cableNotice: Task<Void, Never>?
     /// The link failure classified for the current attempt. A link's close
     /// callback that follows its own failure reports this, not a removed cable.
     private var linkFailure: ConnectionProblem?
     /// Set with `connectionError` when the PC and iPad versions differ.
     @Published var versionMismatch: VersionMismatch?
-    @Published var pairingPrompt: PairingSheetModel?
+    @Published var pairingPrompt: PairingModel?
 
     /// HELLO2 feature bits. Every build says it checks for its own updates,
     /// so the PC tells only older iPad apps to update, and that it
     /// understands why a PC isn't streaming and why it went down. It draws
     /// the PC's pointer itself, so pointer motion needs no video frame.
-    nonisolated static func featureCaps(wantsInput: Bool, wantsAudio: Bool, isUSB: Bool) -> UInt16 {
-        (wantsInput ? Hello2.featureWantsInput : 0) | (wantsAudio ? Hello2.featureWantsAudio : 0)
+    /// A device that shows only its buttons asks for nothing else.
+    nonisolated static func featureCaps(wantsInput: Bool, wantsAudio: Bool, isUSB: Bool, onlyDeck: Bool = false) -> UInt16 {
+        if onlyDeck {
+            return Hello2.featureDeck | Hello2.featureOnlyDeck | Hello2.featureChecksUpdates
+                | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureComputer
+        }
+        return (wantsInput ? Hello2.featureWantsInput : 0) | (wantsAudio ? Hello2.featureWantsAudio : 0)
             | (isUSB ? 0 : Hello2.featureSupportsNack | Hello2.featureMediaSize) | Hello2.featureChecksUpdates
-            | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureTablet
+            | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureTablet | Hello2.featureLiveHostCaps
+            | Hello2.featureScreenControls | Hello2.featureDeviceSettings | Hello2.featureComputer | Hello2.featureDeck
             | (E2E.drawsPointer ? Hello2.featureDrawsPointer : 0)
     }
     private var awaitingPairing = false
     /// The PC answered that it isn't streaming; the attempt waits for it.
     private var waitingForStream = false
     private var explicitPairingToken: Data?
+    /// See `unansweredScan`.
+    private var scannedKey: (address: String, key: Data, scan: Invitation?, at: Date)?
+    /// As long as a PC shows one QR code.
+    private static let scanSeconds = 600.0
     private let pairingStore: PairingStore
+    /// The keys for PCs with a sealed connection.
+    private let privateKeys: any KeyStore
+    private let computers: ComputerNames
     @Published private(set) var diagnostics: [DiagnosticEntry] = []
     /// Live stream health for the HUD, recomputed at the 4 Hz flush.
     @Published private(set) var stats = StreamStats()
     /// Host heartbeats/frames stopped arriving; the frozen frame is stale.
     @Published private(set) var signalLost = false
+    /// The PC's screen, as this iPad may change it.
+    @Published private(set) var screen = ScreenControls() { didSet { watchTheChange() } }
+    /// The PC couldn't do what was asked, for as long as the iPad says so.
+    @Published private(set) var screenFailure: ScreenControls.Failure?
+    private var screenFailureTask: Task<Void, Never>?
+    private var modeChangeTask: Task<Void, Never>?
+    private var changeWatch: Task<Void, Never>?
     /// Frames still arrive, but the picture has been held for over a second
     /// waiting for the keyframe that replaces a lost frame.
     @Published var pictureRestoring = false
+    /// The pictures come late because the Wi-Fi is weak (see ``WeakWiFi``).
+    @Published var wifiIsWeak = false
     /// The PC is locked or shows a permission prompt, so it can't capture and
     /// the picture is held. Its heartbeats say so until capture works again.
     @Published var pcLocked = false
+    /// The Mac isn't allowed to show its screen yet; its picture says so.
+    @Published var macNeedsScreenRecording = false
     /// The PC has no display turned on, so there is nothing to capture and
     /// the picture is held. Its heartbeats say so until one comes back.
     @Published var pcNoDisplay = false
@@ -160,16 +248,35 @@ final class ConnectionManager: ObservableObject {
     /// Decoded video dimensions in pixels — the touch relay maps gestures
     /// through the same aspect-fit rect the renderer draws.
     @Published private(set) var videoSize: CGSize = .zero
-    /// Whether this session asked the host to relay input (the Settings
-    /// toggle, latched at HELLO2 time — mid-session flips need a reconnect).
+    /// Whether the host relays input in this session. It follows the switch,
+    /// except with a PC from before `HelloAck.hostCapDeviceSettings`: that
+    /// one hears of it only when the session starts.
     @Published private(set) var sessionWantsInput = false
     @Published private(set) var sessionDrawingMode = false
+    /// This session was asked for the buttons alone, without a picture.
+    @Published private(set) var sessionWantsOnlyDeck = false
+    /// From the screen to nothing but buttons or back, until the computer is
+    /// there again.
+    @Published private(set) var isSwitchingDeck = false
+    private var switchingDeck: Task<Void, Never>?
+    /// The chosen frame rate the PC knows of.
+    @Published private(set) var sessionFrameRate = UserDefaults.standard.frameRatePreference()
     @Published private(set) var sessionWantsAudio = false
+    /// What this session's PC was told last: whether this device plays its sound.
+    private var soundTold: Bool?
     @Published private(set) var audioStats = AudioStats()
     /// The host's HELLO_ACK identity (name, negotiated timing) for Settings.
     @Published private(set) var hostInfo: ControlChannel.SessionInfo?
+    /// Why the session isn't sealed. Nil also while this iPad doesn't know
+    /// sealed sessions itself.
+    @Published private(set) var notPrivate: NotPrivate?
     /// The one-time feedback card's progress, kept in UserDefaults.
     @Published private(set) var feedbackAsk = FeedbackAsk()
+    /// The question about a GitHub star, and whether the star was tapped.
+    @Published private(set) var starAsk = StarAsk()
+    /// When a stream with a picture was ended here, until something else
+    /// happens to the connection. Nobody who lost one is asked anything.
+    @Published private(set) var streamEndedHere: Date?
     /// When the current session's first frame arrived.
     private var streamingSince: Date?
     /// The host's live stream parameters — from the ACK, then refreshed by
@@ -197,16 +304,37 @@ final class ConnectionManager: ObservableObject {
     /// Hears, from each accepted HELLO_ACK, whether the PC is older than 0.3.4.
     var oldPCPrompt = OldPCPrompt.shared
     private var mediaLink: (any MediaLink)?
+    private var privateConnection: PrivateConnection?
+    /// What the person decided, for the next attempt over Wi-Fi.
+    private var decision = PrivateConnection.Decision.none
+    /// The PC on the cable that the person was asked about, and then paired
+    /// with, for the next attempt over it.
+    private var cablePC: Id16?
+    /// What the person was asked last.
+    private var lastQuestion: ConnectionProblem?
+    private var cableDecision = PrivateConnection.Decision.none
     private var usbListener: USBListener?
     private var isForeground = true
+    /// The PC's calls over the cable aren't answered. The listener stays
+    /// open and holds the PC's link without a word: it says that a cable is
+    /// in, and the PC, whose call was taken, doesn't call again.
     private var usbPaused = false
-    /// The cable stopped after attempts without a picture. Unlike a manual
-    /// Disconnect, coming back to the app keeps it stopped until Try again
-    /// or Connect USB.
+    private var heldCable: FramedLink?
+    private var heldCableTask: Task<Void, Never>?
+    /// A cable is in, paused: the first screen offers it.
+    @Published private(set) var cableIsIn = false
+    /// From when on, by the uptime clock, a call over the paused cable means
+    /// that the cable is back. None while the PC's link is held.
+    private var cableBackFrom: TimeInterval?
+    /// The cable stopped after attempts without a picture. Such a PC closes
+    /// and opens its links by itself, so only the user starts it again.
     private var usbStoppedForNoPicture = false
     /// The PC turned the cable down: it isn't answered until the hold ends
     /// (see `CableHold`). Busy refusals in a row set the wait.
     private var cableHold: CableHold?
+    /// The line that was held for it ended at the other end: the cable came
+    /// out, or that PC closed.
+    private var cableWentOut = false
     private var cableBusyInARow = 0
     private var cableHoldTask: Task<Void, Never>?
     private let currentAttempt = OSAllocatedUnfairLock<UUID?>(initialState: nil)
@@ -241,6 +369,8 @@ final class ConnectionManager: ObservableObject {
     /// The latest nonces that have their summary.
     private var summarizedNonces: [UInt32] = []
 
+    /// The buttons this device shows for the computer.
+    let deck = DeckModel()
     let frameSlot = FrameSlot()
     /// The PC's pointer, drawn by `MetalView` when the PC sends it apart.
     let pointerOverlay = PointerOverlay()
@@ -250,8 +380,14 @@ final class ConnectionManager: ObservableObject {
     private var fpsCounter = FPSCounter()
     // Frame measurements are published with the other HUD stats at 4 Hz.
     private var lagMs: Double = 0
+    private var weakWiFi = WeakWiFi()
     private var lastTarget: (host: String, port: UInt16)?
     private var livenessTimeoutUs: UInt64 = 3_000_000
+    /// Since when the PC's graphics card is no longer in the way of the
+    /// picture this attempt still waits for (see `waitForGraphicsCard`).
+    private var graphicsCardFreeAt: TimeInterval?
+    /// The PC's last heartbeat said that it is restarting its stream.
+    private var saysItRestarts = false
     private var degradedSinceUs: UInt64?
     private var reconnectTask: Task<Void, Never>?
     /// The automatic reconnect cycle allowed to write state. A cycle checks
@@ -263,6 +399,8 @@ final class ConnectionManager: ObservableObject {
     private var prevCounters = FrameAssembler.Counters()
     /// True when backgrounding ended a live session — foregrounding may resume it.
     private var resumeOnForeground = false
+    /// That session was over the cable.
+    private var resumeByCable = false
     private var backgroundGoodbyeTask: UIBackgroundTaskIdentifier = .invalid
 
     static let connectionTimeoutSeconds: UInt64 = 10
@@ -297,6 +435,39 @@ final class ConnectionManager: ObservableObject {
         var pcReturnProbeSeconds = 5.0
         /// How long the "didn't answer" card watches for the PC.
         var pcReturnLimitSeconds: TimeInterval = 180
+        /// How long a PC that said it is going down is left alone: it still
+        /// answers while it closes.
+        var pcGoingDownSeconds = 10.0
+        /// How long a PC that answered may take before the iPad says so.
+        var slowPictureSeconds = 4.0
+        /// The pause between two rounds of asking a PC that went away.
+        var reconnectAskSeconds = 1.0
+        /// A PC calls again a second after its link closed. Over a paused
+        /// cable, a call after this long means that the cable went out and in
+        /// again, or that someone asked for this iPad on the PC.
+        var cableOutSeconds = 2.5
+        /// The same once this app is open again. A PC whose cable stayed in
+        /// can take about five seconds to call then.
+        var cableOutAtOpeningSeconds = 7.0
+        /// How long the PC has to answer that this iPad is disconnected. An
+        /// older one never does.
+        var cableAnswerSeconds = 1.0
+        /// How long the PC on the cable has to call again after a change of
+        /// mode, before Wi-Fi is tried.
+        var cableModeSeconds = 6.0
+        /// How long a PC may restart its stream once its graphics card is no
+        /// longer in the way.
+        var restartAfterCardSeconds = ScreenControls.secondsWhileBusy
+        /// How long the PC has to be back in its new mode, on either link.
+        var modeChangeSeconds = ScreenControls.secondsToChange
+        /// How long the sentence about a change that didn't work shows.
+        var screenFailureSeconds = 6.0
+        /// How long the note shows after the PC turned touch or Drawing mode
+        /// on, and after it went off.
+        var noteOnSeconds = 6.0
+        var noteOffSeconds = 3.0
+        /// How long "Now using the cable" shows.
+        var cableNoticeSeconds = 4.0
     }
     var timing: Timing
     /// The Wi-Fi link to a host's port. Tests pass a fake one, or replace it
@@ -318,6 +489,8 @@ final class ConnectionManager: ObservableObject {
     /// Where the iPad sends to reach a PC address it was given. Tests on
     /// loopback point the addresses a fake signs at other fakes.
     var dialAddress: (String, UInt16) -> (host: String, port: UInt16) = { ($0, $1) }
+    /// How many pictures a second the screen can show. Tests replace it.
+    var maximumFPS: (UIScreen) -> Int = { $0.maximumFramesPerSecond }
     /// "host:port" of each address picked from Bonjour's list in this
     /// launch. Saved entries keep the mark once they show a picture.
     private var foundAddresses = Set<String>()
@@ -327,7 +500,7 @@ final class ConnectionManager: ObservableObject {
         let from: (host: String, port: UInt16)
         let name: String
         /// Its pairing token, which the PC proved it holds.
-        let token: Data
+        var token: Data
         /// The PC's video didn't arrive at `from`; it still answers there.
         var noVideo = false
     }
@@ -356,7 +529,12 @@ final class ConnectionManager: ObservableObject {
     var makePCBrowser: () -> any PCBrowser = { BonjourPCBrowser() }
     /// The PC watched for, its search (stopped in the background), the
     /// task asking its listings, and the time limit.
-    private var pcReturn: PCReturn?
+    private var pcReturn: PCReturn? {
+        didSet {
+            let asking = pcReturn?.candidates.isEmpty == false
+            if isAskingPC != asking { isAskingPC = asking }
+        }
+    }
     private var pcReturnBrowser: (any PCBrowser)?
     private var pcReturnPaused = false
     private var pcReturnTry: Task<Void, Never>?
@@ -364,6 +542,8 @@ final class ConnectionManager: ObservableObject {
     private var pcReturnRetry: Task<Void, Never>?
     /// The time limit ended the last watch. A new watch clears it.
     private var pcReturnExpired = false
+    /// Listings aren't asked before this.
+    private var pcReturnQuietUntil: Date?
     /// The PC an automatic try's session must be, for the next attempt and
     /// the current one. The PC proved the pairing just before; a PC gives
     /// the pairing back only when it is new, so the session must give the
@@ -371,6 +551,9 @@ final class ConnectionManager: ObservableObject {
     private struct ExpectedPC {
         let pairing: Data
         let name: String?
+        /// The PC answered and couldn't show the pairing, which wasn't sent
+        /// to it: it may have been reset, so it may ask for its code.
+        var mayAskForCode = false
 
         func accepts(_ info: ControlChannel.SessionInfo) -> Bool {
             (!PairingStore.valid(info.authToken) || info.authToken == pairing) && (name == nil || info.hostName == name)
@@ -382,20 +565,50 @@ final class ConnectionManager: ObservableObject {
     private var startingPCReturnTry = false
 
     init(timing: Timing = Timing(), udpReceiver: @escaping (UInt16) -> any MediaLink = { UDPReceiver(port: $0) },
-         pairingStore: PairingStore? = nil) {
+         pairingStore: PairingStore? = nil, computers: ComputerNames? = nil, privateKeys: any KeyStore = KeychainKeyStore(),
+         camera: CameraModel? = nil) {
+        self.camera = camera ?? .make()
+        self.privateKeys = privateKeys
         self.timing = timing
         self.makeUDPLink = udpReceiver
         self.pairingStore = pairingStore ?? .shared
+        self.computers = computers ?? .shared
+    }
+
+    /// What's new is on screen: the picture comes after it.
+    var waitsForWhatsNew = false
+
+    /// What's new was read, and the app goes on as at every launch.
+    func goOnAfterWhatsNew() {
+        waitsForWhatsNew = false
+        refreshUSBAvailability()
+        returnToLastPC()
     }
 
     func refreshUSBAvailability() {
         let allowed = UserDefaults.standard.flag(forKey: "allowUSB")
-        guard allowed, isForeground, !usbPaused else {
+        guard allowed, isForeground, !waitsForWhatsNew else {
             usbListener?.stop()
             usbListener = nil
+            letGoOfCable()
             usbStatus = allowed ? "USB: disconnected" : "USB: off"
-            if !allowed, mediaLink?.isUSB == true { beginReconnect(.usbTurnedOff) }
+            if !allowed {
+                cableWait = nil
+                if mediaLink?.isUSB == true { beginReconnect(.usbTurnedOff) }
+            }
             return
+        }
+        if usbPaused {
+            usbStatus = "USB: disconnected"
+            if heldCable == nil && cableBackFrom == nil { expectCable(after: timing.cableOutAtOpeningSeconds) }
+        } else {
+            if ["USB: disconnected", "USB: off"].contains(usbStatus) { usbStatus = "USB: waiting for a cable" }
+            if let link = heldCable {
+                heldCable = nil
+                letGoOfCable()
+                link.onClosed = nil
+                acceptUSBLink(link)
+            }
         }
         guard usbListener == nil else { return }
         let listener = USBListener(port: E2E.usbListenPort)
@@ -403,7 +616,7 @@ final class ConnectionManager: ObservableObject {
         listener.onState = { [weak self, weak listener] state in
             Task { @MainActor in
                 guard let self, let listener, self.usbListener === listener else { return }
-                if self.mediaLink?.isUSB == true { return }
+                if self.mediaLink?.isUSB == true || self.usbPaused { return }
                 switch state {
                 case .listening: self.usbStatus = "USB: waiting for a cable"
                 case .failed(let message): self.usbStatus = "USB: unavailable"; self.record(.warning, "usb", message)
@@ -423,14 +636,160 @@ final class ConnectionManager: ObservableObject {
     /// A cable the listener accepted. It takes over from Wi-Fi, including an
     /// automatic reconnect cycle and any attempt that cycle has running.
     func acceptUSBLink(_ link: FramedLink) {
-        guard isForeground, !usbPaused, mediaLink?.isUSB != true else { link.stop(); return }
+        guard isForeground, mediaLink?.isUSB != true else { link.stop(); return }
+        if usbPaused { return hold(link) }
+        // The same PC, back after a change of mode, took nothing over.
+        cableTookOver = (state != .disconnected || reconnectCycleID != nil) && screen.changingTo == nil
+        let returning = (isReturning && state == .connecting) || cableWait == .returning
+        let deckStays = showsOnlyDeck
         endReconnectCycle()
+        wifiBeforeCable = PrivateConnection.isOn && state == .connected ? lastTarget : nil
         if state != .disconnected {
             E2E.linkSwitch(from: "udp", to: "usb")
             disconnect(.superseded)
         }
+        isReturning = returning
         connect(target: .usb(link))
+        deckStaysForCable = deckStays
     }
+
+    /// The PC on the cable doesn't take this iPad. If the cable came in while
+    /// there was a picture over Wi-Fi, that goes on, and the cable waits for
+    /// the user. False if there was none.
+    private func goesOnOverWiFi() -> Bool {
+        guard mediaLink?.isUSB == true, hostInfo == nil, let target = wifiBeforeCable else { return false }
+        wifiBeforeCable = nil
+        record(.info, "usb", "The PC didn't take this iPad over the cable: going on over Wi-Fi")
+        disconnect(.superseded)
+        holdCable(.question)
+        connect(target: .udp(host: target.host, port: target.port))
+        return true
+    }
+
+    /// Whether an older PC's call over the paused cable comes after a pause
+    /// it doesn't make by itself (see `Timing.cableOutSeconds`).
+    private var cableCameBack: Bool {
+        guard !usbStoppedForNoPicture, let from = cableBackFrom else { return false }
+        return ProcessInfo.processInfo.systemUptime >= from
+    }
+
+    private func expectCable(after seconds: Double) {
+        cableBackFrom = ProcessInfo.processInfo.systemUptime + seconds
+    }
+
+    private func pauseCable() {
+        usbPaused = true
+        expectCable(after: timing.cableOutSeconds)
+        usbStatus = "USB: disconnected"
+    }
+
+    /// Whether the PC on the cable answers this iPad's `CallWish.quiet`, as
+    /// far as this iPad knows. It lasts across launches: such a PC decides
+    /// nothing by itself, however long it was away.
+    private static let cablePCAnswersKey = "cablePCAnswers"
+    private var cablePCAnswers: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.cablePCAnswersKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.cablePCAnswersKey) }
+    }
+
+    /// Takes the PC's call without connecting, and tells the PC so (see
+    /// `usbPaused`). The PC answers that it waits, or that someone there asks
+    /// for this iPad. An older PC doesn't answer: a call after a long pause
+    /// means that the cable is back.
+    ///
+    /// After a question or a refusal a PC may ask for this iPad because its
+    /// cable was out before that. Trying again would only end the same way, and
+    /// take the question off the screen. So its answers don't count then, but
+    /// a click on Connect there does, which it says unasked, and a cable that
+    /// is back.
+    private func hold(_ link: FramedLink) {
+        let cameBack = cableCameBack
+        if cableHold != nil, cableWentOut { return answerCable(link, "The cable is back: trying it once more") }
+        let ignoresAnswers = cableHold != nil && !cameBack
+        letGoOfCable()
+        heldCable = link
+        cableIsIn = true
+        let calls = OSAllocatedUnfairLock(initialState: (asked: 0, heard: 0))
+        link.hold { [weak self, weak link] datagram in
+            guard case .call(let wish)? = Wire.parseControl(datagram)?.message, wish != .quiet else { return }
+            let isAnswer = calls.withLock { $0.heard += 1; return $0.heard <= $0.asked }
+            Task { @MainActor in
+                guard let self, let link, self.heldCable === link else { return }
+                self.cablePCAnswers = true
+                if wish == .connect, !(isAnswer && ignoresAnswers) { self.answerCable(link, "The PC asks for this iPad: connecting over the cable") }
+            }
+        }
+        // Without an answer it is an older PC. One that answered before gets
+        // more time.
+        let (wait, tries) = (timing.cableAnswerSeconds, cablePCAnswers ? 10 : 1)
+        heldCableTask = Task { @MainActor [weak self, weak link] in
+            for _ in 0..<tries {
+                calls.withLock { $0.asked += 1 }
+                link?.send(Wire.encodeControl(sessionId: 0, msgSeq: 0, message: .call(.quiet)))
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled, calls.withLock({ $0.heard == 0 }) else { return }
+            }
+            guard let self, let link, self.heldCable === link else { return }
+            self.cablePCAnswers = false
+            if cameBack { self.answerCable(link, "The cable is back: answering it again") }
+        }
+        link.onClosed = { [weak self, weak link] in
+            Task { @MainActor in
+                guard let self, let link, self.heldCable === link else { return }
+                self.letGoOfCable()
+                self.cableWentOut = true
+                self.expectCable(after: self.timing.cableOutSeconds)
+            }
+        }
+        // It may have closed on the way here.
+        if !link.isOpen {
+            letGoOfCable()
+            expectCable(after: timing.cableOutSeconds)
+        }
+    }
+
+    /// Connects over the cable that was held.
+    private func answerCable(_ link: FramedLink, _ why: String) {
+        record(.info, "usb", why)
+        heldCable = nil
+        link.onClosed = nil
+        letGoOfCable()
+        usbStoppedForNoPicture = false
+        endCableHold()
+        usbPaused = false
+        acceptUSBLink(link)
+    }
+
+    private func letGoOfCable() {
+        heldCableTask?.cancel()
+        heldCableTask = nil
+        cableBackFrom = nil
+        if let link = heldCable {
+            heldCable = nil
+            link.onClosed = nil
+            link.stop()
+        }
+        if cableIsIn { cableIsIn = false }
+    }
+
+    /// The user asked for the cable: it is used at once if it is in. A PC
+    /// that went away is still looked for meanwhile.
+    func useCable() {
+        guard state != .connected else { return }
+        if state == .connecting && lostPC == nil {
+            disconnect()
+            problem = nil
+        }
+        waitForCable(.asked)
+        resumeUSBConnections()
+    }
+
+    private func waitForCable(_ wait: CableWait) {
+        guard UserDefaults.standard.flag(forKey: "allowUSB") else { return }
+        cableWait = wait
+    }
+
+    func stopWaitingForCable() { cableWait = nil }
 
     func resumeUSBConnections() {
         noPictureStreak.restartCount()
@@ -455,12 +814,10 @@ final class ConnectionManager: ObservableObject {
         let hold = CableHold(reason: reason, until: wait.map { now().addingTimeInterval($0) })
         endCableHold()
         cableHold = hold
+        cableWentOut = false
         record(.info, "usb", "The PC turned the cable down (\(reason)); " + (wait.map { "answering it again in \(Int($0.rounded())) s" }
             ?? "answering it again after Try again or Connect USB"))
-        usbPaused = true
-        usbListener?.stop()
-        usbListener = nil
-        usbStatus = "USB: disconnected"
+        pauseCable()
         guard let wait else { return }
         let sleep = timing.cableHoldSleep
         cableHoldTask = Task { @MainActor [weak self] in
@@ -489,6 +846,8 @@ final class ConnectionManager: ObservableObject {
     /// Relay one input event to the host (hot path — the channel hops to its
     /// own queue; dropped silently when no session is up).
     private var inputSequence = InputEventSequencer()
+    /// The fingers on the picture, whichever view they are on.
+    let fingers = FingerRelayMachine()
     #if DEBUG
     func previewTablet(display: StreamConfig) {
         hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: "Studio PC",
@@ -499,13 +858,217 @@ final class ConnectionManager: ObservableObject {
         transportMode = "USB"
         state = .connected
     }
+
+    /// A PC that shows its screen in `mode` and does what the panel asks a
+    /// moment later. `EM_UI_PC_SLOW` stretches the moment, and with
+    /// `EM_UI_PC_REFUSES` nothing works. `EM_UI_PC_SIDE` is where the iPad
+    /// is at first. A Mac can do less. With `EM_UI_PC_SETTINGS=1` the PC has
+    /// this device's settings, with `EM_UI_PC_TOUCH=1` it also turns touch on,
+    /// and with `EM_UI_PC_DRAWING=1` it has just turned Drawing mode on.
+    func previewScreen(_ mode: ScreenControls.Mode, mac: Bool = false, control: Bool = true) {
+        let environment = ProcessInfo.processInfo.environment
+        let asksTouch = environment["EM_UI_PC_TOUCH"] == "1", drawing = environment["EM_UI_PC_DRAWING"] == "1"
+        let hasSettings = asksTouch || drawing || environment["EM_UI_PC_SETTINGS"] == "1"
+        let name = mac ? "Studio Mac" : "STUDIO-PC"
+        hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: name,
+            heartbeatIntervalMs: 1000, reportIntervalMs: 500, livenessTimeoutMs: 3000,
+            streamConfig: .init(), hostCaps: HelloAck.hostCapScreenControls | (mac ? HelloAck.hostCapMac : 0)
+                | (control ? HelloAck.hostCapKeyboard | HelloAck.hostCapPen : 0)
+                | (hasSettings ? HelloAck.hostCapDeviceSettings : 0)
+                | (mode == .tablet ? HelloAck.hostCapTablet : 0),
+            more: environment["EM_UI_PC_TOUCHSCREEN"] == "1" ? HelloAck.moreTouch : 0, authToken: Data())
+        hostStreamConfig = StreamConfig(width: 2560, height: 1440)
+        // A second screen has this device's shape, lying on its side.
+        let own = UIScreen.main.nativeBounds.size
+        videoSize = mode == .secondScreen ? CGSize(width: max(own.width, own.height), height: min(own.width, own.height))
+            : CGSize(width: 2560, height: 1440)
+        sessionWantsInput = true
+        transportMode = "WiFi"
+        fps = 60
+        stats.bars = 4
+        stats.e2eMs = 18
+        screen.sessionStarted(supported: true, with: .init(name: name, pairing: Data(), isMac: mac))
+        let side = UInt8(environment["EM_UI_PC_SIDE"] ?? "") ?? 2
+        _ = screen.hear(Self.previewState(mode, mac: mac, side: side), seq: previewSeq, at: 0)
+        state = .connected
+        if asksTouch {
+            DeviceSettings.set(.touch, Data([0]))
+            settings?.reload()
+        }
+        if drawing {
+            DeviceSettings.set(.drawingMode, Data([1]))
+            settings?.reload()
+            sessionDrawingMode = true
+        }
+        if hasSettings { startDeviceSettings(trusted: true) }
+        // Until someone has seen it.
+        timing.noteOnSeconds = 60
+        settleDrawingMode()
+        guard asksTouch else { return }
+        Task { @MainActor in
+            while note == nil {
+                try? await Task.sleep(for: .seconds(1))
+                hearDeviceAsk(DeviceAsk(wishes: [DeviceWish(number: 1, revision: 0, kind: DeviceSettings.Kind.touch.rawValue, value: Data([1]))]))
+            }
+        }
+    }
+
+    /// Buttons that do nothing, in every state they have. `EM_UI_DECK` is
+    /// `asleep`, `locked`, `lost`, `silent` for a PC that never answers,
+    /// `leaves` for one that is gone soon, `returns` for a lost one that is back
+    /// after 15 seconds and never answers, or `one` and `full` for one page and
+    /// for two with every key.
+    func previewDeck(only: Bool, mac: Bool = false) {
+        previewScreen(.mirror, mac: mac)
+        sessionWantsOnlyDeck = only
+        hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: mac ? "Studio Mac" : "STUDIO-PC",
+            heartbeatIntervalMs: 1000, reportIntervalMs: 500, livenessTimeoutMs: 3000, streamConfig: .init(),
+            hostCaps: HelloAck.hostCapDeck | HelloAck.hostCapScreenControls | HelloAck.hostCapKeyboard
+                | (mac ? HelloAck.hostCapMac : 0)
+                | (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapDeviceSettings, authToken: Data())
+        let trouble = ProcessInfo.processInfo.environment["EM_UI_DECK"]
+        if trouble == "asleep" || trouble == "lost" || trouble == "returns" {
+            state = .disconnected
+            reconnectAttempt = 1
+            problem = trouble == "asleep" ? .pcAsleep : .reconnecting(attempt: 1, of: 6)
+        }
+        deck.previewPages(notReady: trouble == "locked" ? "Locked. Unlock it to use the buttons." : nil,
+                          connected: state == .connected, mac: mac, answers: trouble != "silent", keys: trouble)
+        if trouble == "returns" {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(15))
+                (state, reconnectAttempt, problem) = (.connected, 0, nil)
+                deck.previewPages(notReady: nil, connected: true, mac: mac, answers: false)
+            }
+        }
+        guard trouble == "leaves" || trouble == "leaves-and-returns" else { return }
+        // A second after somebody did something.
+        Task { @MainActor in
+            while deck.used == 0 { try? await Task.sleep(for: .milliseconds(50)) }
+            try? await Task.sleep(for: .seconds(1))
+            deck.stop()
+            (state, reconnectAttempt, problem) = (.disconnected, 1, .reconnecting(attempt: 1, of: 6))
+            guard trouble == "leaves-and-returns" else { return }
+            try? await Task.sleep(for: .seconds(25))
+            (state, reconnectAttempt, problem) = (.connected, 0, nil)
+            deck.previewPages(notReady: nil, connected: true, mac: mac, answers: true)
+        }
+    }
+
+    private func previewSwitchingDeck(to only: Bool) {
+        state = .connecting
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            previewDeck(only: only, mac: screen.isMac)
+        }
+    }
+
+    private static func previewState(_ mode: ScreenControls.Mode, mac: Bool, side: UInt8 = 2, turn: UInt8 = 1, text: UInt8 = 2,
+                                     fit: UInt8 = 1) -> ScreenState {
+        let second = mode == .secondScreen, turns = second && !mac
+        let kinds: [ScreenControls.Kind] = turns ? [.mode, .side, .turn, .text, .sound] : second ? [.mode, .side, .sound]
+            : mode == .mirror ? [.mode, .fit, .sound] : [.mode]
+        return ScreenState(handled: 0, can: kinds.reduce(0) { $0 | $1.bit }, busy: 0, modes: mac ? 0b0110 : 0b1110, mode: mode.rawValue,
+                           side: second ? side : 0, turn: turns ? turn : 0, text: turns ? text : 0, fit: fit, sound: ScreenControls.Sound.onlyHere.rawValue)
+    }
+
+    private func previewAnswer() {
+        guard UIPreview.answers, var now = screen.state, let ask = screen.ask() else { return }
+        let environment = ProcessInfo.processInfo.environment
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(Int(environment["EM_UI_PC_SLOW"] ?? "") ?? 700))
+            for wish in ask.wishes where environment["EM_UI_PC_REFUSES"] == nil {
+                switch ScreenControls.Kind(rawValue: wish.kind) {
+                case .mode: now = Self.previewState(ScreenControls.Mode(rawValue: wish.value)!, mac: screen.isMac, fit: now.fit)
+                case .side: now.side = wish.value
+                case .turn: now.turn = wish.value
+                case .text: now.text = wish.value
+                case .fit: now.fit = wish.value
+                case .sound where wish.value >= ScreenControls.Sound.onlyHere.rawValue: now.sound = wish.value
+                case .sound, .tour, nil: break
+                }
+            }
+            now.handled = ask.wishes.last?.number ?? 0
+            previewSeq += 1
+            hearScreen(now, seq: previewSeq)
+            if let mode = screen.mode, (mode == .tablet) != sessionTabletMode, screen.changingTo == nil { previewScreen(mode) }
+        }
+    }
+    private var previewSeq: UInt32 { get { Self.previewSeq } set { Self.previewSeq = newValue } }
+    private static var previewSeq: UInt32 = 1
     #endif
 
     var sessionTabletMode: Bool {
-        (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapTablet != 0
+        !sessionWantsOnlyDeck && (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapTablet != 0
     }
+    /// The computer has buttons for this device.
+    var sessionHasDeck: Bool {
+        (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapDeck != 0
+    }
+    var sessionOnlyDeck: Bool { sessionWantsOnlyDeck && sessionHasDeck }
+
+    /// Buttons are all this device shows, also while it waits for the computer
+    /// to come back. Everything that needs an answer has its own screen.
+    var showsOnlyDeck: Bool {
+        if state == .connected { return sessionOnlyDeck }
+        // They stay until the screen is there, and are there before the
+        // computer answers.
+        if isSwitchingDeck, deck.deck.pages != nil, pairingPrompt == nil, versionMismatch == nil, problem == nil { return true }
+        guard sessionWantsOnlyDeck, deck.deck.pages != nil, pairingPrompt == nil, versionMismatch == nil else { return false }
+        return lostPC != nil && lostPC?.reason == nil || isReturning || watchingForPC || reconnectAttempt > 0 || problem.map(comesBack) == true
+            || deckStaysForCable && state == .connecting
+    }
+
+    /// The cable is back while the buttons wait for it: they stay until the
+    /// computer has answered, as with every other try.
+    private var deckStaysForCable = false
+
+    /// Buttons were asked for, and this computer has none.
+    var missesDeck: Bool { state == .connected && sessionWantsOnlyDeck && !sessionHasDeck }
+
+    /// What this device is: nothing but buttons, or a screen.
+    static let onlyDeckKey = "onlyDeck"
+
+    /// Longest that the deck stays on the screen without the computer.
+    private static let secondsToSwitchDeck = 8.0
+
+    func beOnlyDeck(_ only: Bool) {
+        UserDefaults.standard.set(only, forKey: Self.onlyDeckKey)
+        guard state == .connected else {
+            // Without the computer the usual screen waits for it.
+            if !only { sessionWantsOnlyDeck = false }
+            return
+        }
+        isSwitchingDeck = true
+        switchingDeck?.cancel()
+        switchingDeck = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.secondsToSwitchDeck))
+            if !Task.isCancelled { self?.isSwitchingDeck = false }
+        }
+        #if DEBUG
+        if !UIPreview.mode.isEmpty { return previewSwitchingDeck(to: only) }
+        #endif
+        reconnectToApply()
+    }
+
     var sessionHasKeyboard: Bool {
         sessionWantsInput && (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapKeyboard != 0
+    }
+    /// The host is a Mac, whose keys have other names.
+    var sessionHostIsMac: Bool {
+        (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapMac != 0
+    }
+    /// What the connected computer is. One that says nothing is an older PC.
+    var sessionKind: Computer.Kind? {
+        hostInfo == nil ? nil : sessionHostIsMac ? .mac : .windows
+    }
+    /// Touches control the computer. A Mac says when they can't.
+    var sessionHasControl: Bool {
+        sessionWantsInput && (!sessionHostIsMac || sessionHasKeyboard)
+    }
+    /// The computer's sound can come along. A Mac says when it can't.
+    var sessionHasAudio: Bool {
+        !sessionHostIsMac || (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapAudio != 0
     }
     var sessionHasPen: Bool {
         sessionWantsInput && (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapPen != 0
@@ -513,8 +1076,377 @@ final class ConnectionManager: ObservableObject {
 
     func sendInputs(_ events: [WireInputEvent]) {
         guard sessionWantsInput else { return }
+        #if DEBUG
+        if !events.isEmpty { UITestProbe.shared.sentInput() }
+        #endif
         controlChannelBox.value?.sendInputs(inputSequence.packets(events,
             timeUs: ControlChannel.clientNowUs(), reliable: mediaLink?.isUSB == true))
+    }
+
+    /// The PC takes fingers as a touchscreen's, where its screen is shown.
+    var sessionHasTouchscreen: Bool {
+        sessionWantsInput && !sessionTabletMode && !sessionDrawingMode && (hostInfo?.more ?? 0) & HelloAck.moreTouch != 0
+    }
+
+    /// Over Wi-Fi a finger that comes down or lifts is said twice.
+    func sendFingers(_ fingers: Fingers, again: Bool) {
+        guard sessionWantsInput else { return }
+        #if DEBUG
+        UITestProbe.shared.sentInput()
+        #endif
+        controlChannelBox.value?.sendFingers(fingers, copies: again && mediaLink?.isUSB != true ? 2 : 1)
+    }
+
+    // MARK: - This device's settings, on the PC
+
+    /// The app's settings, which a change from the PC goes through.
+    weak var settings: AppSettings?
+    /// The PC changes nothing on a device nobody looks at. Tests replace it.
+    var isInFront: () -> Bool = { UIApplication.shared.applicationState == .active }
+    private var deviceSettings = DeviceSettings()
+    /// This session's PC is on the cable, or paired with this device.
+    private var pcIsTrusted = false
+    private var preferenceWatch: AnyCancellable?
+    /// What the PC changed that lets it be controlled from here, or what went
+    /// off with the note's own button.
+    enum Note { case touchOn, touchOff, drawingOn, drawingOff }
+    @Published private(set) var note: Note?
+    /// Nothing is over it. Its time only runs while it can be read.
+    var noteCanBeSeen = false {
+        didSet { if noteCanBeSeen != oldValue { timeNote() } }
+    }
+    private var noteTask: Task<Void, Never>?
+    /// Drawing mode ends with its session, so the next one says so.
+    private var saysDrawingOff = false
+    /// Drawing mode was changed before the first picture.
+    private var reconnectsWithPicture = false
+
+    /// The PC takes a change of touch and of the frame rate at any time.
+    var pcFollowsSettings: Bool { (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapDeviceSettings != 0 }
+
+    /// The PC shows this device's settings, so its own Settings don't.
+    /// Without a session, what the last PC did counts.
+    var pcHasSettings: Bool {
+        if hostInfo != nil { return pcIsTrusted && pcFollowsSettings }
+        let saved = UserDefaults.standard
+        return saved.object(forKey: Self.settingsOnPCKey) == nil ? RecentConnectionStore.shared.connections.isEmpty
+            : saved.bool(forKey: Self.settingsOnPCKey)
+    }
+
+    static let settingsOnPCKey = "settingsOnPC"
+
+    private func startDeviceSettings(trusted: Bool) {
+        pcIsTrusted = trusted
+        UserDefaults.standard.set(pcHasSettings, forKey: Self.settingsOnPCKey)
+        guard pcFollowsSettings else { return }
+        deviceSettings = DeviceSettings(DeviceSettings.current())
+        preferenceWatch = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.noteOwnSettings() } }
+        followOwnSettings()
+        sayDeviceSettings()
+    }
+
+    private func endDeviceSettings() {
+        preferenceWatch = nil
+        pcIsTrusted = false
+        reconnectsWithPicture = false
+        noteTask?.cancel()
+        if note != nil { note = nil }
+    }
+
+    /// Something changed on this device: the PC shows it too.
+    private func noteOwnSettings() {
+        guard preferenceWatch != nil, deviceSettings.update(DeviceSettings.current()) else { return }
+        followOwnSettings()
+        sayDeviceSettings()
+    }
+
+    /// Touch and the frame rate count at once.
+    private func followOwnSettings() {
+        let input = !sessionWantsOnlyDeck && (sessionTabletMode || sessionDrawingMode || UserDefaults.standard.flag(forKey: "controlPC"))
+        if sessionWantsInput != input { sessionWantsInput = input }
+        if !input, note == .touchOn { note = nil }
+        let rate = UserDefaults.standard.frameRatePreference()
+        if sessionFrameRate != rate { sessionFrameRate = rate }
+    }
+
+    /// Touch is what the graphics tablet and Drawing mode are made of.
+    private var fixedSettings: Set<DeviceSettings.Kind> {
+        let fixed: Set<DeviceSettings.Kind> = sessionTabletMode || sessionDrawingMode ? [.touch] : []
+        return DeviceNoun.takesPencil ? fixed : fixed.union(DeviceSettings.forPencil)
+    }
+
+    private func sayDeviceSettings() {
+        guard preferenceWatch != nil else { return }
+        let drawing = DrawingProfile(enabled: sessionDrawingMode, isUSB: mediaLink?.isUSB == true)
+        let flags = (pcIsTrusted ? DeviceState.allows : 0) | (sessionWantsInput ? DeviceState.sendsInput : 0)
+        var said = deviceSettings.state(flags: flags, preferredFPS: drawing.preferredFPS(sessionFrameRate, maximum: maximumFPS(Self.screenInUse)),
+                                        fixed: fixedSettings)
+        // Another PC's user may read along until it is paired.
+        if !pcIsTrusted { said.settings = [] }
+        controlChannel?.sendDeviceState(said)
+    }
+
+    private func hearDeviceAsk(_ ask: DeviceAsk) {
+        // The PC repeats it for a while.
+        guard preferenceWatch != nil, pcIsTrusted, isInFront() else { return }
+        // What someone changed here a moment ago comes first.
+        _ = deviceSettings.update(DeviceSettings.current())
+        let taken = deviceSettings.take(ask, fixed: fixedSettings)
+        for (kind, value) in taken {
+            // The name is the user's own words.
+            record(.info, "settings", kind == .name ? "The PC changed the name"
+                : "The PC changed \(kind) to \(value.first.map(String.init) ?? "")")
+            DeviceSettings.set(kind, value)
+        }
+        settings?.reload()
+        followOwnSettings()
+        if let touch = taken.last(where: { $0.kind == .touch }) { show(touch.value.first == 1 ? .touchOn : .touchOff) }
+        // The answer, also when nothing changed.
+        _ = deviceSettings.update(DeviceSettings.current())
+        sayDeviceSettings()
+        if let drawing = taken.last(where: { $0.kind == .drawingMode }) {
+            saysDrawingOff = drawing.value.first == 0
+            applyDrawingMode()
+            tellWhatIsOn()
+        }
+    }
+
+    /// Drawing mode is agreed on when a session starts. Before the first
+    /// picture that has to wait: the connection isn't settled yet.
+    func applyDrawingMode() {
+        guard state == .connected else {
+            reconnectsWithPicture = state == .connecting
+            return
+        }
+        if sessionDrawingMode != UserDefaults.standard.bool(forKey: "drawingMode") { reconnectToApply() }
+    }
+
+    /// The picture is there.
+    private func settleDrawingMode() {
+        guard reconnectsWithPicture else { return tellWhatIsOn() }
+        reconnectsWithPicture = false
+        Task { @MainActor [weak self] in
+            self?.applyDrawingMode()
+            self?.tellWhatIsOn()
+        }
+    }
+
+    /// What the PC turned on is said until it could be read, in a later
+    /// session if this one ends first. Touch waits while it does nothing, as
+    /// in Drawing mode, and while an older PC wouldn't take it back at once.
+    private func tellWhatIsOn() {
+        guard state == .connected, note == nil, !sessionWantsOnlyDeck else { return }
+        let untold = DeviceSettings.untold
+        if sessionDrawingMode {
+            saysDrawingOff = false
+            if untold.contains(.drawingMode) { show(.drawingOn) }
+        } else if saysDrawingOff {
+            saysDrawingOff = false
+            show(.drawingOff)
+        } else if untold.contains(.touch), !fixedSettings.contains(.touch), pcFollowsSettings, sessionWantsInput {
+            show(.touchOn)
+        }
+    }
+
+    /// The note's own button.
+    func takeBack() {
+        if note == .drawingOn {
+            DeviceSettings.set(.drawingMode, Data([0]))
+            settings?.reload()
+            saysDrawingOff = true
+            applyDrawingMode()
+        } else {
+            DeviceSettings.set(.touch, Data([0]))
+            settings?.reload()
+            show(.touchOff)
+        }
+    }
+
+    private func show(_ now: Note) {
+        note = now
+        timeNote()
+    }
+
+    private func timeNote() {
+        noteTask?.cancel()
+        guard let note, noteCanBeSeen else { return }
+        // VoiceOver reads it first, and its button takes longer to reach.
+        let seconds = (note.canBeTakenBack ? timing.noteOnSeconds : timing.noteOffSeconds) * (UIAccessibility.isVoiceOverRunning ? 5 : 1)
+        noteTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, let self else { return }
+            if note == .touchOn { DeviceSettings.untold.remove(.touch) }
+            if note == .drawingOn { DeviceSettings.untold.remove(.drawingMode) }
+            self.note = nil
+            tellWhatIsOn()
+        }
+    }
+
+    private static var screenInUse: UIScreen {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }?.screen ?? .main
+    }
+
+    // MARK: - The PC's screen
+
+    /// The user wants the PC to change something. It shows as on its way
+    /// until the PC says that it is so.
+    func choose(_ kind: ScreenControls.Kind, _ value: UInt8) {
+        // The tour ends because of a failure, and says so to the PC. The person
+        // still has to read what went wrong.
+        if kind != .tour, kind != .sound { clearScreenFailure() }
+        screen.choose(kind, value, at: ProcessInfo.processInfo.systemUptime)
+        record(.info, "screen", "Asked the PC for \(kind)=\(value)")
+        askForScreen()
+        #if DEBUG
+        previewAnswer()
+        #endif
+    }
+
+    /// The PC says how its screen is, that stays so, and nothing is in the
+    /// picture's way.
+    var screenIsSettled: Bool {
+        (screen.hasHeard || !sessionChangesScreen) && modeOnItsWay == nil && !screen.isChanging(.mode) && !screen.isChanging(.turn)
+            && screenFailure == nil && !signalLost && !pcLocked && !pcNoDisplay && !macNeedsScreenRecording && pcGraphicsCard == nil
+            && !secondScreenNeedsWindows11
+    }
+
+    /// The PC on the other end can change its screen from here.
+    var sessionChangesScreen: Bool {
+        (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapScreenControls != 0
+    }
+
+    /// The mode the PC is changing to, as long as that is all there is to
+    /// say. Someone at the PC chose it: only once the picture is gone.
+    var modeOnItsWay: ScreenControls.Mode? {
+        guard pairingPrompt == nil, problem != .pcNotStreaming(.stopped), !waitsForGraphicsCard else { return nil }
+        if let asked = screen.asksFor { return asked }
+        guard state != .connected else { return nil }
+        // The PC is done. Only its picture is missing, unless there is more
+        // to say about that.
+        return screen.changingTo ?? (pictureIsSlow || pcGraphicsCard != nil ? nil : screen.startingIn)
+    }
+
+    /// Fit or Fill. The PC keeps it for this iPad, and in Mirror its home
+    /// page shows it.
+    func showPicture(_ fit: PictureFit, _ settings: AppSettings) {
+        if screen.isSupported {
+            choose(.fit, (fit == .fill ? ScreenControls.Fit.fill : .wholePicture).rawValue)
+        } else {
+            settings.pictureFit = fit
+        }
+    }
+
+    /// Sends what the PC hasn't read yet, four times a second.
+    private func askForScreen() {
+        settleScreen()
+        var now = screen
+        let ask = now.ask()
+        if now != screen { screen = now }
+        if let ask { controlChannel?.sendScreenAsk(ask) }
+    }
+
+    private func settleScreen() {
+        var now = screen
+        let failures = now.settle(at: ProcessInfo.processInfo.systemUptime)
+        if now != screen { screen = now }
+        // Without a session the connect screen says what is wrong.
+        if hostInfo != nil { failures.last.map(note) }
+    }
+
+    /// Ends a change of mode that takes too long, with or without a session:
+    /// nothing else may be seen under it.
+    private func watchTheChange() {
+        guard changeWatch == nil, screen.isChanging(.mode) else { return }
+        changeWatch = Task { @MainActor [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self else { return }
+                self.settleScreen()
+                if !self.screen.isChanging(.mode) {
+                    self.changeWatch = nil
+                    return
+                }
+            }
+        }
+    }
+
+    private func hearScreen(_ state: ScreenState, seq: UInt32) {
+        var now = screen
+        let first = !now.hasHeard
+        let failures = now.hear(state, seq: seq, at: ProcessInfo.processInfo.systemUptime)
+        guard now != screen else { return }
+        if now.state != screen.state {
+            record(.info, "screen", "The PC says mode=\(state.mode) side=\(state.side) turn=\(state.turn) text=\(state.text) fit=\(state.fit) busy=\(state.busy) can=\(state.can) handled=\(state.handled)")
+        }
+        screen = now
+        failures.last.map(note)
+        tellWhereSoundPlays()
+        // While this iPad was away nobody could choose for it on this PC, so
+        // its own setting is the newer choice. It may be from another PC.
+        if first, !now.isChanging(.fit), let own = UserDefaults.standard.string(forKey: "pictureFit").flatMap(PictureFit.init) {
+            let fit: ScreenControls.Fit = own == .fill ? .fill : .wholePicture
+            // Nobody chose for it there at all: that is the whole picture.
+            if max(state.fit, 1) != fit.rawValue { choose(.fit, fit.rawValue) }
+        }
+    }
+
+    func hearPlayer(_ stats: AudioStats) {
+        let was = audioStats.blocked
+        audioStats = stats
+        if stats.blocked != was { tellWhereSoundPlays() }
+    }
+
+    /// The PC falls silent only for a device that plays its sound.
+    private func tellWhereSoundPlays() {
+        let plays = sessionWantsAudio && !audioStats.blocked && (audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio"))
+        guard screen.hasHeard, screen.can(.sound), soundTold != plays else { return }
+        soundTold = plays
+        choose(.sound, (plays ? ScreenControls.Sound.here : .notHere).rawValue)
+    }
+
+    private func note(_ failure: ScreenControls.Failure) {
+        record(.warning, "screen", "The PC didn't change \(failure.kind) to \(failure.value)")
+        screenFailure = failure
+        screenFailureTask?.cancel()
+        screenFailureTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(self?.timing.screenFailureSeconds ?? 6))
+            guard !Task.isCancelled else { return }
+            self?.screenFailure = nil
+        }
+    }
+
+    private func clearScreenFailure() {
+        screenFailureTask?.cancel()
+        if screenFailure != nil { screenFailure = nil }
+    }
+
+    /// The PC ended the session to start one in the mode it was asked for.
+    /// This iPad goes with it, also when it doesn't reconnect by itself.
+    private func followModeChange() {
+        let isUSB = mediaLink?.isUSB == true
+        let target = isUSB ? wifiForCablePC : lastTarget
+        record(.info, "screen", "The PC changes to \(screen.changingTo.map { "\($0)" } ?? "another mode"): connecting again")
+        disconnect(.pcGoodbye, forTheMode: true)
+        if !isUSB, let target { startReconnectCycle(to: target) }
+        modeChangeTask?.cancel()
+        guard isUSB else { return }
+        let cable = timing.cableModeSeconds
+        modeChangeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(cable))
+            // The user may have disconnected meanwhile.
+            guard let self, !Task.isCancelled, self.screen.changingTo != nil,
+                  self.state == .disconnected, self.reconnectCycleID == nil else { return }
+            // The PC on the cable didn't call again.
+            self.problem = .lost(.pcStoppedResponding)
+            if self.autoReconnectEnabled, let target {
+                self.startReconnectCycle(to: target)
+            } else {
+                self.screen.end()
+            }
+        }
     }
 
     // MARK: - Connect / Disconnect
@@ -524,26 +1456,203 @@ final class ConnectionManager: ObservableObject {
         // The old timeout card takes precedence over connectionError. Dismiss
         // it and its reconnect watch before explaining the failed scan.
         problem = nil
-        connectionError = error == .wrongScheme
-            ? "That QR code isn't from EternalMonitor. Scan the code shown on the PC’s Stream page."
-            : "That QR code couldn't be read. Try again, or type the address instead."
+        connectionError = switch error {
+        case .thisApp: L("That code gets this app, and you have it already. Click \"I have it already\" on your computer and scan the next code.")
+        case .wrongScheme: L("That code isn't from EternalMonitor. Scan the one your computer shows.")
+        default: L("That code couldn't be read. Scan it again, or type the address.")
+        }
+        scanError = connectionError
     }
 
     /// `found`: the address is the one Bonjour listed for the PC, so the PC
-    /// may be looked up by name again if the address changes.
-    func connect(host: String, port: UInt16, token: Data? = nil, found: Bool = false) {
+    /// may be looked up by name again if the address changes. `name`: the
+    /// PC's name where it was picked.
+    func connect(host: String, port: UInt16, token: Data? = nil, scan: Invitation? = nil, found: Bool = false, name: String? = nil) {
         guard state == .disconnected else { return }
         if !startingPCReturnTry { endPCReturn() }
-        explicitPairingToken = token
-        if found { foundAddresses.insert(PairingStore.address(host: host, port: port)) }
-        if let token {
-            do { try pairingStore.save(token: token, hostName: "", address: PairingStore.address(host: host, port: port)) }
-            catch { record(.warning, "pairing", "Could not save the scanned pairing on this iPad.") }
-        } else if let remembered = rememberedAddress(host: host, port: port) {
+        isReturning = startingReturn
+        let address = PairingStore.address(host: host, port: port)
+        // One saved without a name is listed by its address.
+        if let name, name != host { knownBy = (address, name) }
+        attemptPCName = attemptName(host: host, port: port) ?? name
+        if let token { scannedKey = (address, token, scan, now()) }
+        explicitPairingToken = unansweredScan(at: address)
+        if found { foundAddresses.insert(address) }
+        if explicitPairingToken == nil, let remembered = rememberedAddress(host: host, port: port) {
             connectViaRemembered(from: (host.trimmingCharacters(in: .whitespacesAndNewlines), port), remembered)
             return
         }
         connect(target: .udp(host: host, port: port))
+    }
+
+    /// The key of the QR code scanned for `address`, while the PC's answer
+    /// is missing. The answer brings the pairing to save: a newer PC's QR
+    /// code has a key that pairs once and then runs out. Until then an
+    /// attempt after a lost answer goes with the scanned key again.
+    private func unansweredScan(at address: String) -> Data? {
+        guard let scan = scannedKey, scan.address == address, now().timeIntervalSince(scan.at) < Self.scanSeconds else { return nil }
+        return scan.key
+    }
+
+    /// Whether opening the app connects to the last PC again: the picture was
+    /// up when the app closed, and nobody ended it since.
+    private static let returnKey = "returnToLastPC"
+
+    /// The last picture came over the cable. It doesn't say where its PC is
+    /// on Wi-Fi.
+    private static let returnByCableKey = "returnByCable"
+
+    /// The app just opened: connect to the PC that was in use, as it was.
+    /// After a cable session that means waiting for the cable. "Connect by
+    /// itself" is on while either of its two parts is.
+    func returnToLastPC() {
+        guard state == .disconnected, lastTarget == nil,
+              autoReconnectEnabled || UserDefaults.standard.flag(forKey: "autoResumeOnForeground") else { return }
+        // 0.3 never wrote it. The first start after the update goes back to
+        // the PC that was used last too, if it was paired.
+        let isUpdate = UserDefaults.standard.object(forKey: Self.returnKey) == nil
+        guard isUpdate || UserDefaults.standard.bool(forKey: Self.returnKey) else { return }
+        if UserDefaults.standard.bool(forKey: Self.returnByCableKey) { return waitForCable(.returning) }
+        guard let host = UserDefaults.standard.string(forKey: "lastHost"), !host.isEmpty else { return }
+        let saved = UserDefaults.standard.integer(forKey: "lastPort")
+        let port = UInt16(exactly: saved).flatMap { $0 == 0 ? nil : $0 } ?? 9876
+        guard !isUpdate || savedPairing(host: host, port: port) != nil else { return }
+        returnTo(host: host, port: port)
+    }
+
+    /// Connects to the PC that was in use, without a tap. Another PC may have
+    /// its address by now, so a paired PC is asked first to show that it is
+    /// the same one, as after a drop. One that never could (an older version,
+    /// or reached over a VPN or by a name) is dialled as before.
+    private func returnTo(host: String, port: UInt16) {
+        let target = (host: host, port: port)
+        guard state == .disconnected else { return }
+        guard unansweredScan(at: PairingStore.address(host: host, port: port)) == nil,
+              homeAddress(host), let token = savedPairing(host: host, port: port) else { return dialReturn(target) }
+        endPCReturn()
+        endReconnectCycle()
+        endLostCheck()
+        let proven = provenPairing(target) != nil
+        lastTarget = target
+        noteAttempt(target)
+        transportMode = "WiFi"
+        pcSeen = false
+        pictureIsSlow = false
+        connectionError = nil
+        problem = nil
+        isReturning = true
+        cableWait = nil
+        state = .connecting
+        let check = UUID()
+        redirectCheck = check
+        record(.info, "connection", "Asking the last PC to show it is the same one")
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let answer = await self.askPC(target, token: token, for: proven ? self.timing.connectTimeoutSeconds : 0) { [weak self] in
+                self?.redirectCheck == check
+            }
+            // This iPad's network may be in the way.
+            var failure: ConnectionProblem?
+            if case nil = answer, proven { failure = await LinkCheck.problem(host: host, link: self.makeUDPLink(port)) }
+            guard self.redirectCheck == check else { return }
+            self.redirectCheck = nil
+            self.state = .disconnected
+            switch answer {
+            case .same(let host, let port, let move):
+                // Its video may need another of its addresses.
+                if move != nil || self.rememberedAddress(host: host, port: port) == nil {
+                    self.expect(target, token: token, move: move)
+                }
+                self.dialReturn((host, port))
+            case .other: self.stopFor(.notRecognized)
+            case .unreadable: self.stopFor(.pairingsUnreadable)
+            case .older:
+                self.expect(target, token: token, move: nil, mayAskForCode: true)
+                self.dialReturn(target)
+            case nil where proven:
+                self.isReturning = false
+                self.problem = failure ?? .noReply(usb: false)
+                self.refreshPCRecovery()
+                self.recordNoReplyFacts("timeout", watch: self.pcReturn, host: host, port: port)
+            case nil:
+                self.dialReturn(target)
+            }
+            self.pendingPC = nil
+            self.pendingMove = nil
+        }
+    }
+
+    private func dialReturn(_ target: (host: String, port: UInt16)) {
+        startingReturn = true
+        if explicitPairingToken == nil {
+            connect(host: target.host, port: target.port)
+        } else {
+            // The PC there answered just now (see `expect`).
+            isReturning = true
+            connect(target: .udp(host: target.host, port: target.port))
+        }
+        startingReturn = false
+    }
+
+    /// The next attempt goes to the PC paired at `target`, which was asked
+    /// just now. With `mayAskForCode` it couldn't show the pairing, so the
+    /// attempt goes without it.
+    private func expect(_ target: (host: String, port: UInt16), token: Data, move: Move?, mayAskForCode: Bool = false) {
+        pendingPC = ExpectedPC(pairing: token, name: knownPCName(host: target.host, port: target.port), mayAskForCode: mayAskForCode)
+        pendingMove = move
+        explicitPairingToken = mayAskForCode ? Data(count: 16) : token
+    }
+
+    /// What the PC of an attempt at `host:port` is called: the one that was
+    /// tapped or answered there, else the one saved for the address.
+    private func attemptName(host: String, port: UInt16) -> String? {
+        let address = PairingStore.address(host: host, port: port)
+        return knownBy.flatMap { $0.address == address ? $0.name : nil } ?? knownPCName(host: host, port: port)
+    }
+
+    /// The PC of this attempt says what it is called, whatever is saved. One
+    /// that Bonjour lists with a number, as a second one of that name, stays
+    /// that one.
+    private func noteAnswer(from name: String, at address: String?) {
+        guard !name.isEmpty else { return }
+        if attemptPCName.map({ $0 != name && Computer.withoutNumber($0) == name }) != true { attemptPCName = name }
+        if let address, let attemptPCName { knownBy = (address, attemptPCName) }
+    }
+
+    /// The name of the PC saved or paired at `host:port`.
+    private func knownPCName(host: String, port: UInt16) -> String? {
+        let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        return RecentConnectionStore.shared.entry(host: host, port: port)?.name
+            ?? pairingStore.pcName(address: PairingStore.address(host: host, port: port))
+    }
+
+    /// Whether the PC at `host:port` shows it holds the pairing `token` (see
+    /// `MovedPC.confirm`). One that did once can do it again, so automatic
+    /// reconnects ask for it.
+    private func proves(host: String, port: UInt16, token: Data) async -> Bool {
+        if case .same = await ask(host: host, port: port, token: token) { return true }
+        return false
+    }
+
+    private func ask(host: String, port: UInt16, token: Data, attempts: Int = 8) async -> MovedPC.Answer {
+        let key: ClientKey?
+        do { key = try privateKey(token) } catch { return .unreadable }
+        let answer = await MovedPC.ask(host: host, port: port, token: token, key: key, link: makeUDPLink(port), attempts: attempts)
+        let isLast = lastTarget.map { $0.host == host && $0.port == port } ?? false
+        switch answer {
+        case .same:
+            ProvenPCs.remember(PairingStore.address(host: host, port: port), pairing: token)
+            if isLast { attemptPCProves = true }
+        case .other: if isLast { attemptPCProves = false }
+        case .silent, .unreadable: break
+        }
+        return answer
+    }
+
+    /// The key a PC that `pairing` stands for shows it holds, if there is one.
+    private func privateKey(_ pairing: Data) throws -> ClientKey? {
+        guard let hostId = PairingStore.privateHost(pairing), let ring = try privateKeys.load(hostId: hostId) else { return nil }
+        return ring.believedActive ?? ring.connectOrder().first
     }
 
     /// Where the PC paired at `host:port` showed video after none arrived
@@ -589,8 +1698,7 @@ final class ConnectionManager: ObservableObject {
             let route = await self.localRoute(to.host, to.port)
             guard self.redirectCheck == check else { return }
             guard let route, MovedPC.isLocal(to.host, over: route) else { return toFrom("not_local") }
-            let same = await MovedPC.confirm(host: to.host, port: to.port, token: remembered.token,
-                                             link: self.makeUDPLink(to.port))
+            let same = await self.proves(host: to.host, port: to.port, token: remembered.token)
             guard self.redirectCheck == check else { return }
             guard same else { return toFrom("not_confirmed") }
             self.redirectCheck = nil
@@ -618,6 +1726,8 @@ final class ConnectionManager: ObservableObject {
 
     func submitPairing() {
         guard awaitingPairing, let code = pairingPrompt?.submit() else { return }
+        // Whose code it is, the user sees on that PC.
+        attemptPC = nil
         // The code goes in a new HELLO2. The refused one ends here, as on the
         // PC, which wrote a line for its nonce.
         recordSummary(.retriedWithCode)
@@ -625,15 +1735,18 @@ final class ConnectionManager: ObservableObject {
         controlChannel?.retryPairing(code: code)
     }
 
-    func pairingSheetDismissed() {
-        if awaitingPairing { cancel() }
-    }
-
-    func forgetPairedHosts() {
-        do { try pairingStore.forgetAll() }
-        catch { connectionError = "Could not remove saved pairings from this iPad." }
+    /// Whether the pairings are gone. The keychain can refuse.
+    func forgetPairedHosts() -> Bool {
         NoVideoPaths.forgetAll()
         NoVideoSizes.forgetAll()
+        ProvenPCs.forgetAll()
+        KnownPCs.forgetAll()
+        computers.forgetAll()
+        do {
+            try privateKeys.deleteAll()
+            try pairingStore.forgetAll()
+        } catch { return false }
+        return true
     }
 
     /// A connection the user or a cable starts. It replaces any automatic
@@ -645,6 +1758,7 @@ final class ConnectionManager: ObservableObject {
         // The user picked a PC, or a cable took over.
         if !startingPCReturnTry { endPCReturn() }
         endReconnectCycle()
+        endLostCheck()
         if case .udp(let host, _) = target, let typed = ConnectionProblem.typedAddress(host) {
             connectionError = nil
             problem = typed
@@ -662,13 +1776,23 @@ final class ConnectionManager: ObservableObject {
         endPCReturn()
         // The stream replaces the Connect screen, with any sheet it shows.
         choosingPC = false
+        if waitsForGraphicsCard { problem = nil }
         state = .connected
+        screen.pictureCame()
         streamingSince = Date()
         // A reconnect attempt that streams ends its cycle.
         endReconnectCycle()
+        endLostCheck()
+        cableWait = nil
+        isReturning = false
+        pictureIsSlow = false
+        UserDefaults.standard.set(true, forKey: Self.returnKey)
+        UserDefaults.standard.set(isUSB, forKey: Self.returnByCableKey)
+        if isUSB && cableTookOver { showCableNotice() }
+        cableTookOver = false
+        wifiBeforeCable = nil
         transportMode = isUSB ? "USB" : "WiFi"
-        UIApplication.shared.isIdleTimerDisabled =
-            UserDefaults.standard.flag(forKey: "keepScreenAwake")
+        StaysAwake.forPicture = UserDefaults.standard.flag(forKey: "keepScreenAwake")
         var saved = true
         if let move = attemptMove {
             saved = savedMove(move, to: (normalizedHost, port), pairingAddress: pairingAddress)
@@ -681,6 +1805,50 @@ final class ConnectionManager: ObservableObject {
             UserDefaults.standard.set(normalizedHost, forKey: "lastHost")
             UserDefaults.standard.set(Int(port), forKey: "lastPort")
         }
+        if !isUSB {
+            learnProof(host: normalizedHost, port: port)
+        }
+        settleDrawingMode()
+    }
+
+    /// Asks the PC that streams, once, to prove its pairing, on a link of its
+    /// own. A PC that can is asked again before an automatic reconnect; one
+    /// that can't (an older version, or reached over a VPN) is dialled as before.
+    private func learnProof(host: String, port: UInt16) {
+        guard provenPairing((host, port)) == nil, let token = savedPairing(host: host, port: port) else { return }
+        Task { @MainActor [weak self] in _ = await self?.proves(host: host, port: port, token: token) }
+    }
+
+    private func showCableNotice() {
+        cableNotice?.cancel()
+        nowUsingCable = true
+        let seconds = timing.cableNoticeSeconds
+        cableNotice = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.nowUsingCable = false
+        }
+    }
+
+    /// What this iPad knows about the PC of an attempt (nil over the cable,
+    /// which says nothing about its PC until it answers).
+    private func noteAttempt(_ target: (host: String, port: UInt16)?, move: Move? = nil) {
+        guard let target else {
+            attemptPCName = nil
+            attemptPCKnown = false
+            attemptPrivatePCs = []
+            attemptPCProves = false
+            return
+        }
+        attemptPCName = move?.name ?? attemptName(host: target.host, port: target.port) ?? attemptPCName
+        attemptPCKnown = move != nil || unansweredScan(at: PairingStore.address(host: target.host, port: target.port)) != nil
+            || savedPairing(host: target.host, port: target.port) != nil
+            || RecentConnectionStore.shared.entry(host: target.host, port: target.port) != nil
+        attemptPCProves = move != nil || provenPairing(target) != nil
+        let pc = pc(at: target, key: attemptPairing(target))
+        attemptPrivatePCs = PrivateConnection.isOn ? privatePCs(called: pc.names, saved: pc.key) : []
+        if attemptPCName == nil { attemptPCName = attemptPrivatePCs.first.flatMap { KnownPCs.names(of: $0).last } }
+        attemptIsAtHome = homeAddress(target.host)
     }
 
     /// Starts one attempt. The reconnect cycle calls this directly, so its
@@ -714,8 +1882,15 @@ final class ConnectionManager: ObservableObject {
         let pcTarget = isUSB ? "USB" : "\(normalizedHost):\(port)"
         // What one PC said about Apple Devices says nothing about another.
         if appleDevicesUnreachable?.target != pcTarget { keepAppleDevicesSighting(nil) }
-        let pairingToken = explicitPairingToken ?? ((try? pairingStore.token(address: pairingAddress)) ?? Data(repeating: 0, count: 16))
+        let decision = isUSB ? cableDecision : decision
+        if isUSB { cableDecision = .none } else { self.decision = .none }
+        let asked = explicitPairingToken
         explicitPairingToken = nil
+        var saved: Data?
+        do { saved = try pairingStore.token(address: pairingAddress) } catch {
+            // Without them it can't tell which PCs it only speaks to sealed.
+            if PrivateConnection.isOn { return cannotReadPairings(error, over: receiver) }
+        }
         attemptMove = isUSB ? nil : pendingMove
         pendingMove = nil
         attemptRedirect = isUSB ? nil : pendingRedirect
@@ -727,11 +1902,25 @@ final class ConnectionManager: ObservableObject {
         sessionMediaSize = nil
         mediaSizeFromStep = false
         mediaSizeKey = nil
+        deckStaysForCable = false
         let continuing = normalizedHost == debugState.host && port == debugState.port
             && firstFrameAt == nil && ProcessInfo.processInfo.systemUptime - attemptStartedAt < 600
         recentAttempts = continuing ? recentAttempts + 1 : 1
         let connectionID = UUID()
         currentAttempt.withLock { $0 = connectionID }
+        // The cable says nothing about which PC is on it until it answers.
+        noteAttempt(isUSB ? nil : (normalizedHost, port), move: attemptMove)
+        let isScanned = scannedKey.map { $0.address == pairingAddress && $0.key == asked } == true
+        let scan = isScanned ? scannedKey?.scan : nil
+        if !isUSB, let pairing = saved, !isNamed(pairing, at: pairingAddress) { saved = nil }
+        let pairingToken = PrivateConnection.pairing(saved: saved, asked: asked, scan: scan) ?? Data(count: 16)
+        // Listed or answered now; that it was found once says nothing.
+        pcSeen = isUSB || attemptMove != nil || attemptPC != nil
+            || discoveryForHelp?.hosts.contains { $0.address == normalizedHost && $0.port == port } == true
+        pictureIsSlow = false
+        // Someone who asked for the cable still sees it while the PC that
+        // went away is tried again.
+        if isUSB || reconnectCycleID == nil { cableWait = nil }
         transportMode = isUSB ? "USB" : "WiFi"
         if isUSB { usbStatus = "USB: connecting" }
         fpsCounter = FPSCounter()
@@ -743,8 +1932,11 @@ final class ConnectionManager: ObservableObject {
         versionMismatch = nil
         signalLost = false
         pcLocked = false
+        macNeedsScreenRecording = false
         pcNoDisplay = false
         pcGraphicsCard = nil
+        graphicsCardFreeAt = nil
+        saysItRestarts = false
         pcSentVideo = false
         clearRestartNotice()
         secondScreenNeedsWindows11 = false
@@ -760,9 +1952,12 @@ final class ConnectionManager: ObservableObject {
         videoSize = .zero
         let drawing = DrawingProfile(enabled: UserDefaults.standard.bool(forKey: "drawingMode"), isUSB: isUSB)
         sessionDrawingMode = drawing.enabled
-        let wantsInput = drawing.enabled || UserDefaults.standard.flag(forKey: "controlPC")
+        let onlyDeck = UserDefaults.standard.bool(forKey: Self.onlyDeckKey)
+        sessionWantsOnlyDeck = onlyDeck
+        let wantsInput = !onlyDeck && drawing.enabled || !onlyDeck && UserDefaults.standard.flag(forKey: "controlPC")
         sessionWantsInput = wantsInput
-        let wantsAudio = !drawing.enabled && (audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio"))
+        sessionFrameRate = UserDefaults.standard.frameRatePreference()
+        let wantsAudio = !onlyDeck && !drawing.enabled && (audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio"))
         sessionWantsAudio = wantsAudio
         audioStats = AudioStats()
         debugState = ConnectionDebugState(host: normalizedHost, port: port)
@@ -915,10 +2110,15 @@ final class ConnectionManager: ObservableObject {
 
         receiver.assembler = assembler
 
-        let channel = ControlChannel(queue: receiver.controlQueue, send: { [weak receiver] data in
-            receiver?.send(data)
-        })
+        let toLink = { [weak receiver] (data: Data) -> Void in receiver?.send(data) }
+        var pc = pc(at: isUSB ? nil : (normalizedHost, port), key: isUSB || !PairingStore.valid(pairingToken) ? nil : pairingToken)
+        pc.isScanned = isScanned
+        let connection = privateConnection(to: pc, scan: scan, decision: decision, pairingAddress: pairingAddress, over: receiver, send: toLink)
+        receiver.datagrams.privateConnection = connection
+        let channel = ControlChannel(queue: receiver.controlQueue, send: connection.map { $0.sendFromApp } ?? toLink)
         controlChannelBox.value = channel
+        // Each channel has one session.
+        fingers.startOver()
         pointerOverlay.reset()
         channel.pointer = pointerOverlay
         assembler.rttUs = { [weak channel] in channel?.clockSnapshot.withLock { $0.rttUs } ?? 10_000 }
@@ -960,9 +2160,11 @@ final class ConnectionManager: ObservableObject {
                 self.record(.info, "ctrl", message)
             }
         }
-        channel.onSessionEstablished = { [weak self, weak receiver, weak assembler, weak decoder] info in
+        channel.onSessionEstablished = { [weak self, weak channel, weak receiver, weak assembler, weak decoder, weak connection] info in
             let tablet = info.hostCaps & HelloAck.hostCapTablet != 0
-            if tablet {
+            let hasDeck = info.hostCaps & HelloAck.hostCapDeck != 0
+            let noPicture = tablet || onlyDeck && hasDeck
+            if noPicture {
                 // Only the media demultiplexer checks this id. Leave it closed
                 // for video AND audio, even if a stale packet gets through.
                 receiver?.setAcceptedSessionId(0)
@@ -974,7 +2176,24 @@ final class ConnectionManager: ObservableObject {
                 receiver?.setAcceptedSessionId(info.sessionId)
             }
             let acceptedAt = ProcessInfo.processInfo.systemUptime
-            Task { @MainActor in
+            let pairing = connection.flatMap { $0.hasSession ? $0.hostId : nil }.map(PairingStore.reference)
+            var info = info
+            // Its keys show which PC it is, as a token given back does.
+            let isSamePC = !isUSB && PairingStore.valid(pairingToken) && (pairing == pairingToken || connection?.isOffered == true)
+            // Or it is one this iPad has a key for, met where an older pairing is saved.
+            let isKnownPC = !isUSB && PairingStore.valid(pairingToken) && connection?.hadKey == true
+            if let pairing { info.authToken = isSamePC || isKnownPC ? pairingToken : pairing }
+            let cameraWay = Self.cameraWay(in: connection)
+            if let hostId = pairing.flatMap(PairingStore.privateHost) {
+                KnownPCs.connectedPrivately(hostId, names: [info.hostName])
+            } else if PrivateConnection.isOn {
+                if PairingStore.valid(info.authToken) {
+                    KnownPCs.noLongerAllowed(info.hostName)
+                } else if isUSB || !PairingStore.valid(pairingToken) {
+                    KnownPCs.connectedWithoutKey(info.hostName)
+                }
+            }
+            Task { @MainActor [info] in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
                 // An automatic try streams only from the PC it expects,
                 // whatever answered at that address.
@@ -982,6 +2201,7 @@ final class ConnectionManager: ObservableObject {
                     self.record(.warning, "connection", "pc_return result=other_pc")
                     self.disconnect(.otherPC)
                     self.problem = .noReply(usb: false)
+                    self.noteSilentPC()
                     return
                 }
                 if let move = self.attemptMove {
@@ -995,7 +2215,9 @@ final class ConnectionManager: ObservableObject {
                     self.lastTarget = (normalizedHost, port)
                 }
                 self.sessionAcceptedAt = acceptedAt
-                self.noVideoFallback = !tablet && !isUSB && info.hostCaps & HelloAck.hostCapMediaSize != 0
+                if case .pcNotStreaming = self.lostPC?.reason { self.lostPC?.reason = nil }
+                self.noteAnswer(from: info.hostName, at: isUSB ? nil : pairingAddress)
+                self.noVideoFallback = !noPicture && !isUSB && info.hostCaps & HelloAck.hostCapMediaSize != 0
                     ? NoVideoFallback(wait: self.timing.noVideoStepSeconds) : nil
                 let sessionToken = PairingStore.valid(info.authToken) ? info.authToken : pairingToken
                 if self.noVideoFallback != nil, PairingStore.valid(sessionToken) {
@@ -1007,6 +2229,16 @@ final class ConnectionManager: ObservableObject {
                                               at: isUSB ? nil : "\(normalizedHost):\(port)")
                 self.livenessTimeoutUs = UInt64(info.livenessTimeoutMs) * 1000
                 self.hostInfo = info
+                if let cameraWay {
+                    self.camera.connected(to: self.sessionComputer?.fullInText ?? info.hostName, send: cameraWay)
+                }
+                self.notPrivate = pairing != nil || !PrivateConnection.isOn ? nil : NotPrivate(info)
+                let changesScreen = info.hostCaps & HelloAck.hostCapScreenControls != 0
+                self.soundTold = nil
+                self.screen.sessionStarted(supported: changesScreen, with: .init(
+                    name: info.hostName, pairing: PairingStore.valid(info.authToken) ? info.authToken : Data(),
+                    isMac: self.sessionHostIsMac))
+                if isUSB { self.cablePCAnswers = changesScreen }
                 self.oldPCPrompt.answered(hostName: info.hostName, pairingToken: info.authToken,
                                           hostCaps: info.hostCaps, address: isUSB ? nil : normalizedHost)
                 if self.waitingForStream {
@@ -1015,17 +2247,37 @@ final class ConnectionManager: ObservableObject {
                     self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds)
                 }
                 let seen = self.now()
-                self.keepAppleDevicesSighting(info.hostCaps & HelloAck.hostCapUSB == 0
+                self.keepAppleDevicesSighting(info.hostCaps & HelloAck.hostCapUSB == 0 && !self.sessionHostIsMac
                     ? AppleDevicesSighting(target: pcTarget, at: seen,
                                            until: seen.addingTimeInterval(self.timing.appleDevicesNoteSeconds))
                     : nil)
+                self.startDeviceSettings(trusted: isUSB || pairing != nil || self.awaitingPairing || PairingStore.valid(pairingToken))
                 if self.awaitingPairing {
                     self.awaitingPairing = false
                     self.pairingPrompt = nil
                     self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds)
                 }
-                if PairingStore.valid(info.authToken) {
-                    do { try self.pairingStore.save(token: info.authToken, hostName: info.hostName, address: pairingAddress) }
+                // A PC from before that key takes its lasting one from the QR
+                // code and doesn't send it again.
+                let scanned = isUSB ? nil : self.unansweredScan(at: pairingAddress)
+                if !isUSB { self.scannedKey = nil }
+                // The person said yes to its name, so its key goes by that now.
+                let renamed = !isUSB && decision == .openly(info.hostName) ? pairingToken : nil
+                if let pairing, pairing != pairingToken {
+                    // From now on this iPad connects to it with its keys.
+                    self.attemptMove?.token = pairing
+                    do {
+                        try self.pairingStore.save(token: pairing, hostName: info.hostName, address: pairingAddress, replaces: !isUSB)
+                    } catch { self.record(.warning, "pairing", "Pairing was not saved on this iPad. Pair again next time.") }
+                }
+                if let pairing {
+                    do { try self.pairingStore.moveOver(name: info.hostName, to: pairing) }
+                    catch { self.record(.warning, "pairing", "The PC's older keys weren't replaced on this iPad") }
+                }
+                if pairing == nil, let pairing = PairingStore.valid(info.authToken) ? info.authToken : scanned ?? renamed {
+                    // Two PCs may take turns on the cable, each with its own.
+                    do { try self.pairingStore.save(token: pairing, hostName: info.hostName, address: pairingAddress,
+                                                    replaces: !isUSB || !PrivateConnection.isOn) }
                     catch { self.record(.warning, "pairing", "Pairing was not saved on this iPad. Pair again next time.") }
                 }
                 if isUSB {
@@ -1033,7 +2285,11 @@ final class ConnectionManager: ObservableObject {
                     self.cableBusyInARow = 0
                 }
                 self.hostStreamConfig = info.streamConfig
-                if tablet {
+                // This try asked for the buttons alone, and somebody went back
+                // to the screen before the PC answered.
+                if onlyDeck, !self.sessionWantsOnlyDeck { return self.startOver() }
+                if hasDeck { self.startDeck(with: info.hostName, over: channel) }
+                if noPicture {
                     self.audioPlayer?.stop()
                     self.audioPlayer = nil
                     self.sessionWantsAudio = false
@@ -1049,17 +2305,31 @@ final class ConnectionManager: ObservableObject {
                 )
             }
         }
-        channel.onRejected = { [weak self, weak channel] status in
+        channel.onRejected = { [weak self, weak channel, weak connection] status in
             // Read on the channel's queue, where the refusal was recorded.
             let mismatch = channel?.lastMismatch
+            let needsPairing = connection?.needsPairing == true
+            let showsNoCode = connection?.showsNoCode == true
+            let stop = connection?.stopReason
+            let pc = channel?.refusedBy ?? ""
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
+                if let stop { return self.askPerson(stop, isUSB: isUSB) }
+                if self.goesOnOverWiFi() { return }
+                // The PC paired before may take sealed connections only by now.
+                // Its code is for the address it is at.
+                if needsPairing, self.attemptMove != nil {
+                    self.attemptMove = nil
+                    self.lastTarget = (normalizedHost, port)
+                }
                 // Nor did the PC an automatic try reached: no pairing prompt,
                 // and the saved pairing stays.
-                if self.attemptPC != nil, self.attemptMove == nil, status == .unauthorized || status == .rateLimited {
+                if !needsPairing, let expected = self.attemptPC, self.attemptMove == nil, status == .unauthorized || status == .rateLimited,
+                   !expected.mayAskForCode || !(pc.isEmpty || expected.name == nil || pc == expected.name) {
                     self.record(.warning, "connection", "pc_return result=other_pc")
                     self.disconnect(.otherPC)
                     self.problem = .noReply(usb: false)
+                    self.noteSilentPC()
                     return
                 }
                 // A PC that wants a code didn't take the saved PC's pairing:
@@ -1069,23 +2339,31 @@ final class ConnectionManager: ObservableObject {
                     if self.leaveRememberedAddress(.otherPC, result: "other_pc") { return }
                     self.disconnect(.otherPC)
                     self.problem = .noReply(usb: false)
+                    self.noteSilentPC()
                     return
                 }
+                self.noteAnswer(from: pc, at: isUSB ? nil : pairingAddress)
                 // Busy passes: the PC is streaming elsewhere, often to this
                 // iPad's own cable session that hasn't closed yet. An
                 // automatic cycle keeps retrying and shows it if it runs out.
                 // Pairing and a version mismatch need the user, so they end it.
-                if status != .busy { self.endReconnectCycle() }
+                if status == .busy {
+                    self.lostPC?.reason = .pcBusy
+                } else {
+                    self.endReconnectCycle()
+                    self.endLostCheck()
+                }
                 if status == .unauthorized || status == .rateLimited {
                     self.timeoutTask?.cancel()
                     self.didExtendTimeout = true
-                    if status == .unauthorized {
-                        do { try self.pairingStore.remove(address: pairingAddress) }
-                        catch { self.record(.warning, "pairing", "Could not clear an expired pairing on this iPad.") }
-                    }
+                    self.scannedKey = nil
+                    // The saved pairing stays until a code replaces it: it
+                    // may belong to another PC that had this address.
                     self.awaitingPairing = true
-                    let prompt = self.pairingPrompt ?? PairingSheetModel()
-                    prompt.reject(status)
+                    let prompt = self.pairingPrompt ?? PairingModel()
+                    prompt.kind = self.attemptComputer?.kind
+                    prompt.goes(open: connection?.codeIsOpen == true)
+                    if showsNoCode { prompt.showsNoCode() } else { prompt.reject(status) }
                     self.pairingPrompt = prompt
                     self.record(.info, "pairing", status == .rateLimited ? "Pairing rate limited for 60 seconds" : "Pairing code required")
                     return
@@ -1094,14 +2372,14 @@ final class ConnectionManager: ObservableObject {
                 case .busy:
                     self.problem = .pcBusy
                 case .tabletNeedsInput:
-                    self.connectionError = L("Graphics tablet needs input. Turn on Control PC in Settings on this iPad, then reconnect.")
+                    self.connectionError = L("Graphics tablet needs input. In Settings on this iPad, turn on \"Touch controls the PC\", then reconnect.", on: nil)
                 case .versionUnsupported:
                     self.versionMismatch = mismatch
                     self.connectionError = self.versionMismatch?.message ?? VersionMismatch.unknownMessage
                 default:
-                    self.connectionError = "Your PC turned down the connection."
+                    self.connectionError = L("Your PC turned down the connection. Look at EternalMonitor on the PC.", on: self.attemptComputer?.kind)
                 }
-                self.record(.error, "ctrl", self.connectionError ?? self.problem?.title ?? "rejected")
+                self.record(.error, "ctrl", self.connectionError ?? self.problem.map { "\($0)" } ?? "rejected")
                 switch status {
                 case .busy: self.disconnect(.pcBusy)
                 case .versionUnsupported where mismatch == .pcOlder: self.disconnect(.oldPC)
@@ -1120,13 +2398,18 @@ final class ConnectionManager: ObservableObject {
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }),
                       let wait = ConnectionProblem.StreamWait(status, reason: reason) else { return }
+                if wait == .failed("locked"), self.goesOnOverWiFi() { return }
                 if self.problem != .pcNotStreaming(wait) {
                     self.record(.info, "ctrl", "PC isn't streaming (\(status)\(reason.isEmpty ? "" : " \(reason)")); waiting for it")
                 }
                 // No reconnect attempt is spent while the PC says why it
                 // isn't streaming. If it stops answering, the timeout says so.
                 self.waitingForStream = true
+                // A code on its way there goes on being sent. Its screen would
+                // hide what to do on the PC.
+                if self.pairingPrompt?.submitting == true { self.pairingPrompt = nil }
                 self.problem = .pcNotStreaming(wait)
+                self.lostPC?.reason = .pcNotStreaming(wait)
                 self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds)
             }
         }
@@ -1139,6 +2422,7 @@ final class ConnectionManager: ObservableObject {
                 }
                 if let receiver, receiver.legacyLookingDatagrams > 0 {
                     self.endReconnectCycle()
+                    self.endLostCheck()
                     self.versionMismatch = .pcLegacy
                     self.connectionError = VersionMismatch.pcLegacy.message
                     self.record(.error, "ctrl", "Legacy v1 host detected")
@@ -1146,6 +2430,7 @@ final class ConnectionManager: ObservableObject {
                     if isUSB { self.holdCable(.version) }
                 } else {
                     self.record(.warning, "ctrl", "HELLO2 handshake got no reply yet")
+                    self.noteSilentPC()
                     if self.leaveRememberedAddress(.pcMoved, result: "no_reply") {
                         // Back to the address tapped.
                     } else if !isUSB {
@@ -1154,10 +2439,12 @@ final class ConnectionManager: ObservableObject {
                 }
             }
         }
-        channel.onBye = { [weak self] reason in
+        channel.onBye = { [weak self, weak connection] reason in
+            let stop = connection?.stopReason
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
                 self.record(.info, "ctrl", "Host BYE (\(reason))")
+                if let stop { return self.askPerson(stop, isUSB: isUSB) }
                 let failure = ConnectionProblem.pcGoodbye(reason)
                 switch reason {
                 case .hostShuttingDown:
@@ -1167,14 +2454,25 @@ final class ConnectionManager: ObservableObject {
                         self.disconnect(.pcGoodbye)
                         self.reconnectFailure = failure
                         self.problem = failure
+                        self.lostPC?.reason = failure
                     } else {
                         self.beginReconnect(.pcStoppedResponding, failure: failure, end: .pcGoodbye)
                     }
-                case .userDisconnect, .superseded, .hostSleeping, .hostPoweringOff:
-                    // Disconnected from the PC, another device took over, or
-                    // the PC is going down and won't answer: stay away until
-                    // the user connects again.
+                case .error where self.screen.changingTo != nil:
+                    self.followModeChange()
+                case .userDisconnect, .hostDisconnected, .superseded, .hostSleeping, .hostPoweringOff:
+                    // Disconnected from the PC, or another device took over:
+                    // stay away until the user connects again. A PC that goes
+                    // down is only watched for (see `problemChanged`).
                     self.endReconnectCycle()
+                    self.endLostCheck()
+                    if ![.hostSleeping, .hostPoweringOff].contains(reason) {
+                        UserDefaults.standard.set(false, forKey: Self.returnKey)
+                        // The PC keeps calling over the cable, or has another
+                        // device now. After its Stop (`userDisconnect`) its
+                        // next call is waited for: it streams again then.
+                        if isUSB, reason != .userDisconnect { self.pauseCable() }
+                    }
                     self.disconnect(.pcGoodbye)
                     self.problem = failure
                 default:
@@ -1184,6 +2482,7 @@ final class ConnectionManager: ObservableObject {
                     if self.reconnectCycleID != nil {
                         self.disconnect(.pcGoodbye)
                         self.problem = failure
+                        if failure.isAnswer { self.lostPC?.reason = failure }
                     } else {
                         self.beginReconnect(.pcStoppedResponding, failure: failure, end: .pcGoodbye)
                     }
@@ -1194,6 +2493,16 @@ final class ConnectionManager: ObservableObject {
             assembler?.framePeriodUs = 1_000_000 / UInt64(max(1, heartbeat.streamConfig.fps))
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
+                self.sayDeviceSettings()
+                if let caps = heartbeat.hostCaps, let before = self.hostInfo?.hostCaps, caps != before {
+                    self.hostInfo?.hostCaps = caps
+                    self.record(.info, "ctrl", "Host capabilities changed host_caps=\(caps) before=\(before)")
+                    if isUSB { self.cablePCAnswers = self.sessionChangesScreen }
+                    if !self.sessionChangesScreen { self.screen.end() }
+                    // This device was forgotten on the PC.
+                    if !self.sessionHasDeck { self.deck.stop() }
+                }
+                if heartbeat.hostCaps != nil, self.hostInfo?.more != heartbeat.more { self.hostInfo?.more = heartbeat.more }
                 if self.sessionTabletMode {
                     // Wi-Fi can deliver an older mapping after a newer one.
                     self.hostStreamConfig = TabletLayout.newer(heartbeat.streamConfig, than: self.hostStreamConfig)
@@ -1209,10 +2518,16 @@ final class ConnectionManager: ObservableObject {
                     self.pcLocked = locked
                     self.record(.info, "ctrl", locked ? "PC locked: holding the picture" : "PC unlocked")
                 }
-                if heartbeat.notice == Heartbeat.noticeRestarting {
+                self.saysItRestarts = heartbeat.notice == Heartbeat.noticeRestarting
+                if self.saysItRestarts {
                     self.noteRestartNotice()
                 } else {
                     self.clearRestartNotice()
+                }
+                let recordingOff = heartbeat.notice == Heartbeat.noticeScreenRecordingOff
+                if recordingOff != self.macNeedsScreenRecording {
+                    self.macNeedsScreenRecording = recordingOff
+                    self.record(.info, "ctrl", recordingOff ? "Mac needs Screen Recording" : "Mac may show its screen")
                 }
                 let noDisplay = heartbeat.notice == Heartbeat.noticeNoDisplay
                 if noDisplay != self.pcNoDisplay {
@@ -1230,6 +2545,59 @@ final class ConnectionManager: ObservableObject {
                     self.record(.info, "ctrl", card.map { "PC can't capture from its graphics card screen=\($0)" }
                         ?? "PC captures from its graphics card again")
                 }
+                // A locked PC says only that. Its graphics card may still be
+                // in the way after it.
+                if self.waitsForGraphicsCard, !locked, !noDisplay, self.problem != card.map({ .pcGraphicsCard($0) }) {
+                    self.problem = card.map { .pcGraphicsCard($0) }
+                    if card == nil {
+                        self.graphicsCardFreeAt = ProcessInfo.processInfo.systemUptime
+                        self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds)
+                    }
+                }
+            }
+        }
+        channel.onScreenState = { [weak self] state, seq in
+            Task { @MainActor in
+                guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
+                self.hearScreen(state, seq: seq)
+            }
+        }
+        channel.onDeviceAsk = { [weak self] ask in
+            Task { @MainActor in
+                guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
+                self.hearDeviceAsk(ask)
+            }
+        }
+        channel.onDeck = { [weak self] message in
+            Task { @MainActor in
+                guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
+                self.deck.hear(message)
+            }
+        }
+        connection?.onRenewed = { [weak self, weak channel] in
+            channel?.startTalkOver()
+            Task { @MainActor in
+                guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
+                // The PC knows nothing of these yet, and counts its wishes afresh.
+                self.startDeviceSettings(trusted: self.pcIsTrusted)
+                guard self.sessionHasDeck, let host = self.hostInfo?.hostName else { return }
+                self.deck.stop()
+                self.startDeck(with: host, over: channel)
+            }
+        }
+        channel.onComputer = { [weak self] computer in
+            Task { @MainActor in
+                guard let self, self.currentAttempt.withLock({ $0 == connectionID }), let host = self.hostInfo?.hostName else { return }
+                var name: String? = computer.name
+                if let connection = self.privateConnection, connection.hasSession, let hostId = connection.hostId, let known = self.knownPCs() {
+                    if !known.isAnothers(computer.name, than: hostId) {
+                        KnownPCs.connectedPrivately(hostId, names: [computer.name])
+                    } else if !known.isPrivate([computer.name]) {
+                        // An older PC's. A private one's is told apart where it is shown.
+                        name = nil
+                    }
+                }
+                self.computers.heard(self.attemptPCName ?? host, name: name, kind: Computer.Kind(computer.kind))
             }
         }
         channel.onStreamConfig = { [weak self, weak assembler] config in
@@ -1243,21 +2611,19 @@ final class ConnectionManager: ObservableObject {
         receiver.onControlDatagram = { [weak channel] data in
             channel?.handleControl(data)
         }
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }
-        let screen = scene?.screen ?? UIScreen.main
+        let screen = Self.screenInUse
         let identity = ControlChannel.ClientIdentity(
-            deviceName: UIDevice.current.name,
+            deviceName: DeviceName.current(),
             screenPxW: UInt16(clamping: Int(screen.nativeBounds.width)),
             screenPxH: UInt16(clamping: Int(screen.nativeBounds.height)),
             screenPtW: UInt16(clamping: Int(screen.bounds.width)),
             screenPtH: UInt16(clamping: Int(screen.bounds.height)),
-            refreshHz: UInt8(clamping: screen.maximumFramesPerSecond),
+            refreshHz: UInt8(clamping: maximumFPS(screen)),
             decoderCaps: Hello2.capDecodeH264 | Hello2.capDecodeHEVC,
-            featureCaps: Self.featureCaps(wantsInput: wantsInput, wantsAudio: wantsAudio, isUSB: isUSB),
+            featureCaps: Self.featureCaps(wantsInput: wantsInput, wantsAudio: wantsAudio, isUSB: isUSB, onlyDeck: onlyDeck),
             deviceId: DeviceIdentity.load(),
-            preferredFPS: drawing.preferredFPS(UserDefaults.standard.frameRatePreference(), maximum: screen.maximumFramesPerSecond),
-            authToken: pairingToken
+            preferredFPS: drawing.preferredFPS(sessionFrameRate, maximum: maximumFPS(screen)),
+            authToken: PairingStore.privateHost(pairingToken) == nil ? pairingToken : Data(count: 16)
         )
         record(.info, "connection", "Client capabilities pixels=\(identity.screenPxW)x\(identity.screenPxH) refresh=\(identity.refreshHz) preferred_fps=\(identity.preferredFPS) decoder_caps=\(identity.decoderCaps) feature_caps=\(identity.featureCaps)")
         E2E.emit("E2E_HELLO w=\(identity.screenPxW) h=\(identity.screenPxH) refresh_hz=\(identity.refreshHz)")
@@ -1294,9 +2660,10 @@ final class ConnectionManager: ObservableObject {
                 let waiting = error.kind == .pathUnavailable || error.kind == .localNetworkDenied
                 self.record(waiting ? .warning : .error, isUSB ? "usb" : "udp", "state=\(self.state) \(error.message)")
                 let failure = ConnectionProblem.linkFailure(error, isUSB: isUSB, host: normalizedHost)
-                // A live stream rides out transient errors; a USB link that
-                // failed for good closes next, and that close reports this.
-                guard self.state == .connecting else {
+                // A live stream rides out transient errors, as does the wait
+                // for the PC's graphics card; a USB link that failed for good
+                // closes next, and that close reports this.
+                guard self.state == .connecting, !self.waitsForGraphicsCard, self.graphicsCardFreeAt == nil else {
                     if isUSB { self.linkFailure = failure }
                     return
                 }
@@ -1331,10 +2698,11 @@ final class ConnectionManager: ObservableObject {
         self.audioPlayer = audio
         self.frameAssembler = assembler
         self.controlChannel = channel
+        self.privateConnection = connection
         self.mediaLink = receiver
 
         guard receiver.start(host: normalizedHost) else {
-            connectionError = "Couldn't start streaming on this iPad. Try again."
+            connectionError = L("This iPad couldn't start the connection. Try again.")
             record(.error, "connection", "Receiver failed to start")
             disconnect(.receiverFailed)
             return
@@ -1344,6 +2712,180 @@ final class ConnectionManager: ObservableObject {
 
         // Timeout after N seconds (re-armed once when datagrams start arriving).
         armConnectTimeout(seconds: timing.connectTimeoutSeconds)
+    }
+
+    /// The sealed connection `pc.key` stands for, over `link`, or one the PC
+    /// may offer. A code scanned for the PC (`scan`) pairs first.
+    private func privateConnection(to pc: KnownPCs.PC, scan: Invitation?, decision: PrivateConnection.Decision, pairingAddress: String,
+                                   over link: any MediaLink, send: @escaping (Data) -> Void) -> PrivateConnection? {
+        let pairing = pc.key
+        let hostId = pairing.flatMap(PairingStore.privateHost)
+        // `startAttempt` stopped if they can't be read.
+        guard hostId != nil || PrivateConnection.isOn, let known = knownPCs() else { return nil }
+        let connection = PrivateConnection(hostId: hostId, scan: scan, isUSB: link.isUSB, pc: pc, known: known,
+                                           decision: decision, keys: privateKeys, queue: link.controlQueue, send: send,
+                                           deliver: { [weak datagrams = link.datagrams] in datagrams?.deliver($0) },
+                                           hasRoom: { [weak link] in link?.hasRoom ?? false })
+        connection.onPaired = { [weak self, weak connection] hostName in
+            if let paired = connection?.hostId { KnownPCs.connectedPrivately(paired, names: [hostName]) }
+            guard let hostId, connection?.hostId == hostId else { return }
+            Task { @MainActor in
+                guard let self, let pairing else { return }
+                if self.scannedKey?.key == pairing { self.scannedKey?.scan = nil }
+                do { try self.pairingStore.save(token: pairing, hostName: hostName, address: pairingAddress) }
+                catch { self.record(.warning, "pairing", "Pairing was not saved on this iPad. Pair again next time.") }
+            }
+        }
+        connection.onDiagnostic = { [weak self] message in
+            Task { @MainActor in self?.record(.info, "private", message) }
+        }
+        connection.onCamera = { [weak self, weak connection] kind, body in
+            Task { @MainActor in
+                guard let self, let connection, self.privateConnection === connection else { return }
+                self.camera.heard(kind, body)
+            }
+        }
+        return connection
+    }
+
+    private func knownPCs() -> KnownPCs? {
+        let recents = RecentConnectionStore.shared.connections
+        if !KnownPCs.hasTakenOver { try? pairingStore.nameScannedKeys(from: recents) }
+        return (try? pairingStore.known()).map { KnownPCs(pairings: $0, recents: recents, now: now()) }
+    }
+
+    /// The PC an attempt goes to, by its name and the one the list shows it
+    /// with, never by its address. Nil: whatever is on the cable.
+    private func pc(at target: (host: String, port: UInt16)?, key: Data?) -> KnownPCs.PC {
+        guard let target else { return KnownPCs.PC() }
+        let listed = discoveryForHelp?.hosts.first { $0.address == target.host && $0.port == target.port }
+        return KnownPCs.PC(names: [attemptPCName, listed?.announced?.name].compactMap { $0 }, key: key)
+    }
+
+    /// The pairing an attempt at `target` would go with.
+    private func attemptPairing(_ target: (host: String, port: UInt16)) -> Data? {
+        let address = PairingStore.address(host: target.host, port: target.port)
+        return savedPairing(host: target.host, port: target.port).flatMap { isNamed($0, at: address) ? $0 : nil }
+    }
+
+    /// Whether the PC of this attempt goes by a name of the private one that
+    /// `pairing`, saved for its address, stands for. Another PC may be there
+    /// by now.
+    private func isNamed(_ pairing: Data, at address: String) -> Bool {
+        guard let hostId = PairingStore.privateHost(pairing), let name = attemptPCName else { return true }
+        if let saved = pairingStore.pcName(address: address), !KnownPCs.forms(saved).isDisjoint(with: KnownPCs.forms(name)) { return true }
+        return KnownPCs.privatePCs(called: [name]).contains(hostId)
+    }
+
+    /// The private PCs that go by one of `names`, and the one that the pairing
+    /// `saved` stands for.
+    private func privatePCs(called names: [String], saved: Data?) -> [Id16] {
+        let named = KnownPCs.privatePCs(called: names) + ((try? pairingStore.privateHosts(names: names)) ?? [])
+        return Array(Set(named + [saved.flatMap(PairingStore.privateHost)].compactMap { $0 }))
+    }
+
+    private func startDeck(with computer: String, over channel: ControlChannel?) {
+        deck.onShow = { [weak self] full in
+            guard let self, full != self.sessionOnlyDeck || self.isSwitchingDeck else { return }
+            self.beOnlyDeck(full)
+        }
+        deck.start(with: computer, isMac: sessionHostIsMac, isFull: sessionOnlyDeck) { [weak channel] in channel?.sendDeck($0) }
+    }
+
+    /// Nothing goes on with this PC by itself: the person decides, on a screen
+    /// that says why.
+    private func askPerson(_ stop: PrivateConnection.Stop, isUSB: Bool) {
+        if goesOnOverWiFi() { return }
+        record(.info, "private", "Waiting for a decision: \(stop)")
+        if awaitingPairing, stop == .unanswered {
+            pairingPrompt?.timedOut()
+            return
+        }
+        // The screen has the name of the PC that it is about, which is the one
+        // that it forgets.
+        if let name = privateConnection?.turnedDown {
+            attemptPCName = name
+            attemptPrivatePCs = stop == .unanswered ? privatePCs(called: [name], saved: nil) : []
+        }
+        if !attemptPrivatePCs.isEmpty { attemptPCKnown = true }
+        disconnect(stop == .unanswered ? .connectTimeout : .pcRefused)
+        switch stop {
+        case .notRecognized(let hostId): stopFor(.notRecognized, cable: isUSB ? hostId : nil)
+        case .newPC(let hostId, let name): stopFor(isUSB ? .newPC(name) : .notPrivate(name), cable: hostId)
+        case .unanswered:
+            stopFor(.noReply(usb: isUSB))
+            refreshPCRecovery()
+        case .notPaired: stopFor(.notPaired, cable: isUSB ? cablePC : nil)
+        case .unreadable: stopFor(.pairingsUnreadable)
+        }
+        if isUSB { holdCable(.question) }
+    }
+
+    /// Ends what connects by itself, with something only the person can do.
+    /// `cable`: the PC on the cable it is about.
+    private func stopFor(_ problem: ConnectionProblem, cable: Id16? = nil) {
+        endReconnectCycle()
+        screen.end()
+        endLostCheck()
+        isReturning = false
+        cablePC = cable
+        self.problem = problem
+        lastQuestion = problem
+    }
+
+    private func cannotReadPairings(_ error: any Error, over link: any MediaLink) {
+        record(.error, "pairing", "The paired PCs can't be read on this iPad: \(error)")
+        link.stop()
+        endPCReturn()
+        stopFor(.pairingsUnreadable)
+        if link.isUSB { holdCable(.question) }
+    }
+
+    /// The person wants this iPad paired with the PC they were asked about:
+    /// with the PC's code, or over the cable. Or they use one that isn't
+    /// private. The cable may have come back under the question just now and
+    /// tries again by itself: the yes still counts, for the PC of the question.
+    func pairAgain() {
+        let isTrying = state == .connecting && mediaLink?.isUSB == true
+        let asked = isTrying ? lastQuestion : problem
+        if isTrying { disconnect() }
+        guard state == .disconnected else { return }
+        problem = nil
+        let isNewPC = if case .newPC = asked { true } else { false }
+        if isNewPC || cablePC != nil {
+            // One that doesn't seal its connection has no id.
+            cableDecision = if case .newPC(let name) = asked, cablePC == nil { .openly(name) } else { .pair(cablePC) }
+            waitForCable(.asked)
+            resumeUSBConnections()
+        } else if let target = lastTarget {
+            decision = if case .notPrivate(let name) = asked { .openly(name) } else { .pair(nil) }
+            connect(target: .udp(host: target.host, port: target.port))
+        }
+    }
+
+    /// The person lets go of the private PC that isn't answering: this iPad
+    /// has never met it. Nothing connects.
+    func forgetThisPC() {
+        guard state != .connected, !attemptPrivatePCs.isEmpty else { return }
+        let target = transportMode == "USB" ? nil : lastTarget
+        let hostIds = attemptPrivatePCs
+        let names = hostIds.flatMap(KnownPCs.names) + [attemptPCName].compactMap { $0 }
+        // It may be asking the PC again by itself.
+        cancel()
+        do {
+            try hostIds.forEach { try privateKeys.delete(hostId: $0) }
+            try pairingStore.forget(hostIds)
+            KnownPCs.forget(hostIds, names: names)
+        } catch {
+            record(.error, "pairing", "The PC couldn't be forgotten: \(error)")
+            return stopFor(.pairingsUnreadable)
+        }
+        RecentConnectionStore.shared.forget(names)
+        if let target, UserDefaults.standard.string(forKey: "lastHost") == target.host { UserDefaults.standard.set(false, forKey: Self.returnKey) }
+        record(.info, "pairing", "The PC was forgotten")
+        attemptPrivatePCs = []
+        lastTarget = nil
+        problem = nil
     }
 
     /// Drains the hot-path counters onto the MainActor at 4 Hz — cheap enough
@@ -1392,6 +2934,7 @@ final class ConnectionManager: ObservableObject {
                 // neither media nor heartbeats, so skipping this when nothing
                 // arrived is exactly when the liveness watchdog is needed.
                 self.refreshStatsAndWatchdog()
+                self.askForScreen()
                 if E2E.enabled, self.state == .connected {
                     E2E.pointer(self.pointerOverlay.counters, decoded: self.debugState.decodedFrames)
                 }
@@ -1403,11 +2946,22 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
+    /// Whether the Wi-Fi is weak, which over the cable it never is.
+    func noteDelay(lateMs: Double, answerMs: Double, now: Double) {
+        if transportMode == "USB" {
+            weakWiFi = WeakWiFi()
+        } else {
+            weakWiFi.hears(lateMs: lateMs, answerMs: answerMs, now: now)
+        }
+        let weak = state == .connected && weakWiFi.shows
+        if weak != wifiIsWeak { wifiIsWeak = weak }
+    }
+
     /// Recomputes the HUD stats from the hot-path counters and runs the
     /// heartbeat liveness watchdog. MainActor, 4 Hz.
     private func refreshStatsAndWatchdog() {
         guard let channel = controlChannel else { return }
-        audioStats = audioPlayer?.stats ?? AudioStats()
+        hearPlayer(audioPlayer?.stats ?? AudioStats())
         fps = fpsCounter.currentFPS
 
         // --- Stats snapshot ---
@@ -1437,17 +2991,23 @@ final class ConnectionManager: ObservableObject {
         }
         next.bars = StreamStats.bars(lossPercent: next.lossPercent, rttMs: next.rttMs)
         stats = next
+        let now = ControlChannel.clientNowUs()
+        noteDelay(lateMs: lagMs, answerMs: clock.answersAfterMs(nowUs: now), now: Double(now) / 1_000_000)
+        notePictureIsSlow(lastHeartbeat: channel.lastHeartbeatAtUs.withLock { $0 })
         let restoring = state == .connected
             && (videoDecoder?.keyframeWaitUs ?? 0) >= VideoDecoder.showRestoringAfterUs
         if restoring != pictureRestoring { pictureRestoring = restoring }
 
         // --- Liveness watchdog (host heartbeats stopped => stale picture) ---
-        guard state == .connected else { return }
+        guard state == .connected || waitsForGraphicsCard else { return }
         let lastHeartbeat = channel.lastHeartbeatAtUs.withLock { $0 }
         guard lastHeartbeat > 0 else { return }
         let sinceUs = ControlChannel.clientNowUs() &- lastHeartbeat
         if sinceUs > livenessTimeoutUs {
-            if !signalLost {
+            if screen.changingTo != nil {
+                // Its goodbye got lost.
+                followModeChange()
+            } else if !signalLost {
                 signalLost = true
                 #if DEBUG
                 UITestProbe.shared.signalLost()
@@ -1465,6 +3025,15 @@ final class ConnectionManager: ObservableObject {
             degradedSinceUs = nil
             record(.info, "ctrl", "Signal recovered")
         }
+    }
+
+    /// A PC that answered and still sends heartbeats is only slow, as when
+    /// Windows takes its time to add a screen.
+    private func notePictureIsSlow(lastHeartbeat: UInt64) {
+        guard state == .connecting, !awaitingPairing, let accepted = sessionAcceptedAt, lastHeartbeat > 0 else { return }
+        let slow = ProcessInfo.processInfo.systemUptime - accepted > timing.slowPictureSeconds
+            && ControlChannel.clientNowUs() &- lastHeartbeat < livenessTimeoutUs
+        if slow != pictureIsSlow { pictureIsSlow = slow }
     }
 
     /// The PC said it is restarting its stream and holds this session. Once
@@ -1494,7 +3063,10 @@ final class ConnectionManager: ObservableObject {
     /// the link: the PC said goodbye) and reconnects if that is on.
     private func beginReconnect(_ reason: ConnectionProblem.LostReason, failure: ConnectionProblem? = nil,
                                 end: AttemptEnd? = nil) {
-        let target = lastTarget
+        #if DEBUG
+        UITestProbe.shared.reconnecting()
+        #endif
+        let target = mediaLink?.isUSB == true ? wifiForCablePC : lastTarget
         let auto = autoReconnectEnabled
         // Support logs keep the original wording so reports stay comparable.
         let logged: String
@@ -1509,11 +3081,95 @@ final class ConnectionManager: ObservableObject {
         case .cableUnplugged: disconnect(end ?? (failure == nil ? .cableUnplugged : .usbLinkFailed))
         case .usbTurnedOff: disconnect(end ?? .usbTurnedOff)
         }
+        // Some endings say why themselves. Otherwise find out before saying
+        // anything.
+        let known: ConnectionProblem? = reason == .pcStoppedResponding
+            ? failure.flatMap { $0 == .pcEndedSessionOnError ? nil : $0 } : failure ?? .lost(reason)
+        lostPC = LostPC(reason: known)
         guard auto, let target else {
             problem = (failure ?? .lost(reason)).withoutReconnecting
+            if known == nil, let target { checkWhyLost(target, thenSilent: true) } else { lostPC = nil }
             return
         }
-        startReconnectCycle(to: target, failure: failure)
+        // The attempts find out more than that the session ended.
+        startReconnectCycle(to: target, failure: known == .lost(.usbTurnedOff) ? nil : known)
+    }
+
+    /// Where the PC on the cable is on Wi-Fi: the last Wi-Fi PC, if it is the
+    /// same one. As long as the PC on the cable didn't say who it is, that is
+    /// only the PC the cable took over from, or the one used last.
+    private var wifiForCablePC: (host: String, port: UInt16)? {
+        guard let target = lastTarget else { return nil }
+        guard let info = hostInfo else {
+            let defaults = UserDefaults.standard
+            return cableTookOver || (defaults.flag(forKey: Self.returnKey) && !defaults.bool(forKey: Self.returnByCableKey))
+                ? target : nil
+        }
+        // The pairing saved for the cable may be another PC's: one that
+        // doesn't ask for a pairing sends none. Then its name has to do.
+        let token = PairingStore.valid(info.authToken) ? info.authToken : nil
+        // An iPad that got its keys over the cable may still have the token
+        // from before them for the same PC.
+        if let token, let saved = savedPairing(host: target.host, port: target.port),
+           (PairingStore.privateHost(token) == nil) == (PairingStore.privateHost(saved) == nil) { return token == saved ? target : nil }
+        return !info.hostName.isEmpty && info.hostName == knownPCName(host: target.host, port: target.port) ? target : nil
+    }
+
+    /// Finds out what this iPad can know by itself about the PC that went
+    /// away: whether the iPad has a network, and the PC's address is on it.
+    /// Whether the PC answers comes from the reconnect attempts; without
+    /// them (`thenSilent`) its heartbeats already stopped. The checks run
+    /// again with each attempt, since the network may change meanwhile.
+    private func checkWhyLost(_ target: (host: String, port: UInt16), thenSilent: Bool = false) {
+        lostCheck?.cancel()
+        lostPC?.isAtHome = homeAddress(target.host)
+        lostPC?.isChecking = true
+        lostCheck = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let failure = await LinkCheck.problem(host: target.host, link: self.makeUDPLink(target.port))
+            guard !Task.isCancelled, self.lostPC != nil else { return }
+            defer { if !Task.isCancelled { self.lostPC?.isChecking = false } }
+            if let failure {
+                self.lostPC?.onNetwork = false
+                self.noteNoNetwork(failure)
+                return
+            }
+            let path = await self.logPath(target.host, target.port)
+            guard !Task.isCancelled, self.lostPC != nil else { return }
+            // Mobile data doesn't reach a home network.
+            if path?.kind == "cellular", self.homeAddress(target.host) {
+                self.lostPC?.onNetwork = false
+                self.noteNoNetwork(.wifiOff)
+                return
+            }
+            self.lostPC?.onNetwork = true
+            self.lostPC?.network = path?.kind
+            // Only a home network's own address says which network it is on.
+            if self.homeAddress(target.host), let route = path?.route, MovedPC.onSubnet(target.host, over: route) == false {
+                self.noteNoNetwork(.otherNetwork)
+            } else {
+                // Back on the PC's network.
+                if self.lostPC?.reason?.isAboutTheNetwork == true { self.lostPC?.reason = nil }
+                if thenSilent { self.noteSilentPC() }
+            }
+        }
+    }
+
+    /// This iPad's network is in the way. Not of the cable: that it came out
+    /// stays the thing to do something about.
+    private func noteNoNetwork(_ problem: ConnectionProblem) {
+        if lostPC?.reason?.isAboutTheCable != true { lostPC?.reason = problem }
+    }
+
+    /// The PC that went away doesn't answer where it was.
+    private func noteSilentPC() {
+        if lostPC != nil, lostPC?.reason == nil { lostPC?.reason = .lost(.pcStoppedResponding) }
+    }
+
+    private func endLostCheck() {
+        lostCheck?.cancel()
+        lostCheck = nil
+        if lostPC != nil { lostPC = nil }
     }
 
     /// Retries the last Wi-Fi PC. `failure` is the classified problem that
@@ -1521,6 +3177,9 @@ final class ConnectionManager: ObservableObject {
     /// attempt replaces it, and whichever is left is shown if every attempt
     /// fails, rather than the generic message. The cycle writes state only
     /// while `reconnectCycleID` is its own.
+    /// A PC that proved its pairing before is asked to do so again first,
+    /// from the start of the wait, so another PC that took its address gets
+    /// no session and no pairing, and one that comes back late is still met.
     private func startReconnectCycle(to target: (host: String, port: UInt16), failure: ConnectionProblem? = nil) {
         endReconnectCycle()
         let cycleID = UUID()
@@ -1531,9 +3190,34 @@ final class ConnectionManager: ObservableObject {
                 guard let self, self.reconnectCycleID == cycleID else { return }
                 self.reconnectAttempt = attempt
                 self.problem = .reconnecting(attempt: attempt, of: 6)
-                try? await Task.sleep(for: .seconds(self.timing.reconnectBackoffSeconds(attempt)))
-                guard self.reconnectCycleID == cycleID else { return }
-                self.startAttempt(.udp(host: target.host, port: target.port))
+                self.checkWhyLost(target)
+                let backoff = self.timing.reconnectBackoffSeconds(attempt)
+                if let token = self.provenPairing(target) {
+                    let wait = Task { try? await Task.sleep(for: .seconds(backoff)) }
+                    let window = backoff + self.timing.connectTimeoutSeconds + self.timing.reconnectGraceSeconds
+                    let answer = await self.askPC(target, token: token, for: window) { [weak self] in
+                        self?.reconnectCycleID == cycleID
+                    }
+                    await wait.value
+                    guard self.reconnectCycleID == cycleID else { return }
+                    switch answer {
+                    case nil:
+                        self.reconnectFailure = ConnectionProblem.kept(self.reconnectFailure, after: .noReply(usb: false))
+                        continue
+                    case .same(let host, let port, let move)?:
+                        self.expect(target, token: token, move: move)
+                        self.startAttempt(.udp(host: host, port: port))
+                    case .other?: return self.stopFor(.notRecognized)
+                    case .unreadable?: return self.stopFor(.pairingsUnreadable)
+                    case .older?:
+                        self.expect(target, token: token, move: nil, mayAskForCode: true)
+                        self.startAttempt(.udp(host: target.host, port: target.port))
+                    }
+                } else {
+                    try? await Task.sleep(for: .seconds(backoff))
+                    guard self.reconnectCycleID == cycleID else { return }
+                    self.startAttempt(.udp(host: target.host, port: target.port))
+                }
                 // Give the attempt its connect-timeout window, and wait out a
                 // window that arriving data extended. Streaming ends the cycle.
                 try? await Task.sleep(for: .seconds(self.timing.connectTimeoutSeconds + self.timing.reconnectGraceSeconds))
@@ -1542,62 +3226,119 @@ final class ConnectionManager: ObservableObject {
                 }
                 guard self.reconnectCycleID == cycleID else { return }
                 self.reconnectFailure = ConnectionProblem.kept(self.reconnectFailure, after: self.problem)
+                // What the attempt itself ran into says more than a check.
+                if let failure = self.problem, ConnectionProblem.afterReconnecting(lastAttempt: failure) == failure {
+                    if failure.isAboutTheNetwork { self.noteNoNetwork(failure) } else { self.lostPC?.reason = failure }
+                }
             }
             guard let self, self.reconnectCycleID == cycleID else { return }
             let kept = self.reconnectFailure
+            let elsewhere = self.lostPC?.reason == .otherNetwork
             self.endReconnectCycle()
-            self.problem = (kept ?? .reconnectFailed).afterTheCycle
+            self.screen.end()
+            self.endLostCheck()
+            self.problem = (kept ?? (elsewhere ? .otherNetwork : .reconnectFailed)).afterTheCycle
         }
     }
 
-    /// The attempt's HELLO2 got no answer at `host:port`. A paired PC that
+    /// The pairing the PC at `target` proved before, if it is still the
+    /// saved one.
+    private func provenPairing(_ target: (host: String, port: UInt16)) -> Data? {
+        guard let token = savedPairing(host: target.host, port: target.port),
+              ProvenPCs.contains(PairingStore.address(host: target.host, port: target.port), pairing: token) else { return nil }
+        return token
+    }
+
+    private enum PCAnswer {
+        /// The PC paired at the target, there or where Bonjour has it now.
+        case same(host: String, port: UInt16, move: Move?)
+        /// A PC answers there and can't show the pairing. This iPad's
+        /// connection to its PC is sealed: only the person pairs it again.
+        case other
+        /// The same with a pairing from before v3.
+        case older
+        /// This iPad can't read its keys for the PC.
+        case unreadable
+    }
+
+    /// Asks the PC paired at `target` to prove its pairing where it was, and
+    /// once where Bonjour has it now, until it does or `seconds` pass. With
+    /// 0 seconds it is asked once, briefly.
+    private func askPC(_ target: (host: String, port: UInt16), token: Data, for seconds: Double,
+                       while current: () -> Bool) async -> PCAnswer? {
+        let deadline = ProcessInfo.processInfo.systemUptime + seconds
+        var looked = false
+        while true {
+            let answer = await ask(host: target.host, port: target.port, token: token, attempts: seconds > 0 ? 8 : 3)
+            if case .same = answer { return .same(host: target.host, port: target.port, move: nil) }
+            if case .unreadable = answer { return .unreadable }
+            guard current() else { return nil }
+            let other = if case .other = answer { true } else { false }
+            if seconds == 0 && !other { return nil }
+            if !other { noteSilentPC() }
+            if !looked {
+                looked = true
+                if let moved = await movedPC(from: target, while: current) { return .same(host: moved.host, port: moved.port, move: moved.move) }
+                guard current() else { return nil }
+            }
+            if other { return PairingStore.privateHost(token) == nil ? .older : .other }
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            try? await Task.sleep(for: .seconds(timing.reconnectAskSeconds))
+            guard current() else { return nil }
+        }
+    }
+
+    /// The attempt's HELLO2 got no answer at `host:port`: moves the attempt to
+    /// the PC's new address, if it has one. Otherwise it goes on as before.
+    private func lookForMovedPC(_ connectionID: UUID, host: String, port: UInt16) {
+        guard attemptMove == nil else { return }
+        Task { @MainActor [weak self] in
+            let moved = await self?.movedPC(from: (host, port)) { [weak self] in
+                // The PC may have answered meanwhile, or the attempt ended.
+                guard let self else { return false }
+                return self.currentAttempt.withLock { $0 == connectionID } && self.state == .connecting
+                    && self.hostInfo == nil && !self.awaitingPairing
+            }
+            if let moved { self?.moveAttempt(moved.move, to: moved.host, moved.port, end: .pcMoved) }
+        }
+    }
+
+    /// Where the PC saved at `from` is now, if not there. A paired PC that
     /// this iPad found with Bonjour is looked for by name. Where Bonjour has
     /// it at another home network address that this iPad reaches directly,
-    /// the iPad checks that it is the same PC, at that address, and only
-    /// then moves the attempt there with its pairing.
-    /// Otherwise the attempt goes on as before.
-    private func lookForMovedPC(_ connectionID: UUID, host: String, port: UInt16) {
-        let address = PairingStore.address(host: host, port: port)
-        let saved = RecentConnectionStore.shared.entry(host: host, port: port)
-        let name = saved?.name ?? pairingStore.pcName(address: address)
+    /// the iPad checks that it is the same PC, at that address.
+    private func movedPC(from: (host: String, port: UInt16), while current: () -> Bool) async
+        -> (host: String, port: UInt16, move: Move)? {
+        let address = PairingStore.address(host: from.host, port: from.port)
+        let saved = RecentConnectionStore.shared.entry(host: from.host, port: from.port)
         let token = (try? pairingStore.token(address: address)) ?? nil
-        guard attemptMove == nil, let name, let token,
-              MovedPC.canLookUp(host: host, pcName: name, found: foundAddresses.contains(address) || saved?.found == true,
+        guard let name = saved?.name ?? pairingStore.pcName(address: address), let token,
+              MovedPC.canLookUp(host: from.host, pcName: name, found: foundAddresses.contains(address) || saved?.found == true,
                                 paired: PairingStore.valid(token), homeAddress: homeAddress)
-        else { return }
+        else { return nil }
         record(.info, "connection", "Looking for the saved PC by name: no answer at its address")
-        let current = { [weak self] in
-            // The PC may have answered meanwhile, or the attempt ended.
-            guard let self else { return false }
-            return self.currentAttempt.withLock { $0 == connectionID } && self.state == .connecting
-                && self.hostInfo == nil && !self.awaitingPairing
+        let found = await findPCs(MovedPC.serviceName(pcName: name))
+        guard current() else { return nil }
+        guard let moved = MovedPC.newAddress(pcName: name, host: from.host, port: from.port, found: found,
+                                             homeAddress: homeAddress) else {
+            record(.info, "connection", "The saved PC wasn't found at another address")
+            return nil
         }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let found = await self.findPCs(MovedPC.serviceName(pcName: name))
-            guard current() else { return }
-            guard let moved = MovedPC.newAddress(pcName: name, host: host, port: port, found: found,
-                                                 homeAddress: self.homeAddress) else {
-                self.record(.info, "connection", "The saved PC wasn't found at another address")
-                return
-            }
-            let route = await self.localRoute(moved.host, moved.port)
-            guard current() else { return }
-            guard let route, MovedPC.isLocal(moved.host, over: route) else {
-                self.record(.info, "connection", "The saved PC was found, but not on this iPad's local network: staying at the saved address")
-                return
-            }
-            self.record(.info, "connection", "Checking that the PC at \(moved.host):\(moved.port) is the saved one")
-            let same = await MovedPC.confirm(host: moved.host, port: moved.port, token: token,
-                                             link: self.makeUDPLink(moved.port))
-            guard current() else { return }
-            guard same else {
-                self.record(.info, "connection", "The PC there didn't show it is the saved one: staying at the saved address")
-                return
-            }
-            self.record(.info, "connection", "It is the saved PC: connecting there")
-            self.moveAttempt(Move(from: (host, port), name: name, token: token), to: moved.host, moved.port, end: .pcMoved)
+        let route = await localRoute(moved.host, moved.port)
+        guard current() else { return nil }
+        guard let route, MovedPC.isLocal(moved.host, over: route) else {
+            record(.info, "connection", "The saved PC was found, but not on this iPad's local network: staying at the saved address")
+            return nil
         }
+        record(.info, "connection", "Checking that the PC at \(moved.host):\(moved.port) is the saved one")
+        let same = await proves(host: moved.host, port: moved.port, token: token)
+        guard current() else { return nil }
+        guard same else {
+            record(.info, "connection", "The PC there didn't show it is the saved one: staying at the saved address")
+            return nil
+        }
+        record(.info, "connection", "It is the saved PC: connecting there")
+        return (moved.host, moved.port, Move(from: from, name: name, token: token))
     }
 
     /// Ends the attempt with `end` and starts one at the PC's other address.
@@ -1727,7 +3468,8 @@ final class ConnectionManager: ObservableObject {
         }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let identity = await MovedPC.identify(host: host, port: port, token: token, link: self.makeUDPLink(port))
+            let identity = await MovedPC.identify(host: host, port: port, token: token, key: try? self.privateKey(token),
+                                                  link: self.makeUDPLink(port))
             guard current() else { return }
             guard let identity else { return done("no_answer") }
             for other in MovedPC.otherAddresses(identity, asked: host, homeAddress: self.homeAddress) {
@@ -1737,8 +3479,7 @@ final class ConnectionManager: ObservableObject {
                 // As for a PC Bonjour moved: only an address on this iPad's
                 // own network, so nothing relays the stream elsewhere.
                 guard let route, MovedPC.isLocal(target.host, over: route) else { continue }
-                let same = await MovedPC.confirm(host: target.host, port: target.port, token: token,
-                                                 link: self.makeUDPLink(target.port))
+                let same = await self.proves(host: target.host, port: target.port, token: token)
                 guard current() else { return }
                 guard same else { continue }
                 done("moved")
@@ -1770,6 +3511,38 @@ final class ConnectionManager: ObservableObject {
     }
 
     private var showsOffline: Bool { problem == .wifiOff || problem == .noNetwork }
+
+    /// The PC was in use and went away: it may come back by itself.
+    private var showsGonePC: Bool {
+        switch problem {
+        case .reconnectFailed?, .otherNetwork?, .pcAsleep?, .pcPoweringOff?, .pcUpdating(.notBack)?, .lost(.cableUnplugged)?: return true
+        default: return false
+        }
+    }
+
+    /// Whether this iPad connects by itself once `problem` is out of the way.
+    /// Only a PC that can show it is the same one is connected to without a
+    /// tap; over the cable the PC calls by itself.
+    func comesBack(after problem: ConnectionProblem) -> Bool {
+        switch problem {
+        case .pcNotStreaming: return state == .connecting || reconnectAttempt > 0
+        case .pcGraphicsCard: return waitsForGraphicsCard
+        case .lost(.cableUnplugged): return usbListener != nil && !usbPaused
+        case .pcAsleep, .pcPoweringOff, .pcUpdating:
+            if transportMode == "USB" { return usbListener != nil && !usbPaused }
+        default: break
+        }
+        return attemptPCProves && (watchingForPC || reconnectAttempt > 0)
+    }
+
+    /// Whether nothing asks the PC while this iPad waits for it, because
+    /// Bonjour doesn't list it: Try again does.
+    var needsTryAgain: Bool {
+        state == .disconnected && transportMode != "USB" && reconnectAttempt == 0 && !isAskingPC
+    }
+
+    /// The PC answered and sent no picture, again.
+    var noPictureAgain: Bool { noPictureStreak.failures > 1 }
 
     private var autoReconnectEnabled: Bool { UserDefaults.standard.flag(forKey: "autoReconnect") }
 
@@ -1823,13 +3596,14 @@ final class ConnectionManager: ObservableObject {
     private func pcReturnHeard(_ hosts: [DiscoveredHost]) {
         guard pcReturn != nil else { return }
         if pcReturn?.heard(hosts) == true { askPCReturn(after: timing.pcReturnDebounceSeconds) }
+        if state == .connecting, !pcSeen, pcReturn?.listed.isEmpty == false { pcSeen = true }
     }
 
     /// The card is up, in the foreground, within the time limit.
     private var pcReturnMayTry: Bool {
         guard let watch = pcReturn, watch.armedAt != nil else { return false }
         return isForeground && state == .disconnected && autoReconnectEnabled && !choosingPC
-            && (showsNoReplyOverWiFi || showsOffline)
+            && (showsNoReplyOverWiFi || showsOffline || showsGonePC)
             && !watch.expired(at: now(), limit: timing.pcReturnLimitSeconds)
     }
 
@@ -1841,8 +3615,9 @@ final class ConnectionManager: ObservableObject {
         guard let watch = pcReturn, watch.armedAt != nil else { return }
         guard !watch.expired(at: now(), limit: timing.pcReturnLimitSeconds) else { return expirePCReturn() }
         pcReturnTry?.cancel()
+        let quiet = pcReturnQuietUntil?.timeIntervalSince(now()) ?? 0
         pcReturnTry = Task { @MainActor [weak self] in
-            var wait = delay
+            var wait = max(delay, quiet)
             while true {
                 try? await Task.sleep(for: .seconds(wait))
                 guard !Task.isCancelled, let self, self.pcReturnMayTry,
@@ -1869,16 +3644,25 @@ final class ConnectionManager: ObservableObject {
         guard let watch = pcReturn, let host = pc.address,
               let token = savedPairing(host: watch.host, port: watch.port) else { return false }
         if host != watch.host {
-            let route = homeAddress(host) ? await localRoute(host, pc.port) : nil
+            let isHome = homeAddress(host)
+            let route = isHome ? await localRoute(host, pc.port) : nil
+            // No way there yet, as while Wi-Fi joins: looked for again in the
+            // next round. The PC may have left the list during the look.
+            guard !Task.isCancelled, pcReturnMayTry, pcReturn?.awaits(pc) == true, !isHome || route != nil else { return false }
             guard let route, MovedPC.isLocal(host, over: route) else {
-                if !Task.isCancelled, pcReturn != nil {
-                    pcReturn?.didTry(pc)
-                    record(.info, "connection", "pc_return result=not_local")
-                }
+                pcReturn?.didTry(pc)
+                record(.info, "connection", "pc_return result=not_local")
                 return false
             }
         }
-        return await MovedPC.confirm(host: host, port: pc.port, token: token, link: makeUDPLink(pc.port))
+        switch await ask(host: host, port: pc.port, token: token) {
+        case .same: return true
+        case .other where PairingStore.privateHost(token) != nil && host == watch.host && !Task.isCancelled && pcReturnMayTry:
+            // It is back and doesn't know this iPad: only the person pairs it again.
+            stopFor(.notRecognized)
+            return false
+        default: return false
+        }
     }
 
     /// The one try at where Bonjour has the PC now, which proved the
@@ -1910,13 +3694,13 @@ final class ConnectionManager: ObservableObject {
     private func problemChanged() {
         problemID = UUID()
         connectionHelp = ConnectionHelp.forProblem(problem)
-        if showsOffline { return refreshPCRecovery() }
+        if showsOffline || showsGonePC { return refreshPCRecovery() }
         guard pcReturn != nil, !startingPCReturnTry, !showsNoReplyOverWiFi else { return }
         if problem == nil && state != .disconnected { return }
         endPCReturn()
     }
 
-    /// Settings > Reconnect automatically changed. Off ends everything that
+    /// Settings > Connect by itself changed. Off ends everything that
     /// connects by itself, with a try that is already under way. What the
     /// user started goes on.
     func automaticReconnectChanged() {
@@ -1927,6 +3711,7 @@ final class ConnectionManager: ObservableObject {
         let returning = attemptPC != nil
         endReconnectCycle()
         endPCReturn()
+        endLostCheck()
         guard cycling || (returning && state == .connecting) else { return }
         record(.info, "connection", "Reconnecting stopped: turned off in Settings")
         if state == .connecting { disconnect() }
@@ -1945,7 +3730,7 @@ final class ConnectionManager: ObservableObject {
     /// visible.
     private func refreshPCRecovery() {
         guard autoReconnectEnabled else { return endPCReturn() }
-        guard showsOffline || showsNoReplyOverWiFi, !startingPCReturnTry else { return }
+        guard showsOffline || showsNoReplyOverWiFi || showsGonePC, !startingPCReturnTry else { return }
         guard reconnectCycleID == nil, state == .disconnected, transportMode != "USB",
               let target = lastTarget else {
             return endPCReturn()
@@ -1953,6 +3738,9 @@ final class ConnectionManager: ObservableObject {
         // Another PC could have this address on the new network. A fresh
         // listing has to prove the pairing before it can start a session.
         watchForPC(host: target.host, port: target.port)
+        if problem == .pcAsleep || problem == .pcPoweringOff {
+            pcReturnQuietUntil = now().addingTimeInterval(timing.pcGoingDownSeconds)
+        }
         armPCReturn()
     }
 
@@ -2023,6 +3811,7 @@ final class ConnectionManager: ObservableObject {
         if !pcReturnPaused { pcReturnBrowser?.stop() }
         pcReturnBrowser = nil
         pcReturnPaused = false
+        pcReturnQuietUntil = nil
         pcReturn = nil
         if watchingForPC { watchingForPC = false }
     }
@@ -2038,22 +3827,44 @@ final class ConnectionManager: ObservableObject {
             self.record(.info, "connection", NoReplyFacts.line(when: when, watch: watch, host: host, port: port, path: path))
             guard when == "timeout", card == self.problemID, self.problem == .noReply(usb: false),
                   self.state == .disconnected else { return }
-            self.connectionHelp = ConnectionHelp.timeout(watch: watch, host: host, port: port, path: path)
+            self.connectionHelp = ConnectionHelp.timeout(watch: watch, host: host, port: port, path: path,
+                                                         homeAddress: self.homeAddress)
         }
     }
 
     #if DEBUG
-    func previewPausedCable() {
-        // Match the pause after a cable delivers no picture. Stop the real
-        // preview listener too, before its first callback can undo the pause.
-        usbStoppedForNoPicture = true
-        usbPaused = true
-        refreshUSBAvailability()
-    }
-
     func previewTimeout(_ help: ConnectionHelp) {
         problem = .noReply(usb: false)
         connectionHelp = help
+    }
+
+    /// A state of the connect screens. Nothing is sent.
+    func preview(_ state: ConnectionState = .disconnected, pc: String? = "STUDIO-PC", seen: Bool = false, answered: Bool = false,
+                 slow: Bool = false, returning: Bool = false, lost: LostPC? = nil, problem: ConnectionProblem? = nil,
+                 watching: Bool = false, cable: Bool = false, cableIsIn: Bool = false, cableWait: CableWait? = nil,
+                 noPictures: Int = 0, signalLost: Bool = false, isPrivate: Bool = false) {
+        attemptPrivatePCs = isPrivate ? [Id16(Array(repeating: 1, count: 16))!] : []
+        self.signalLost = signalLost
+        attemptPCName = pc
+        attemptPCKnown = pc != nil
+        attemptPCProves = watching || lost != nil
+        pcSeen = seen
+        pictureIsSlow = slow
+        isReturning = returning
+        if answered {
+            hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: pc ?? "", heartbeatIntervalMs: 1000, reportIntervalMs: 500,
+                livenessTimeoutMs: 3000, streamConfig: .init(), hostCaps: 0, authToken: Data())
+        }
+        self.state = state
+        self.problem = problem
+        lostPC = lost
+        reconnectAttempt = lost == nil ? 0 : 1
+        watchingForPC = watching
+        nowUsingCable = cable
+        self.cableIsIn = cableIsIn
+        self.cableWait = cableWait
+        noPictureStreak.answered(by: "preview", pairingToken: Data(), at: nil)
+        for _ in 0..<noPictures { noPictureStreak.endedWithoutPicture() }
     }
     #endif
 
@@ -2081,16 +3892,16 @@ final class ConnectionManager: ObservableObject {
                 let level = debug.timeoutLevel(handshakeDone: handshakeDone,
                                                answeredHereBefore: self.acceptedAddresses.contains("\(debug.host):\(debug.port)"))
                 self.record(level, "timeout", debug.timeoutSummary(handshakeDone: handshakeDone) + self.attemptTimings)
+                if self.goesOnOverWiFi() { return }
                 if self.leaveRememberedAddress(.connectTimeout, result: "no_picture") { return }
+                if let card = self.pcGraphicsCard { return self.waitForGraphicsCard(card) }
+                if self.goesOnAfterGraphicsCard(isUSB: isUSB) { return }
                 // Only an attempt the PC answered counts.
                 if handshakeDone { self.noPictureStreak.endedWithoutPicture() }
                 // A PC that said it isn't streaming and then went quiet (it
                 // closed, or slept) didn't answer: its answers were no picture.
-                // A PC that said why (its graphics card, which only the PC
-                // can switch) gets that card instead of "no picture".
-                let card = handshakeDone ? self.pcGraphicsCard : nil
                 let problem: ConnectionProblem = self.waitingForStream ? .noReply(usb: isUSB)
-                    : card.map { .pcGraphicsCard($0) } ?? self.noPictureStreak.shown(.timeout(
+                    : self.noPictureStreak.shown(.timeout(
                     listenerReady: debug.listenerReadyPort != nil, helloAttempts: debug.helloAttempts,
                     handshakeDone: handshakeDone, datagramsReceived: debug.datagramsReceived,
                     isUSB: isUSB, host: debug.host), at: isUSB ? nil : "\(debug.host):\(debug.port)")
@@ -2099,7 +3910,7 @@ final class ConnectionManager: ObservableObject {
                 if self.showsNoReplyOverWiFi {
                     var facts = self.pcReturn
                     if facts == nil, let search = self.discoveryForHelp, search.searchProblem == nil,
-                       !search.claims.isEmpty || search.status == .noneFound {
+                       !search.claims.isEmpty || search.foundNone {
                         var snapshot = PCReturn(name: nil, host: debug.host, port: debug.port)
                         _ = snapshot.heard(search.claims)
                         facts = snapshot
@@ -2123,12 +3934,49 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
+    /// The PC can't share its screen from its graphics card and says so in
+    /// each heartbeat. The session stays: once the PC uses another card, the
+    /// picture comes on it, and every new session would start the PC's screen
+    /// anew. A PC that ends it or goes silent is followed as from a picture.
+    private func waitForGraphicsCard(_ card: PCGraphicsCard) {
+        graphicsCardFreeAt = nil
+        record(.info, "connection", "Waiting while the PC can't capture from its graphics card")
+        endReconnectCycle()
+        endLostCheck()
+        problem = .pcGraphicsCard(card)
+    }
+
+    /// The PC's graphics card is no longer in the way, and its picture didn't
+    /// come in time. A PC that says it is restarting its stream gets longer:
+    /// a second screen can take most of a minute. After that the PC is tried
+    /// as if a picture had stopped. Over the cable the PC calls again by
+    /// itself.
+    private func goesOnAfterGraphicsCard(isUSB: Bool) -> Bool {
+        guard let freeAt = graphicsCardFreeAt else { return false }
+        let heard = controlChannel?.lastHeartbeatAtUs.withLock { $0 } ?? 0
+        if saysItRestarts, ControlChannel.clientNowUs() &- heard < livenessTimeoutUs,
+           ProcessInfo.processInfo.systemUptime - freeAt < timing.restartAfterCardSeconds {
+            armConnectTimeout(seconds: timing.connectTimeoutSeconds)
+            return true
+        }
+        guard !isUSB, autoReconnectEnabled else { return false }
+        noPictureStreak.restartCount()
+        beginReconnect(.pcStoppedResponding, end: .connectTimeout)
+        return true
+    }
+
+    private var waitsForGraphicsCard: Bool {
+        guard state == .connecting, case .pcGraphicsCard = problem else { return false }
+        return true
+    }
+
     /// The PC answered this attempt and closed the connection before a
     /// picture, as a PC on 0.3.1 does over the cable each time its second
     /// screen restarts. That counts like a no-picture timeout; at the limit
     /// it ends the attempt here and returns true, instead of reconnecting.
+    /// A PC that said why there is no picture isn't counted.
     private func stopsAfterClosingWithoutPicture() -> Bool {
-        guard state == .connecting, hostInfo != nil else { return false }
+        guard state == .connecting, hostInfo != nil, !waitsForGraphicsCard else { return false }
         noPictureStreak.endedWithoutPicture()
         guard noPictureStreak.stopsReconnecting else { return false }
         let isUSB = transportMode == "USB"
@@ -2146,49 +3994,60 @@ final class ConnectionManager: ObservableObject {
         record(.warning, "connection", "Stopped reconnecting after \(noPictureStreak.timeouts) no-picture timeouts in a row")
         endReconnectCycle()
         if isUSB {
-            usbPaused = true
+            pauseCable()
             usbStoppedForNoPicture = true
-            usbListener?.stop()
-            usbListener = nil
-            usbStatus = "USB: disconnected"
         }
     }
 
     func cancel() {
-        if mediaLink?.isUSB == true {
-            usbPaused = true
-            usbListener?.stop()
-            usbListener = nil
-            usbStatus = "USB: disconnected"
-        }
+        wifiBeforeCable = nil
+        if mediaLink?.isUSB == true { pauseCable() }
+        cableWait = nil
         timeoutTask?.cancel()
+        screen.end()
+        let reconnecting = reconnectCycleID != nil || lostPC != nil
         endReconnectCycle()
+        endLostCheck()
         disconnect()
-        // The user stopped waiting for the PC to stream.
-        if case .pcNotStreaming = problem { problem = nil }
+        isReturning = false
+        UserDefaults.standard.set(false, forKey: Self.returnKey)
+        // The user stopped waiting for the PC to come back, or to stream.
+        if reconnecting { problem = nil }
+        switch problem {
+        case .pcNotStreaming, .pcGraphicsCard: problem = nil
+        default: break
+        }
     }
 
     /// Try the last connection again: the cable when that is what failed,
     /// otherwise the last PC address. Cable advice kept after a Wi-Fi
     /// fallback ran out still means the cable, though Wi-Fi was tried last.
+    /// An attempt that is under way starts over.
     func retry() {
-        guard state == .disconnected else { return }
-        let cable = transportMode == "USB" || problem == .usbFailed
+        guard state != .connected else { return }
+        let cable = transportMode == "USB" || (lostPC?.reason ?? problem)?.isAboutTheCable == true
+        if state != .disconnected { disconnect() }
         endReconnectCycle()
+        endLostCheck()
         noPictureStreak.restartCount()
         problem = nil
         connectionError = nil
         if cable {
+            waitForCable(.asked)
             resumeUSBConnections()
         } else if let target = lastTarget {
             connect(host: target.host, port: target.port)
         }
     }
 
-    /// Settings negotiated at connect (Drawing mode, Control PC) apply after
+    /// Settings negotiated at connect (Drawing mode, touch) apply after
     /// a new handshake. USB's listener accepts the retry on its own.
     func reconnectToApply() {
         guard state == .connected else { return }
+        startOver()
+    }
+
+    private func startOver() {
         let isUSB = mediaLink?.isUSB == true
         let target = lastTarget
         disconnect()
@@ -2201,6 +4060,7 @@ final class ConnectionManager: ObservableObject {
         if !enabled || sessionWantsAudio {
             audioPlayer?.setEnabled(enabled)
             audioStats.playing = false
+            tellWhereSoundPlays()
         } else if state != .disconnected {
             // Audio is negotiated in HELLO2. Enabling it after an audio-free
             // session needs a new handshake; USB's listener accepts the retry.
@@ -2236,14 +4096,21 @@ final class ConnectionManager: ObservableObject {
         // Fallback for a transition that did not send willResignActive.
         prepareForBackground()
         isForeground = false
+        pairingPrompt?.forget()
         usbListener?.stop()
         usbListener = nil
+        // A cable that was out stays known as out.
+        let cableIsOut = cableCameBack
+        letGoOfCable()
+        if cableIsOut { expectCable(after: 0) }
         pausePCReturn()
         // A suspended app can't reconnect. Backgrounding ends an automatic
         // cycle where running out would, and foregrounding resumes it as an
-        // interrupted session.
+        // interrupted session. A change of mode ends with it.
+        screen.end()
         let cycleOutcome = reconnectCycleID == nil ? nil : reconnectFailure ?? .reconnectFailed
         endReconnectCycle()
+        endLostCheck()
         if cycleOutcome != nil { resumeOnForeground = true }
         guard state != .disconnected else {
             if let cycleOutcome { problem = cycleOutcome }
@@ -2251,6 +4118,7 @@ final class ConnectionManager: ObservableObject {
             return
         }
         resumeOnForeground = true
+        resumeByCable = mediaLink?.isUSB == true
         record(.info, "ctrl", "App backgrounded — sending BYE and disconnecting")
         let goodbye = backgroundGoodbyeTask
         disconnect(.appBackground)
@@ -2290,25 +4158,66 @@ final class ConnectionManager: ObservableObject {
         endBackgroundGoodbye()
         isForeground = true
         recheckAppleDevicesSighting()
-        // A hold whose wait ran out in the background ends here.
-        if let hold = cableHold, !hold.holds(at: now()) { endCableHold() }
-        usbPaused = usbStoppedForNoPicture || cableHold != nil
+        // A hold whose wait ran out in the background ends here. Disconnect
+        // holds on.
+        if let hold = cableHold, !hold.holds(at: now()) {
+            endCableHold()
+            usbPaused = usbStoppedForNoPicture
+        }
         refreshUSBAvailability()
         resumePCReturn()
-        guard resumeOnForeground else { return }
+        guard resumeOnForeground else {
+            // The watch ran out, and someone is looking at the card again.
+            if pcReturnExpired { refreshPCRecovery() }
+            // Back from Settings, where the switch may now be on.
+            if problem == .localNetworkBlocked { retry() }
+            return
+        }
         resumeOnForeground = false
-        guard UserDefaults.standard.flag(forKey: "autoResumeOnForeground"),
-              state == .disconnected,
-              let target = lastTarget
-        else { return }
+        let byCable = resumeByCable
+        resumeByCable = false
+        guard UserDefaults.standard.flag(forKey: "autoResumeOnForeground"), state == .disconnected else { return }
+        if byCable { return waitForCable(.returning) }
+        guard let target = lastTarget else { return }
         record(.info, "ctrl", "App foregrounded — resuming the interrupted session")
-        connect(host: target.host, port: target.port)
+        returnTo(host: target.host, port: target.port)
     }
 
     /// Send feedback or Not now on the one-time card.
     func finishFeedbackAsk() {
         feedbackAsk.finish()
+        feedbackAskSeen()
     }
+
+    func feedbackAskSeen() { starAsk.feedbackSeen(on: StarAsk.day(of: Date())) }
+
+    /// Whether to ask for a star now. If so, this counts as one of the times.
+    func asksForStar(around: StarAround) -> Bool {
+        guard starIsDue(around: around) else { return false }
+        starAsk.asked(on: StarAsk.day(of: Date()))
+        record(.info, "feedback", "Asked for a GitHub star times=\(starAsk.kept.asked)")
+        return true
+    }
+
+    func starIsDue(around: StarAround) -> Bool {
+        around.isCalm && starAsk.due(on: StarAsk.day(of: Date()), feedbackDue: feedbackAsk.due(streaming: false))
+    }
+
+    func starNotNow() { starAsk.notNow() }
+
+    func starTapped() {
+        starAsk.tap()
+        record(.info, "feedback", "GitHub star tapped")
+    }
+
+    #if DEBUG
+    /// As when a stream has just been ended on the sixth day.
+    func previewStar() {
+        let now = Date()
+        starAsk.preview(on: StarAsk.day(of: now))
+        streamEndedHere = now
+    }
+    #endif
 
     /// The details a feedback email carries about this connection.
     var feedbackContext: Feedback.Context {
@@ -2325,8 +4234,9 @@ final class ConnectionManager: ObservableObject {
     }
 
     /// Ends the attempt. `end` says why; only the user's own action is
-    /// `.userDisconnect`.
-    func disconnect(_ end: AttemptEnd = .userDisconnect) {
+    /// `.userDisconnect`. `forTheMode`: the PC ends the session to change its
+    /// mode, and comes back.
+    func disconnect(_ end: AttemptEnd = .userDisconnect, forTheMode: Bool = false) {
         // Still checking the remembered address: nothing went out yet.
         if redirectCheck != nil {
             redirectCheck = nil
@@ -2339,7 +4249,15 @@ final class ConnectionManager: ObservableObject {
             endNoVideoStep("no_video")
             recordStreamSummary(reason: "disconnect=\(end.name)")
             record(.info, "connection", "Disconnect state=\(state) reason=\(end.name)")
-            recordSummary(end)
+            // The wait for a picture ran out, however the session ends now.
+            recordSummary(waitsForGraphicsCard ? .connectTimeout : end)
+        }
+        if forTheMode {
+            screen.sessionEndedForTheMode(backBy: ProcessInfo.processInfo.systemUptime + timing.modeChangeSeconds)
+        } else if hostInfo != nil || (reconnectCycleID == nil && end != .superseded) {
+            // An attempt without an answer can be one of several on the way
+            // to the new mode.
+            screen.end()
         }
         awaitingPairing = false
         waitingForStream = false
@@ -2357,14 +4275,18 @@ final class ConnectionManager: ObservableObject {
         // the decoder down on its own queue (provably after any in-flight decode).
         controlChannel?.sendBye(end.bye)
         controlChannel?.stop()
+        privateConnection?.stop()
         mediaLink?.stop()
         videoDecoder?.shutdown()
         audioPlayer?.stop()
         frameAssembler?.reset()
         _ = streamCounters.drain()
 
+        endDeviceSettings()
+        deck.stop()
         controlChannel = nil
         controlChannelBox.value = nil
+        privateConnection = nil
         mediaLink = nil
         fpsCounter = FPSCounter()
         frameAssembler = nil
@@ -2373,17 +4295,27 @@ final class ConnectionManager: ObservableObject {
         sessionWantsAudio = false
         audioStats = AudioStats()
 
+        if state != .disconnected { streamEndedHere = nil }
         if state == .connected, let since = streamingSince {
-            feedbackAsk.sessionEnded(after: Date().timeIntervalSince(since))
+            let now = Date()
+            feedbackAsk.sessionEnded(after: now.timeIntervalSince(since))
+            // Buttons without a picture are no stream.
+            if !showsOnlyDeck {
+                starAsk.streamed(for: now.timeIntervalSince(since), on: StarAsk.day(of: now))
+                if end == .userDisconnect, !signalLost, !pictureRestoring { streamEndedHere = now }
+            }
         }
         streamingSince = nil
         state = .disconnected
         fps = 0
         lagMs = 0
+        weakWiFi = WeakWiFi()
+        wifiIsWeak = false
         stats = StreamStats()
         signalLost = false
         pictureRestoring = false
         pcLocked = false
+        macNeedsScreenRecording = false
         pcNoDisplay = false
         pcGraphicsCard = nil
         clearRestartNotice()
@@ -2391,8 +4323,18 @@ final class ConnectionManager: ObservableObject {
         degradedSinceUs = nil
         prevCounters = FrameAssembler.Counters()
         hostInfo = nil
+        camera.disconnected()
+        notPrivate = nil
         hostStreamConfig = nil
-        UIApplication.shared.isIdleTimerDisabled = false
+        StaysAwake.forPicture = false
+    }
+
+    /// The one place that says whether a session may carry the camera: the way
+    /// its messages take to the PC, or nil. Only a private one may, also over
+    /// the cable, with a PC that gave this device the right to it. None may
+    /// while the camera is switched off for everybody.
+    nonisolated private static func cameraWay(in connection: PrivateConnection?) -> CameraFeed.Send? {
+        CameraModel.isOffered ? connection?.cameraWay : nil
     }
 
     /// Records the summary of the HELLO2 that ends with `end`: one per nonce,
@@ -2603,6 +4545,14 @@ struct FPSCounter {
 
 // MARK: - Settings
 
+/// How many pictures a second this iPad asks for. The PC sends the lower of
+/// this and its own setting.
+enum FrameRate {
+    /// Up to what the screen can do, so the PC decides.
+    static let automatic = 0
+    static let choices = [30, 60, 120]
+}
+
 final class AppSettings: ObservableObject {
     @Published var playPCaudio: Bool {
         didSet { UserDefaults.standard.set(playPCaudio, forKey: "playPCaudio") }
@@ -2612,6 +4562,10 @@ final class AppSettings: ObservableObject {
     }
     @Published var showHUD: Bool {
         didSet { UserDefaults.standard.set(showHUD, forKey: "showHUD") }
+    }
+    /// The bar at the top of the picture goes away. See `HandleShows`.
+    @Published var hidesHandle: Bool {
+        didSet { UserDefaults.standard.set(hidesHandle, forKey: "hidesHandle") }
     }
     /// Keep the display from dimming/locking while streaming (default on).
     @Published var keepScreenAwake: Bool {
@@ -2623,17 +4577,41 @@ final class AppSettings: ObservableObject {
     }
     /// Relay touch, pen and keyboard input (negotiated at connect).
     @Published var controlPC: Bool {
-        didSet { UserDefaults.standard.set(controlPC, forKey: "controlPC") }
+        didSet {
+            UserDefaults.standard.set(controlPC, forKey: "controlPC")
+            if !controlPC { DeviceSettings.untold.remove(.touch) }
+        }
     }
     @Published var drawingMode: Bool {
-        didSet { UserDefaults.standard.set(drawingMode, forKey: "drawingMode") }
+        didSet {
+            UserDefaults.standard.set(drawingMode, forKey: "drawingMode")
+            if !drawingMode { DeviceSettings.untold.remove(.drawingMode) }
+        }
     }
     @Published var commandAsControl: Bool {
         didSet { UserDefaults.standard.set(commandAsControl, forKey: "commandAsControl") }
     }
+    /// Fingers are a Windows touchscreen's. Changed on the PC.
+    @Published var fingersAreTouch: Bool {
+        didSet { UserDefaults.standard.set(fingersAreTouch, forKey: DeviceSettings.fingersAreTouchKey) }
+    }
     @Published var autoReconnect: Bool {
         didSet { UserDefaults.standard.set(autoReconnect, forKey: "autoReconnect") }
     }
+    /// Reconnecting and resuming, as one switch. Off keeps which of the two
+    /// were on, and on brings those back.
+    var connectsByItself: Bool {
+        get { autoReconnect || autoResumeOnForeground }
+        set {
+            guard newValue != connectsByItself else { return }
+            let key = "connectedByItself"
+            if !newValue { UserDefaults.standard.set([autoReconnect, autoResumeOnForeground], forKey: key) }
+            let before = UserDefaults.standard.array(forKey: key) as? [Bool] ?? [true, true]
+            autoReconnect = newValue && before[0]
+            autoResumeOnForeground = newValue && before[1]
+        }
+    }
+    /// One of `FrameRate.choices`, or automatic (default).
     @Published var targetFPS: Int {
         didSet { UserDefaults.standard.set(targetFPS, forKey: "targetFPS") }
     }
@@ -2649,17 +4627,34 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(Int(lastPort), forKey: "lastPort") }
     }
 
+    /// Takes over what the PC changed.
+    func reload() {
+        let now = AppSettings()
+        func take<Value: Equatable>(_ path: ReferenceWritableKeyPath<AppSettings, Value>) {
+            if self[keyPath: path] != now[keyPath: path] { self[keyPath: path] = now[keyPath: path] }
+        }
+        take(\.controlPC)
+        take(\.keepScreenAwake)
+        take(\.targetFPS)
+        take(\.showHUD)
+        take(\.commandAsControl)
+        take(\.fingersAreTouch)
+        take(\.drawingMode)
+    }
+
     init() {
         let defaults = UserDefaults.standard
         self.playPCaudio = defaults.flag(forKey: "playPCaudio")
         self.allowUSB = defaults.flag(forKey: "allowUSB")
         self.showHUD = defaults.flag(forKey: "showHUD")
+        self.hidesHandle = defaults.bool(forKey: "hidesHandle")
         self.keepScreenAwake = defaults.flag(forKey: "keepScreenAwake")
         self.autoResumeOnForeground =
             defaults.flag(forKey: "autoResumeOnForeground")
         self.controlPC = defaults.flag(forKey: "controlPC")
         self.drawingMode = defaults.bool(forKey: "drawingMode")
         self.commandAsControl = defaults.flag(forKey: "commandAsControl")
+        self.fingersAreTouch = defaults.bool(forKey: DeviceSettings.fingersAreTouchKey)
         self.autoReconnect = defaults.flag(forKey: "autoReconnect")
         self.targetFPS = defaults.frameRatePreference()
         self.pictureFit = PictureFit(rawValue: defaults.string(forKey: "pictureFit") ?? "") ?? .fit
@@ -2691,6 +4686,20 @@ extension RecentConnection {
         recents.filter { recent in
             recent.isUSB || !discovered.contains { $0.address == recent.host && $0.port == recent.port }
         }
+    }
+
+    /// When `host`, one of the PCs in `listed`, was last used, also by cable.
+    /// Its name says so: another PC may have had its address.
+    static func lastUsed(_ host: DiscoveredHost, in recents: [RecentConnection], listed: [DiscoveredHost]) -> Date? {
+        recents.first { recent in
+            // A cable entry has the PC's name as its host.
+            guard let name = recent.isUSB ? recent.host : recent.name else { return recent.host == host.address }
+            // Of two with one name, the one that is still where it was.
+            func isThere(_ pc: DiscoveredHost) -> Bool {
+                pc.address == recent.host && Computer.withoutNumber(pc.pcName) == Computer.withoutNumber(name)
+            }
+            return listed.contains(where: isThere) ? isThere(host) : host.pcName == name
+        }?.lastUsed
     }
 }
 
@@ -2725,6 +4734,13 @@ final class RecentConnectionStore: ObservableObject {
         connections.first { !$0.isUSB && $0.host == host && $0.port == port }
     }
 
+    /// The person forgets the PCs of these names.
+    func forget(_ names: [String]) {
+        let names = Set(names.flatMap(KnownPCs.forms))
+        connections.removeAll { !names.isDisjoint(with: KnownPCs.forms(($0.isUSB ? $0.host : $0.name) ?? "")) }
+        save()
+    }
+
     /// The PC moved from `old` to `new`, an address Bonjour gave. A home
     /// network entry gives way to it (`replacesOld`).
     func moved(from old: (host: String, port: UInt16), to new: (host: String, port: UInt16), name: String,
@@ -2747,7 +4763,7 @@ final class RecentConnectionStore: ObservableObject {
     }
 }
 
-private extension UserDefaults {
+extension UserDefaults {
     // Foundation also accepts string-valued launch arguments used by UI tests.
     func flag(forKey key: String) -> Bool {
         object(forKey: key) == nil ? true : bool(forKey: key)
@@ -2755,6 +4771,6 @@ private extension UserDefaults {
 
     func frameRatePreference() -> Int {
         let fps = integer(forKey: "targetFPS")
-        return [30, 60, 120].contains(fps) ? fps : 60
+        return FrameRate.choices.contains(fps) ? fps : FrameRate.automatic
     }
 }
