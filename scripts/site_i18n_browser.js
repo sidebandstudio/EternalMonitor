@@ -378,6 +378,31 @@ const ENGLISH = { 'index.html': 'Use your iPad as a second screen for Windows an
     await done(v);
   }
 
+  // Observe the inline choice before deferred scripts run, then the fully loaded page.
+  {
+    const v = await open(browser);
+    await v.page.addInitScript(() => {
+      document.addEventListener('readystatechange', () => {
+        if (document.readyState === 'interactive') {
+          window.firstChannel = document.documentElement.classList.contains('channel-beta') ? 'beta' : 'stable';
+        }
+      });
+    });
+    for (const [link, expected] of [
+      ['#ipad', 'beta'], ['?channel=#ipad', 'stable'], ['?channel=unknown#ipad', 'stable'],
+      ['?channel=stable&channel=beta#ipad', 'stable'], ['?channel=nightly#mac', 'beta'],
+      ['?channel=%62eta#iphone', 'beta'], ['?channel=stable#ipad', 'stable'],
+    ]) {
+      await v.page.goto(SITE + 'ar/download.html' + link, { waitUntil: 'load' });
+      const choices = await v.page.evaluate(() => [
+        window.firstChannel, document.querySelector('[data-channel][aria-current="page"]').dataset.channel,
+        new URL(document.querySelector('[data-i18n="download.lead"] a').href).searchParams.get('version'),
+      ]);
+      check(choices.every(c => c === expected), link + ' keeps ' + expected + ' from first paint', choices);
+    }
+    await done(v);
+  }
+
   // Mac and iPhone have Stable downloads too. Keep the chosen pair across channel changes.
   {
     const v = await open(browser);
@@ -394,6 +419,8 @@ const ENGLISH = { 'index.html': 'Use your iPad as a second screen for Windows an
       await v.page.click('[data-channel="' + channel + '"]');
       const urls = await visible();
       const beta = channel === 'beta';
+      const guide = await v.page.locator('[data-i18n="download.lead"] a').evaluate(a => a.href);
+      check(guide === SITE + 'docs/install/?version=' + channel, channel + ' opens the matching setup guide', guide);
       check(urls.length === 2 && urls[0].endsWith(beta ? '/mac-beta' : '.dmg') &&
         urls[1].startsWith(beta ? 'https://testflight.apple.com/' : 'https://apps.apple.com/'),
         channel + ' keeps Mac and iPhone and changes both links', urls);

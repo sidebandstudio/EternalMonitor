@@ -200,7 +200,7 @@
       <details>
         <summary><span>Touch and keyboard</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.500l6 6 6-6"/></svg></summary>
         <div class="side-in">
-          <div class="ver ver-side" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-side" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-side" value="beta"><span>Beta</span></label></div>
+          <div class="ver ver-side is-quiet" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-side" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-side" value="beta"><span>Beta</span></label></div>
           <a class="find" href="/docs/" data-find><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500L20 20"/></svg><span>Search</span><kbd>/</kbd></a>
           <ul class="side-list">
           <li><span>Start</span>
@@ -214,11 +214,11 @@
             <li><a href="../drawing/">Drawing</a></li>
             <li><a href="../touch-and-keyboard/" aria-current="page">Touch and keyboard</a></li>
             <li><a href="../picture-and-sound/">Picture and sound</a></li>
-            <li><a href="../webcam/">Webcam <small class="is-beta">Beta</small></a></li>
-            <li><a href="../deck/">Deck <small class="is-beta">Beta</small></a></li>
+            <li><a href="../webcam/">Webcam</a></li>
+            <li><a href="../deck/">Deck</a></li>
             <li><a href="../iphone/">iPhone</a></li>
             <li><a href="../mac/">Mac</a></li>
-            <li><a href="../ai-agents/">AI agents <small class="is-beta">Beta</small></a></li>
+            <li><a href="../ai-agents/">AI agents</a></li>
           </ul></li>
           <li><span>Help</span>
           <ul>
@@ -250,17 +250,13 @@
     <main id="main" class="doc-main">
       <article class="doc" data-page="touch-and-keyboard">
         <h1>Touch, keyboard and mouse</h1>
-        <div class="ver ver-top" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-top" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-top" value="beta"><span>Beta</span></label></div>
+        <div class="ver ver-top is-quiet" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-top" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-top" value="beta"><span>Beta</span></label></div>
         <div class="doc-text">
 <p>Tap, scroll and type on your iPad to control your computer. Turn touch off to watch without controlling.</p>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>Switch <strong class="key">Control PC</strong> in the iPad’s <strong class="key">Settings</strong>.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <p>Switch <strong class="key">Touch controls this PC</strong> under <strong class="key">iPad settings</strong> on the PC, or <strong class="key">Touch controls your PC</strong> in the iPad’s top controls.</p>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<p>Switch <strong class="key">Control PC</strong> in the iPad’s <strong class="key">Settings</strong>.</p>
 <h2 id="touch-gestures"><a href="#touch-gestures">Touch gestures</a></h2>
 <div class="table" tabindex="0" role="region" aria-label="Gesture, What it does"><table>
 <thead><tr><th scope="col">Gesture</th><th scope="col">What it does</th></tr></thead>
@@ -272,16 +268,16 @@
 <tr><td>Three-finger tap</td><td>Open the controls</td></tr>
 </tbody>
 </table></div>
-<p>In the Beta, you can also tap or pull down the small bar at the top of the picture. Slide it sideways if it covers something.</p>
+<p>In 0.4 or later, you can also tap or pull down the small bar at the top of the picture. Slide it sideways if it covers something.</p>
 <h2 id="fingers-as-a-mouse-or-a-touchscreen"><a href="#fingers-as-a-mouse-or-a-touchscreen">Fingers as a mouse or a touchscreen</a></h2>
-<p>In the Beta on Windows, open <strong class="key">iPad settings</strong> on the PC and pick under <strong class="key">Fingers work as</strong>:</p>
+<p>On Windows with 0.4 or later, open <strong class="key">iPad settings</strong> on the PC and pick under <strong class="key">Fingers work as</strong>:</p>
 <ul>
 <li><strong class="key">Mouse</strong> uses the gestures above.</li>
 <li><strong class="key">Touchscreen</strong> sends up to ten fingers to Windows, so apps scroll, pinch and rotate. Only the top bar opens the controls.
 <p class="shot"><a href="../pictures/touch-and-keyboard-touchscreen.webp"><img src="../pictures/touch-and-keyboard-touchscreen.webp" width="1280" height="251" alt="Mouse and Touchscreen, next to Fingers work as in the PC window: click Touchscreen." loading="lazy" decoding="async"></a></p></li>
 </ul>
 <p>To send three- and four-finger gestures to Windows apps, turn off <strong>Settings &gt; Bluetooth &amp; devices &gt; Touch &gt; Three- and four-finger touch gestures</strong> on Windows 11, and <strong class="key">Settings</strong><span class="then" role="img" aria-label="then"></span><strong class="key is-long">Multitasking &amp; Gestures</strong><span class="then" role="img" aria-label="then"></span><strong class="key is-long">Four &amp; Five Finger Gestures</strong> on your iPad.</p>
-<p>Touchscreen mode needs the Beta on both sides and works on Windows only.</p>
+<p>Touchscreen mode needs 0.4 or later on both devices and works on Windows only.</p>
 <h2 id="on-screen-keyboard"><a href="#on-screen-keyboard">On-screen keyboard</a></h2>
 <p>Open the controls and tap <strong class="key">Keyboard</strong> for the iPad keyboard plus a row of PC keys: Esc, Tab, Ctrl, Alt, Win, arrows, Home, End and Delete.</p>
 <p class="shot"><a href="../pictures/touch-and-keyboard-keyboard.webp"><img src="../pictures/touch-and-keyboard-keyboard.webp" width="1280" height="490" alt="The controls at the top of the iPad: tap Keyboard." loading="lazy" decoding="async"></a></p>
@@ -291,14 +287,10 @@
 <p>iPadOS keeps system shortcuts like ⌘H, ⌘Tab and ⌘Space for itself, so they may not reach your PC.</p>
 <h2 id="the--key"><a href="#the--key">The ⌘ key</a></h2>
 <p>On Windows, ⌘ works as Ctrl for copy and paste. To send the Windows key instead, change <strong class="key">⌘ key acts as</strong>.</p>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>Open <strong class="key">Settings</strong> on your iPad and change <strong class="key">⌘ key acts as</strong>.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <p>Open <strong class="key">iPad settings</strong> on your PC, click <strong class="key">Advanced</strong> and change <strong class="key">⌘ key acts as</strong>.</p>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<p>Open <strong class="key">Settings</strong> on your iPad and change <strong class="key">⌘ key acts as</strong>.</p>
 <p>On a Mac, ⌘ always works as Command.</p>
         </div>
         <nav class="turn" aria-label="Previous and next page">

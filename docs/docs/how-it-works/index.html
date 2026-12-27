@@ -214,11 +214,11 @@
             <li><a href="../drawing/">Drawing</a></li>
             <li><a href="../touch-and-keyboard/">Touch and keyboard</a></li>
             <li><a href="../picture-and-sound/">Picture and sound</a></li>
-            <li><a href="../webcam/">Webcam <small class="is-beta">Beta</small></a></li>
-            <li><a href="../deck/">Deck <small class="is-beta">Beta</small></a></li>
+            <li><a href="../webcam/">Webcam</a></li>
+            <li><a href="../deck/">Deck</a></li>
             <li><a href="../iphone/">iPhone</a></li>
             <li><a href="../mac/">Mac</a></li>
-            <li><a href="../ai-agents/">AI agents <small class="is-beta">Beta</small></a></li>
+            <li><a href="../ai-agents/">AI agents</a></li>
           </ul></li>
           <li><span>Help</span>
           <ul>
@@ -258,14 +258,14 @@
 <p>The encoder copies that frame into its input buffer and compresses it through FFmpeg using NVIDIA NVENC, AMD AMF or Intel Quick Sync (H.264 by default, or HEVC), with software x264 as a fallback. Fresh settings feed BGRA straight to NVIDIA encoders on the GPU and YUV420P (or NV12 on Quick Sync) to other encoders. On macOS, ScreenCaptureKit captures system audio alongside screen capture. For development and CI, <code>ETERNAL_CAPTURE=synthetic</code> replaces screen capture with a moving test pattern.</p>
 <p>A supervisor owns pipeline generations, watchdogs and restart backoff. Driver calls that can block indefinitely run under time limits in <code>stall.rs</code>. When capture or the encoder restarts, a new stream epoch resets assembly and requests a fresh keyframe without dropping the client session.</p>
 <h2 id="transport-repair-and-bitrate"><a href="#transport-repair-and-bitrate">Transport, repair and bitrate</a></h2>
-<p>Encoded access units move through a bounded channel so arbitrary P-frames are never dropped mid-GOP. Over Wi‑Fi, the host splits each frame into numbered UDP datagrams (up to 1400 bytes) carrying session, epoch, frame sequence and timestamp headers. Over USB, those same datagrams travel through a length-prefixed EMLINK v1 tunnel to loopback port <code>9877</code> on the device. On Windows, the host talks to Apple’s <code>usbmuxd</code> service on <code>127.0.0.1:27015</code>, and in the Beta it reaches the device directly when that service isn’t running.</p>
+<p>Encoded access units move through a bounded channel so arbitrary P-frames are never dropped mid-GOP. Over Wi‑Fi, the host splits each frame into numbered UDP datagrams (up to 1400 bytes) carrying session, epoch, frame sequence and timestamp headers. Over USB, those same datagrams travel through a length-prefixed EMLINK v1 tunnel to loopback port <code>9877</code> on the device. On Windows, the host talks to Apple’s <code>usbmuxd</code> service on <code>127.0.0.1:27015</code>, and in 0.4 or later it reaches the device directly when that service isn’t running.</p>
 <p>On Wi‑Fi, the host keeps the last 96 frames (up to 12 MiB) in a per-session history. When the device sees a later fragment arrive before an earlier one, it sends a NACK immediately and holds up to eight frames behind the gap for an RTT-aware 8 to 25 ms repair window. Every 500 ms, the device sends a <code>RECEIVER_REPORT</code> with loss, repair, queue and jitter counters, and the host adapts bitrate across a 4 to 50 Mbps ladder.</p>
-<p>Pairing controls who may connect on Wi‑Fi; USB trusts physical access. Between 0.4 and newer (the Beta), connections are encrypted. With an older version on either side, local network traffic isn’t encrypted.</p>
+<p>Pairing controls who may connect on Wi‑Fi; USB trusts physical access. Connections are encrypted when both devices run 0.4 or later. With an older version on either side, local network traffic isn’t encrypted.</p>
 <h2 id="decode-display-and-audio"><a href="#decode-display-and-audio">Decode, display and audio</a></h2>
 <p>The Swift app reassembles fragments in <code>FrameAssembler</code>, decodes bitstreams in hardware with VideoToolbox and renders NV12 frames with Metal. When the host sends separate pointer shapes and positions, the video leaves the cursor out and the device draws it directly.</p>
 <p>For audio, Windows captures the default render endpoint with WASAPI loopback, resamples to 48 kHz stereo and encodes 20 ms Opus packets at 128 kbps. The device plays audio through a 60 to 120 ms jitter buffer and uses Opus packet-loss concealment rather than asking for lost audio packets again.</p>
 <h2 id="input-back-to-the-computer"><a href="#input-back-to-the-computer">Input back to the computer</a></h2>
-<p>Touch coordinates are normalized inside the active video rectangle (excluding letterbox bars) and mapped onto the desktop. Hardware keyboards send USB HID page <code>0x07</code> usages and UTF-16 text. Apple Pencil samples bypass touch throttling and arrive on Windows through a native <code>PT_PEN</code> device via <code>InjectSyntheticPointerInput</code> with pressure, signed tilt and hover. On a Mac they arrive as tablet pointer events that carry pressure and tilt. In the Beta, the same session also carries Deck button state and the Windows 11 virtual webcam feed.</p>
+<p>Touch coordinates are normalized inside the active video rectangle (excluding letterbox bars) and mapped onto the desktop. Hardware keyboards send USB HID page <code>0x07</code> usages and UTF-16 text. Apple Pencil samples bypass touch throttling and arrive on Windows through a native <code>PT_PEN</code> device via <code>InjectSyntheticPointerInput</code> with pressure, signed tilt and hover. On a Mac they arrive as tablet pointer events that carry pressure and tilt. In 0.4 and later, the same session also carries Deck button state and the Windows 11 virtual webcam feed.</p>
 <h2 id="read-deeper"><a href="#read-deeper">Read deeper</a></h2>
 <ul>
 <li><a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/ARCHITECTURE.md" target="_blank" rel="noopener">ARCHITECTURE.md</a> covers every packet type, session timeout and subsystem.</li>

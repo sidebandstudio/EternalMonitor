@@ -582,6 +582,9 @@
         void root.offsetWidth;
       }
       root.classList.toggle('channel-beta', beta);
+      // The guide remembers its last selection, which can differ from this download.
+      var guide = document.querySelector('[data-i18n="download.lead"] a');
+      if (guide) guide.search = '?version=' + channel;
       channelLinks.forEach(function (a) {
         if (a.getAttribute('data-channel') === channel) a.setAttribute('aria-current', 'page');
         else a.removeAttribute('aria-current');
@@ -596,7 +599,6 @@
       switchTimer = setTimeout(function () { root.classList.remove('channel-switching'); }, 600);
       showChannel(channel);
     };
-    var asked = new URLSearchParams(window.location.search).get('channel');
     // Switching channels keeps both device choices.
     var pick = document.getElementById('pick');
     var choose = function (name, value) {
@@ -618,9 +620,9 @@
       if (to === 'ipad' || to === 'iphone') choose('screen', to);
       return to === 'ipad' && !new URLSearchParams(location.search).has('channel');
     };
-    var asks = asked === 'beta' || asked === 'nightly';
     if (/iPhone/.test(navigator.userAgent)) choose('screen', 'iphone');
-    showChannel(fromLink() || asks ? 'beta' : 'stable');
+    fromLink();
+    showChannel(root.classList.contains('channel-beta') ? 'beta' : 'stable');
     window.addEventListener('hashchange', function () { if (fromLink()) showChannel('beta'); });
     channelLinks.forEach(function (a) {
       a.addEventListener('click', function (e) {

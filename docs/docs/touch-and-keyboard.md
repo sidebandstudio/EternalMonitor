@@ -6,19 +6,13 @@ keywords: touch, gestures, keyboard, mouse, trackpad, command key, ctrl, touchsc
 
 Tap, scroll and type on your iPad to control your computer. Turn touch off to watch without controlling.
 
-<!-- stable -->
-
-**In Stable**
-
-Switch **Control PC** in the iPad's **Settings**.
-
-<!-- beta -->
-
-**In the Beta**
+**In 0.4 and later**
 
 Switch **Touch controls this PC** under **iPad settings** on the PC, or **Touch controls your PC** in the iPad's top controls.
 
-<!-- end -->
+**In 0.3.9**
+
+Switch **Control PC** in the iPad's **Settings**.
 
 ## Touch gestures
 
@@ -30,11 +24,11 @@ Switch **Touch controls this PC** under **iPad settings** on the PC, or **Touch 
 | Touch and hold | Right-click |
 | Three-finger tap | Open the controls |
 
-In the Beta, you can also tap or pull down the small bar at the top of the picture. Slide it sideways if it covers something.
+In 0.4 or later, you can also tap or pull down the small bar at the top of the picture. Slide it sideways if it covers something.
 
 ## Fingers as a mouse or a touchscreen
 
-In the Beta on Windows, open **iPad settings** on the PC and pick under **Fingers work as**:
+On Windows with 0.4 or later, open **iPad settings** on the PC and pick under **Fingers work as**:
 
 - **Mouse** uses the gestures above.
 - **Touchscreen** sends up to ten fingers to Windows, so apps scroll, pinch and rotate. Only the top bar opens the controls.
@@ -43,7 +37,7 @@ In the Beta on Windows, open **iPad settings** on the PC and pick under **Finger
 
 To send three- and four-finger gestures to Windows apps, turn off **Settings > Bluetooth & devices > Touch > Three- and four-finger touch gestures** on Windows 11, and **Settings > Multitasking & Gestures > Four & Five Finger Gestures** on your iPad.
 
-Touchscreen mode needs the Beta on both sides and works on Windows only.
+Touchscreen mode needs 0.4 or later on both devices and works on Windows only.
 
 ## On-screen keyboard
 
@@ -63,18 +57,12 @@ iPadOS keeps system shortcuts like ⌘H, ⌘Tab and ⌘Space for itself, so they
 
 On Windows, ⌘ works as Ctrl for copy and paste. To send the Windows key instead, change **⌘ key acts as**.
 
-<!-- stable -->
-
-**In Stable**
-
-Open **Settings** on your iPad and change **⌘ key acts as**.
-
-<!-- beta -->
-
-**In the Beta**
+**In 0.4 and later**
 
 Open **iPad settings** on your PC, click **Advanced** and change **⌘ key acts as**.
 
-<!-- end -->
+**In 0.3.9**
+
+Open **Settings** on your iPad and change **⌘ key acts as**.
 
 On a Mac, ⌘ always works as Command.

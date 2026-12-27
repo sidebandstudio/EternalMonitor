@@ -16,10 +16,25 @@ The same app works on iPad, iPhone and iPhone Duo.
 
 ## Set it up
 
-1. Download the Windows or Mac installer from [eternalmonitor.dev/download.html?channel=beta](https://eternalmonitor.dev/download.html?channel=beta) and install it.
-2. Install **TestFlight** from the App Store on your iPhone, open the [EternalMonitor beta invite](https://testflight.apple.com/join/ppc9QfXc), and tap **Accept**, then **Install**.
-3. Open EternalMonitor on your iPhone and tap **Find my computer**. Tap your computer and type the six digits it shows, or plug in a USB cable.
-4. In the picture of your desk on your computer, drag your iPhone to where it sits. Drag a window past that edge of your monitor.
+<!-- stable -->
+
+**In Stable**
+
+1. Install EternalMonitor on your [Windows PC](https://eternalmonitor.dev/download.html) or [Mac](https://eternalmonitor.dev/download.html#mac).
+2. On your iPhone, open [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098) and tap **Get**.
+
+<!-- beta -->
+
+**In the Beta**
+
+1. Install the Beta on your [Windows PC](https://eternalmonitor.dev/download.html?channel=beta) or [Mac](https://eternalmonitor.dev/download.html?channel=beta#mac).
+2. On your iPhone, install **TestFlight**, open the [EternalMonitor beta invite](https://testflight.apple.com/join/ppc9QfXc) and tap **Accept**, then **Install**.
+
+<!-- end -->
+
+Open EternalMonitor on your iPhone and tap **Find my computer**. Tap your computer and type the six digits it shows, or plug in a USB cable.
+
+In the picture of your desk on your computer, drag your iPhone to where it sits. Drag a window past that edge of your monitor.
 
 ## On an iPhone Duo
 

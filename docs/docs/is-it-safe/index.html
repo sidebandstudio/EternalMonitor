@@ -200,7 +200,7 @@
       <details>
         <summary><span>Is it safe?</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.500l6 6 6-6"/></svg></summary>
         <div class="side-in">
-          <div class="ver ver-side" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-side" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-side" value="beta"><span>Beta</span></label></div>
+          <div class="ver ver-side is-quiet" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-side" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-side" value="beta"><span>Beta</span></label></div>
           <a class="find" href="/docs/" data-find><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500L20 20"/></svg><span>Search</span><kbd>/</kbd></a>
           <ul class="side-list">
           <li><span>Start</span>
@@ -214,11 +214,11 @@
             <li><a href="../drawing/">Drawing</a></li>
             <li><a href="../touch-and-keyboard/">Touch and keyboard</a></li>
             <li><a href="../picture-and-sound/">Picture and sound</a></li>
-            <li><a href="../webcam/">Webcam <small class="is-beta">Beta</small></a></li>
-            <li><a href="../deck/">Deck <small class="is-beta">Beta</small></a></li>
+            <li><a href="../webcam/">Webcam</a></li>
+            <li><a href="../deck/">Deck</a></li>
             <li><a href="../iphone/">iPhone</a></li>
             <li><a href="../mac/">Mac</a></li>
-            <li><a href="../ai-agents/">AI agents <small class="is-beta">Beta</small></a></li>
+            <li><a href="../ai-agents/">AI agents</a></li>
           </ul></li>
           <li><span>Help</span>
           <ul>
@@ -250,7 +250,7 @@
     <main id="main" class="doc-main">
       <article class="doc" data-page="is-it-safe">
         <h1>Is EternalMonitor safe?</h1>
-        <div class="ver ver-top" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-top" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-top" value="beta"><span>Beta</span></label></div>
+        <div class="ver ver-top is-quiet" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-top" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-top" value="beta"><span>Beta</span></label></div>
         <div class="doc-text">
 <p>Yes. The code is public on <a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub</a> under the MIT license, the Windows installer is signed, and your screen goes straight from your computer to your iPad and never to us. EternalMonitor is free forever, with no ads or account.</p>
 <h2 id="what-it-installs-on-windows"><a href="#what-it-installs-on-windows">What it installs on Windows</a></h2>
@@ -261,28 +261,24 @@
 <p>Your screen, sound, webcam video, and pairing codes never go to us. Update checks read a small file from <code>eternalmonitor.dev</code> and send nothing about you. AI agents stay off until you turn them on, and send data only to their maker.</p>
 <p>By default, Windows, iPad, and iPhone send diagnostics over HTTPS: device and graphics details, errors, connection summaries, local network addresses, and a random ID. Current builds strip PC, Windows user, user folder, iPad, and audio device names. Reports stay up to 30 days, plus 7 in backups. The Mac app sends nothing by itself. See the <a href="/privacy.html">privacy notice</a>.</p>
 <p>Turn sharing off anytime:</p>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<ul>
-<li>Windows: open <strong class="key">Settings</strong>, under <strong class="key">Support diagnostics</strong>, turn off <strong class="key is-long">Automatically share diagnostics</strong>.</li>
-<li>iPad: open <strong class="key">Settings</strong>, <strong class="key">Support</strong>, <strong class="key">Diagnostics</strong>, turn off <strong class="key is-long">Automatically share diagnostics</strong>.</li>
-</ul>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <ul>
 <li>Windows: open <strong class="key">Settings</strong>, turn off <strong class="key is-long">Share technical details</strong>.</li>
 <li>iPad or iPhone: open <strong class="key">Settings</strong>, <strong class="key">Diagnostics</strong>, turn off <strong class="key is-long">Share technical details</strong>.</li>
 </ul>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<ul>
+<li>Windows: open <strong class="key">Settings</strong>, under <strong class="key">Support diagnostics</strong>, turn off <strong class="key is-long">Automatically share diagnostics</strong>.</li>
+<li>iPad: open <strong class="key">Settings</strong>, <strong class="key">Support</strong>, <strong class="key">Diagnostics</strong>, turn off <strong class="key is-long">Automatically share diagnostics</strong>.</li>
+</ul>
 <p>Turning sharing off clears queued uploads. To delete sent reports, turn it off on each device, then email <a href="mailto:hello@sideband.studio">hello@sideband.studio</a> with each ID from <strong class="key is-long">Automatically share diagnostics</strong>, <strong class="key">See what is shared</strong>, or <strong class="key">Support ID</strong>.</p>
 <h2 id="who-can-connect-and-what-is-encrypted"><a href="#who-can-connect-and-what-is-encrypted">Who can connect and what is encrypted</a></h2>
 <p>Your first Wi‑Fi connection asks for a six-digit code or QR scan; USB needs no code. Keep the QR code private while shown. Forget devices with <strong class="key">Forget all iPads</strong> in <strong class="key">Settings</strong> on Windows, and <strong class="key">Forget paired PCs</strong> on iPad or iPhone.</p>
-<p>In the Beta, everything between your devices is encrypted when both have 0.4 or newer. Stable doesn’t encrypt Wi‑Fi, so use it at home or with a cable.</p>
+<p>The picture, sound and what you type are encrypted when both devices use 0.4 or later. If either device has an older version, use a trusted network or a USB cable.</p>
 <h2 id="permissions-on-ipad-iphone-and-mac"><a href="#permissions-on-ipad-iphone-and-mac">Permissions on iPad, iPhone, and Mac</a></h2>
 <ul>
 <li>iPad and iPhone <strong class="key">Local Network</strong>: finds your computer on Wi‑Fi.</li>
-<li>iPad and iPhone camera: scans the QR code, and in the Beta runs the Windows 11 webcam after you tap <strong class="key">Front</strong> or <strong class="key">Back</strong>.</li>
+<li>iPad and iPhone camera: scans the QR code, and in 0.4 or later runs the Windows 11 webcam after you tap <strong class="key">Front</strong> or <strong class="key">Back</strong>.</li>
 <li>Mac <strong class="key">Screen Recording</strong>: shares your Mac’s screen and sound.</li>
 <li>Mac <strong class="key">Accessibility</strong>: lets touch and keyboard control your Mac.</li>
 <li>Mac <strong class="key">Local Network</strong>: finds your Mac on Wi‑Fi.</li>

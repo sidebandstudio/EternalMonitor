@@ -3,7 +3,13 @@
 <html lang="ko" class="no-js not-english" data-page-lang="ko">
 <head>
   <meta charset="UTF-8">
-  <script>document.documentElement.className = 'js' + ((/[?&]channel=(beta|nightly)(&|$)/.test(location.search) || (location.hash === '#ipad' && !/[?&]channel=stable(&|$)/.test(location.search))) ? ' night-ready channel-beta' : '');</script>
+  <script>
+    // Set the channel before first paint. Older release notes link to TestFlight with #ipad.
+    (function (channel) {
+      var beta = channel === 'beta' || channel === 'nightly' || (channel === null && location.hash === '#ipad');
+      document.documentElement.className = 'js' + (beta ? ' night-ready channel-beta' : '');
+    })(new URLSearchParams(location.search).get('channel'));
+  </script>
   <script>// An iPad or a phone can’t install the Windows app, and Edge asks before it keeps the installer.
     if (/iPad|iPhone|Android/.test(navigator.userAgent) || /Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1) document.documentElement.classList.add('handheld', /iPhone|Android/.test(navigator.userAgent) ? 'phone' : 'ipad');
     if (/Edg\//.test(navigator.userAgent)) document.documentElement.classList.add('edge');</script>

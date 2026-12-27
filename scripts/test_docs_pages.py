@@ -103,6 +103,23 @@ class RealDocsTest(unittest.TestCase):
                 self.assertIn(f'id="{anchor}"', self.pages[slug], title)
             self.assertIn(version, ("", "stable", "beta"))
 
+    def test_setup_and_update_links_match_the_selected_channel(self):
+        for slug in ("install", "iphone", "mac", "update"):
+            with self.subTest(slug=slug):
+                body = text_of(self.pages[slug])
+                stable = "".join(re.findall(r'<div class="v v-stable">(.*?)</div>', body, re.S))
+                beta = "".join(re.findall(r'<div class="v v-beta">(.*?)</div>', body, re.S))
+                self.assertIn('href="https://apps.apple.com/app/id6774838098"', stable)
+                self.assertNotIn("TestFlight", stable)
+                self.assertNotIn("channel=beta", stable)
+                self.assertNotIn("https://apps.apple.com/", beta)
+                self.assertIn("TestFlight", beta)
+                if slug != "update":
+                    self.assertIn('href="https://testflight.apple.com/join/', beta)
+                if slug != "install":
+                    self.assertIn('href="/download.html#mac"', stable)
+                    self.assertIn('href="/download.html?channel=beta#mac"', beta)
+
     def test_pages_work_without_script(self):
         for slug, text in self.pages.items():
             self.assertNotIn("<button", text_of(text), slug)

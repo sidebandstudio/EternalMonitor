@@ -200,7 +200,7 @@
       <details>
         <summary><span>Fix a problem</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.500l6 6 6-6"/></svg></summary>
         <div class="side-in">
-          <div class="ver ver-side" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-side" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-side" value="beta"><span>Beta</span></label></div>
+          <div class="ver ver-side is-quiet" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-side" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-side" value="beta"><span>Beta</span></label></div>
           <a class="find" href="/docs/" data-find><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500L20 20"/></svg><span>Search</span><kbd>/</kbd></a>
           <ul class="side-list">
           <li><span>Start</span>
@@ -214,11 +214,11 @@
             <li><a href="../drawing/">Drawing</a></li>
             <li><a href="../touch-and-keyboard/">Touch and keyboard</a></li>
             <li><a href="../picture-and-sound/">Picture and sound</a></li>
-            <li><a href="../webcam/">Webcam <small class="is-beta">Beta</small></a></li>
-            <li><a href="../deck/">Deck <small class="is-beta">Beta</small></a></li>
+            <li><a href="../webcam/">Webcam</a></li>
+            <li><a href="../deck/">Deck</a></li>
             <li><a href="../iphone/">iPhone</a></li>
             <li><a href="../mac/">Mac</a></li>
-            <li><a href="../ai-agents/">AI agents <small class="is-beta">Beta</small></a></li>
+            <li><a href="../ai-agents/">AI agents</a></li>
           </ul></li>
           <li><span>Help</span>
           <ul>
@@ -250,7 +250,7 @@
     <main id="main" class="doc-main">
       <article class="doc" data-page="fix-a-problem">
         <h1>Fix a problem</h1>
-        <div class="ver ver-top" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-top" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-top" value="beta"><span>Beta</span></label></div>
+        <div class="ver ver-top is-quiet" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-top" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-top" value="beta"><span>Beta</span></label></div>
         <div class="doc-text">
 <p>Start with these three checks. They fix most problems.</p>
 <h2 id="try-these-first"><a href="#try-these-first">Try these first</a></h2>
@@ -259,16 +259,12 @@
 <li>Close and reopen both apps, then install any update. See <a href="../update/">Update, go back or remove it</a>.</li>
 <li>Let your PC check for the cause.</li>
 </ol>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>On your PC, open <strong class="key">Stream</strong>, click <strong class="key">Check connection</strong>, click <strong class="key">Fix it</strong> if offered, then <strong class="key">Check again</strong>.</p>
-<p class="shot"><a href="../pictures/fix-a-problem-check-stable.webp"><img src="../pictures/fix-a-problem-check-stable.webp" width="1280" height="247" alt="The Stream page in the PC window: click Check connection." loading="lazy" decoding="async"></a></p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <p>On your PC, click <strong class="key">Help</strong>, <strong class="key">Fix a problem</strong>, and pick what went wrong. Or click <strong class="key">Help</strong>, <strong class="key">Check connection</strong>, and <strong class="key">Fix it</strong> beside any finding.</p>
 <p class="shot"><a href="../pictures/fix-a-problem-help.webp"><img src="../pictures/fix-a-problem-help.webp" width="1280" height="679" alt="The Help menu in the PC window: click Fix a problem." loading="lazy" decoding="async"></a></p>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<p>On your PC, open <strong class="key">Stream</strong>, click <strong class="key">Check connection</strong>, click <strong class="key">Fix it</strong> if offered, then <strong class="key">Check again</strong>.</p>
+<p class="shot"><a href="../pictures/fix-a-problem-check-stable.webp"><img src="../pictures/fix-a-problem-check-stable.webp" width="1280" height="247" alt="The Stream page in the PC window: click Check connection." loading="lazy" decoding="async"></a></p>
 <p>For an exact message, see <a href="../messages/">What a message means</a>.</p>
 <h2 id="my-ipad-doesnt-find-my-pc"><a href="#my-ipad-doesnt-find-my-pc">My iPad doesn’t find my PC</a></h2>
 <ol class="steps">
@@ -277,14 +273,10 @@
 <li>On your PC, run <strong class="key">Check connection</strong> and click <strong class="key">Fix it</strong> for firewall warnings. If you clicked <strong class="key">Cancel</strong> on <strong class="key">Windows Security</strong>, run <code>EternalMonitor-Setup.exe</code> again.</li>
 <li>Connect by code or address.</li>
 </ol>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>On your PC, open <strong class="key">Stream</strong> and click <strong class="key">QR code</strong>. On your iPad, tap <strong class="key">Scan QR code</strong>, or type <strong class="key">Address</strong> and tap <strong class="key">Connect</strong>.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <p>On your iPad, tap <strong class="key">It isn’t here</strong>, <strong class="key">Scan the code</strong>. Click <strong class="key">I have it already</strong> on your PC if it shows the app code. Or open <strong class="key">Settings</strong>, <strong class="key">Advanced</strong>, <strong class="key">Network</strong> for <strong class="key">Address</strong>, then tap <strong class="key">It isn’t here</strong>, <strong class="key">Type an address</strong>, <strong class="key">Connect</strong> on your iPad.</p>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<p>On your PC, open <strong class="key">Stream</strong> and click <strong class="key">QR code</strong>. On your iPad, tap <strong class="key">Scan QR code</strong>, or type <strong class="key">Address</strong> and tap <strong class="key">Connect</strong>.</p>
 <p>When it works, your PC appears on your iPad.</p>
 <h2 id="the-cable-doesnt-connect"><a href="#the-cable-doesnt-connect">The cable doesn’t connect</a></h2>
 <ol class="steps">
@@ -293,16 +285,12 @@
 <li>On your iPad, tap <strong class="key">Trust</strong> if asked <strong class="key">Trust This Computer?</strong>, then enter your passcode.</li>
 <li>Check USB setup below, unplug and replug the cable, and open EternalMonitor on your iPad.</li>
 </ol>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>Install <strong class="key">Apple Devices</strong> from the Microsoft Store and keep it open. It needs Windows 10 version 22H2 or Windows 11. Tap <strong class="key">Turn on</strong> on your iPad’s <strong class="key">USB cable</strong> card if shown.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <p>Connect your PC to the internet the first time. If it says <strong class="key is-long">Sorry, the cable didn’t connect</strong>, click <strong class="key">Install</strong>, or <strong class="key">Use Apple Devices</strong> if installed. On your iPad, tap <strong class="key">It isn’t here</strong>, <strong class="key">Use a cable</strong> if cable access is off.</p>
 <p class="shot"><a href="../pictures/fix-a-problem-cable.webp"><img src="../pictures/fix-a-problem-cable.webp" width="1280" height="999" alt="The PC window says Sorry, the cable didn’t connect: click Install." loading="lazy" decoding="async"></a></p>
-</div>
-<p>When it works, your PC appears with no code. It shows <strong class="key">Connected by cable</strong> in the Beta, or <strong>An iPad is streaming over the cable.</strong> in Stable.</p>
+<p><strong>In 0.3.9</strong></p>
+<p>Install <strong class="key">Apple Devices</strong> from the Microsoft Store and keep it open. It needs Windows 10 version 22H2 or Windows 11. Tap <strong class="key">Turn on</strong> on your iPad’s <strong class="key">USB cable</strong> card if shown.</p>
+<p>When it works, your PC appears with no code. It shows <strong class="key">Connected by cable</strong> in 0.4 and later, or <strong>An iPad is streaming over the cable.</strong> in 0.3.9.</p>
 <h2 id="the-picture-is-black-or-frozen"><a href="#the-picture-is-black-or-frozen">The picture is black or frozen</a></h2>
 <ol class="steps">
 <li>Check your PC screen first. Windows pauses the picture for:
@@ -315,14 +303,10 @@
 <li>If your laptop screen goes black in Second screen, save your work on the iPad, restart, and use Mirror.</li>
 <li>Change the video format.</li>
 </ol>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>On your PC, open <strong class="key">Settings</strong>, <strong class="key">Advanced</strong>, and turn off <strong class="key is-long">Sharper video format (HEVC)</strong>.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <p>On your PC, click <strong class="key">Fix it</strong> if it says <strong class="key is-long">The picture keeps freezing</strong>. Otherwise open <strong class="key">Settings</strong>, <strong class="key">Advanced</strong>, and set <strong class="key">Video format</strong> to <strong class="key">Automatic</strong>.</p>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<p>On your PC, open <strong class="key">Settings</strong>, <strong class="key">Advanced</strong>, and turn off <strong class="key is-long">Sharper video format (HEVC)</strong>.</p>
 <p>When it works, the live picture returns.</p>
 <h2 id="it-isnt-smooth"><a href="#it-isnt-smooth">It isn’t smooth</a></h2>
 <ol class="steps">
@@ -335,56 +319,46 @@
 <li>On a VPN like Tailscale or a hotspot, lower <strong class="key">Packet size</strong> below.</li>
 <li>On a ProMotion iPad, raise the frame rate below. In Mirror, your PC monitor must show over 60 pictures a second.</li>
 </ol>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>On your PC, open <strong class="key">Settings</strong>, <strong class="key">Advanced</strong>, and set <strong class="key">Packet size</strong> to <strong class="key">1200</strong>. For smoother motion, open <strong class="key">Settings</strong> on your iPad and set <strong class="key">Frame rate</strong> to <strong class="key">120</strong>.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <p>On your PC, open <strong class="key">Settings</strong>, <strong class="key">Advanced</strong>, and set <strong class="key">Packet size</strong> to <strong class="key">Smaller</strong>. Click <strong class="key">iPad settings</strong>, <strong class="key">Smoother</strong> for smoother motion.</p>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<p>On your PC, open <strong class="key">Settings</strong>, <strong class="key">Advanced</strong>, and set <strong class="key">Packet size</strong> to <strong class="key">1200</strong>. For smoother motion, open <strong class="key">Settings</strong> on your iPad and set <strong class="key">Frame rate</strong> to <strong class="key">120</strong>.</p>
 <p>When it works, motion stops stuttering.</p>
 <h2 id="no-sound"><a href="#no-sound">No sound</a></h2>
-<ol class="steps">
-<li>Turn on sound on both devices.
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>On your PC, open <strong class="key">Stream</strong> and turn on <strong class="key">Stream PC audio</strong>. On your iPad, tap the gear button for <strong class="key">Settings</strong> and turn on <strong class="key">Play PC audio</strong>. If sound stops, turn <strong class="key">Stream PC audio</strong> off and on.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p>Turn on sound on both devices.</p>
+<p><strong>In 0.4 and later</strong></p>
 <p>On your PC, check for <strong class="key">Sound on iPad</strong>. On your iPad, tap the top bar and check <strong class="key">Sound</strong> is <strong class="key">On this iPad</strong>. If sound stops, click <strong class="key">Sound on iPad</strong> twice, or open <strong class="key">Settings</strong>, <strong class="key">Advanced</strong>, and turn <strong class="key">PC audio</strong> off and on.</p>
-</div></li>
+<p><strong>In 0.3.9</strong></p>
+<p>On your PC, open <strong class="key">Stream</strong> and turn on <strong class="key">Stream PC audio</strong>. On your iPad, tap the gear button for <strong class="key">Settings</strong> and turn on <strong class="key">Play PC audio</strong>. If sound stops, turn <strong class="key">Stream PC audio</strong> off and on.</p>
+<p>If sound is still off, check these settings.</p>
+<ol class="steps">
 <li>Turn off <strong class="key">Drawing mode</strong>, which mutes PC sound.</li>
 <li>On a Mac, press the volume keys after a power cut.</li>
 </ol>
 <p>When it works, sound plays on your iPad.</p>
 <h2 id="touch-or-pencil-does-nothing"><a href="#touch-or-pencil-does-nothing">Touch or Pencil does nothing</a></h2>
-<ol class="steps">
-<li>Turn on touch control, and <strong class="key">Drawing mode</strong> for Pencil.
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>On your iPad, tap the gear button for <strong class="key">Settings</strong>, turn on <strong class="key">Control PC</strong>, turn on <strong class="key">Drawing mode</strong>, and tap <strong class="key">Reconnect now to apply</strong>.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p>Turn on touch control. For Apple Pencil, turn on <strong class="key">Drawing mode</strong> too.</p>
+<p><strong>In 0.4 and later</strong></p>
 <p>On your PC, click <strong class="key">iPad settings</strong> and turn on <strong class="key">Touch controls this PC</strong>, or turn on <strong class="key">Touch controls your PC</strong> from the top bar. Turn on <strong class="key">Drawing mode</strong> under <strong class="key">iPad settings</strong>.</p>
-</div></li>
-<li>Reopen your art app normally, not as administrator.</li>
-<li>Pick Windows Ink:
+<p><strong>In 0.3.9</strong></p>
+<p>On your iPad, tap the gear button for <strong class="key">Settings</strong>, turn on <strong class="key">Control PC</strong>, turn on <strong class="key">Drawing mode</strong>, and tap <strong class="key">Reconnect now to apply</strong>.</p>
+<p>If the pen still does not work, check your art app.</p>
+<ol class="steps">
+<li>Reopen your art app without administrator privileges.</li>
+<li>Pick Windows Ink for your app.
 <ul>
 <li>In Clip Studio Paint, open <strong class="key">Preferences</strong>, <strong class="key">Tablet</strong>, <strong class="key">Tablet PC</strong> under <strong class="key">Using tablet service</strong>.</li>
 <li>In Krita, open <strong class="key">Settings</strong>, <strong class="key">Configure Krita</strong>, <strong class="key">Tablet settings</strong>, <strong class="key is-long">Windows 8+ Pointer Input</strong>, and restart.</li>
 <li>In Photoshop, turn on <strong class="key">Pen Pressure</strong> under <strong class="key">Shape Dynamics</strong>.</li>
 </ul></li>
-<li>Apple Pencil (USB-C) has no pressure sensor.</li>
 </ol>
+<p>Apple Pencil (USB-C) has no pressure sensor.</p>
 <p>When it works, taps click your PC and harder strokes draw thicker lines.</p>
 <h2 id="the-second-screen-doesnt-appear"><a href="#the-second-screen-doesnt-appear">The second screen doesn’t appear</a></h2>
 <ol class="steps">
 <li>Second screen is built for Windows 11 and works only on some Windows 10 PCs.</li>
 <li>If Windows’ display driver stopped responding, restart your PC.</li>
-<li>If files are missing or blocked, click <strong class="key">Download installer</strong>, run <code>EternalMonitor-Setup.exe</code>, then click <strong class="key">Try again</strong> in Stable or <strong class="key">Fix it</strong> in the Beta.</li>
+<li>If files are missing or blocked, click <strong class="key">Download installer</strong>, run <code>EternalMonitor-Setup.exe</code>, then click <strong class="key">Fix it</strong> in 0.4 or later, or <strong class="key">Try again</strong> in 0.3.9.</li>
 <li>If blurry, open Windows <strong class="key">Settings</strong>, <strong class="key">System</strong>, <strong class="key">Display</strong>, pick your iPad, and raise <strong class="key">Display resolution</strong>.</li>
 <li>If an extra monitor stays after disconnecting, right-click the icon by the clock, click <strong class="key">Quit</strong>, and reopen EternalMonitor.</li>
 </ol>
@@ -392,14 +366,10 @@
 <h2 id="something-else"><a href="#something-else">Something else</a></h2>
 <p>Use <strong class="key">Send feedback</strong> on your PC, <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Sideband Discord</a>, <a href="mailto:hello@sideband.studio">hello@sideband.studio</a>, or a <a href="https://github.com/sidebandstudio/EternalMonitor/issues/new/choose" target="_blank" rel="noopener">GitHub issue</a>.</p>
 <p>Include what you tried, your iPad model, Wi‑Fi or USB, and logs:</p>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>On your PC, open <strong class="key">Performance</strong>, <strong class="key">Copy logs</strong>. On your iPad, open <strong class="key">Settings</strong>, <strong class="key">Support</strong>, <strong class="key">Diagnostics</strong>, then <strong class="key">Export diagnostics</strong> or <strong class="key">Copy diagnostics</strong>.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <p>On your PC, open <strong class="key">Settings</strong>, <strong class="key">Advanced</strong>, <strong class="key">Performance</strong>, <strong class="key">Copy logs</strong>. On your iPad, open <strong class="key">Settings</strong>, <strong class="key">Diagnostics</strong>, then <strong class="key">Export diagnostics</strong> or <strong class="key">Copy diagnostics</strong>.</p>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<p>On your PC, open <strong class="key">Performance</strong>, <strong class="key">Copy logs</strong>. On your iPad, open <strong class="key">Settings</strong>, <strong class="key">Support</strong>, <strong class="key">Diagnostics</strong>, then <strong class="key">Export diagnostics</strong> or <strong class="key">Copy diagnostics</strong>.</p>
 <p>Otherwise copy <strong class="key">Support ID</strong> from that screen. Never share pairing or QR codes.</p>
         </div>
         <nav class="turn" aria-label="Previous and next page">

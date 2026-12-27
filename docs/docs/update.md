@@ -12,17 +12,7 @@ Your computer and iPad apps can have different version numbers. Update the devic
 
 ### On Windows
 
-<!-- stable -->
-
-**In Stable**
-
-1. On your PC, click **Update now** on the banner. While connected, click **Update after streaming** or **Stop and update**.
-2. Click **Yes** when Windows asks. Click **Later** to wait until tomorrow.
-3. To check by hand, open **Settings** on your PC and click **Check now**. Turn **Check for updates automatically** on or off there.
-
-<!-- beta -->
-
-**In the Beta**
+**In 0.4 and later**
 
 1. At the bottom of the PC window, click **Update now**, then click **Yes** when Windows asks.
 
@@ -30,14 +20,31 @@ Your computer and iPad apps can have different version numbers. Update the devic
 2. While connected, click **When I'm done** to wait. When quitting, click **Update and close** to install and stay closed. Click **Later** to wait a week.
 3. To check by hand, open **Settings** on your PC, click **Advanced**, and click **Check now**. Turn **Check for updates automatically** on or off in **Settings**.
 
-<!-- end -->
+**In 0.3.9**
+
+1. On your PC, click **Update now** on the banner. While connected, click **Update after streaming** or **Stop and update**.
+2. Click **Yes** when Windows asks. Click **Later** to wait until tomorrow.
+3. To check by hand, open **Settings** on your PC and click **Check now**. Turn **Check for updates automatically** on or off there.
 
 If **Update now** opens the download page, run the installer yourself. The check reads a small file from `eternalmonitor.dev` and sends nothing about you.
 
 ### On a Mac
 
-1. On your Mac, open the [Beta download page](https://eternalmonitor.dev/download.html?channel=beta) and download the `.dmg` file.
-2. Open it and drag **EternalMonitor** to **Applications**.
+<!-- stable -->
+
+**In Stable**
+
+Download the `.dmg` file from the [Mac download page](https://eternalmonitor.dev/download.html#mac).
+
+<!-- beta -->
+
+**In the Beta**
+
+Download the `.dmg` file from the [Mac Beta page](https://eternalmonitor.dev/download.html?channel=beta#mac).
+
+<!-- end -->
+
+Open it and drag **EternalMonitor** to **Applications**.
 
 ### On your iPad or iPhone
 
@@ -45,7 +52,7 @@ If **Update now** opens the download page, run the installer yourself. The check
 
 **In Stable**
 
-On your iPad, open [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098) and tap **Update**.
+On your iPad or iPhone, open [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098) and tap **Update**.
 
 <!-- beta -->
 
@@ -64,8 +71,8 @@ To try the Beta:
 
 To go back to Stable:
 
-1. On your Windows PC, install Stable from the [download page](https://eternalmonitor.dev/download.html) over the Beta. Your settings stay.
-2. On your iPad or iPhone, open EternalMonitor **Settings**, tap **Forget this PC** or **Forget** at **Forget paired PCs**, and pair again. Install from the App Store for Stable on your iPad.
+1. Open the [download page](https://eternalmonitor.dev/download.html) and choose **Stable**. On Windows, run the installer. On a Mac, open the disk image and drag **EternalMonitor** to **Applications**.
+2. On your iPad or iPhone, install [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098). If you need to pair again, open **Settings** in the app and choose **Forget this PC** or **Forget** under **Forget paired PCs**.
 
 ## Uninstall EternalMonitor
 

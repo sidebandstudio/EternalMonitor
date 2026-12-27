@@ -94,6 +94,17 @@ class RealSiteTest(unittest.TestCase):
                     self.assertEqual(set(joins), {testflight})
                     self.assertEqual(sum(n.attrs.get("id") == "mac" for n in nodes), 1)
 
+    def test_usb_and_help_answers_distinguish_old_and_new_windows_versions(self):
+        for name, lang, text in self.pages():
+            if name != "index.html":
+                continue
+            answers = {node.attrs.get("data-i18n"): node.text() for node in site_i18n.Tree(text).root.walk()
+                       if node.tag == "p"}
+            for key in ("index.faq.usb.a", "index.faq.broken.a"):
+                with self.subTest(lang=lang, key=key):
+                    self.assertIn("0.3.9", answers[key])
+                    self.assertIn("0.4", answers[key])
+
     def test_readmes_offer_current_windows_and_store_downloads_in_every_language(self):
         root = DOCS.parent
         for lang in LANGS:

@@ -2,8 +2,9 @@
 title: Set up and edit Deck buttons
 description: Add, move, and configure Deck buttons and OBS controls in EternalMonitor on Windows or Mac.
 keywords: stream deck alternative, ipad macro pad, deck buttons, obs remote, iphone buttons pc mac
-beta: true
 ---
+
+Install [EternalMonitor 0.4 or later](install.md) on both devices.
 
 The Deck turns your iPad or iPhone into on-screen buttons for sound, music, shortcuts, programs, folders, web pages, and OBS on your Windows PC or Mac.
 

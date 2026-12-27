@@ -200,7 +200,7 @@
       <details>
         <summary><span>Picture and sound</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.500l6 6 6-6"/></svg></summary>
         <div class="side-in">
-          <div class="ver ver-side" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-side" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-side" value="beta"><span>Beta</span></label></div>
+          <div class="ver ver-side is-quiet" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-side" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-side" value="beta"><span>Beta</span></label></div>
           <a class="find" href="/docs/" data-find><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500L20 20"/></svg><span>Search</span><kbd>/</kbd></a>
           <ul class="side-list">
           <li><span>Start</span>
@@ -214,11 +214,11 @@
             <li><a href="../drawing/">Drawing</a></li>
             <li><a href="../touch-and-keyboard/">Touch and keyboard</a></li>
             <li><a href="../picture-and-sound/" aria-current="page">Picture and sound</a></li>
-            <li><a href="../webcam/">Webcam <small class="is-beta">Beta</small></a></li>
-            <li><a href="../deck/">Deck <small class="is-beta">Beta</small></a></li>
+            <li><a href="../webcam/">Webcam</a></li>
+            <li><a href="../deck/">Deck</a></li>
             <li><a href="../iphone/">iPhone</a></li>
             <li><a href="../mac/">Mac</a></li>
-            <li><a href="../ai-agents/">AI agents <small class="is-beta">Beta</small></a></li>
+            <li><a href="../ai-agents/">AI agents</a></li>
           </ul></li>
           <li><span>Help</span>
           <ul>
@@ -250,11 +250,11 @@
     <main id="main" class="doc-main">
       <article class="doc" data-page="picture-and-sound">
         <h1>Picture and sound</h1>
-        <div class="ver ver-top" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-top" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-top" value="beta"><span>Beta</span></label></div>
+        <div class="ver ver-top is-quiet" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-top" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-top" value="beta"><span>Beta</span></label></div>
         <div class="doc-text">
 <p>Adjust picture sharpness and frame rate, fit the picture to your iPad, and turn PC sound on or off.</p>
 <h2 id="smoother-or-sharper"><a href="#smoother-or-sharper">Smoother or sharper</a></h2>
-<p>In the Beta, click <strong class="key">iPad settings</strong> on the PC and pick under <strong class="key">Picture</strong>:</p>
+<p>In 0.4 or later, click <strong class="key">iPad settings</strong> on the PC and pick under <strong class="key">Picture</strong>:</p>
 <ul>
 <li><strong class="key">Automatic</strong> balances sharpness and smoothness for your connection.</li>
 <li><strong class="key">Sharper</strong> makes text crisper on a cable or strong Wi‑Fi.</li>
@@ -264,50 +264,34 @@
 <p>On a slow connection, <strong class="key">Sharper</strong> and <strong class="key">Smoother</strong> drop back to <strong class="key">Automatic</strong> for a while.</p>
 <h2 id="frame-rate"><a href="#frame-rate">Frame rate</a></h2>
 <p>Your PC and iPad use the lower of their two limits, up to 120 fps on ProMotion iPads.</p>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>On an iPad with ProMotion, open the app’s <strong class="key">Settings</strong> on the iPad and set <strong class="key">Frame rate</strong> to 120.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <p><strong class="key">Smoother</strong> sets 120 fps. To pick 30, 60, 90 or 120 fps yourself, open <strong class="key">Settings</strong>, click <strong class="key">Advanced</strong> and change <strong class="key">Frame rate limit</strong>. To cap one iPad, open <strong class="key">iPad settings</strong>, click <strong class="key">Advanced</strong> and change <strong class="key">Frame rate</strong> (<strong class="key">Automatic</strong> follows the PC).</p>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<p>On an iPad with ProMotion, open the app’s <strong class="key">Settings</strong> on the iPad and set <strong class="key">Frame rate</strong> to 120.</p>
 <h2 id="video-format-hevc"><a href="#video-format-hevc">Video format (HEVC)</a></h2>
 <p>EternalMonitor uses H.264 by default and also supports HEVC. If the picture goes black with HEVC, open <strong class="key">Settings</strong> on the PC and click <strong class="key">Advanced</strong>:</p>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>Turn off <strong class="key is-long">Sharper video format (HEVC)</strong>.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <p>Set <strong class="key">Video format</strong> to <strong class="key">Automatic</strong>.</p>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<p>Turn off <strong class="key is-long">Sharper video format (HEVC)</strong>.</p>
 <h2 id="fit-or-fill"><a href="#fit-or-fill">Fit or fill</a></h2>
 <p>When mirroring a screen with a different shape from your iPad, fit shows the whole picture with bars on the edges. Fill uses the whole screen and trims the edges.</p>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>Open the app’s <strong class="key">Settings</strong> on the iPad and set <strong class="key">Picture</strong> to <strong class="key">Fit</strong> or <strong class="key">Fill</strong>.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <p>While you mirror, tap the small bar at the top of the iPad, then <strong class="key">Picture</strong>. It switches between <strong class="key">Show everything</strong> and <strong class="key">Fill the screen</strong>.</p>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<p>Open the app’s <strong class="key">Settings</strong> on the iPad and set <strong class="key">Picture</strong> to <strong class="key">Fit</strong> or <strong class="key">Fill</strong>.</p>
 <h2 id="pc-sound-on-your-ipad"><a href="#pc-sound-on-your-ipad">PC sound on your iPad</a></h2>
 <p>PC sound plays on your iPad. You can mute it and keep the picture. <strong class="key">Drawing mode</strong> mutes sound while on.</p>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>Sound plays when <strong class="key">Stream PC audio</strong> is on in the PC window and <strong class="key">Play PC audio</strong> is on in the iPad’s <strong class="key">Settings</strong>. Turn either off to mute.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <p>Sound plays when the PC window says <strong class="key">Sound on iPad</strong> and <strong class="key">Sound</strong> in the iPad’s top controls says <strong class="key">On this iPad</strong>. Click <strong class="key">Sound on iPad</strong> or change <strong class="key">Sound</strong> on the iPad to mute.</p>
 <p class="shot"><a href="../pictures/picture-and-sound-sound.webp"><img src="../pictures/picture-and-sound-sound.webp" width="1280" height="226" alt="The PC window: click Sound on iPad." loading="lazy" decoding="async"></a></p>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<p>Sound plays when <strong class="key">Stream PC audio</strong> is on in the PC window and <strong class="key">Play PC audio</strong> is on in the iPad’s <strong class="key">Settings</strong>. Turn either off to mute.</p>
 <h2 id="if-the-picture-isnt-smooth"><a href="#if-the-picture-isnt-smooth">If the picture isn’t smooth</a></h2>
 <ul>
 <li>Move closer to your router or switch to 5 GHz Wi‑Fi.</li>
 <li>Connect your PC by Ethernet, or connect your iPad with a USB cable.</li>
-<li>On a VPN or hotspot, open <strong class="key">Settings</strong>, click <strong class="key">Advanced</strong> and set <strong class="key">Packet size</strong> to <strong class="key">1200</strong> in Stable or <strong class="key">Smaller</strong> in the Beta.</li>
+<li>On a VPN or hotspot, open <strong class="key">Settings</strong>, click <strong class="key">Advanced</strong> and set <strong class="key">Packet size</strong> to <strong class="key">Smaller</strong> in 0.4 or later, or <strong class="key">1200</strong> in 0.3.9.</li>
 </ul>
 <p>Still stuttering or freezing? See <a href="../fix-a-problem/">Fix a problem</a>.</p>
         </div>
