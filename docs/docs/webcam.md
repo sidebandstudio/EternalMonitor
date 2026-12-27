@@ -2,8 +2,9 @@
 title: Set up the EternalMonitor camera on Windows 11
 description: Pick EternalMonitor as your camera in Zoom, Teams, Discord, or OBS on Windows 11, switch between front and back cameras, and stop sharing.
 keywords: iphone webcam windows 11, ipad webcam, zoom camera, teams camera, discord camera, obs camera
-beta: true
 ---
+
+Install [EternalMonitor 0.4 or later](install.md) on both devices.
 
 EternalMonitor turns your iPhone or iPad into a free webcam for Zoom, Teams, Discord, OBS, and other apps on Windows 11.
 

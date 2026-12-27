@@ -200,7 +200,7 @@
       <details>
         <summary><span>Drawing</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.500l6 6 6-6"/></svg></summary>
         <div class="side-in">
-          <div class="ver ver-side" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-side" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-side" value="beta"><span>Beta</span></label></div>
+          <div class="ver ver-side is-quiet" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-side" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-side" value="beta"><span>Beta</span></label></div>
           <a class="find" href="/docs/" data-find><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500L20 20"/></svg><span>Search</span><kbd>/</kbd></a>
           <ul class="side-list">
           <li><span>Start</span>
@@ -214,11 +214,11 @@
             <li><a href="../drawing/" aria-current="page">Drawing</a></li>
             <li><a href="../touch-and-keyboard/">Touch and keyboard</a></li>
             <li><a href="../picture-and-sound/">Picture and sound</a></li>
-            <li><a href="../webcam/">Webcam <small class="is-beta">Beta</small></a></li>
-            <li><a href="../deck/">Deck <small class="is-beta">Beta</small></a></li>
+            <li><a href="../webcam/">Webcam</a></li>
+            <li><a href="../deck/">Deck</a></li>
             <li><a href="../iphone/">iPhone</a></li>
             <li><a href="../mac/">Mac</a></li>
-            <li><a href="../ai-agents/">AI agents <small class="is-beta">Beta</small></a></li>
+            <li><a href="../ai-agents/">AI agents</a></li>
           </ul></li>
           <li><span>Help</span>
           <ul>
@@ -250,22 +250,18 @@
     <main id="main" class="doc-main">
       <article class="doc" data-page="drawing">
         <h1>Set up Apple Pencil and Drawing mode</h1>
-        <div class="ver ver-top" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-top" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-top" value="beta"><span>Beta</span></label></div>
+        <div class="ver ver-top is-quiet" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-top" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-top" value="beta"><span>Beta</span></label></div>
         <div class="doc-text">
 <p>Apple Pencil works as a Windows pen with pressure and tilt. No tablet driver is needed, and a USB cable gives the steadiest strokes.</p>
 <h2 id="which-apple-pencils-have-pressure"><a href="#which-apple-pencils-have-pressure">Which Apple Pencils have pressure</a></h2>
 <p>Apple Pencil (1st or 2nd generation) and Apple Pencil Pro send pressure and tilt. Apple Pencil (USB-C) has no pressure sensor, so its strokes stay one width.</p>
 <h2 id="turn-on-drawing-mode"><a href="#turn-on-drawing-mode">Turn on Drawing mode</a></h2>
 <p>Drawing mode ignores your palm and fingers on the canvas and mutes PC audio.</p>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>Open <strong class="key">Settings</strong> on your iPad, turn on <strong class="key">Drawing mode</strong>, and tap <strong class="key">Reconnect now to apply</strong> (or reconnect). Tap the round sliders button in the top right corner for controls.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <p>Click <strong class="key">iPad settings</strong> on the PC and turn on <strong class="key">Drawing mode</strong>. Your iPad reconnects by itself. Switch <strong class="key">Drawing mode</strong> off from the iPad’s top bar or on the PC.</p>
 <p class="shot"><a href="../pictures/drawing-mode.webp"><img src="../pictures/drawing-mode.webp" width="1280" height="196" alt="Drawing mode, under iPad settings in the PC window: turn on its switch." loading="lazy" decoding="async"></a></p>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<p>Open <strong class="key">Settings</strong> on your iPad, turn on <strong class="key">Drawing mode</strong>, and tap <strong class="key">Reconnect now to apply</strong> (or reconnect). Tap the round sliders button in the top right corner for controls.</p>
 <h2 id="set-up-your-art-app"><a href="#set-up-your-art-app">Set up your art app</a></h2>
 <p>Open your art app normally, because running it as administrator can block the pen.</p>
 <ul>
@@ -275,25 +271,21 @@
 <li>Other apps: pick <strong class="key">Windows Ink</strong> in pen or tablet settings.</li>
 </ul>
 <h2 id="use-your-ipad-as-a-graphics-tablet"><a href="#use-your-ipad-as-a-graphics-tablet">Use your iPad as a graphics tablet</a></h2>
-<p>Draw on your iPad while watching your PC monitor, with no picture or sound sent. Stable needs the iPad app from <a href="https://testflight.apple.com/join/ppc9QfXc" target="_blank" rel="noopener">TestFlight</a>.</p>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<ol class="steps">
-<li>In iPad <strong class="key">Settings</strong>, turn on <strong class="key">Control PC</strong> or <strong class="key">Drawing mode</strong>.</li>
-<li>On the PC’s <strong class="key">Stream</strong> page, under <strong class="key">Use the iPad as</strong>, pick <strong class="key">Graphics tablet</strong> and choose a monitor under <strong class="key">Map to</strong>.
-<p class="shot"><a href="../pictures/drawing-graphics-tablet-stable.webp"><img src="../pictures/drawing-graphics-tablet-stable.webp" width="1280" height="179" alt="Use the iPad as, in the PC window: click Graphics tablet." loading="lazy" decoding="async"></a></p></li>
-<li>On the iPad, tap <strong class="key">Active area</strong> to adjust the pad, or <strong class="key">Blank screen</strong> to hide guides (tap the top edge for controls).</li>
-</ol>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p>Draw on your iPad while watching your PC monitor, with no picture or sound sent. Install <a href="../install/">EternalMonitor 0.4 or later</a> on both devices for the current controls.</p>
+<p><strong>In 0.4 and later</strong></p>
 <ol class="steps">
 <li>Click <strong class="key">iPad settings</strong> on the PC and turn on <strong class="key">Touch controls this PC</strong> or <strong class="key">Drawing mode</strong>.</li>
 <li>Choose <strong class="key">Graphics tablet</strong> from the iPad’s top bar or the PC window. With multiple monitors, click one in the PC window.
 <p class="shot"><a href="../pictures/drawing-graphics-tablet.webp"><img src="../pictures/drawing-graphics-tablet.webp" width="1280" height="465" alt="The controls at the top of the iPad: tap Graphics tablet." loading="lazy" decoding="async"></a></p></li>
 <li>Open the top bar again for <strong class="key">Draw with</strong>, <strong class="key">Drawing area</strong>, or <strong class="key">Dim screen</strong> to turn the pad black.</li>
 </ol>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<ol class="steps">
+<li>In iPad <strong class="key">Settings</strong>, turn on <strong class="key">Control PC</strong> or <strong class="key">Drawing mode</strong>.</li>
+<li>On the PC’s <strong class="key">Stream</strong> page, under <strong class="key">Use the iPad as</strong>, pick <strong class="key">Graphics tablet</strong> and choose a monitor under <strong class="key">Map to</strong>.
+<p class="shot"><a href="../pictures/drawing-graphics-tablet-stable.webp"><img src="../pictures/drawing-graphics-tablet-stable.webp" width="1280" height="179" alt="Use the iPad as, in the PC window: click Graphics tablet." loading="lazy" decoding="async"></a></p></li>
+<li>On the iPad, tap <strong class="key">Active area</strong> to adjust the pad, or <strong class="key">Blank screen</strong> to hide guides (tap the top edge for controls).</li>
+</ol>
 <p>Pick <strong class="key">Apple Pencil</strong> (rest your hand on the screen) or <strong class="key">Finger</strong>. Set <strong class="key">Size</strong>, <strong class="key">Horizontal position</strong> and <strong class="key">Vertical position</strong>, keep <strong class="key is-long">Match display proportions</strong> on, and tap <strong class="key">Done</strong>. Tap <strong class="key">Reset area</strong> to reset.</p>
 <p>For osu!, turn on <strong class="key">Move without clicking</strong> to aim with the pointer and click with your keyboard or mouse. It works without Apple Pencil hover.</p>
         </div>

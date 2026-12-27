@@ -820,7 +820,6 @@ html:not(.channel-beta) #windows-beta,
 .beta-note { display: none; align-self: center; grid-column: 2; grid-row: 1; max-width: 34em; margin-block: 0; margin-inline-start: 18px; color: #c9cff5; line-height: 1.4; }
 .channel-beta .beta-hint { grid-column: 2; grid-row: 1; }
 .channel-beta .channel-row > .beta-note, noscript .beta-note { display: block; margin-top: 0; }
-.needs-beta .beta-note:not(.beta-why), html:not(.needs-beta) .beta-note.beta-why.beta-why { display: none; }
 @media (max-width: 560px) { .channel-beta .channel-row > .beta-note { grid-column: 1 / -1; grid-row: 2; margin: 12px 0 0; } }
 .channel-beta .dl-qr svg { background: #c3cbff; }
 

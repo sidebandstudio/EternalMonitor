@@ -200,7 +200,7 @@
       <details>
         <summary><span>iPhone</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.500l6 6 6-6"/></svg></summary>
         <div class="side-in">
-          <div class="ver ver-side is-quiet" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-side" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-side" value="beta"><span>Beta</span></label></div>
+          <div class="ver ver-side" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-side" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-side" value="beta"><span>Beta</span></label></div>
           <a class="find" href="/docs/" data-find><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500L20 20"/></svg><span>Search</span><kbd>/</kbd></a>
           <ul class="side-list">
           <li><span>Start</span>
@@ -214,11 +214,11 @@
             <li><a href="../drawing/">Drawing</a></li>
             <li><a href="../touch-and-keyboard/">Touch and keyboard</a></li>
             <li><a href="../picture-and-sound/">Picture and sound</a></li>
-            <li><a href="../webcam/">Webcam <small class="is-beta">Beta</small></a></li>
-            <li><a href="../deck/">Deck <small class="is-beta">Beta</small></a></li>
+            <li><a href="../webcam/">Webcam</a></li>
+            <li><a href="../deck/">Deck</a></li>
             <li><a href="../iphone/" aria-current="page">iPhone</a></li>
             <li><a href="../mac/">Mac</a></li>
-            <li><a href="../ai-agents/">AI agents <small class="is-beta">Beta</small></a></li>
+            <li><a href="../ai-agents/">AI agents</a></li>
           </ul></li>
           <li><span>Help</span>
           <ul>
@@ -250,7 +250,7 @@
     <main id="main" class="doc-main">
       <article class="doc" data-page="iphone">
         <h1>Set up EternalMonitor on an iPhone or iPhone Duo</h1>
-        <div class="ver ver-top is-quiet" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-top" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-top" value="beta"><span>Beta</span></label></div>
+        <div class="ver ver-top" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-top" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-top" value="beta"><span>Beta</span></label></div>
         <div class="doc-text">
 <p>EternalMonitor turns your iPhone or iPhone Duo into a second screen for your Windows PC or Mac, over Wi‑Fi or a USB cable. It is free forever, open source under the MIT license, with no account.</p>
 <h2 id="what-you-need"><a href="#what-you-need">What you need</a></h2>
@@ -261,12 +261,22 @@
 </ul>
 <p>The same app works on iPad, iPhone and iPhone Duo.</p>
 <h2 id="set-it-up"><a href="#set-it-up">Set it up</a></h2>
+<div class="v v-stable">
+<p class="v-mark"><strong>In Stable</strong></p>
 <ol class="steps">
-<li>Download the Windows or Mac installer from <a href="/download.html?channel=beta">eternalmonitor.dev/download.html?channel=beta</a> and install it.</li>
-<li>Install <strong class="key">TestFlight</strong> from the App Store on your iPhone, open the <a href="https://testflight.apple.com/join/ppc9QfXc" target="_blank" rel="noopener">EternalMonitor beta invite</a>, and tap <strong class="key">Accept</strong>, then <strong class="key">Install</strong>.</li>
-<li>Open EternalMonitor on your iPhone and tap <strong class="key">Find my computer</strong>. Tap your computer and type the six digits it shows, or plug in a USB cable.</li>
-<li>In the picture of your desk on your computer, drag your iPhone to where it sits. Drag a window past that edge of your monitor.</li>
+<li>Install EternalMonitor on your <a href="/download.html">Windows PC</a> or <a href="/download.html#mac">Mac</a>.</li>
+<li>On your iPhone, open <a href="https://apps.apple.com/app/id6774838098" target="_blank" rel="noopener">EternalMonitor on the App Store</a> and tap <strong class="key">Get</strong>.</li>
 </ol>
+</div>
+<div class="v v-beta">
+<p class="v-mark"><strong>In the Beta</strong></p>
+<ol class="steps">
+<li>Install the Beta on your <a href="/download.html?channel=beta">Windows PC</a> or <a href="/download.html?channel=beta#mac">Mac</a>.</li>
+<li>On your iPhone, install <strong class="key">TestFlight</strong>, open the <a href="https://testflight.apple.com/join/ppc9QfXc" target="_blank" rel="noopener">EternalMonitor beta invite</a> and tap <strong class="key">Accept</strong>, then <strong class="key">Install</strong>.</li>
+</ol>
+</div>
+<p>Open EternalMonitor on your iPhone and tap <strong class="key">Find my computer</strong>. Tap your computer and type the six digits it shows, or plug in a USB cable.</p>
+<p>In the picture of your desk on your computer, drag your iPhone to where it sits. Drag a window past that edge of your monitor.</p>
 <h2 id="on-an-iphone-duo"><a href="#on-an-iphone-duo">On an iPhone Duo</a></h2>
 <p>Fold or unfold your iPhone Duo at any time. The picture follows by itself.</p>
 <p>iPhone Duo works only with Apple Pencil (USB-C), which has no pressure sensor.</p>

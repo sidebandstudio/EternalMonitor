@@ -2,8 +2,9 @@
 title: Let your AI agent look after it
 description: Connect Claude, Codex, Cursor, or another MCP AI agent to EternalMonitor on Windows or Mac to adjust your screen and Deck buttons.
 keywords: ai agent, mcp server, claude code, codex, cursor, copilot, gemini cli, antigravity
-beta: true
 ---
+
+Install [EternalMonitor 0.4 or later](install.md) on both devices.
 
 You can connect an AI agent like Claude, Codex, or Cursor to EternalMonitor on Windows or Mac to check your stream, change screen settings, and manage Deck buttons.
 

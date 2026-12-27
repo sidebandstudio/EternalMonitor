@@ -16,11 +16,11 @@ A supervisor owns pipeline generations, watchdogs and restart backoff. Driver ca
 
 ## Transport, repair and bitrate
 
-Encoded access units move through a bounded channel so arbitrary P-frames are never dropped mid-GOP. Over Wi-Fi, the host splits each frame into numbered UDP datagrams (up to 1400 bytes) carrying session, epoch, frame sequence and timestamp headers. Over USB, those same datagrams travel through a length-prefixed EMLINK v1 tunnel to loopback port `9877` on the device. On Windows, the host talks to Apple's `usbmuxd` service on `127.0.0.1:27015`, and in the Beta it reaches the device directly when that service isn't running.
+Encoded access units move through a bounded channel so arbitrary P-frames are never dropped mid-GOP. Over Wi-Fi, the host splits each frame into numbered UDP datagrams (up to 1400 bytes) carrying session, epoch, frame sequence and timestamp headers. Over USB, those same datagrams travel through a length-prefixed EMLINK v1 tunnel to loopback port `9877` on the device. On Windows, the host talks to Apple's `usbmuxd` service on `127.0.0.1:27015`, and in 0.4 or later it reaches the device directly when that service isn't running.
 
 On Wi-Fi, the host keeps the last 96 frames (up to 12 MiB) in a per-session history. When the device sees a later fragment arrive before an earlier one, it sends a NACK immediately and holds up to eight frames behind the gap for an RTT-aware 8 to 25 ms repair window. Every 500 ms, the device sends a `RECEIVER_REPORT` with loss, repair, queue and jitter counters, and the host adapts bitrate across a 4 to 50 Mbps ladder.
 
-Pairing controls who may connect on Wi-Fi; USB trusts physical access. Between 0.4 and newer (the Beta), connections are encrypted. With an older version on either side, local network traffic isn't encrypted.
+Pairing controls who may connect on Wi-Fi; USB trusts physical access. Connections are encrypted when both devices run 0.4 or later. With an older version on either side, local network traffic isn't encrypted.
 
 ## Decode, display and audio
 
@@ -30,7 +30,7 @@ For audio, Windows captures the default render endpoint with WASAPI loopback, re
 
 ## Input back to the computer
 
-Touch coordinates are normalized inside the active video rectangle (excluding letterbox bars) and mapped onto the desktop. Hardware keyboards send USB HID page `0x07` usages and UTF-16 text. Apple Pencil samples bypass touch throttling and arrive on Windows through a native `PT_PEN` device via `InjectSyntheticPointerInput` with pressure, signed tilt and hover. On a Mac they arrive as tablet pointer events that carry pressure and tilt. In the Beta, the same session also carries Deck button state and the Windows 11 virtual webcam feed.
+Touch coordinates are normalized inside the active video rectangle (excluding letterbox bars) and mapped onto the desktop. Hardware keyboards send USB HID page `0x07` usages and UTF-16 text. Apple Pencil samples bypass touch throttling and arrive on Windows through a native `PT_PEN` device via `InjectSyntheticPointerInput` with pressure, signed tilt and hover. On a Mac they arrive as tablet pointer events that carry pressure and tilt. In 0.4 and later, the same session also carries Deck button state and the Windows 11 virtual webcam feed.
 
 ## Read deeper
 

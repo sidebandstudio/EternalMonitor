@@ -88,7 +88,7 @@ const copy = page => page.evaluate(() => {
 });
 const diff = (a, b) => Object.keys(a).filter(k => a[k] !== b[k]).slice(0, 3).map(k => [k, a[k], b[k]]);
 
-const ENGLISH = { 'index.html': 'Your Windows PC, on your iPad.', 'download.html': null, 'privacy.html': 'Privacy' };
+const ENGLISH = { 'index.html': 'Use your iPad as a second screen for Windows and Mac', 'download.html': null, 'privacy.html': 'Privacy and diagnostics' };
 
 (async () => {
   const browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL === '' ? {} : { channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' });
@@ -375,6 +375,56 @@ const ENGLISH = { 'index.html': 'Your Windows PC, on your iPad.', 'download.html
     const en = await state(v.page);
     check(en.lang === 'en' && en.saved === 'en' && en.h1 === ENGLISH[name] && !en.toggleShown && en.switcher === 'English',
       `${start}: the English link opens the English page and saves English`, en);
+    await done(v);
+  }
+
+  // Observe the inline choice before deferred scripts run, then the fully loaded page.
+  {
+    const v = await open(browser);
+    await v.page.addInitScript(() => {
+      document.addEventListener('readystatechange', () => {
+        if (document.readyState === 'interactive') {
+          window.firstChannel = document.documentElement.classList.contains('channel-beta') ? 'beta' : 'stable';
+        }
+      });
+    });
+    for (const [link, expected] of [
+      ['#ipad', 'beta'], ['?channel=#ipad', 'stable'], ['?channel=unknown#ipad', 'stable'],
+      ['?channel=stable&channel=beta#ipad', 'stable'], ['?channel=nightly#mac', 'beta'],
+      ['?channel=%62eta#iphone', 'beta'], ['?channel=stable#ipad', 'stable'],
+    ]) {
+      await v.page.goto(SITE + 'ar/download.html' + link, { waitUntil: 'load' });
+      const choices = await v.page.evaluate(() => [
+        window.firstChannel, document.querySelector('[data-channel][aria-current="page"]').dataset.channel,
+        new URL(document.querySelector('[data-i18n="download.lead"] a').href).searchParams.get('version'),
+      ]);
+      check(choices.every(c => c === expected), link + ' keeps ' + expected + ' from first paint', choices);
+    }
+    await done(v);
+  }
+
+  // Mac and iPhone have Stable downloads too. Keep the chosen pair across channel changes.
+  {
+    const v = await open(browser);
+    const visible = () => v.page.$$eval('#pick .dl-opt a.btn', links => links
+      .filter(a => a.getClientRects().length).map(a => a.href));
+    for (const device of ['mac', 'iphone']) {
+      await v.page.goto(SITE + 'download.html#' + device, { waitUntil: 'load' });
+      const urls = await visible();
+      check(urls.length === 2 && urls.some(url => device === 'mac' ? url.endsWith('.dmg') : url.startsWith('https://apps.apple.com/')),
+        device + ' link opens Stable', urls);
+    }
+    await v.page.click('label:has(input[value="mac"])');
+    for (const channel of ['beta', 'stable']) {
+      await v.page.click('[data-channel="' + channel + '"]');
+      const urls = await visible();
+      const beta = channel === 'beta';
+      const guide = await v.page.locator('[data-i18n="download.lead"] a').evaluate(a => a.href);
+      check(guide === SITE + 'docs/install/?version=' + channel, channel + ' opens the matching setup guide', guide);
+      check(urls.length === 2 && urls[0].endsWith(beta ? '/mac-beta' : '.dmg') &&
+        urls[1].startsWith(beta ? 'https://testflight.apple.com/' : 'https://apps.apple.com/'),
+        channel + ' keeps Mac and iPhone and changes both links', urls);
+    }
     await done(v);
   }
 

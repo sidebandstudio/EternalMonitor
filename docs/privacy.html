@@ -181,7 +181,7 @@
     <section class="container posts policy">
       <article class="post" id="what-is-sent" aria-labelledby="what-is-sent-title">
         <h2 id="what-is-sent-title">What the apps send</h2>
-        <p>Automatic sharing is on by default in the Windows app and in the app for iPad and iPhone. The Mac Beta sends nothing by itself. While the other apps run, they send diagnostics to EternalMonitor support. If an upload can't get through, it is kept on the device and sent after reconnecting or the next time the app opens.</p>
+        <p>Automatic sharing is on by default in the Windows app and in the app for iPad and iPhone. The Mac app sends nothing by itself. While the other apps run, they send diagnostics to EternalMonitor support. If an upload can't get through, it is kept on the device and sent after reconnecting or the next time the app opens.</p>
         <ul class="post-list">
           <li>Device details, such as app version, iPad or iPhone model, Windows version and graphics hardware.</li>
           <li>Session and connection attempt summaries, including whether a picture appeared, how long it took, and why a connection ended. After a timeout, the iPad can report the connection type, whether it found the PC and whether the address looked local. After a Windows update, the PC can report when the iPad first confirms it received video.</li>
@@ -204,12 +204,12 @@
 
       <article class="post" id="private-connection" aria-labelledby="private-connection-title">
         <h2 id="private-connection-title">Private connection</h2>
-        <p>The picture, the sound and what you type go straight between your computer and your iPad or iPhone, not through us. In the newest 0.4 Beta they are encrypted when both sides have it. In Stable, or with an older version on one side, they are not encrypted.</p>
+        <p>The picture, the sound and what you type go straight between your computer and your iPad or iPhone, not through us. They are encrypted when both devices use version 0.4 or later. Earlier versions send them without encryption.</p>
       </article>
 
       <article class="post" id="camera" aria-labelledby="camera-title">
         <h2 id="camera-title">Your iPad or iPhone as a camera</h2>
-        <p>In the newest 0.4 Beta, programs on a Windows 11 PC, such as Zoom, can use the camera of your iPad or iPhone. Your device asks you each time. The camera stays off until you choose <strong>Front</strong> or <strong>Back</strong>. It turns off when you tap <strong>Stop</strong>, leave the app or lose the connection, and when the program no longer uses it.</p>
+        <p>With version 0.4 or later, programs on a Windows 11 PC, such as Zoom, can use the camera of your iPad or iPhone. Your device asks you each time. The camera stays off until you choose <strong>Front</strong> or <strong>Back</strong>. It turns off when you tap <strong>Stop</strong>, leave the app or lose the connection, and when the program no longer uses it.</p>
         <p>The pictures go over the private connection to your PC, and there to the program. No sound is sent. EternalMonitor doesn't save the pictures and doesn't send them to us. What the program does with them, such as showing them in your call, is up to that program.</p>
         <p>To switch this off, open <strong>Settings</strong> in the app on your iPad or iPhone and turn off <strong>Camera for video calls</strong>.</p>
       </article>
@@ -239,9 +239,9 @@
         <h2 id="turn-off-title">Turn sharing off</h2>
         <div class="post-update">
           <dl>
-            <div><dt>Windows</dt><dd>Open <strong>Settings</strong>. Under <strong>Support diagnostics</strong>, turn off <strong>Automatically share diagnostics</strong>.</dd></div>
-            <div><dt>iPad</dt><dd>Open <strong>Settings</strong>, then <strong>Support</strong>, then <strong>Diagnostics</strong>, and turn off <strong>Automatically share diagnostics</strong>.</dd></div>
-            <div><dt>0.4 Beta</dt><dd>Turn off <strong>Share technical details</strong>. On the PC it is in <strong>Settings</strong>. On the iPad or iPhone, open <strong>Settings</strong>, then <strong>Advanced</strong>, then <strong>Diagnostics</strong>.</dd></div>
+            <div><dt>Windows 0.3</dt><dd>Open <strong>Settings</strong>. Under <strong>Support diagnostics</strong>, turn off <strong>Automatically share diagnostics</strong>.</dd></div>
+            <div><dt>iPad 0.3</dt><dd>Open <strong>Settings</strong>, then <strong>Support</strong>, then <strong>Diagnostics</strong>, and turn off <strong>Automatically share diagnostics</strong>.</dd></div>
+            <div><dt>0.4 and later</dt><dd>Turn off <strong>Share technical details</strong>. On the PC it is in <strong>Settings</strong>. On the iPad or iPhone, open <strong>Settings</strong>, then <strong>Advanced</strong>, then <strong>Diagnostics</strong>.</dd></div>
           </dl>
         </div>
         <p>Turning it off clears anything waiting to upload. Diagnostics already sent are deleted on the schedule above. You can still export or copy a report yourself, and it only reaches us if you send it.</p>
@@ -253,9 +253,9 @@
         <p>Find the ID on each device. To delete diagnostics for both your PC and iPad, send both IDs.</p>
         <div class="post-update">
           <dl>
-            <div><dt>Windows</dt><dd>In <strong>Settings</strong>, under <strong>Automatically share diagnostics</strong>, write down the 32 characters after <code>installation_id=</code>. You can also click <strong>Send feedback</strong>, then <strong>Copy with logs</strong> to copy a report that includes the ID.</dd></div>
-            <div><dt>iPad</dt><dd>Open <strong>Settings</strong>, then <strong>Support</strong>, then <strong>Diagnostics</strong>. Copy the <strong>Support ID</strong> if you see it. Otherwise, tap <strong>Copy diagnostics</strong> and send us the copy.</dd></div>
-            <div><dt>0.4 Beta</dt><dd>On the PC, open <strong>Settings</strong>. Under <strong>Share technical details</strong>, click <strong>See what is shared</strong> to find the ID. On the iPad or iPhone, open <strong>Settings</strong>, then <strong>Advanced</strong>, then <strong>Diagnostics</strong>.</dd></div>
+            <div><dt>Windows 0.3</dt><dd>In <strong>Settings</strong>, under <strong>Automatically share diagnostics</strong>, write down the 32 characters after <code>installation_id=</code>. You can also click <strong>Send feedback</strong>, then <strong>Copy with logs</strong> to copy a report that includes the ID.</dd></div>
+            <div><dt>iPad 0.3</dt><dd>Open <strong>Settings</strong>, then <strong>Support</strong>, then <strong>Diagnostics</strong>. Copy the <strong>Support ID</strong> if you see it. Otherwise, tap <strong>Copy diagnostics</strong> and send us the copy.</dd></div>
+            <div><dt>0.4 and later</dt><dd>On the PC, open <strong>Settings</strong>. Under <strong>Share technical details</strong>, click <strong>See what is shared</strong> to find the ID. On the iPad or iPhone, open <strong>Settings</strong>, then <strong>Advanced</strong>, then <strong>Diagnostics</strong>.</dd></div>
           </dl>
         </div>
         <p>Email the IDs to <a href="mailto:hello@sideband.studio">hello@sideband.studio</a>. We’ll delete everything stored under them. Copies in backups are gone within 7 days.</p>

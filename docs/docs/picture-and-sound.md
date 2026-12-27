@@ -8,7 +8,7 @@ Adjust picture sharpness and frame rate, fit the picture to your iPad, and turn 
 
 ## Smoother or sharper
 
-In the Beta, click **iPad settings** on the PC and pick under **Picture**:
+In 0.4 or later, click **iPad settings** on the PC and pick under **Picture**:
 
 - **Automatic** balances sharpness and smoothness for your connection.
 - **Sharper** makes text crisper on a cable or strong Wi-Fi.
@@ -22,80 +22,56 @@ On a slow connection, **Sharper** and **Smoother** drop back to **Automatic** fo
 
 Your PC and iPad use the lower of their two limits, up to 120 fps on ProMotion iPads.
 
-<!-- stable -->
-
-**In Stable**
-
-On an iPad with ProMotion, open the app's **Settings** on the iPad and set **Frame rate** to 120.
-
-<!-- beta -->
-
-**In the Beta**
+**In 0.4 and later**
 
 **Smoother** sets 120 fps. To pick 30, 60, 90 or 120 fps yourself, open **Settings**, click **Advanced** and change **Frame rate limit**. To cap one iPad, open **iPad settings**, click **Advanced** and change **Frame rate** (**Automatic** follows the PC).
 
-<!-- end -->
+**In 0.3.9**
+
+On an iPad with ProMotion, open the app's **Settings** on the iPad and set **Frame rate** to 120.
 
 ## Video format (HEVC)
 
 EternalMonitor uses H.264 by default and also supports HEVC. If the picture goes black with HEVC, open **Settings** on the PC and click **Advanced**:
 
-<!-- stable -->
-
-**In Stable**
-
-Turn off **Sharper video format (HEVC)**.
-
-<!-- beta -->
-
-**In the Beta**
+**In 0.4 and later**
 
 Set **Video format** to **Automatic**.
 
-<!-- end -->
+**In 0.3.9**
+
+Turn off **Sharper video format (HEVC)**.
 
 ## Fit or fill
 
 When mirroring a screen with a different shape from your iPad, fit shows the whole picture with bars on the edges. Fill uses the whole screen and trims the edges.
 
-<!-- stable -->
-
-**In Stable**
-
-Open the app's **Settings** on the iPad and set **Picture** to **Fit** or **Fill**.
-
-<!-- beta -->
-
-**In the Beta**
+**In 0.4 and later**
 
 While you mirror, tap the small bar at the top of the iPad, then **Picture**. It switches between **Show everything** and **Fill the screen**.
 
-<!-- end -->
+**In 0.3.9**
+
+Open the app's **Settings** on the iPad and set **Picture** to **Fit** or **Fill**.
 
 ## PC sound on your iPad
 
 PC sound plays on your iPad. You can mute it and keep the picture. **Drawing mode** mutes sound while on.
 
-<!-- stable -->
-
-**In Stable**
-
-Sound plays when **Stream PC audio** is on in the PC window and **Play PC audio** is on in the iPad's **Settings**. Turn either off to mute.
-
-<!-- beta -->
-
-**In the Beta**
+**In 0.4 and later**
 
 Sound plays when the PC window says **Sound on iPad** and **Sound** in the iPad's top controls says **On this iPad**. Click **Sound on iPad** or change **Sound** on the iPad to mute.
 
 ![The PC window: click Sound on iPad.](pictures/picture-and-sound-sound.webp)
 
-<!-- end -->
+**In 0.3.9**
+
+Sound plays when **Stream PC audio** is on in the PC window and **Play PC audio** is on in the iPad's **Settings**. Turn either off to mute.
 
 ## If the picture isn't smooth
 
 - Move closer to your router or switch to 5 GHz Wi-Fi.
 - Connect your PC by Ethernet, or connect your iPad with a USB cable.
-- On a VPN or hotspot, open **Settings**, click **Advanced** and set **Packet size** to **1200** in Stable or **Smaller** in the Beta.
+- On a VPN or hotspot, open **Settings**, click **Advanced** and set **Packet size** to **Smaller** in 0.4 or later, or **1200** in 0.3.9.
 
 Still stuttering or freezing? See [Fix a problem](fix-a-problem.md).

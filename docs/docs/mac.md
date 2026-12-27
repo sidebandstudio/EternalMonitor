@@ -13,9 +13,23 @@ EternalMonitor turns your iPad, iPhone or iPhone Duo into a second screen for yo
 
 ## Install on your Mac
 
-1. Download the `.dmg` file from [eternalmonitor.dev/download.html?channel=beta](https://eternalmonitor.dev/download.html?channel=beta).
-2. Open it, drag **EternalMonitor** to **Applications**, and open it there. When macOS asks, choose **Open**.
-3. Install **TestFlight** on your iPad or iPhone, open the [EternalMonitor beta invite](https://testflight.apple.com/join/ppc9QfXc), and tap **Accept**, then **Install**.
+<!-- stable -->
+
+**In Stable**
+
+1. Download the `.dmg` file from the [Mac download page](https://eternalmonitor.dev/download.html#mac).
+2. Open it, drag **EternalMonitor** to **Applications** and open it there. When macOS asks, choose **Open**.
+3. On your iPad or iPhone, open [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098) and tap **Get**.
+
+<!-- beta -->
+
+**In the Beta**
+
+1. Download the `.dmg` file from the [Mac download page](https://eternalmonitor.dev/download.html?channel=beta#mac).
+2. Open it, drag **EternalMonitor** to **Applications** and open it there. When macOS asks, choose **Open**.
+3. On your iPad or iPhone, install **TestFlight**, open the [EternalMonitor beta invite](https://testflight.apple.com/join/ppc9QfXc) and tap **Accept**, then **Install**.
+
+<!-- end -->
 
 ## Allow the three permissions
 
@@ -41,4 +55,4 @@ EternalMonitor turns your iPad, iPhone or iPhone Duo into a second screen for yo
 
 The [webcam](webcam.md), **Touchscreen**, **Drawing mode** and **Graphics tablet** are for Windows.
 
-To update, download the newest version from [eternalmonitor.dev/download.html?channel=beta](https://eternalmonitor.dev/download.html?channel=beta).
+To update, follow the [Mac update steps](update.md#on-a-mac).

@@ -66,7 +66,7 @@ class RealSiteTest(unittest.TestCase):
                     self.assertIn("only-beta", beta["class"].split())
                     self.assertTrue(beta["href"].startswith("https://testflight.apple.com/join/"))
 
-    def test_the_betas_are_offered_in_every_language(self):
+    def test_mac_and_iphone_downloads_keep_stable_and_beta_separate(self):
         testflight = "https://testflight.apple.com/join/ppc9QfXc"
         mac = "https://github.com/sidebandstudio/EternalMonitor/releases/tag/mac-beta"
         for name, lang, text in self.pages():
@@ -78,11 +78,32 @@ class RealSiteTest(unittest.TestCase):
                                                  else n.attrs.get("id") in ("mac", "iphone"))]
                 buttons = [n.attrs["href"] for section in sections for n in section.walk()
                            if n.tag == "a" and "btn" in n.attrs.get("class", "").split()]
-                self.assertEqual(buttons, ["download.html#mac" if home else mac, testflight])
+                store = "https://apps.apple.com/app/id6774838098"
+                if home:
+                    self.assertEqual(buttons, ["download.html#mac", store])
+                else:
+                    stable, beta = "only-stable", "only-beta"
+                    self.assertRegex(buttons[0], r"^https://github\.com/sidebandstudio/EternalMonitor/releases/download/v(\d+\.\d+\.\d+)/EternalMonitor-\1\.dmg$")
+                    self.assertEqual(buttons[1:], [mac, store, testflight])
+                    channels = [n.attrs["class"].split() for section in sections for n in section.walk()
+                                if n.tag == "a" and "btn" in n.attrs.get("class", "").split()]
+                    for classes, channel in zip(channels, [stable, beta, stable, beta]):
+                        self.assertEqual(set(classes) & {stable, beta}, {channel})
                 if not home:
                     joins = [n.attrs["href"] for n in nodes if "testflight.apple.com/join" in n.attrs.get("href", "")]
                     self.assertEqual(set(joins), {testflight})
                     self.assertEqual(sum(n.attrs.get("id") == "mac" for n in nodes), 1)
+
+    def test_usb_and_help_answers_distinguish_old_and_new_windows_versions(self):
+        for name, lang, text in self.pages():
+            if name != "index.html":
+                continue
+            answers = {node.attrs.get("data-i18n"): node.text() for node in site_i18n.Tree(text).root.walk()
+                       if node.tag == "p"}
+            for key in ("index.faq.usb.a", "index.faq.broken.a"):
+                with self.subTest(lang=lang, key=key):
+                    self.assertIn("0.3.9", answers[key])
+                    self.assertIn("0.4", answers[key])
 
     def test_readmes_offer_current_windows_and_store_downloads_in_every_language(self):
         root = DOCS.parent

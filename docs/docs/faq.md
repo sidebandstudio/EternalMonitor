@@ -44,11 +44,11 @@ EternalMonitor works on any iPad running iPadOS 17 or later. That covers every i
 
 ### Does EternalMonitor work on a Mac?
 
-Yes, with an Apple chip, M1 or later, and macOS 14 or later. Get the Beta on your Mac and on your iPad or iPhone. Macs with an Intel chip aren't supported.
+Yes, with an Apple chip, M1 or later, and macOS 14 or later. Follow the [Mac setup guide](mac.md) for version 0.4 or later. Macs with an Intel chip aren't supported.
 
 ### Does EternalMonitor work with an iPhone?
 
-Yes, any iPhone or iPhone Duo with iOS 17 or later: iPhone XS, iPhone XR, iPhone SE 2nd generation and newer. Get the Beta on your iPhone and on your Windows PC or Mac.
+Yes, any iPhone or iPhone Duo with iOS 17 or later: iPhone XS, iPhone XR, iPhone SE 2nd generation and newer. Follow the [iPhone setup guide](iphone.md) for version 0.4 or later.
 
 ### Can I use more than one iPad at a time?
 
@@ -58,7 +58,7 @@ No. EternalMonitor connects to one iPad or iPhone per computer at a time. Discon
 
 ### Does EternalMonitor work without Wi-Fi?
 
-Yes. EternalMonitor works over a USB data cable without Wi-Fi, giving you a steadier picture and charging your device from a USB-C port. In Stable on Windows, USB requires Apple's free **Apple Devices** app open on Windows 10 version 22H2 or Windows 11. In the Beta, no Apple app is needed first, though your PC needs the internet the first time.
+Yes. EternalMonitor works over a USB data cable without Wi-Fi, giving you a steadier picture and charging your device from a USB-C port. On Windows, version 0.4 or later needs internet access the first time you connect by USB. You don't need an Apple app. With 0.3.9, keep **Apple Devices** open on Windows 10 version 22H2 or Windows 11.
 
 ### Does Apple Pencil pressure work in EternalMonitor?
 
@@ -66,8 +66,8 @@ Yes, with tilt too. On Windows it reaches drawing apps through Windows Ink. On a
 
 ### How smooth is the picture in EternalMonitor?
 
-EternalMonitor streams at up to 120 frames per second on an iPad with ProMotion, limited by the slower of your computer and iPad. Choose **Smoother** under **iPad settings** in the Beta, or set **Frame rate** to **120** in Stable.
+EternalMonitor streams at up to 120 frames per second on an iPad with ProMotion, limited by the slower of your computer and iPad. Choose **Smoother** under **iPad settings** in 0.4 or later. In 0.3.9, set **Frame rate** to **120**.
 
 ### Is my connection encrypted in EternalMonitor?
 
-EternalMonitor encrypts your picture, sound, and input when both devices run version 0.4 or newer in the Beta. In Stable, or when either device runs an older version, the Wi-Fi stream isn't encrypted, so use a trusted network or a USB cable.
+EternalMonitor encrypts your picture, sound, and input when both devices run version 0.4 or later. If either device has an older version, use a trusted network or a USB cable.

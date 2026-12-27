@@ -9,9 +9,9 @@ Install one app on your computer and one on your iPad or iPhone. EternalMonitor 
 ## What you need
 
 - A 64-bit PC with Windows 10 version 1809 or later, or Windows 11, and NVIDIA, AMD or Intel graphics. Mirror works on both. Second screen is built for Windows 11 and works on some Windows 10 PCs.
-- An iPad with iPadOS 17 or later (every iPad from 2018 onward, plus 2017 iPad Pro models).
-- The same Wi-Fi network (not a guest network), or a USB cable that carries data.
-- For a Mac, iPhone or iPhone Duo, use the Beta on both devices. See [Use your iPad or iPhone with a Mac](mac.md) or [Use your iPhone as a second screen](iphone.md).
+- Or a [Mac with an Apple chip](mac.md) and macOS 14 or later.
+- An iPad with iPadOS 17 or later, or an [iPhone or iPhone Duo](iphone.md) with iOS 17 or later.
+- The same Wi-Fi network on both devices, or a USB cable that carries data. On Windows, 0.4 or later needs internet access the first time you connect by USB. With 0.3.9, keep Apple Devices open on your PC.
 
 ## Install on your PC
 
@@ -19,21 +19,19 @@ Install one app on your computer and one on your iPad or iPhone. EternalMonitor 
 
 **In Stable**
 
-1. Go to [eternalmonitor.dev/download.html](https://eternalmonitor.dev/download.html) and click **Download for Windows**.
-2. Open `EternalMonitor-Setup.exe` and click **Yes** when Windows asks for permission.
-3. Pick your language, click **OK** and follow the steps.
-4. If Windows asks **Would you like to install this device software?**, click **Install**.
-5. Leave **Launch EternalMonitor now** ticked and click **Finish**. Finish the short setup or click **Skip setup**.
+On the [download page](https://eternalmonitor.dev/download.html), choose **Download for Windows**.
 
 <!-- beta -->
 
 **In the Beta**
 
-1. Go to [eternalmonitor.dev/download.html?channel=beta](https://eternalmonitor.dev/download.html?channel=beta) and click **Get the Beta for Windows**.
-2. Open the downloaded installer and click **Yes** when Windows asks for permission.
-3. Click **Install**. If Windows asks **Would you like to install this device software?**, click **Install** again. EternalMonitor opens by itself.
+On the [Beta download page](https://eternalmonitor.dev/download.html?channel=beta), choose **Get the Beta for Windows**.
 
 <!-- end -->
+
+1. Open the installer and click **Yes** when Windows asks for permission.
+2. Click **Install**, or **Update** if you already have EternalMonitor.
+3. If Windows asks about device software, click **Install** again. EternalMonitor opens by itself.
 
 ### If you see a blue Windows window
 
@@ -45,13 +43,17 @@ If Microsoft Edge warns about the download, click **Keep**. If **Windows protect
 
 The installer is signed by Ali Younes, though Windows can still warn on a new download. Continue only if you downloaded it from eternalmonitor.dev.
 
-## Install on your iPad
+## Install on your Mac
+
+Open the [Mac setup guide](mac.md) to download the disk image and allow screen recording.
+
+## Install on your iPad or iPhone
 
 <!-- stable -->
 
 **In Stable**
 
-1. Open [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098) on your iPad.
+1. Open [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098) on your iPad or iPhone.
 2. Tap **Get**, then **Open**.
 
 <!-- beta -->
@@ -64,4 +66,4 @@ The installer is signed by Ali Younes, though Windows can still warn on a new do
 
 <!-- end -->
 
-Next: [Connect your iPad](connect.md).
+Next, [connect your iPad](connect.md) or [set up your iPhone](iphone.md).

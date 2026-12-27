@@ -200,7 +200,7 @@
       <details>
         <summary><span>Connect</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.500l6 6 6-6"/></svg></summary>
         <div class="side-in">
-          <div class="ver ver-side" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-side" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-side" value="beta"><span>Beta</span></label></div>
+          <div class="ver ver-side is-quiet" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-side" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-side" value="beta"><span>Beta</span></label></div>
           <a class="find" href="/docs/" data-find><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500L20 20"/></svg><span>Search</span><kbd>/</kbd></a>
           <ul class="side-list">
           <li><span>Start</span>
@@ -214,11 +214,11 @@
             <li><a href="../drawing/">Drawing</a></li>
             <li><a href="../touch-and-keyboard/">Touch and keyboard</a></li>
             <li><a href="../picture-and-sound/">Picture and sound</a></li>
-            <li><a href="../webcam/">Webcam <small class="is-beta">Beta</small></a></li>
-            <li><a href="../deck/">Deck <small class="is-beta">Beta</small></a></li>
+            <li><a href="../webcam/">Webcam</a></li>
+            <li><a href="../deck/">Deck</a></li>
             <li><a href="../iphone/">iPhone</a></li>
             <li><a href="../mac/">Mac</a></li>
-            <li><a href="../ai-agents/">AI agents <small class="is-beta">Beta</small></a></li>
+            <li><a href="../ai-agents/">AI agents</a></li>
           </ul></li>
           <li><span>Help</span>
           <ul>
@@ -250,44 +250,32 @@
     <main id="main" class="doc-main">
       <article class="doc" data-page="connect">
         <h1>Connect your iPad</h1>
-        <div class="ver ver-top" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-top" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-top" value="beta"><span>Beta</span></label></div>
+        <div class="ver ver-top is-quiet" role="radiogroup" aria-label="Version" data-ver><label><input type="radio" name="ver-top" value="stable" checked><span>Stable</span></label><label><input type="radio" name="ver-top" value="beta"><span>Beta</span></label></div>
         <div class="doc-text">
 <p>Open EternalMonitor on both devices, then connect over Wi‑Fi or with a cable.</p>
 <h2 id="over-wi-fi"><a href="#over-wi-fi">Over Wi‑Fi</a></h2>
 <p>Put your PC and iPad on the same Wi‑Fi. When iPadOS asks for local network access, tap <strong class="key">Allow</strong>.</p>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>Tap your PC under <strong class="key">Found on this network</strong>. Tap <strong class="key">Find PCs</strong> to search again.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <p>Tap <strong class="key">Find my computer</strong>, then tap your PC.</p>
 <p class="shot"><a href="../pictures/connect-find.webp"><img src="../pictures/connect-find.webp" width="1280" height="1175" alt="The iPad shows the computer STUDIO-PC: tap Connect." loading="lazy" decoding="async"></a></p>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<p>Tap your PC under <strong class="key">Found on this network</strong>. Tap <strong class="key">Find PCs</strong> to search again.</p>
 <p>If Windows asks about the firewall, click <strong class="key">Allow</strong>. On Windows 10, tick <strong class="key">Private networks</strong> and click <strong class="key">Allow access</strong>.</p>
 <h2 id="with-the-code"><a href="#with-the-code">With the code</a></h2>
 <p>Your first Wi‑Fi connection pairs the iPad once. Scanning the QR code skips typing the digits. Keep the QR code private while it is on your screen.</p>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
+<p><strong>In 0.4 and later</strong></p>
+<p>Type the six digits shown on the PC. It connects with the last one. Or tap <strong class="key">It isn’t here</strong>, then <strong class="key">Scan the code</strong>, and point the camera at the code on the PC. If the PC still shows the code for the app, click <strong class="key">I have it already</strong> first.</p>
+<p class="shot"><a href="../pictures/connect-code.webp"><img src="../pictures/connect-code.webp" width="1280" height="453" alt="The PC window says Type this code on My iPad and shows six digits: type them on the iPad." loading="lazy" decoding="async"></a></p>
+<p><strong>In 0.3.9</strong></p>
 <p>Type the <strong class="key">Pairing code</strong> from the PC’s <strong class="key">Stream</strong> page and tap <strong class="key">Pair iPad</strong>. Or click <strong class="key">QR code</strong> on the PC, tap <strong class="key">Scan QR code</strong> on the iPad and point the camera at the code.</p>
 <p class="shot"><a href="../pictures/connect-qr-code.webp"><img src="../pictures/connect-qr-code.webp" width="1280" height="573" alt="Connect an iPad, in the PC window: click QR code." loading="lazy" decoding="async"></a></p>
 <p class="shot"><a href="../pictures/connect-scan-qr-code.webp"><img src="../pictures/connect-scan-qr-code.webp" width="1280" height="333" alt="The iPad app: tap Scan QR code." loading="lazy" decoding="async"></a></p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
-<p>Type the six digits shown on the PC. It connects with the last one. Or tap <strong class="key">It isn’t here</strong>, then <strong class="key">Scan the code</strong>, and point the camera at the code on the PC. If the PC still shows the code for the app, click <strong class="key">I have it already</strong> first.</p>
-<p class="shot"><a href="../pictures/connect-code.webp"><img src="../pictures/connect-code.webp" width="1280" height="453" alt="The PC window says Type this code on My iPad and shows six digits: type them on the iPad." loading="lazy" decoding="async"></a></p>
-</div>
 <h2 id="by-cable"><a href="#by-cable">By cable</a></h2>
 <p>A USB data cable gives a steadier picture, charges your iPad, and needs no code. Plug it in while you use Wi‑Fi and it takes over.</p>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>Install Apple’s free <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a> app (Windows 10 version 22H2 or Windows 11). Open <strong class="key">Apple Devices</strong> and leave it open.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <p>No Apple app is needed first. The first time, your PC needs the internet.</p>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<p>Install Apple’s free <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a> app (Windows 10 version 22H2 or Windows 11). Open <strong class="key">Apple Devices</strong> and leave it open.</p>
 <ol class="steps">
 <li>Plug your iPad into the PC and make sure it isn’t locked.</li>
 <li>Tap <strong class="key">Trust</strong> if asked and enter your passcode.</li>
@@ -299,25 +287,17 @@
 <li>On the iPad, open <strong class="key">Settings</strong><span class="then" role="img" aria-label="then"></span><strong class="key">Privacy &amp; Security</strong><span class="then" role="img" aria-label="then"></span><strong class="key">Local Network</strong> and turn on <strong class="key">EternalMonitor</strong>.</li>
 <li>Scan the QR code, use a cable, or type the PC’s address.</li>
 </ul>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>Type the <strong class="key">Address</strong> from the PC window into the iPad and tap <strong class="key">Connect</strong>.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <p>On the PC, open <strong class="key">Settings</strong>, click <strong class="key">Advanced</strong> and find <strong class="key">Address</strong> under <strong class="key">Network</strong>. On the iPad, tap <strong class="key">It isn’t here</strong>, then <strong class="key">Type an address</strong>, type it and tap <strong class="key">Connect</strong>.</p>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<p>Type the <strong class="key">Address</strong> from the PC window into the iPad and tap <strong class="key">Connect</strong>.</p>
 <p>Still stuck? See <a href="../fix-a-problem/">Fix a problem</a>.</p>
 <h2 id="next-time"><a href="#next-time">Next time</a></h2>
 <p>Your iPad remembers your PC and asks for no code.</p>
-<div class="v v-stable">
-<p class="v-mark"><strong>In Stable</strong></p>
-<p>Tap your PC under <strong class="key">Recent</strong>.</p>
-</div>
-<div class="v v-beta">
-<p class="v-mark"><strong>In the Beta</strong></p>
+<p><strong>In 0.4 and later</strong></p>
 <p>Open EternalMonitor and it connects by itself. Turn off <strong class="key">Connect by itself</strong> in the iPad’s <strong class="key">Settings</strong> to choose each time.</p>
-</div>
+<p><strong>In 0.3.9</strong></p>
+<p>Tap your PC under <strong class="key">Recent</strong>.</p>
 <p>Next: <a href="../second-screen/">Use your iPad as a second screen, or copy your screen</a>.</p>
         </div>
         <nav class="turn" aria-label="Previous and next page">

@@ -1,10 +1,419 @@
 {
   "schema": 1,
   "windows": {
-    "version": "0.3.9",
-    "installer": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.9/EternalMonitor-Setup.exe",
-    "sha256": "a756440fb78ca632bd40188f94ea30f348e15620b4150f0e3363b8a82fcb2d3e",
-    "note": "Setup and the app are now signed by Ali Younes. Check connection helps when an iPad can't connect, and the PC uses less memory while it waits."
+    "version": "0.4.0",
+    "installer": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.4.0/EternalMonitor-Setup.exe",
+    "sha256": "2c776a9d3c1406d756fcb64d527f8d0f882739f0aaddd6f03f7ad0c29d1a0765",
+    "news": {
+      "en": {
+        "reason": "Your iPhone works as a second screen now.",
+        "things": [
+          [
+            "new",
+            "A second screen, right on the first page"
+          ],
+          [
+            "new",
+            "Fix it finds the problem"
+          ],
+          [
+            "new",
+            "Your iPhone works too"
+          ],
+          [
+            "new",
+            "Buttons for your computer"
+          ],
+          [
+            "better",
+            "Connect by cable"
+          ],
+          [
+            "fixed",
+            "The second screen comes back after a crash or a restart"
+          ],
+          [
+            "fixed",
+            "Your monitors keep their own refresh rate"
+          ],
+          [
+            "fixed",
+            "Text on the second screen is sharp at every size"
+          ]
+        ]
+      },
+      "es": {
+        "reason": "Tu iPhone ahora también sirve de segunda pantalla.",
+        "things": [
+          [
+            "new",
+            "Una segunda pantalla, en la primera página"
+          ],
+          [
+            "new",
+            "“Corregir” encuentra el problema"
+          ],
+          [
+            "new",
+            "Tu iPhone también funciona"
+          ],
+          [
+            "new",
+            "Botones para tu computadora"
+          ],
+          [
+            "better",
+            "Conectar por cable"
+          ],
+          [
+            "fixed",
+            "La segunda pantalla vuelve después de un fallo o un reinicio"
+          ],
+          [
+            "fixed",
+            "Tus monitores conservan su propia frecuencia de actualización"
+          ],
+          [
+            "fixed",
+            "El texto de la segunda pantalla es nítido en todos los tamaños"
+          ]
+        ]
+      },
+      "ar": {
+        "reason": "يعمل iPhone الآن كشاشة ثانية.",
+        "things": [
+          [
+            "new",
+            "شاشة ثانية في الصفحة الأولى مباشرة"
+          ],
+          [
+            "new",
+            "«إصلاح» يعثر على المشكلة"
+          ],
+          [
+            "new",
+            "يعمل iPhone أيضًا"
+          ],
+          [
+            "new",
+            "أزرار للتحكم في الكمبيوتر"
+          ],
+          [
+            "better",
+            "الاتصال بالكابل"
+          ],
+          [
+            "fixed",
+            "تعود الشاشة الثانية بعد عطل أو إعادة تشغيل"
+          ],
+          [
+            "fixed",
+            "تحتفظ شاشاتك بمعدل التحديث الخاص بها"
+          ],
+          [
+            "fixed",
+            "النص على الشاشة الثانية واضح بكل الأحجام"
+          ]
+        ]
+      },
+      "zh-Hans": {
+        "reason": "iPhone 现在也能当第二屏幕。",
+        "things": [
+          [
+            "new",
+            "第二屏幕，就在首页"
+          ],
+          [
+            "new",
+            "“修复”帮你找出问题"
+          ],
+          [
+            "new",
+            "iPhone 也能用了"
+          ],
+          [
+            "new",
+            "电脑的快捷按钮"
+          ],
+          [
+            "better",
+            "通过线缆连接"
+          ],
+          [
+            "fixed",
+            "崩溃或重启后，第二屏幕会恢复"
+          ],
+          [
+            "fixed",
+            "显示器会保持自己的刷新率"
+          ],
+          [
+            "fixed",
+            "第二屏幕上的文字在各种大小下都清晰"
+          ]
+        ]
+      },
+      "hi": {
+        "reason": "आपका iPhone अब दूसरी स्क्रीन बन सकता है।",
+        "things": [
+          [
+            "new",
+            "दूसरी स्क्रीन, सीधे पहले पेज पर"
+          ],
+          [
+            "new",
+            "“ठीक करें” समस्या ढूँढता है"
+          ],
+          [
+            "new",
+            "आपका iPhone भी चलता है"
+          ],
+          [
+            "new",
+            "आपके कंप्यूटर के लिए बटन"
+          ],
+          [
+            "better",
+            "केबल से कनेक्ट करें"
+          ],
+          [
+            "fixed",
+            "क्रैश या रीस्टार्ट के बाद दूसरी स्क्रीन वापस आती है"
+          ],
+          [
+            "fixed",
+            "आपके मॉनिटर अपना रिफ़्रेश रेट बनाए रखते हैं"
+          ],
+          [
+            "fixed",
+            "दूसरी स्क्रीन का टेक्स्ट हर आकार में साफ़ है"
+          ]
+        ]
+      },
+      "ru": {
+        "reason": "Теперь iPhone тоже может быть вторым экраном.",
+        "things": [
+          [
+            "new",
+            "Второй экран прямо на первой странице"
+          ],
+          [
+            "new",
+            "«Исправить» найдёт причину"
+          ],
+          [
+            "new",
+            "Ваш iPhone тоже подойдёт"
+          ],
+          [
+            "new",
+            "Кнопки для вашего компьютера"
+          ],
+          [
+            "better",
+            "Подключение по кабелю"
+          ],
+          [
+            "fixed",
+            "Второй экран возвращается после сбоя или перезапуска"
+          ],
+          [
+            "fixed",
+            "Мониторы сохраняют свою частоту обновления"
+          ],
+          [
+            "fixed",
+            "Текст на втором экране чёткий при любом размере"
+          ]
+        ]
+      },
+      "ja": {
+        "reason": "iPhoneをセカンドスクリーンとして使えるようになりました。",
+        "things": [
+          [
+            "new",
+            "セカンドスクリーンが最初のページに"
+          ],
+          [
+            "new",
+            "「修復」が原因を見つけます"
+          ],
+          [
+            "new",
+            "iPhoneでも使えます"
+          ],
+          [
+            "new",
+            "コンピューター用のボタン"
+          ],
+          [
+            "better",
+            "ケーブルで接続"
+          ],
+          [
+            "fixed",
+            "クラッシュや再起動のあとも、セカンドスクリーンが戻ります"
+          ],
+          [
+            "fixed",
+            "モニターのリフレッシュレートが変わりません"
+          ],
+          [
+            "fixed",
+            "セカンドスクリーンの文字がどのサイズでもくっきり"
+          ]
+        ]
+      },
+      "pt-BR": {
+        "reason": "Seu iPhone agora funciona como segunda tela.",
+        "things": [
+          [
+            "new",
+            "Uma segunda tela, logo na primeira página"
+          ],
+          [
+            "new",
+            "“Corrigir” encontra o problema"
+          ],
+          [
+            "new",
+            "Seu iPhone também funciona"
+          ],
+          [
+            "new",
+            "Botões para o seu computador"
+          ],
+          [
+            "better",
+            "Conectar por cabo"
+          ],
+          [
+            "fixed",
+            "A segunda tela volta depois de uma falha ou reinicialização"
+          ],
+          [
+            "fixed",
+            "Seus monitores mantêm a própria taxa de atualização"
+          ],
+          [
+            "fixed",
+            "O texto na segunda tela fica nítido em todos os tamanhos"
+          ]
+        ]
+      },
+      "fr": {
+        "reason": "Votre iPhone sert maintenant de second écran.",
+        "things": [
+          [
+            "new",
+            "Un second écran, dès la première page"
+          ],
+          [
+            "new",
+            "« Réparer » trouve le problème"
+          ],
+          [
+            "new",
+            "Votre iPhone aussi"
+          ],
+          [
+            "new",
+            "Des boutons pour votre ordinateur"
+          ],
+          [
+            "better",
+            "Connexion par câble"
+          ],
+          [
+            "fixed",
+            "Le second écran revient après un plantage ou un redémarrage"
+          ],
+          [
+            "fixed",
+            "Vos écrans gardent leur propre fréquence d’actualisation"
+          ],
+          [
+            "fixed",
+            "Le texte du second écran est net à toutes les tailles"
+          ]
+        ]
+      },
+      "de": {
+        "reason": "Dein iPhone geht jetzt auch als zweiter Bildschirm.",
+        "things": [
+          [
+            "new",
+            "Ein zweiter Bildschirm, direkt auf der ersten Seite"
+          ],
+          [
+            "new",
+            "„Reparieren“ findet das Problem"
+          ],
+          [
+            "new",
+            "Dein iPhone geht auch"
+          ],
+          [
+            "new",
+            "Tasten für deinen Computer"
+          ],
+          [
+            "better",
+            "Verbindung per Kabel"
+          ],
+          [
+            "fixed",
+            "Der zweite Bildschirm kommt nach einem Absturz oder Neustart zurück"
+          ],
+          [
+            "fixed",
+            "Deine Monitore behalten ihre eigene Bildwiederholrate"
+          ],
+          [
+            "fixed",
+            "Text auf dem zweiten Bildschirm ist in jeder Größe scharf"
+          ]
+        ]
+      },
+      "ko": {
+        "reason": "이제 iPhone도 두 번째 화면으로 쓸 수 있습니다.",
+        "things": [
+          [
+            "new",
+            "첫 페이지에서 바로 두 번째 화면"
+          ],
+          [
+            "new",
+            "수정이 문제를 찾아요"
+          ],
+          [
+            "new",
+            "iPhone에서도 돼요"
+          ],
+          [
+            "new",
+            "컴퓨터용 버튼"
+          ],
+          [
+            "better",
+            "케이블로 연결"
+          ],
+          [
+            "fixed",
+            "충돌하거나 다시 시작한 뒤에도 두 번째 화면이 돌아와요"
+          ],
+          [
+            "fixed",
+            "모니터가 원래 주사율을 유지해요"
+          ],
+          [
+            "fixed",
+            "두 번째 화면의 텍스트가 모든 크기에서 선명해요"
+          ]
+        ]
+      }
+    },
+    "note": "Use your iPhone as a second screen or webcam. Update both apps to encrypt the picture, sound and typing. A USB cable now works without an Apple app on Windows."
   },
   "ipad": {
     "version": "0.4.0",
