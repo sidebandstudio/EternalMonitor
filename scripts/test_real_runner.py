@@ -12,6 +12,12 @@ import e2e_real
 
 
 class RealRunnerCleanupTests(unittest.TestCase):
+    def setUp(self):
+        # These tests need no simulator, so none is looked up.
+        environment = patch.dict(os.environ, {'EM_SIM_UDID': 'SIM-TEST'})
+        environment.start()
+        self.addCleanup(environment.stop)
+
     def test_vdd_checks_measured_stream_before_separate_host_exit_session(self):
         after_measurement = False
         states = iter((True, False, True))
@@ -194,6 +200,130 @@ class RealRunnerCleanupTests(unittest.TestCase):
         self.assertFalse(any(call[0][0] == 'run-host' for call in calls))
         self.assertIn('3440x1440 primary screen', result['errors'][-1])
         self.assertEqual(calls[-1][0], ('probe', 'stop'))
+
+
+class RealRunnerSimulatorTests(unittest.TestCase):
+    DEVICES = json.dumps({'devices': {'com.apple.CoreSimulator.SimRuntime.iOS-18-0': [
+        {'name': 'iPhone 16', 'udid': 'phone'}, {'name': 'iPad Pro 11-inch (M4)', 'udid': 'default'}]}})
+
+    def run_rows(self, rows, settings, listing=DEVICES):
+        """Run rows with everything mocked. Returns the exit code, results and the simulator each step used."""
+        used = []
+        remotes = []
+        lists = []
+        with tempfile.TemporaryDirectory() as directory:
+            container = Path(directory) / 'container'
+            (container / 'tmp').mkdir(parents=True)
+            milestones = container / 'tmp/eternal-e2e.log'
+            milestones.write_text('milestones')
+
+            def complete(env):
+                used.append(('test', env['EM_SIM_UDID']))
+                row = Path(env['EM_OUTPUT_DIR'])
+                (row / 'app.log').write_text('w=2420 h=1668')
+                (row / 'result.json').write_text(json.dumps(dict(status='PASS', errors=[])))
+
+            def run(command, *, env=None, **kwargs):
+                if command[0] == 'xcrun':
+                    used.append((command[2], command[3]))
+                    if command[2] == 'launch':
+                        milestones.write_text('E2E_FIRST_FRAME w=2420 h=1668')
+                elif Path(command[-1]).name in ('e2e_pairing.sh', 'e2e_lifecycle.sh', 'e2e_input.py'):
+                    complete(env)
+                return str(container)
+
+            # Before the row, connected, disconnected, before the host's exit, after it.
+            states = iter((True, False, True, False, True))
+
+            def remote(*args, **kwargs):
+                remotes.append(args)
+                if args == ('host-info',): return 'null'
+                if args == ('log',): return 'pairing_code=123456'
+                if args == ('vdd-state',): return json.dumps(dict(disabled=next(states, True)))
+                if args == ('probe-info',): return json.dumps(dict(x=0, y=0, width=1920, height=1080, pid=1))
+                return ''
+
+            class Process:
+                returncode = 0
+                def __init__(self, command, *, env, **kwargs):
+                    self.controller = 'remote_lifecycle.py' in str(command)
+                    self.polls = 0
+                    if not self.controller: complete(env)
+                def poll(self):
+                    self.polls += 1
+                    return None if self.controller or self.polls == 1 else 0
+                def terminate(self): pass
+                def wait(self, timeout=None): return 0
+
+            def process(command, **kwargs):
+                if command[:3] == ['xcrun', 'simctl', 'list']:
+                    lists.append(command)
+                    if listing is None: raise subprocess.CalledProcessError(1, command, stderr='CoreSimulator is broken')
+                    return subprocess.CompletedProcess(command, 0, listing, '')
+                return subprocess.CompletedProcess(command, 1)
+
+            environment = {key: value for key, value in os.environ.items() if not key.startswith('EM_')}
+            output = io.StringIO()
+            with patch.dict(os.environ, dict(environment, EM_EVIDENCE_DIR=directory, **settings), clear=True), \
+                    patch('sys.argv', ['e2e_real.py', '--rows', *rows]), \
+                    patch.object(e2e_real, 'remote', side_effect=remote), \
+                    patch.object(e2e_real, 'run', side_effect=run), \
+                    patch.object(e2e_real, 'check_stream'), \
+                    patch.object(e2e_real, 'check_vdd_mode'), \
+                    patch.object(e2e_real.time, 'sleep'), \
+                    patch.object(e2e_real.subprocess, 'run', side_effect=process), \
+                    patch.object(e2e_real.subprocess, 'Popen', Process), \
+                    contextlib.redirect_stdout(output):
+                code = e2e_real.main()
+            results = {row: json.loads((Path(directory) / 'real' / row / 'result.json').read_text()) for row in rows}
+        self.output = output.getvalue()
+        return code, results, used, remotes, lists
+
+    def test_every_step_of_every_row_uses_one_simulator(self):
+        rows = ['R-baseline', 'R-pairing', 'R-reconnect', 'R-vdd', 'R-input']
+        for settings, expected, listed in [
+            ({}, 'default', 1),
+            ({'EM_SIM_NAME': 'iPhone 16'}, 'phone', 1),
+            ({'EM_SIM_NAME': 'missing', 'EM_SIM_UDID': 'explicit'}, 'explicit', 0),
+        ]:
+            with self.subTest(settings=settings):
+                code, results, used, _, lists = self.run_rows(rows, settings)
+                self.assertEqual(code, 0, self.output)
+                self.assertEqual(len(lists), listed)
+                self.assertEqual({udid for _, udid in used}, {expected})
+                # Five rows, the logs of three and the virtual display's host exit.
+                self.assertEqual([step for step, _ in used], [
+                    'test', 'test', 'get_app_container', 'test', 'get_app_container',
+                    'test', 'get_app_container', 'launch', 'io', 'terminate', 'test', 'get_app_container'])
+
+    def test_no_simulator_leaves_the_pc_alone(self):
+        def with_id(udid):
+            return json.dumps({'devices': {'com.apple.CoreSimulator.SimRuntime.iOS-18-0': [
+                {'name': 'iPad Pro 11-inch (M4)', 'udid': udid}]}})
+
+        for settings, listing, message in [
+            ({'EM_SIM_NAME': 'missing'}, self.DEVICES, "'missing'"),
+            ({}, None, 'CoreSimulator is broken'),
+            ({}, 'not json', 'could not be read'),
+            ({}, with_id(''), 'invalid simulator UDID'),
+            ({}, with_id('  '), 'invalid simulator UDID'),
+            ({}, with_id(None), 'invalid simulator UDID'),
+            ({}, with_id(123), 'invalid simulator UDID'),
+        ]:
+            with self.subTest(message=message, listing=listing):
+                code, results, used, remotes, _ = self.run_rows(['R-pairing', 'R-baseline'], settings, listing)
+                self.assertEqual(code, 1)
+                self.assertEqual((used, remotes), ([], []))
+                self.assertEqual(results['R-pairing']['status'], 'FAIL')
+                self.assertIn(message, results['R-pairing']['errors'][-1])
+                self.assertEqual(results['R-baseline']['status'], 'NOT RUN')
+
+    def test_listing_the_rows_needs_no_tools(self):
+        with patch('sys.argv', ['e2e_real.py', '--list']), \
+                patch.object(e2e_real.subprocess, 'run', side_effect=AssertionError('no tool may run')), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(e2e_real.main(), 0)
+        self.assertEqual(output.getvalue().split(), list(e2e_real.SCENARIOS))
 
 
 if __name__ == '__main__':

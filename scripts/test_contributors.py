@@ -4,6 +4,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import contributors as co  # noqa: E402
@@ -25,6 +26,9 @@ class ContributorsTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        credited = mock.patch.object(co, "CREDITED", {})
+        credited.start()
+        self.addCleanup(credited.stop)
         self.root = pathlib.Path(folder.name)
         self.photos = self.root / ".github" / "contributors"
         self.photos.mkdir(parents=True)
@@ -48,6 +52,26 @@ class ContributorsTest(unittest.TestCase):
         self.assertEqual(self.update([account("aaron", 9), PEOPLE[1]]), ["anna", "aaron"])
         self.assertEqual(sorted(p.name for p in self.photos.iterdir()), ["aaron.webp", "anna.webp"])
 
+    def test_credited_people_stay_without_commits(self):
+        self.update()
+        profile = account("Mia", 5) | {"name": None}
+
+        def get(path):
+            return profile if path == "users/Mia" else github(PEOPLE)(path)
+        with mock.patch.object(co, "CREDITED", {"Mia": "issue"}):
+            for _ in range(2):
+                co.update(self.root, get, str.encode, bytes.upper)
+                text = self.readme.read_text(encoding="utf-8")
+                self.assertEqual(re.findall(r"contributors/([\w-]+)\.webp", text), ["anna", "zoe-1", "mia"])
+                self.assertIn('<a href="https://github.com/Mia">', text)
+                self.assertIn('alt="Mia"', text)
+        self.assertEqual((self.photos / "mia.webp").read_bytes(), b"HTTPS://AVATARS.GITHUBUSERCONTENT.COM/U/5?V=4&S=192")
+
+    def test_credited_people_with_commits_appear_once(self):
+        with mock.patch.object(co, "CREDITED", {"ZOE-1": "issue"}):
+            self.assertEqual(self.update(), ["anna", "zoe-1"])
+        self.assertIn('"https://github.com/Zoe-1"', self.readme.read_text(encoding="utf-8"))
+
     def test_translations_get_the_same_people(self):
         (self.root / "i18n").mkdir()
         german = self.root / "i18n" / "README.de.md"
@@ -70,6 +94,11 @@ class ContributorsTest(unittest.TestCase):
 
 
 class RepositoryTest(unittest.TestCase):
+    def test_credited_people_are_shown(self):
+        for path in [co.ROOT / "README.md", *(co.ROOT / "i18n").glob("README.*.md")]:
+            for login in co.CREDITED:
+                self.assertEqual(path.read_text(encoding="utf-8").count(f'"https://github.com/{login}"'), 1, path)
+
     def test_readme_and_photos_match(self):
         shown = set(re.findall(r'"\.github/contributors/([^"]+)"', (co.ROOT / "README.md").read_text(encoding="utf-8")))
         self.assertEqual(shown, {p.name for p in (co.ROOT / ".github" / "contributors").iterdir()})

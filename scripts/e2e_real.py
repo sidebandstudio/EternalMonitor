@@ -9,6 +9,7 @@ import subprocess
 import shutil
 import time
 
+import ios_simulator
 from real_checks import check_stream, check_vdd_mode, clean
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,7 +46,7 @@ def fail(path, reason):
 
 def verify_vdd_host_exit(row, env):
     """Reconnect, then exit the host while its virtual display is still in use."""
-    udid = env.get('EM_SIM_UDID', '06416ADB-C33D-4EE4-82DB-44FCD663362F')
+    udid = env['EM_SIM_UDID']
     container = run(['xcrun','simctl','get_app_container',udid,'com.eternal.monitor','data'], env=env).strip()
     milestone = Path(container) / 'tmp/eternal-e2e.log'
     milestone.unlink(missing_ok=True)
@@ -102,6 +103,7 @@ def main():
         parser.error('EM_EVIDENCE_DIR must be outside a git checkout')
     failed = False
     skip_build = '0'
+    udid = None
     archive = evidence / 'real-archive' / str(time.time_ns())
     for scenario in args.rows:
         row = out / scenario
@@ -169,6 +171,9 @@ def main():
             host_args[0] = 'ETERNAL_HEADLESS=0'
         print('==> ' + scenario, flush=True)
         try:
+            # Every row, and what is collected after it, uses the same simulator.
+            udid = udid or ios_simulator.select(env)
+            env['EM_SIM_UDID'] = udid
             if json.loads(remote('host-info')) is not None:
                 raise ValueError('Another host run is already tracked; finish it before starting this matrix')
             if scenario == 'R-vdd':
@@ -409,8 +414,7 @@ def main():
             if scenario in ('R-input', 'R-pairing', 'R-reconnect') and host_started:
                 try:
                     container = run(['xcrun', 'simctl', 'get_app_container',
-                                     env.get('EM_SIM_UDID', '06416ADB-C33D-4EE4-82DB-44FCD663362F'),
-                                     'com.eternal.monitor', 'data'], env=env).strip()
+                                     env['EM_SIM_UDID'], 'com.eternal.monitor', 'data'], env=env).strip()
                     shutil.copy2(Path(container) / 'tmp/eternal-e2e.log', row / 'milestones.log')
                 except (OSError, subprocess.SubprocessError) as error:
                     fail(result_path, 'App milestone evidence: ' + str(error))

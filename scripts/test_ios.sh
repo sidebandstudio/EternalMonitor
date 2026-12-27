@@ -8,7 +8,11 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-UDID="${EM_SIM_UDID:-06416ADB-C33D-4EE4-82DB-44FCD663362F}"
+# A build for any simulator needs none.
+UDID=""
+if [ "${EM_BUILD_ONLY:-0}" != 1 ]; then
+    UDID=$(python3 "$ROOT/scripts/ios_simulator.py")
+fi
 # CoreSimulator can stall cloning a runner out of a Desktop checkout on a
 # remote Mac. Keep test products in the temporary directory, outside Desktop.
 DERIVED="${EM_DERIVED_DATA:-/tmp/eternalmonitor-ios-tests}"

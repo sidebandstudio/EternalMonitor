@@ -3,10 +3,10 @@
 
 Run it now and then: python3 scripts/contributors.py
 
-It asks GitHub who contributed, saves their photos in .github/contributors/ and
-writes them into each README between the two comments. Everyone keeps their place
-and new people join at the end. Bots and tools stay out. It needs gh, ffmpeg and
-cwebp. If anything fails, it writes nothing.
+It asks GitHub who contributed, adds the people in CREDITED, saves their photos
+in .github/contributors/ and writes them into each README between the two
+comments. Everyone keeps their place and new people join at the end. Bots and
+tools stay out. It needs gh, ffmpeg and cwebp. If anything fails, it writes nothing.
 """
 import html
 import json
@@ -22,6 +22,10 @@ REPO = "sidebandstudio/EternalMonitor"
 START, END = "<!-- contributors:start -->", "<!-- contributors:end -->"
 # Tools whose accounts GitHub calls users.
 TOOLS = {"claude", "codex", "copilot", "cursoragent"}
+# People who helped without code, so GitHub doesn't list them, and where they did.
+CREDITED = {
+    "Feycry": f"https://github.com/{REPO}/issues/469",  # Apple Pencil Pro double tap and squeeze, from drawing in Krita
+}
 SIZE = 192
 
 
@@ -51,6 +55,9 @@ def people(get, known):
     """(login, name, photo address) of everyone: those in known first, in that order."""
     accounts = get(f"repos/{REPO}/contributors?per_page=100")
     accounts = {a["login"].lower(): a for a in accounts if a["type"] == "User" and a["login"].lower() not in TOOLS}
+    for login in CREDITED:
+        if login.lower() not in accounts:
+            accounts[login.lower()] = get(f"users/{login}")
     order = [login for login in known if login in accounts] + sorted(set(accounts) - set(known))
     for login in order:
         account = accounts[login]
