@@ -297,12 +297,20 @@ class RealRunnerSimulatorTests(unittest.TestCase):
                     'test', 'get_app_container', 'launch', 'io', 'terminate', 'test', 'get_app_container'])
 
     def test_no_simulator_leaves_the_pc_alone(self):
+        def with_id(udid):
+            return json.dumps({'devices': {'com.apple.CoreSimulator.SimRuntime.iOS-18-0': [
+                {'name': 'iPad Pro 11-inch (M4)', 'udid': udid}]}})
+
         for settings, listing, message in [
             ({'EM_SIM_NAME': 'missing'}, self.DEVICES, "'missing'"),
             ({}, None, 'CoreSimulator is broken'),
             ({}, 'not json', 'could not be read'),
+            ({}, with_id(''), 'invalid simulator UDID'),
+            ({}, with_id('  '), 'invalid simulator UDID'),
+            ({}, with_id(None), 'invalid simulator UDID'),
+            ({}, with_id(123), 'invalid simulator UDID'),
         ]:
-            with self.subTest(message=message):
+            with self.subTest(message=message, listing=listing):
                 code, results, used, remotes, _ = self.run_rows(['R-pairing', 'R-baseline'], settings, listing)
                 self.assertEqual(code, 1)
                 self.assertEqual((used, remotes), ([], []))

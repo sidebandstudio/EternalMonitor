@@ -33,7 +33,10 @@ def select(env):
                 continue
             for device in devices:
                 if device['name'] == name:
-                    return device['udid']
+                    udid = device['udid']
+                    if not isinstance(udid, str) or not udid.strip():
+                        raise ValueError('invalid simulator UDID')
+                    return udid
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise ValueError(f"simctl's list of simulators could not be read to find '{name}': {error!r}") from error
     raise ValueError(f"No available simulator '{name}' with iOS {MINIMUM_IOS} or later; "
