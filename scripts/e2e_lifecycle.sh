@@ -14,6 +14,9 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 STARTED=$SECONDS
 mkdir -p "$OUT"
 rm -f "$OUT/result.json"
+# The tests and the logs collected after them use the same simulator.
+EM_SIM_UDID=$(python3 "$ROOT/scripts/ios_simulator.py")
+export EM_SIM_UDID
 status=0
 EM_TEST_STAMP="$STAMP" "$ROOT/scripts/test_ios.sh" \
     "-only-testing:EternalMonitorUITests/StreamLifecycleTests/$TEST" > "$OUT/ui-run.log" 2>&1 || status=$?
@@ -24,8 +27,7 @@ SHOTS="$TEST_ROOT/screenshots/ui-$STAMP"
 HOST_LOG="${EM_INPUT_HOST_LOG:-$ROOT/build/ios-ui-host-$STAMP.log}"
 [ ! -f "$HOST_LOG" ] || cp "$HOST_LOG" "$OUT/host.log"
 # Retain app-side lifecycle events before the next matrix row relaunches it.
-UDID="${EM_SIM_UDID:-06416ADB-C33D-4EE4-82DB-44FCD663362F}"
-CONTAINER=$(xcrun simctl get_app_container "$UDID" com.eternal.monitor data 2>/dev/null) || CONTAINER=""
+CONTAINER=$(xcrun simctl get_app_container "$EM_SIM_UDID" com.eternal.monitor data 2>/dev/null) || CONTAINER=""
 if [ -n "$CONTAINER" ] && [ -f "$CONTAINER/tmp/eternal-e2e.log" ]; then
     cp "$CONTAINER/tmp/eternal-e2e.log" "$OUT/client.log"
 fi

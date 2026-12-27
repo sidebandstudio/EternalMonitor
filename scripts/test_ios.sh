@@ -8,25 +8,10 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-UDID="${EM_SIM_UDID:-}"
-if [ -z "$UDID" ]; then
-    SIM_NAME="${EM_SIM_NAME:-iPad Pro 11-inch (M4)}"
-    UDID=$(xcrun simctl list -j devices available | python3 -c '
-import json, re, sys
-for runtime, devices in json.load(sys.stdin)["devices"].items():
-    # Match the minimum iOS deployment target in ios/project.yml.
-    version = re.fullmatch(r"com[.]apple[.]CoreSimulator[.]SimRuntime[.]iOS-([0-9]+)(?:-[0-9]+)*", runtime)
-    if not version or int(version[1]) < 17:
-        continue
-    for device in devices:
-        if device["name"] == sys.argv[1]:
-            print(device["udid"])
-            sys.exit(0)
-' "$SIM_NAME")
-    if [ -z "$UDID" ]; then
-        echo "To replace missing simulator '$SIM_NAME', set EM_SIM_NAME or EM_SIM_UDID to select another." >&2
-        exit 1
-    fi
+# A build for any simulator needs none.
+UDID=""
+if [ "${EM_BUILD_ONLY:-0}" != 1 ]; then
+    UDID=$(python3 "$ROOT/scripts/ios_simulator.py")
 fi
 # CoreSimulator can stall cloning a runner out of a Desktop checkout on a
 # remote Mac. Keep test products in the temporary directory, outside Desktop.
