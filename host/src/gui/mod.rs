@@ -2527,9 +2527,10 @@ fn open_system_settings(pane: &str) {
 /// "Animation effects" is off in Windows' settings, or "Reduce motion" on in
 /// macOS'. A PC's window in a test on a Mac leaves that Mac's setting out.
 fn reduced_motion(platform: Platform) -> bool {
+    #[cfg(not(target_os = "macos"))]
+    let _ = platform;
     #[cfg(windows)]
     {
-        let _ = platform;
         use windows::Win32::Foundation::BOOL;
         use windows::Win32::UI::WindowsAndMessaging::{
             SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,

@@ -207,5 +207,5 @@ if [ "$OS" = Darwin ]; then
 else
     echo "  cargo test -p eternal-wire --locked"
     echo "  python3 -m unittest discover -s scripts"
-    echo "The app itself builds on Windows and macOS."
+    echo "For the experimental Linux mirror and its desktop dependencies, see LINUX.md."
 fi

@@ -27,10 +27,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eternal_host::agents::bridge::run_if_requested();
     #[cfg(any(windows, target_os = "macos"))]
     eternal_host::audio::quiet::run_if_requested();
+    #[cfg(target_os = "linux")]
+    let mirror = std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--mirror");
+    #[cfg(not(target_os = "linux"))]
+    let mirror = false;
+    #[cfg(target_os = "linux")]
+    if !mirror && !capture::synthetic_requested() {
+        eprintln!("Run eternal-host --mirror to share your Linux desktop over Wi-Fi. On X11 this includes every monitor. Press Ctrl+C to stop.");
+        return Ok(());
+    }
+    let headless = mirror || std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1");
     // Before anything below creates the settings folder or a file in it: a
     // folder that held nothing means a fresh install, which starts with its
     // own defaults. Upgrades keep what they have.
     eternal_host::settings::note_launch();
+    #[cfg(target_os = "linux")]
+    let _mirror_lock = mirror.then(capture::linux::lock_settings).transpose()?;
     // Helper modes are dispatched first, before logging and before the
     // single-instance check below: a `--failure-reporter` copy outlives the
     // host it watches and must never be turned away as a second instance,
@@ -162,7 +176,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // authoritative per-run source (including a persisted/fallback selection) is logged
     // inside the capture loop when the stream starts. Time-boxed with GPU
     // detection: it would wait on the same driver.
-    let capture_summary = capture::listing::startup_display_label();
+    let capture_summary = if mirror {
+        "Linux desktop mirror".to_owned()
+    } else {
+        capture::listing::startup_display_label()
+    };
 
     // Load persisted settings BEFORE the first pipeline spawns, so generation
     // 0 already streams with the user's bitrate/fps/encoder/display/codec.
@@ -202,15 +220,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let this_mac = eternal_host::capture::shares_this_mac();
-    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(unused_mut))]
     let mut shared = SharedControl::new(listen_port, initial_bitrate);
     #[cfg(target_os = "macos")]
     if this_mac {
         shared.use_this_mac();
     }
+    #[cfg(target_os = "linux")]
+    let desktop = if mirror {
+        if ffmpeg_next::encoder::find_by_name("libx264").is_none() {
+            return Err("The Linux mirror requires FFmpeg with libx264".into());
+        }
+        Some(capture::linux::Mirror::open(&mut shared).map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
     {
         let mut pairing = shared.pairing.lock();
-        pairing.configure(persisted.require_pairing, auth_token);
+        pairing.configure(mirror || persisted.require_pairing, auth_token);
         pairing.log_code();
         pairing.log_if_off();
     }
@@ -219,10 +246,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .computer
         .suggest(eternal_host::i18n::resolve(persisted.language.as_deref()));
     // The tests that start this app with today's connection say 0.
-    let transport_v3 = match std::env::var("ETERNAL_TRANSPORT_V3") {
-        Ok(value) if value.trim() == "0" => false,
-        _ => persisted.transport_v3,
-    };
+    let transport_v3 = mirror
+        || match std::env::var("ETERNAL_TRANSPORT_V3") {
+            Ok(value) if value.trim() == "0" => false,
+            _ => persisted.transport_v3,
+        };
     if transport_v3 {
         if let Some(dir) = eternal_host::settings::app_data_dir() {
             shared.pairing.lock().ipads = eternal_host::ipads::Ipads::open(
@@ -233,7 +261,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         eternal_host::transport::v3::enable(&shared);
-        if !std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1") {
+        if mirror && !matches!(eternal_host::transport::v3::paired(&shared), Some(Ok(_))) {
+            return Err("Could not open Linux pairings. Unlock the desktop's Secret Service and check the settings directory.".into());
+        }
+        if !headless {
             shared.pairing.lock().has_window();
         }
     }
@@ -311,7 +342,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .store(persisted.tablet_ring, std::sync::atomic::Ordering::SeqCst);
     // The Mac host has no tablet mode yet.
     shared.tablet_requested.store(
-        persisted.tablet_mode && !this_mac,
+        persisted.tablet_mode && !this_mac && !mirror,
         std::sync::atomic::Ordering::SeqCst,
     );
     eternal_host::remote_config::load();
@@ -327,11 +358,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Err(error) => tracing::warn!(%error, "The camera could not be started"),
         }
     }
-    shared
-        .hevc_enabled
-        .store(overrides.hevc.value, std::sync::atomic::Ordering::SeqCst);
+    shared.hevc_enabled.store(
+        !mirror && overrides.hevc.value,
+        std::sync::atomic::Ordering::SeqCst,
+    );
     shared.audio_enabled.store(
-        persisted.sound_on_device(this_mac),
+        !mirror && persisted.sound_on_device(this_mac),
         std::sync::atomic::Ordering::SeqCst,
     );
     shared.computer_plays_too.store(
@@ -421,7 +453,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     #[cfg(not(target_os = "macos"))]
     let computer = shared.computer.clone();
-    let headless = std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1");
     if !headless {
         shared.screen_controls.expect_window();
     }
@@ -558,7 +589,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // clean teardown as a GUI quit — mDNS goodbye, VDD disable, bounded
     // supervisor join. (Previously a kill skipped all of that.)
     if headless {
-        info!("ETERNAL_HEADLESS=1 — running without GUI until terminated");
+        if mirror {
+            let address = gui::shown_address(listen_ip, listen_port);
+            eprintln!("Linux mirror ready at {address}. Choose this computer on your iPad or iPhone. Press Ctrl+C to stop.");
+        } else {
+            info!("ETERNAL_HEADLESS=1 — running without GUI until terminated");
+        }
         #[cfg(windows)]
         unsafe {
             eternal_host::console::ensure_console();
@@ -572,8 +608,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let log_e2e = std::env::var("ETERNAL_E2E_LOG").is_ok_and(|v| v == "1");
         let mut last_sample = std::time::Instant::now();
         let mut last_link = None;
+        #[cfg(target_os = "linux")]
+        let mut displayed_code = None;
         while !SHUTDOWN_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(250));
+            #[cfg(target_os = "linux")]
+            if let Some(desktop) = &desktop {
+                let code = gui_control.shared.pairing.lock().code();
+                if displayed_code != Some(code) {
+                    eprintln!("Pairing code {code:06}. Keep this private.");
+                    displayed_code = Some(code);
+                }
+                if let Err(error) = desktop.check() {
+                    eprintln!("{error}");
+                    break;
+                }
+            }
             #[cfg(all(debug_assertions, feature = "test-hooks"))]
             if let Some(window) = &mut test_window {
                 window.pass();
@@ -632,6 +682,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         error!(error = %e, "GUI exited with error");
         window_error = Some(format!("Window error: {e}"));
     }
+
+    // The normal shutdown path calls process::exit, which skips destructors.
+    #[cfg(target_os = "linux")]
+    drop(desktop);
 
     // A launch from now on waits until this host is gone, however long that
     // takes. For an update it must not: the host started then would keep Setup

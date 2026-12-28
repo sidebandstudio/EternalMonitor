@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Run cargo with FFmpeg 7.1, including on rolling distros that have moved on.
+# Only the local build under target/ is changed.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $(uname -s) == Linux ]] || { echo "Run this on Linux." >&2; exit 1; }
+if [[ -n ${FFMPEG_DIR:-} ]] || [[ $(pkg-config --modversion libavcodec 2>/dev/null) == 61.19.* ]]; then
+    exec cargo "$@"
+fi
+
+version=7.1.6
+prefix="$PWD/target/ffmpeg-$version"
+if [[ ! -f "$prefix/.installed" ]]; then
+    pkg-config --exists x264 opus || { echo "Install the x264 and Opus development packages first." >&2; exit 1; }
+    mkdir -p target
+    source_dir=$(mktemp -d "$PWD/target/ffmpeg-build.XXXXXX")
+    trap 'rm -rf "$source_dir"' EXIT
+    (
+        cd "$source_dir"
+        curl -fsSL --retry 3 -o ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-$version.tar.xz"
+        echo "d1406dea139dba8b99409d78222272fe25fe30cc5dad7e11c70874f45e4ed17f  ffmpeg.tar.xz" | sha256sum -c -
+        tar xf ffmpeg.tar.xz --strip-components=1
+        ./configure --prefix="$prefix" --disable-static --enable-shared --disable-programs \
+            --disable-doc --disable-debug --disable-autodetect --disable-network \
+            --disable-everything --enable-gpl --enable-libx264 --enable-libopus \
+            --enable-encoder=libx264,libopus,mpeg4 --enable-decoder=h264,opus,mpeg4 --enable-parser=h264
+        make -j"${CARGO_BUILD_JOBS:-$(nproc)}"
+        make install
+        touch "$prefix/.installed"
+    ) >&2
+    rm -rf "$source_dir"
+    trap - EXIT
+fi
+export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec cargo "$@"

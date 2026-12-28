@@ -61,6 +61,8 @@ EternalMonitor is free forever. No subscription, no paid tier, no trial, no ads 
 
 ## Build from source
 
+For the experimental Linux host, see [Mirror a Linux desktop](LINUX.md). It runs from a terminal and shares a screen over Wi-Fi.
+
 One command sets up your build.
 
 ```bash

@@ -1,8 +1,7 @@
 //! Capture stage: produces BGRA `RawFrame`s for the encoder.
 //!
-//! The platform backend is DXGI Desktop Duplication on Windows ([`dxgi`]) and
-//! a deterministic test pattern everywhere else ([`synthetic`], also
-//! selectable on Windows with `ETERNAL_CAPTURE=synthetic`). Everything in this
+//! The desktop comes from DXGI, ScreenCaptureKit or the Linux mirror.
+//! Tests use a deterministic pattern ([`synthetic`]). Everything in this
 //! file is portable policy: output selection, pacing, and the virtual-display
 //! reconciliation that decides *what* to capture.
 
@@ -42,6 +41,8 @@ pub use mac_screen::{
 pub use mac_screen::{
     SWITCHED_OFF as SECOND_SCREEN_SWITCHED_OFF, TRIED_AGAIN as SECOND_SCREEN_TRIED_AGAIN,
 };
+#[cfg(target_os = "linux")]
+pub mod linux;
 pub mod listing;
 pub mod pointer;
 pub mod recovery;
@@ -2011,7 +2012,7 @@ pub fn frame_slot() -> (FrameSlot, FrameSlot) {
 
 /// `ETERNAL_CAPTURE=synthetic`: the test pattern instead of the desktop, and
 /// no virtual display. On a Mac it also keeps the input recorder.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub fn synthetic_requested() -> bool {
     std::env::var("ETERNAL_CAPTURE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("synthetic"))
 }
@@ -2060,6 +2061,15 @@ fn run_platform_loop(
     generation: u64,
     frame_number: &mut u64,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    #[cfg(target_os = "linux")]
+    if let Some(screen) = &shared.linux_screen {
+        return linux::run(
+            screen,
+            slot,
+            Publisher::new(&shared, generation),
+            frame_number,
+        );
+    }
     synthetic::run_capture_loop(slot, shared, generation, frame_number)
 }
 

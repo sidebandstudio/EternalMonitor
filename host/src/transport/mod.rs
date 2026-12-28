@@ -421,6 +421,11 @@ impl ConfigSource for SharedConfigSource<'_> {
     fn host_caps(&self) -> u16 {
         // `start_sender` numbers sent frames contiguously per epoch.
         let numbering = eternal_wire::v2::control::HOSTCAP_CONTIGUOUS_FRAME_SEQ;
+        if self.shared.mirror_only() {
+            // The cursor is already in the image. There is no Linux input,
+            // sound, USB or second-screen backend in the mirror preview.
+            return numbering;
+        }
         // Without it an iPad says that Apple Devices is missing.
         let reachable = PIPELINE_STATS.lock().usb_service_reachable;
         let usb = if reachable || cable::without_apple_devices() {
@@ -2579,7 +2584,10 @@ mod tests {
     /// its turn, in order.
     #[tokio::test]
     async fn packets_from_others_leave_the_devices_their_place_while_a_frame_is_paced() {
-        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        // The entire burst is queued before the first read. Linux's default
+        // receive buffer drops the trailing NACK. Use the stream's buffer.
+        let socket =
+            UdpSocket::from_std(bind_stream_socket(([127, 0, 0, 1], 0).into()).unwrap()).unwrap();
         let host = socket.local_addr().unwrap();
         let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let other = UdpSocket::bind("127.0.0.1:0").await.unwrap();

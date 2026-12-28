@@ -345,6 +345,7 @@ pub enum Pairings {
 /// What the session table reads: the store's snapshot, with what changed in
 /// memory since it was taken.
 struct Credentials {
+    mirror_only: bool,
     snapshot: Arc<CredentialSnapshot>,
     accept: Accept,
     /// Records invalid in memory since step 1 of their invalidation, with
@@ -359,6 +360,9 @@ impl Credentials {
     /// first two rights has the third with them.
     fn rights(&self, dev_id: &Id16) -> u8 {
         let rights = self.snapshot.rights(dev_id);
+        if self.mirror_only {
+            return rights & RIGHT_SCREEN;
+        }
         if rights == RIGHT_SCREEN | RIGHT_CONTROLS {
             rights | RIGHT_CAMERA
         } else {
@@ -630,6 +634,7 @@ impl V3Host {
         Self {
             sessions: HostSessions::new(config, rng, Duration::ZERO, wall_us),
             creds: Credentials {
+                mirror_only: false,
                 snapshot: snapshot.unwrap_or_default(),
                 accept: Accept::default(),
                 invalid: HashMap::new(),
@@ -2582,7 +2587,7 @@ fn turn_on(
             warn!("v3 pairings unavailable: this copy isn't signed to use the Keychain")
         }
     }
-    let host = V3Host::new(
+    let mut host = V3Host::new(
         host_id,
         snapshot,
         pairings,
@@ -2590,6 +2595,7 @@ fn turn_on(
         Instant::now(),
         wall_us(),
     );
+    host.creds.mirror_only = shared.mirror_only();
     let older = {
         let mut pairing = shared.pairing.lock();
         pairing.turn_private();
@@ -2597,7 +2603,8 @@ fn turn_on(
         let paired = !host.creds.snapshot.is_empty();
         let paired = (paired || host.pairings == Pairings::Ready).then_some(paired);
         pairing.ipads.keys_opened(paired);
-        let older = !cfg!(target_os = "macos") && pairing.ipads.takes_older();
+        let older =
+            !cfg!(target_os = "macos") && !shared.mirror_only() && pairing.ipads.takes_older();
         if !older {
             pairing.ask_everyone();
         }
@@ -2637,9 +2644,17 @@ fn keyring() -> eternal_credstore::keyring::MacKeychain {
     )
 }
 
+#[cfg(target_os = "linux")]
+mod linux;
+
+#[cfg(target_os = "linux")]
+fn keyring() -> linux::DesktopKeyring {
+    linux::DesktopKeyring
+}
+
 /// The `transport_v3` setting: turns v3 on, with the pairings unavailable if
 /// they can't be opened.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub fn enable(shared: &crate::control::SharedControl) {
     let Some(dir) = store_dir() else {
         return turn_on_without_pairings(shared, "no folder for them".into());
@@ -2656,14 +2671,14 @@ pub fn enable(shared: &crate::control::SharedControl) {
     enable_in(shared, &dir, keyring());
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn enable(_: &crate::control::SharedControl) {
     warn!("The v3 transport setting is on, but there is no OS keyring for it on this platform");
 }
 
 /// Whether no device was ever paired with the keys in `dir`, for certain: there
 /// are none, and nothing they were for. False if that can't be told.
-#[cfg(any(windows, target_os = "macos", test))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux", test))]
 fn never_paired(dir: &std::path::Path, keyring: &impl eternal_credstore::Keyring) -> bool {
     let nothing_kept = match std::fs::read_dir(dir) {
         // The first start makes the id before it makes the keys.
@@ -2675,7 +2690,7 @@ fn never_paired(dir: &std::path::Path, keyring: &impl eternal_credstore::Keyring
 
 /// Deletes pairings that can't be read any more, and starts with none. Every
 /// iPad pairs again.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub fn start_over(shared: &crate::control::SharedControl) -> std::io::Result<()> {
     let never_paired = store_dir().is_some_and(|dir| never_paired(&dir, &keyring()));
     keyring().delete()?;
@@ -2690,7 +2705,7 @@ pub fn start_over(shared: &crate::control::SharedControl) -> std::io::Result<()>
     remove(shared, None).map_err(std::io::Error::other)
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn start_over(_: &crate::control::SharedControl) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
 }

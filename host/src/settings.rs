@@ -825,7 +825,7 @@ pub(crate) fn replace_file(path: &std::path::Path, contents: &str) -> std::io::R
 }
 
 /// The per-user writable data directory for EternalMonitor (`%APPDATA%/EternalMonitor` on
-/// Windows, `~/Library/Application Support/EternalMonitor` elsewhere). Used for settings, the
+/// Windows, XDG config on Linux, Application Support on Mac). Used for settings, the
 /// session log, and AMF diagnostics so they keep working when the app is installed read-only
 /// under `Program Files`. Returns `None` only if neither `APPDATA` nor `HOME` is set.
 pub fn app_data_dir() -> Option<PathBuf> {
@@ -833,6 +833,14 @@ pub fn app_data_dir() -> Option<PathBuf> {
         .ok()
         .map(PathBuf::from)
         .or_else(|| {
+            #[cfg(target_os = "linux")]
+            return std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .filter(|dir| dir.is_absolute())
+                .or_else(|| {
+                    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
+                });
+            #[cfg(not(target_os = "linux"))]
             std::env::var("HOME").ok().map(|home| {
                 PathBuf::from(home)
                     .join("Library")

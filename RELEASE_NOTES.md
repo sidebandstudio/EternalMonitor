@@ -1,3 +1,8 @@
+## Unreleased
+
+- [Linux mirror preview](LINUX.md). Build from source to share one Wayland
+  monitor or an X11 desktop with an iPad or iPhone over Wi-Fi.
+
 ## EternalMonitor v0.4.0
 
 Released December 26, 2026.

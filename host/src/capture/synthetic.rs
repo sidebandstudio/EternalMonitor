@@ -1,10 +1,7 @@
 //! Synthetic capture source: a deterministic moving test pattern in BGRA.
 //!
-//! This is the capture backend on non-Windows platforms (there is no DXGI),
-//! which makes the whole pipeline — encode, fragment, send — runnable on a
-//! development Mac and in CI. It is also selectable on Windows via
-//! `ETERNAL_CAPTURE=synthetic` for debugging the pipeline without touching
-//! Desktop Duplication.
+//! `ETERNAL_CAPTURE=synthetic` exercises the whole pipeline — encode,
+//! fragment, send — without capturing the desktop.
 //!
 //! Every frame carries its frame number encoded as a row of black/white
 //! squares that survives lossy H.264 encoding, so end-to-end tests can decode
