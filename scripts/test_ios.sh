@@ -227,8 +227,9 @@ if (shots/'manifest.json').is_file():
             if shot in [('DeckScreenTests/testTheFirstTouchInTheDarkOnlyWakesIt()', 'deck-dark'),
                         ('DeckScreenTests/testTheFirstTouchPressesAButtonWhileTheComputerIsThere()', 'deck-darker')]:
                 plain.add(attachment['exportedFileName'])
-            # With the largest text of a small iPhone nothing but words is there.
-            if shot == ('CameraScreenTests/testACameraWithoutAPictureSaysSo()', 'camera-dark-no-picture'):
+            # The camera failure is a text notice, alone or over a held frame.
+            if shot in [('CameraScreenTests/testACameraWithoutAPictureSaysSo()', 'camera-dark-no-picture'),
+                        ('CameraScreenTests/testACameraWithoutAPictureSaysSo()', 'camera-over-dark-no-picture')]:
                 plain.add(attachment['exportedFileName'])
             # The same: the switch is off, so it has no color.
             if shot == ('ControlPanelTests/testTheSoundRowFitsEveryLanguage()', 'sound-on-both-largest'):
@@ -246,11 +247,14 @@ if (shots/'manifest.json').is_file():
                 plain.add(attachment['exportedFileName'])
             if shot in [('CameraScreenTests/testATapStartsTheCameraAndStopEndsIt()', 'camera-sideways'),
                         ('CameraScreenTests/testAnotherProgramAsksWhileTheCameraIsOn()', 'camera-other-stays'),
+                        ('CameraScreenTests/testAnotherProgramAsksWhileTheCameraIsOn()', 'camera-over-other-stays'),
                         ('CameraScreenTests/testNotNowLeavesTheScreenAsItWas()', 'camera-over-the-screen')]:
                 red.add(attachment['exportedFileName'])
             if shot == ('DisplayStateTests/testTabletAreaBlankAndReturn()', 'tablet-blank'):
                 blank.add(attachment['exportedFileName'])
             if shot in [('DisplayStateTests/testALockedPCSaysSoOverTheHeldPicture()', 'pc-locked'),
+                        ('DisplayStateTests/testAWeakWiFiIsNamedOverThePictureAndNotOverThePanel()', 'weak-wifi'),
+                        ('DisplayStateTests/testAPCWithNoDisplaySaysSoOverTheHeldPicture()', 'pc-no-display'),
                         ('StreamLifecycleTests/testHostRestart()', 'signal-lost')]:
                 plain.add(attachment['exportedFileName'])
 for path in paths:

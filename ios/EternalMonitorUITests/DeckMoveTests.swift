@@ -15,8 +15,8 @@ final class DeckMoveTests: UITestCase {
         return app
     }
 
-    private func capture(_ name: String) {
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    private func capture(_ name: String, on screen: XCUIScreen = .main) {
+        let shot = XCTAttachment(screenshot: screen.screenshot())
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
@@ -78,7 +78,13 @@ final class DeckMoveTests: UITestCase {
         XCTAssertTrue(waitUntil { app.windows.firstMatch.frame.width > 500 && browser.exists && paint.exists })
         XCTAssertTrue(waitUntil { browser.frame.minY * 10_000 + browser.frame.minX < paint.frame.minY * 10_000 + paint.frame.minX })
         XCTAssertFalse(app.buttons["deck.undo"].exists)
-        capture("deck-unfolded")
+        // Before iOS 27.3, main stays on the outer display even when it is dark.
+        if #available(iOS 27.3, *) {
+            capture("deck-unfolded")
+        } else {
+            let inner = try XCTUnwrap(XCUIScreen.screens.first { $0 != .main })
+            capture("deck-unfolded", on: inner)
+        }
     }
 
     /// This PC never answers. The button goes back, and it was never pressed.

@@ -52,6 +52,8 @@ final class WelcomeTests: UITestCase {
     func testTheComputersAppIsOneTapAway() {
         let app = XCUIApplication()
         forgetPairings(app)
+        // The download link belongs to the empty search, even on a LAN with live hosts.
+        app.launchEnvironment["EM_UI_PREVIEW"] = "none"
         launchFresh(app)
         let getApp = app.buttons["welcome.getApp"]
         XCTAssertTrue(getApp.waitForExistence(timeout: 15), app.debugDescription)
