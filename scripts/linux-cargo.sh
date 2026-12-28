@@ -10,6 +10,11 @@ fi
 
 version=7.1.6
 prefix="$PWD/target/ffmpeg-$version"
+extra=()
+if pkg-config --exists x265; then
+    prefix+="-hevc"
+    extra+=(--enable-libx265 --enable-encoder=libx265 --enable-decoder=hevc --enable-parser=hevc)
+fi
 if [[ ! -f "$prefix/.installed" ]]; then
     pkg-config --exists x264 opus || { echo "Install the x264 and Opus development packages first." >&2; exit 1; }
     mkdir -p target
@@ -23,7 +28,7 @@ if [[ ! -f "$prefix/.installed" ]]; then
         ./configure --prefix="$prefix" --disable-static --enable-shared --disable-programs \
             --disable-doc --disable-debug --disable-autodetect --disable-network \
             --disable-everything --enable-gpl --enable-libx264 --enable-libopus \
-            --enable-encoder=libx264,libopus,mpeg4 --enable-decoder=h264,opus,mpeg4 --enable-parser=h264
+            --enable-encoder=libx264,libopus,mpeg4 --enable-decoder=h264,opus,mpeg4 --enable-parser=h264 "${extra[@]}"
         make -j"${CARGO_BUILD_JOBS:-$(nproc)}"
         make install
         touch "$prefix/.installed"

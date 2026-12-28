@@ -102,6 +102,10 @@ gstreamer-video = "0.25"
 # Keep v3 pairing keys in the desktop's Secret Service.
 libsecret = { version = "0.9", features = ["v0_19"] }
 gio = "0.22"
+x11rb = { version = "0.13", features = ["xtest", "randr"] }
+evdev = "0.13"
+reis = "0.7"
+xkbcommon = { version = "0.9", default-features = false }
 
 [build-dependencies]
 winresource = "0.1"

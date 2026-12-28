@@ -29,6 +29,8 @@ enum Source {
     },
     #[cfg(windows)]
     Wasapi(Box<super::wasapi::WasapiSource>),
+    #[cfg(target_os = "linux")]
+    Linux(super::linux::Output),
     #[cfg(target_os = "macos")]
     Mac(super::mac::MacSource),
     #[cfg(test)]
@@ -40,6 +42,13 @@ enum Source {
 impl Source {
     /// `this_mac`: the app on a Mac, not a test on one.
     fn open(this_mac: bool, shared: &SharedControl) -> AudioResult<Self> {
+        #[cfg(target_os = "linux")]
+        if let Some(options) = &shared.linux {
+            if !options.sound {
+                return Err("Desktop audio is disabled".into());
+            }
+            return Ok(Self::Linux(super::linux::Output::open()?));
+        }
         let selection = std::env::var("ETERNAL_AUDIO").ok();
         if selection
             .as_deref()
@@ -83,6 +92,8 @@ impl Source {
             Self::Synthetic { .. } => "Synthetic 1 kHz tone",
             #[cfg(windows)]
             Self::Wasapi(source) => source.name(),
+            #[cfg(target_os = "linux")]
+            Self::Linux(source) => &source.name,
             // Whatever the Mac plays: no one device.
             #[cfg(target_os = "macos")]
             Self::Mac(_) => "",
@@ -121,6 +132,8 @@ impl Source {
             }
             #[cfg(windows)]
             Self::Wasapi(source) => source.read(),
+            #[cfg(target_os = "linux")]
+            Self::Linux(source) => source.read(),
             #[cfg(target_os = "macos")]
             Self::Mac(source) => source.read(),
             #[cfg(test)]

@@ -66,6 +66,10 @@ fn current(shared: &SharedControl, target: &CaptureTarget) -> Option<CaptureGeom
         let outputs = capture::listing::outputs(shared);
         return map(&outputs, target, shared.vdd_output.lock().as_deref());
     }
+    #[cfg(target_os = "linux")]
+    if shared.linux.is_some() {
+        return shared.linux_area;
+    }
     // The simulator's normal synthetic desktop, without producing frames.
     let _ = shared;
     let (width, height) = capture::synthetic::synthetic_size();

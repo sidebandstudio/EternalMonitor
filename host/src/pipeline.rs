@@ -32,7 +32,10 @@ pub async fn run_pipeline_supervised(
         // The transport keeps serving control and input on closed media
         // channels. Never start desktop capture, audio loopback or encoding.
         drop((nal_tx, audio_tx));
-        *shared.capture_geometry.lock() = None;
+        // A Linux virtual pen already has its normalized coordinate space.
+        if !shared.linux_desktop() {
+            *shared.capture_geometry.lock() = None;
+        }
         *shared.capture_block.lock() = None;
         #[cfg(any(windows, test, debug_assertions))]
         capture::reconcile_virtual_display(

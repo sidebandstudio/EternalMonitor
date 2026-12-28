@@ -15,6 +15,8 @@ pub mod book;
 #[cfg(any(windows, target_os = "macos"))]
 mod explorer;
 mod keys;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
 pub(crate) mod messages;
@@ -24,7 +26,7 @@ mod open;
 mod sample;
 mod sound;
 pub mod source;
-#[cfg(any(windows, target_os = "macos", test))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux", test))]
 mod speakers;
 mod talks;
 #[cfg(test)]

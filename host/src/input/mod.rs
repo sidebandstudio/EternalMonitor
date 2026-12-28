@@ -10,6 +10,8 @@
 
 use eternal_wire::v2::control::{Fingers, InputEvent};
 mod hid;
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
 pub use hid::hid_to_scancode;
 #[cfg(any(target_os = "macos", test))]
 pub mod mac;

@@ -105,6 +105,10 @@ pub struct SharedControl {
     pub local_network_refused: Arc<std::sync::atomic::AtomicBool>,
     /// Only the Linux command-line mirror has a desktop capture source.
     #[cfg(target_os = "linux")]
+    pub(crate) linux: Option<crate::capture::linux::Options>,
+    #[cfg(target_os = "linux")]
+    pub(crate) linux_area: Option<crate::input::CaptureGeometry>,
+    #[cfg(target_os = "linux")]
     pub(crate) linux_screen: Option<gstreamer_app::AppSink>,
     /// macOS: stream and control this Mac, as the app does. Without it, as
     /// in every test, there is only the test pattern and the input recorder.
@@ -373,6 +377,10 @@ impl SharedControl {
             #[cfg(target_os = "macos")]
             this_mac: false,
             #[cfg(target_os = "linux")]
+            linux: None,
+            #[cfg(target_os = "linux")]
+            linux_area: None,
+            #[cfg(target_os = "linux")]
             linux_screen: None,
             #[cfg(target_os = "macos")]
             input_display: Default::default(),
@@ -446,9 +454,9 @@ impl SharedControl {
         crate::power::watch_this_mac(self.clone());
     }
 
-    pub(crate) fn mirror_only(&self) -> bool {
+    pub(crate) fn linux_desktop(&self) -> bool {
         #[cfg(target_os = "linux")]
-        return self.linux_screen.is_some();
+        return self.linux.is_some();
         #[cfg(not(target_os = "linux"))]
         false
     }

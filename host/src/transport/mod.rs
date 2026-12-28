@@ -342,6 +342,10 @@ impl ConfigSource for SharedConfigSource<'_> {
     }
 
     fn locked(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if self.shared.linux_desktop() {
+            return !crate::input::linux::unlocked_for_pairing();
+        }
         crate::power::locked()
     }
 
@@ -421,11 +425,6 @@ impl ConfigSource for SharedConfigSource<'_> {
     fn host_caps(&self) -> u16 {
         // `start_sender` numbers sent frames contiguously per epoch.
         let numbering = eternal_wire::v2::control::HOSTCAP_CONTIGUOUS_FRAME_SEQ;
-        if self.shared.mirror_only() {
-            // The cursor is already in the image. There is no Linux input,
-            // sound, USB or second-screen backend in the mirror preview.
-            return numbering;
-        }
         // Without it an iPad says that Apple Devices is missing.
         let reachable = PIPELINE_STATS.lock().usb_service_reachable;
         let usb = if reachable || cable::without_apple_devices() {
@@ -438,6 +437,22 @@ impl ConfigSource for SharedConfigSource<'_> {
         } else {
             0
         };
+        #[cfg(target_os = "linux")]
+        if let Some(opts) = &self.shared.linux {
+            use eternal_wire::v2::control::{HOSTCAP_AUDIO, HOSTCAP_KEYBOARD};
+            let mut caps = usb | input;
+            if !self.tablet_mode() {
+                caps |= numbering;
+                // GStreamer embeds the pointer in the picture.
+                if opts.input {
+                    caps |= HOSTCAP_KEYBOARD;
+                }
+                if opts.sound && crate::audio::codec_available() {
+                    caps |= HOSTCAP_AUDIO;
+                }
+            }
+            return caps;
+        }
         // Both need a window.
         let controls = if self.shared.screen_controls.available() {
             eternal_wire::v2::control::HOSTCAP_SCREEN_CONTROLS

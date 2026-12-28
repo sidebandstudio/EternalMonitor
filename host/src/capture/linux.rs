@@ -1,16 +1,17 @@
-//! Opt-in Linux mirror. The command owns the desktop grant, so a transport
+//! Opt-in Linux desktop. The command owns the desktop grant, so a transport
 //! restart never shows another chooser or switches to a different screen.
 
-use std::os::fd::{AsRawFd, OwnedFd};
+mod options;
+pub(crate) mod portal;
+mod x11;
+
+pub use options::{Options, Size, HELP};
+use portal::Portal;
+
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ashpd::desktop::{
-    screencast::{CursorMode, Screencast, SourceType},
-    PersistMode, Session,
-};
-use futures_util::StreamExt;
 use gstreamer_app::{gst, prelude::*, AppSink};
 use gstreamer_video::{prelude::*, VideoFrameRef, VideoInfo};
 
@@ -44,109 +45,83 @@ pub fn lock_settings() -> std::io::Result<std::fs::File> {
     Ok(directory)
 }
 
-struct Portal {
-    runtime: tokio::runtime::Runtime,
-    session: Option<Session<'static, Screencast<'static>>>,
-    closed: tokio::task::JoinHandle<()>,
-    // pipewiresrc borrows the descriptor until the pipeline enters Null.
-    remote: OwnedFd,
-}
-
-impl Portal {
-    fn choose() -> Result<(Self, u32), Error> {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()?;
-        let (session, closed, remote, node) = runtime.block_on(async {
-            let portal = Screencast::new().await?;
-            let session = portal.create_session().await?;
-            let mut closed = session.receive_closed().await?;
-            let cursor = if portal
-                .available_cursor_modes()
-                .await?
-                .contains(CursorMode::Embedded)
-            {
-                CursorMode::Embedded
-            } else {
-                CursorMode::Hidden
-            };
-            portal
-                .select_sources(
-                    &session,
-                    cursor,
-                    SourceType::Monitor.into(),
-                    false,
-                    None,
-                    PersistMode::DoNot,
-                )
-                .await?
-                .response()?;
-            let selection = portal.start(&session, None).await?.response()?;
-            let [screen] = selection.streams() else {
-                return Err::<_, Error>("Choose one monitor to share".into());
-            };
-            let remote = portal.open_pipe_wire_remote(&session).await?;
-            let closed = tokio::spawn(async move {
-                closed.next().await;
-            });
-            Ok((session, closed, remote, screen.pipe_wire_node_id()))
-        })?;
-        Ok((
-            Self {
-                runtime,
-                session: Some(session),
-                closed,
-                remote,
-            },
-            node,
-        ))
-    }
-}
-
-impl Drop for Portal {
-    fn drop(&mut self) {
-        // Dropping the session proxy also schedules D-Bus cleanup on Tokio.
-        if let Some(session) = self.session.take() {
-            self.runtime.block_on(async move {
-                let _ = tokio::time::timeout(Duration::from_secs(1), session.close()).await;
-            });
-        }
-    }
+pub fn wayland() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+        || std::env::var_os("WAYLAND_SOCKET").is_some_and(|v| !v.is_empty())
+        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"))
 }
 
 pub struct Mirror {
     pipeline: gst::Pipeline,
     portal: Option<Portal>,
+    x11: Option<x11::Display>,
 }
 
 impl Mirror {
     pub fn open(shared: &mut SharedControl) -> Result<Self, Error> {
+        Self::start(shared, Options::default())
+    }
+
+    pub fn start(shared: &mut SharedControl, options: Options) -> Result<Self, Error> {
+        if options.tablet
+            && (options.input
+                || options.extend.is_some()
+                || options.output.is_some()
+                || options.sound)
+        {
+            return Err("Drawing tablet mode accepts only pen input".into());
+        }
         gst::init()?;
+        if options.tablet {
+            // Tablet events carry normalized coordinates. The compositor
+            // maps the virtual pen, with no screen sharing grant or frames.
+            let input = crate::input::linux::Desktop::new(&options, None)?;
+            shared.input = Arc::new(crate::input::InputThread::desktop(input));
+            if options.deck {
+                shared.deck = Arc::new(crate::deck::Deck::on_linux(None, false));
+            }
+            shared.linux_area = Some(crate::input::CaptureGeometry {
+                left: 0,
+                top: 0,
+                width: 65536,
+                height: 65536,
+            });
+            *shared.capture_geometry.lock() = shared.linux_area;
+            shared.linux = Some(options);
+            return Ok(Self {
+                pipeline: gst::Pipeline::new(),
+                portal: None,
+                x11: None,
+            });
+        }
         // XWayland also sets DISPLAY. Never capture it as a fallback if the
         // user declines the portal or the desktop has no portal backend.
-        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
-            || std::env::var_os("WAYLAND_SOCKET").is_some_and(|v| !v.is_empty())
-            || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"));
-        let (source, portal) = if wayland {
-            eprintln!("Choose one monitor in the desktop's screen sharing dialog.");
-            let (portal, node) = Portal::choose().map_err(|e| {
+        let wayland = wayland();
+        let (source, portal, x11) = if wayland {
+            if options.output.is_some() {
+                return Err("Choose a monitor through the Wayland portal".into());
+            }
+            eprintln!("Approve sharing in your desktop's screen picker.");
+            let portal = Portal::choose(&options).map_err(|e| {
                 format!("Wayland screen sharing was cancelled or unavailable ({e})")
             })?;
-            let fd = portal.remote.as_raw_fd();
-            (
-                format!("pipewiresrc fd={fd} path={node} always-copy=true"),
-                Some(portal),
-            )
+            (portal.source(&options), Some(portal), None)
         } else if std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty()) {
-            eprintln!("Sharing the entire X11 desktop, including all monitors.");
-            (
-                "ximagesrc show-pointer=true use-damage=false ! video/x-raw,framerate=30/1"
-                    .to_owned(),
-                None,
-            )
+            let x11 = x11::Display::open(
+                options.extend,
+                options.output.as_deref(),
+                options.fps,
+                options.input,
+            )?;
+            let area = x11.rect();
+            eprintln!(
+                "Sharing X11 area {}×{} at {},{}",
+                area.width, area.height, area.left, area.top
+            );
+            *shared.capture_geometry.lock() = Some(area);
+            (x11.source(options.fps), None, Some(x11))
         } else {
-            return Err("Run --mirror inside a Wayland or X11 desktop session".into());
+            return Err("Run inside a Wayland or X11 desktop session".into());
         };
         let pipeline = gst::parse::launch(&format!(
             "{source} ! videoconvert ! video/x-raw,format=BGRA ! appsink name=screen max-buffers=1 drop=true sync=false"
@@ -155,7 +130,11 @@ impl Mirror {
             .by_name("screen")
             .and_then(|s| s.downcast::<AppSink>().ok())
             .ok_or("Missing GStreamer appsink")?;
-        let mirror = Self { pipeline, portal };
+        let mirror = Self {
+            pipeline,
+            portal,
+            x11,
+        };
         mirror.pipeline.set_state(gst::State::Playing)?;
         // A bad display or missing plugin must fail before the host advertises.
         let until = Instant::now() + Duration::from_secs(8);
@@ -169,12 +148,48 @@ impl Mirror {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+        let sample = sink
+            .property::<Option<gst::Sample>>("last-sample")
+            .ok_or("No desktop frame")?;
+        let info = VideoInfo::from_caps(sample.caps().ok_or("Missing desktop format")?)?;
+        let (width, height) = (info.width(), info.height());
+        if let Some(display) = &mirror.x11 {
+            let rect = display.rect();
+            if (width, height) != (rect.width, rect.height) {
+                return Err(format!(
+                    "Requested {}×{} but X11 returned {width}×{height}",
+                    rect.width, rect.height
+                )
+                .into());
+            }
+        } else {
+            *shared.capture_geometry.lock() = Some(crate::input::CaptureGeometry {
+                left: 0,
+                top: 0,
+                width,
+                height,
+            });
+        }
+        if let Some(portal) = &mirror.portal {
+            portal.prepare_input((width, height))?;
+        }
+        let remote = mirror.portal.as_ref().and_then(Portal::controls);
+        let input = crate::input::linux::Desktop::new(&options, remote.clone())?;
+        shared.input = Arc::new(crate::input::InputThread::desktop(input));
+        if options.deck {
+            shared.deck = Arc::new(crate::deck::Deck::on_linux(remote, options.input));
+        }
+        shared.linux = Some(options);
+        shared.linux_area = *shared.capture_geometry.lock();
         shared.linux_screen = Some(sink);
         Ok(mirror)
     }
 
     /// Quitting the share in the desktop's menu ends the command too.
     pub fn check(&self) -> Result<(), Error> {
+        if let Some(display) = &self.x11 {
+            display.check()?;
+        }
         if self.portal.as_ref().is_some_and(|p| p.closed.is_finished()) {
             return Err("The desktop stopped screen sharing".into());
         }
@@ -245,7 +260,16 @@ pub(super) fn run(
         let sample = sink.try_pull_sample(gst::ClockTime::from_mseconds(35));
         let cached = sample.is_none();
         if let Some(sample) = sample {
-            last = Some(picture(&sample)?);
+            let frame = picture(&sample)?;
+            if let Some(area) = shared.linux_area {
+                if (frame.0, frame.1) != (area.width, area.height) {
+                    return Err(
+                        "Display dimensions changed. Restart sharing to select the new size."
+                            .into(),
+                    );
+                }
+            }
+            last = Some(frame);
         } else if !super::keepalive_due(
             sent.elapsed(),
             shared.force_next_idr.load(Ordering::SeqCst),

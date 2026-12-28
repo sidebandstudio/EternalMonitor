@@ -1,7 +1,8 @@
 ## Unreleased
 
-- [Linux mirror preview](LINUX.md). Build from source to share one Wayland
-  monitor or an X11 desktop with an iPad or iPhone over Wi-Fi.
+- The [Linux host preview](LINUX.md) adds a control window, second screen,
+  drawing tablet, input, audio, Deck and a PipeWire camera. Build from source.
+  Check the display driver and desktop requirements before testing.
 
 ## EternalMonitor v0.4.0
 

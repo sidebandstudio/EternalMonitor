@@ -89,6 +89,8 @@ struct Saved {
 }
 
 struct State {
+    #[cfg(target_os = "linux")]
+    desktop_keyring: bool,
     file: Option<PathBuf>,
     port: u16,
     /// From when it is set up. Empty if OBS wants none.
@@ -119,6 +121,8 @@ impl Default for Link {
     fn default() -> Self {
         Self {
             state: Mutex::new(State {
+                #[cfg(target_os = "linux")]
+                desktop_keyring: false,
                 file: None,
                 port: PORT,
                 password: None,
@@ -160,6 +164,12 @@ impl State {
         if self.password.as_ref() == Some(&password) {
             return;
         }
+        #[cfg(target_os = "linux")]
+        if self.desktop_keyring {
+            if let Err(error) = crate::deck::linux::save_obs(Some(&password)) {
+                warn!(%error, "Could not save the OBS connection in Secret Service");
+            }
+        }
         if let Some(file) = &self.file {
             let saved = super::seal(&password).map(|password| Saved {
                 port: self.port,
@@ -186,9 +196,26 @@ impl Link {
         Arc::new(link)
     }
 
+    /// The live Linux host and its setup window share one Secret Service
+    /// item. Test fixtures and synthetic hosts keep their own storage.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn use_desktop_keyring(&self) {
+        let mut state = self.state.lock();
+        state.desktop_keyring = true;
+        state.file = None;
+        state.password = crate::deck::linux::saved_obs();
+        if state.password.is_some() {
+            state.seen.stage = Stage::Silent;
+        }
+    }
+
     /// Reads what an earlier start kept in `folder`, and keeps it there.
     pub fn open(&self, folder: &Path) {
         let mut state = self.state.lock();
+        #[cfg(target_os = "linux")]
+        if state.desktop_keyring {
+            return;
+        }
         let file = folder.join(FILE);
         let saved = std::fs::read_to_string(&file)
             .ok()
@@ -247,6 +274,12 @@ impl Link {
     /// Ends it, and forgets the password.
     pub fn forget(&self) {
         let mut state = self.state.lock();
+        #[cfg(target_os = "linux")]
+        if state.desktop_keyring {
+            if let Err(error) = crate::deck::linux::save_obs(None) {
+                warn!(%error,"Could not remove the OBS connection from Secret Service");
+            }
+        }
         state.forgotten += 1;
         state.password = None;
         state.typed = None;
@@ -288,7 +321,7 @@ impl Link {
         state.started = true;
     }
 
-    pub(super) fn end(&self) {
+    pub(crate) fn end(&self) {
         let mut state = self.state.lock();
         state.over = true;
         if let Some(socket) = state.socket.take() {

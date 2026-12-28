@@ -560,7 +560,12 @@ impl InputThread {
         }
     }
 
-    #[cfg(any(test, feature = "test-hooks", target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    pub(crate) fn desktop(sink: super::linux::Desktop) -> Self {
+        Self::with_sink(Limits::default(), move || sink)
+    }
+
+    #[cfg(any(test, feature = "test-hooks", target_os = "macos", target_os = "linux"))]
     fn with_sink<S: Sink>(limits: Limits, sink: impl FnOnce() -> S + Send + 'static) -> Self {
         let thread = Self::default();
         let _ = thread.shared.set(spawn(limits, sink));

@@ -28,16 +28,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(any(windows, target_os = "macos"))]
     eternal_host::audio::quiet::run_if_requested();
     #[cfg(target_os = "linux")]
-    let mirror = std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--mirror");
+    let options = if capture::synthetic_requested() {
+        None
+    } else {
+        if std::env::args_os().nth(1).is_some_and(|arg| arg == "--gui") {
+            return gui::linux::run().map_err(Into::into);
+        }
+        let args = std::env::args().skip(1);
+        if std::env::args_os()
+            .nth(1)
+            .is_none_or(|arg| arg == "--help" || arg == "-h")
+        {
+            println!("{}", capture::linux::HELP);
+            return Ok(());
+        }
+        Some(capture::linux::Options::parse(args)?)
+    };
+    #[cfg(target_os = "linux")]
+    let mirror = options.is_some();
     #[cfg(not(target_os = "linux"))]
     let mirror = false;
-    #[cfg(target_os = "linux")]
-    if !mirror && !capture::synthetic_requested() {
-        eprintln!("Run eternal-host --mirror to share your Linux desktop over Wi-Fi. On X11 this includes every monitor. Press Ctrl+C to stop.");
-        return Ok(());
-    }
     let headless = mirror || std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1");
     // Before anything below creates the settings folder or a file in it: a
     // folder that held nothing means a fresh install, which starts with its
@@ -177,7 +187,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // inside the capture loop when the stream starts. Time-boxed with GPU
     // detection: it would wait on the same driver.
     let capture_summary = if mirror {
-        "Linux desktop mirror".to_owned()
+        "Linux desktop".to_owned()
     } else {
         capture::listing::startup_display_label()
     };
@@ -227,11 +237,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shared.use_this_mac();
     }
     #[cfg(target_os = "linux")]
-    let desktop = if mirror {
-        if ffmpeg_next::encoder::find_by_name("libx264").is_none() {
-            return Err("The Linux mirror requires FFmpeg with libx264".into());
+    let desktop = if let Some(options) = &options {
+        // Install before changing the X11 layout, including when a user
+        // closes the launcher while the host is still starting.
+        if options.extend.is_some() && !capture::linux::wayland() {
+            install_signals();
         }
-        Some(capture::linux::Mirror::open(&mut shared).map_err(|e| e.to_string())?)
+        if !options.tablet && ffmpeg_next::encoder::find_by_name("libx264").is_none() {
+            return Err("Linux screen sharing requires FFmpeg with libx264".into());
+        }
+        Some(
+            capture::linux::Mirror::start(&mut shared, options.clone())
+                .map_err(|e| e.to_string())?,
+        )
     } else {
         None
     };
@@ -298,6 +316,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         overrides.target_fps.value,
         std::sync::atomic::Ordering::SeqCst,
     );
+    #[cfg(target_os = "linux")]
+    if let Some(opts) = &options {
+        shared
+            .target_fps
+            .store(opts.fps, std::sync::atomic::Ordering::SeqCst);
+    }
     *shared.encoder_override.lock() = overrides.encoder.value.clone();
     *shared.encoder_input.lock() = overrides.encoder_input.value;
     *shared.gpu_switch.lock() = persisted.gpu_switch.clone();
@@ -351,6 +375,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(windows)]
     eternal_host::capture::second_screen::check_windows(&shared);
     eternal_host::remote_config::log_launch();
+    #[cfg(target_os = "linux")]
+    if options.as_ref().is_some_and(|o| o.camera) {
+        let _ = shared.camera.set(eternal_host::camera::Camera::on_linux()?);
+    }
     #[cfg(windows)]
     if eternal_host::camera::IS_OFFERED && transport_v3 {
         match eternal_host::camera::Camera::on_this_pc(&persisted) {
@@ -366,6 +394,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         !mirror && persisted.sound_on_device(this_mac),
         std::sync::atomic::Ordering::SeqCst,
     );
+    #[cfg(target_os = "linux")]
+    if let Some(opts) = &options {
+        shared
+            .hevc_enabled
+            .store(opts.hevc, std::sync::atomic::Ordering::SeqCst);
+        shared
+            .audio_enabled
+            .store(opts.sound, std::sync::atomic::Ordering::SeqCst);
+        shared
+            .tablet_requested
+            .store(opts.tablet, std::sync::atomic::Ordering::SeqCst);
+    }
     shared.computer_plays_too.store(
         persisted.computer_plays_too(this_mac),
         std::sync::atomic::Ordering::SeqCst,
@@ -574,16 +614,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // SIGTERM/SIGINT/SIGHUP end a headless run, or close the window, through the
     // same teardown as a quit from the window.
     #[cfg(unix)]
-    unsafe {
-        let handler = on_terminate_signal as extern "C" fn(libc::c_int);
-        libc::signal(libc::SIGTERM, handler as libc::sighandler_t);
-        libc::signal(libc::SIGINT, handler as libc::sighandler_t);
-        // The terminal it was started from closes, unless it was told to
-        // outlive that (nohup).
-        if libc::signal(libc::SIGHUP, handler as libc::sighandler_t) == libc::SIG_IGN {
-            libc::signal(libc::SIGHUP, libc::SIG_IGN);
+    fn install_signals() {
+        unsafe {
+            let handler = on_terminate_signal as extern "C" fn(libc::c_int);
+            libc::signal(libc::SIGTERM, handler as libc::sighandler_t);
+            libc::signal(libc::SIGINT, handler as libc::sighandler_t);
+            // The terminal it was started from closes, unless it was told to
+            // outlive that (nohup).
+            if libc::signal(libc::SIGHUP, handler as libc::sighandler_t) == libc::SIG_IGN {
+                libc::signal(libc::SIGHUP, libc::SIG_IGN);
+            }
         }
     }
+    #[cfg(unix)]
+    install_signals();
     // Headless mode for automation (the iOS E2E harness runs the host without
     // a window): stream until SIGTERM/SIGINT, then fall through to the same
     // clean teardown as a GUI quit — mDNS goodbye, VDD disable, bounded
@@ -591,7 +635,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if headless {
         if mirror {
             let address = gui::shown_address(listen_ip, listen_port);
-            eprintln!("Linux mirror ready at {address}. Choose this computer on your iPad or iPhone. Press Ctrl+C to stop.");
+            eprintln!("Linux host ready at {address}. Choose this computer on your iPad or iPhone. Press Ctrl+C to stop.");
         } else {
             info!("ETERNAL_HEADLESS=1 — running without GUI until terminated");
         }
@@ -610,12 +654,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut last_link = None;
         #[cfg(target_os = "linux")]
         let mut displayed_code = None;
+        #[cfg(target_os = "linux")]
+        let managed = std::env::var_os("ETERNAL_LINUX_WINDOW").is_some();
+        #[cfg(target_os = "linux")]
+        if managed {
+            std::thread::spawn(|| {
+                let _ = std::io::stdin().read_line(&mut String::new());
+                SHUTDOWN_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+        }
         while !SHUTDOWN_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(250));
             #[cfg(target_os = "linux")]
             if let Some(desktop) = &desktop {
                 let code = gui_control.shared.pairing.lock().code();
-                if displayed_code != Some(code) {
+                if managed {
+                    let connected = gui_control.shared.client_connected();
+                    let sample = stats::PIPELINE_STATS.lock();
+                    let status = if connected {
+                        format!(
+                            "Connected · {:.0} fps · {:.1} Mbps",
+                            sample.transport_fps,
+                            sample.bitrate_bps as f64 / 1_000_000.
+                        )
+                    } else {
+                        "Waiting for a device".into()
+                    };
+                    eprintln!("EM_WINDOW {} {code:06} {status}", sample.listen_addr);
+                } else if displayed_code != Some(code) {
                     eprintln!("Pairing code {code:06}. Keep this private.");
                     displayed_code = Some(code);
                 }

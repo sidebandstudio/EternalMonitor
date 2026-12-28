@@ -103,6 +103,8 @@ mod window_bar;
 pub use page_fix::set_fix_pc;
 pub use sign_in::ShowRequests;
 
+#[cfg(target_os = "linux")]
+pub mod linux;
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};

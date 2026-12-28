@@ -345,7 +345,9 @@ pub enum Pairings {
 /// What the session table reads: the store's snapshot, with what changed in
 /// memory since it was taken.
 struct Credentials {
-    mirror_only: bool,
+    allowed_rights: u8,
+    deck_enabled: bool,
+    input_enabled: bool,
     snapshot: Arc<CredentialSnapshot>,
     accept: Accept,
     /// Records invalid in memory since step 1 of their invalidation, with
@@ -360,14 +362,12 @@ impl Credentials {
     /// first two rights has the third with them.
     fn rights(&self, dev_id: &Id16) -> u8 {
         let rights = self.snapshot.rights(dev_id);
-        if self.mirror_only {
-            return rights & RIGHT_SCREEN;
-        }
-        if rights == RIGHT_SCREEN | RIGHT_CONTROLS {
+        let granted = if rights == RIGHT_SCREEN | RIGHT_CONTROLS {
             rights | RIGHT_CAMERA
         } else {
             rights
-        }
+        };
+        granted & self.allowed_rights
     }
 }
 
@@ -393,6 +393,9 @@ impl HostCredentials for Credentials {
         }
         accept.slot_status = HostCredentials::slot_status(self, dev_id);
         accept.rights = self.rights(dev_id);
+        if !self.deck_enabled {
+            accept.host_caps &= !HOSTCAP_DECK;
+        }
         if accept.rights & RIGHT_CONTROLS == 0 {
             accept.host_caps &= !(HOSTCAP_DECK | HOSTCAP_DEVICE_SETTINGS);
         }
@@ -634,7 +637,9 @@ impl V3Host {
         Self {
             sessions: HostSessions::new(config, rng, Duration::ZERO, wall_us),
             creds: Credentials {
-                mirror_only: false,
+                allowed_rights: u8::MAX,
+                deck_enabled: true,
+                input_enabled: true,
                 snapshot: snapshot.unwrap_or_default(),
                 accept: Accept::default(),
                 invalid: HashMap::new(),
@@ -1420,6 +1425,12 @@ impl V3Host {
 
     /// `hello` with only what its device may do on this host.
     fn permitted(&self, dev_id: &Id16, mut hello: HelloPayload) -> HelloPayload {
+        if !self.creds.input_enabled {
+            hello.feature_caps &= !FEATURE_WANTS_INPUT;
+        }
+        if !self.creds.deck_enabled {
+            hello.feature_caps &= !FEATURE_DECK;
+        }
         if self.creds.rights(dev_id) & RIGHT_CONTROLS == 0 {
             hello.feature_caps &= !(FEATURE_WANTS_INPUT
                 | FEATURE_SCREEN_CONTROLS
@@ -2587,6 +2598,7 @@ fn turn_on(
             warn!("v3 pairings unavailable: this copy isn't signed to use the Keychain")
         }
     }
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut host = V3Host::new(
         host_id,
         snapshot,
@@ -2595,7 +2607,18 @@ fn turn_on(
         Instant::now(),
         wall_us(),
     );
-    host.creds.mirror_only = shared.mirror_only();
+    #[cfg(target_os = "linux")]
+    if let Some(options) = &shared.linux {
+        host.creds.allowed_rights = RIGHT_SCREEN;
+        if options.input || options.pen || options.deck {
+            host.creds.allowed_rights |= RIGHT_CONTROLS;
+        }
+        if options.camera {
+            host.creds.allowed_rights |= RIGHT_CAMERA;
+        }
+        host.creds.deck_enabled = options.deck;
+        host.creds.input_enabled = options.input || options.pen;
+    }
     let older = {
         let mut pairing = shared.pairing.lock();
         pairing.turn_private();
@@ -2604,7 +2627,7 @@ fn turn_on(
         let paired = (paired || host.pairings == Pairings::Ready).then_some(paired);
         pairing.ipads.keys_opened(paired);
         let older =
-            !cfg!(target_os = "macos") && !shared.mirror_only() && pairing.ipads.takes_older();
+            !cfg!(target_os = "macos") && !shared.linux_desktop() && pairing.ipads.takes_older();
         if !older {
             pairing.ask_everyone();
         }

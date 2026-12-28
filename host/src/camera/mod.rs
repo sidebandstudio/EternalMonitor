@@ -1,6 +1,7 @@
 //! The camera of an iPad or iPhone, for the programs on this PC.
 //!
-//! Windows 11 only. Programs see a camera called EternalMonitor, made with
+//! On Linux the host publishes a PipeWire video source. On Windows 11,
+//! programs see a camera called EternalMonitor, made with
 //! Windows' own virtual cameras: no driver, only the small DLL in `camera/`,
 //! which Setup registers. The host hands it pictures through shared memory,
 //! and learns from it when a program wants some. Until a person said yes, the
@@ -11,6 +12,8 @@
 //! hands them over with [`Camera`] and never waits.
 
 pub mod fit;
+#[cfg(target_os = "linux")]
+mod linux;
 pub mod pc_camera;
 pub mod receiver;
 pub mod wishes;
@@ -182,6 +185,11 @@ impl Camera {
             .name("camera".into())
             .spawn(move || Service::new(is_on, make, pieces, shown, only_deck).run(&inbox))?;
         Ok(camera)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn on_linux() -> std::io::Result<Self> {
+        Self::start(true, linux::make)
     }
 
     /// The camera for the programs on this PC.

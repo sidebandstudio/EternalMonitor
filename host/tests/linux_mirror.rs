@@ -7,13 +7,14 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use eternal_host::capture::linux::Mirror;
+use eternal_host::capture::linux::{Mirror, Options};
 use eternal_host::control::{SharedControl, SupervisorCommand};
 use eternal_host::transport::{session::Connections, v3};
 use eternal_wire::reassembly::{AddOutcome, Reassembler};
 use eternal_wire::v2::control::{
-    CAP_DECODE_H264, FEATURE_DECK, FEATURE_WANTS_INPUT, HOSTCAP_AUDIO, HOSTCAP_DECK,
-    HOSTCAP_KEYBOARD, HOSTCAP_PEN, HOSTCAP_POINTER, HOSTCAP_SCREEN_CONTROLS, HOSTCAP_USB,
+    encode_control, ControlMessage, InputEvent, CAP_DECODE_H264, CONTROL_HEADER_SIZE, FEATURE_DECK,
+    FEATURE_WANTS_INPUT, HOSTCAP_AUDIO, HOSTCAP_DECK, HOSTCAP_KEYBOARD, HOSTCAP_PEN,
+    HOSTCAP_POINTER, HOSTCAP_SCREEN_CONTROLS, HOSTCAP_USB,
 };
 use eternal_wire::v2::media::MediaHeader;
 use eternal_wire::v2::PacketType;
@@ -24,6 +25,10 @@ use eternal_wire::v3::wire::{
     media_datagram, HelloPayload, PairHello, RIGHT_CONTROLS, RIGHT_SCREEN,
 };
 use eternal_wire::v3::{Id16, SystemRandom};
+use x11rb::{
+    connection::Connection,
+    protocol::xproto::{ConnectionExt, CreateWindowAux, WindowClass},
+};
 
 fn pair(socket: &UdpSocket, code: u32) -> (Id16, ClientKey) {
     let exchange = |message: &[u8]| {
@@ -69,7 +74,34 @@ fn pair(socket: &UdpSocket, code: u32) -> (Id16, ClientKey) {
     (invitation.host_id, key)
 }
 
+// Keep a client window alive on the new display. A black frame cannot be
+// mistaken for the white primary monitor, even on an idle desktop.
 fn paint(color: &str) {
+    if std::env::var("ETERNAL_TEST_DESKTOP").as_deref() == Ok("xorg") {
+        thread_local! {static WINDOW:(x11rb::rust_connection::RustConnection,u32)={
+            let (c,i)=x11rb::connect(None).unwrap();
+            let screen=&c.setup().roots[i];
+            let id=c.generate_id().unwrap();
+            c.create_window(0,id,screen.root,1280,0,960,540,0,WindowClass::INPUT_OUTPUT,0,&CreateWindowAux::new().background_pixel(0).override_redirect(1)).unwrap().check().unwrap();
+            c.map_window(id).unwrap().check().unwrap();
+            (c,id)
+        };}
+        WINDOW.with(|(c, id)| {
+            let rgb = u32::from_str_radix(&color[1..], 16).unwrap();
+            c.change_window_attributes(
+                *id,
+                &x11rb::protocol::xproto::ChangeWindowAttributesAux::new().background_pixel(rgb),
+            )
+            .unwrap()
+            .check()
+            .unwrap();
+            c.clear_area(false, *id, 0, 0, 0, 0)
+                .unwrap()
+                .check()
+                .unwrap();
+        });
+        return;
+    }
     let status = match std::env::var("ETERNAL_TEST_DESKTOP").as_deref() {
         Ok("xvfb") => Command::new("xsetroot").args(["-solid", color]).status(),
         Ok("sway-headless") => Command::new("swaymsg")
@@ -83,7 +115,16 @@ fn paint(color: &str) {
 #[test]
 #[ignore = "requires an isolated display and Secret Service"]
 fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
-    paint("#000000");
+    let extended = std::env::var("ETERNAL_TEST_DESKTOP").as_deref() == Ok("xorg");
+    if extended {
+        assert!(Command::new("xsetroot")
+            .args(["-solid", "white"])
+            .status()
+            .unwrap()
+            .success());
+    } else {
+        paint("#000000");
+    }
     ffmpeg_next::init().unwrap();
     eternal_host::clock::init();
     let bind = eternal_host::transport::bind_stream_socket(([127, 0, 0, 1], 0).into()).unwrap();
@@ -93,7 +134,22 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
     // the pre-bound socket (including any packets waiting for startup).
     *shared.listen_on.lock() = eternal_host::network::ListenOn::Adapter("isolated test".into());
     *shared.stream_socket.lock() = Some(bind);
-    let mirror = Mirror::open(&mut shared).unwrap();
+    let mirror = if extended {
+        let options = Options::parse(
+            [
+                "--extend", "--size", "960x540", "--input", "--deck", "--sound",
+            ]
+            .into_iter()
+            .map(String::from),
+        )
+        .unwrap();
+        let display = Mirror::start(&mut shared, options).unwrap();
+        assert_eq!(shared.capture_geometry.lock().unwrap().left, 1280);
+        paint("#000000");
+        display
+    } else {
+        Mirror::open(&mut shared).unwrap()
+    };
     v3::enable(&shared);
     assert!(v3::paired(&shared).unwrap().unwrap().is_empty());
     assert_eq!(shared.session.lock().connections(), Connections::V3);
@@ -141,13 +197,15 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
     let mut frame = ffmpeg_next::frame::Video::empty();
     let mut assembler = Reassembler::new();
     let mut live = false;
+    let mut changed_pixels = false;
+    let pointer = extended.then(|| x11rb::connect(None).unwrap());
     let mut changed = false;
     let start = Instant::now();
     let mut outputs = client.connect(start.elapsed(), key, v3::wall_us());
     'receive: loop {
         assert!(
             start.elapsed() < Duration::from_secs(12),
-            "desktop never changed"
+            "No video or input response. Pixels changed = {changed_pixels}"
         );
         mirror.check().unwrap();
         for output in outputs {
@@ -156,18 +214,55 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
                     socket.send(&packet).unwrap();
                 }
                 ClientOutput::Live { accept, .. } => {
-                    assert_eq!(accept.rights, RIGHT_SCREEN);
-                    assert_eq!(
-                        accept.host_caps
-                            & (HOSTCAP_AUDIO
-                                | HOSTCAP_DECK
-                                | HOSTCAP_KEYBOARD
-                                | HOSTCAP_PEN
-                                | HOSTCAP_POINTER
-                                | HOSTCAP_SCREEN_CONTROLS
-                                | HOSTCAP_USB),
-                        0
-                    );
+                    if extended {
+                        assert_eq!(accept.rights, RIGHT_SCREEN | RIGHT_CONTROLS);
+                        let required = HOSTCAP_KEYBOARD | HOSTCAP_AUDIO | HOSTCAP_DECK;
+                        assert_eq!(accept.host_caps & required, required);
+                        for (id, kind) in [
+                            (1, eternal_host::input::KIND_MOUSE_ABS),
+                            (2, eternal_host::input::KIND_KEY),
+                        ] {
+                            let control = ControlMessage::InputEvent(InputEvent {
+                                input_ver: 1,
+                                kind,
+                                phase: if id == 1 { 1 } else { 0 },
+                                buttons: 0,
+                                event_id: id,
+                                x_norm: 65535,
+                                y_norm: 65535,
+                                pressure_x1000: 0,
+                                scroll_dx: 0,
+                                scroll_dy: 0,
+                                keycode: 4,
+                                modifiers: 0,
+                                client_time_us: 1000,
+                                tilt_x: 0,
+                                tilt_y: 0,
+                            });
+                            let packet = encode_control(accept.session_id, id, &control);
+                            let sealed = client
+                                .seal(
+                                    start.elapsed(),
+                                    PacketType::InputEvent as u8,
+                                    &packet[CONTROL_HEADER_SIZE..],
+                                )
+                                .unwrap();
+                            socket.send(&sealed).unwrap();
+                        }
+                    } else {
+                        assert_eq!(accept.rights, RIGHT_SCREEN);
+                        assert_eq!(
+                            accept.host_caps
+                                & (HOSTCAP_AUDIO
+                                    | HOSTCAP_DECK
+                                    | HOSTCAP_KEYBOARD
+                                    | HOSTCAP_PEN
+                                    | HOSTCAP_POINTER
+                                    | HOSTCAP_SCREEN_CONTROLS
+                                    | HOSTCAP_USB),
+                            0
+                        );
+                    }
                     live = true;
                 }
                 ClientOutput::Deliver {
@@ -190,6 +285,20 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
                         assert_eq!((frame.width(), frame.height()), (960, 540));
                         let luma = frame.data(0)[32 * frame.stride(0) + 32];
                         if changed && luma > 220 {
+                            changed_pixels = true;
+                            if let Some((c, i)) = &pointer {
+                                let pos = c
+                                    .query_pointer(c.setup().roots[*i].root)
+                                    .unwrap()
+                                    .reply()
+                                    .unwrap();
+                                let keys = c.query_keymap().unwrap().reply().unwrap();
+                                // Linux KEY_A (30) + XKB's offset of 8.
+                                if (pos.root_x, pos.root_y) != (2239, 539) || keys.keys[4] & 64 == 0
+                                {
+                                    continue;
+                                }
+                            }
                             break 'receive;
                         }
                         if live && !changed && luma < 30 {
@@ -207,8 +316,38 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
     }
     tx.send(SupervisorCommand::Shutdown).unwrap();
     host.join().unwrap();
+    if let Some((c, _)) = &pointer {
+        for _ in 0..100 {
+            if c.query_keymap().unwrap().reply().unwrap().keys[4] & 64 == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            c.query_keymap().unwrap().reply().unwrap().keys[4] & 64,
+            0,
+            "keyboard release on shutdown"
+        );
+    }
     drop(shared);
     drop(mirror);
+    if extended {
+        let (c, i) = x11rb::connect(None).unwrap();
+        let screen = &c.setup().roots[i];
+        assert_eq!(
+            (screen.width_in_pixels, screen.height_in_pixels),
+            (1280, 720)
+        );
+        assert_eq!(
+            x11rb::protocol::randr::get_monitors(&c, screen.root, true)
+                .unwrap()
+                .reply()
+                .unwrap()
+                .monitors
+                .len(),
+            1
+        );
+    }
     let reopened = SharedControl::new(address.port(), 5_000_000);
     v3::enable(&reopened);
     assert_eq!(v3::paired(&reopened).unwrap().unwrap().len(), 1);
