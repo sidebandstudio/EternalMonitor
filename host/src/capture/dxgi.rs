@@ -3,6 +3,8 @@
 //! lives here; the portable loop policy (pacing, target resolution, virtual
 //! display reconciliation) stays in the parent module.
 
+mod hdr;
+
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -297,17 +299,23 @@ fn run_active_capture_loop(
     let output1: IDXGIOutput1 = output.cast()?;
     // `None` only between releasing a lost duplication and creating its
     // replacement inside the ACCESS_LOST handler.
-    let mut duplication: Option<IDXGIOutputDuplication> = Some({
+    let (first, mut mapper) = {
         let _call = super::second_screen::driver_call(&shared, generation);
-        duplicate_output(&output1, &device, super::hold_watchdog(&shared, generation))?
-            .inspect_err(|error| {
-                if error.code() == DXGI_ERROR_UNSUPPORTED {
-                    let card = mirror_card.as_ref().map(|card| card.id);
-                    check_gpu(&output1, &shared, generation, card);
-                }
-            })
-            .map_err(blocked_or_error)?
-    });
+        duplicate_output(
+            &output1,
+            &device,
+            !second_screen,
+            super::hold_watchdog(&shared, generation),
+        )?
+        .inspect_err(|error| {
+            if error.code() == DXGI_ERROR_UNSUPPORTED {
+                let card = mirror_card.as_ref().map(|card| card.id);
+                check_gpu(&output1, &shared, generation, card);
+            }
+        })
+        .map_err(blocked_or_error)?
+    };
+    let mut duplication = Some(first);
     if !super::capture_is_current(&shared, generation) {
         // Let go of the display at once: Windows allows one duplication of
         // it, and the next pipeline wants it.
@@ -794,14 +802,18 @@ fn run_active_capture_loop(
                     windows::core::Result::Ok(if let Some(desktop_texture) = desktop_texture {
                         match desktop_texture {
                             Ok(desktop_texture) => {
-                                unsafe {
-                                    device_context.CopyResource(&staging_texture, &desktop_texture);
-                                }
-
-                                // Release acquired frame — staging texture has its own copy
+                                let staged = hdr::stage(
+                                    &mut mapper,
+                                    &device,
+                                    &device_context,
+                                    &desktop_texture,
+                                    &staging_texture,
+                                );
+                                // Always release the acquired frame, even on conversion errors.
                                 unsafe {
                                     dupl.ReleaseFrame()?;
                                 }
+                                staged?;
 
                                 let mut pixel_buf = match spare
                                     .take()
@@ -975,6 +987,7 @@ fn run_active_capture_loop(
                 // Release the lost duplication before asking for a new one:
                 // Windows refuses a second duplication of the same output.
                 duplication = None;
+                drop(mapper.take());
                 let mut last_code = e.code();
                 // Set while the last try was a driver call that did not
                 // return in time. The last try decides, as for errors.
@@ -1039,7 +1052,7 @@ fn run_active_capture_loop(
                         );
                     };
                     let call = super::second_screen::driver_call(&shared, generation);
-                    let retried = duplicate_output(&output1, &device, poll);
+                    let retried = duplicate_output(&output1, &device, !second_screen, poll);
                     drop(call);
                     let retried = match retried {
                         Ok(retried) => {
@@ -1055,8 +1068,9 @@ fn run_active_capture_loop(
                         }
                     };
                     match retried {
-                        Ok(d) => {
-                            duplication = Some(d);
+                        Ok((new_duplication, new_mapper)) => {
+                            duplication = Some(new_duplication);
+                            mapper = new_mapper;
                             picture.recreated(Instant::now());
                             start_picture.duplicated(Instant::now());
                             super::second_screen::note_recovery(
@@ -1209,12 +1223,13 @@ fn create_device(
 fn duplicate_output(
     output: &IDXGIOutput1,
     device: &ID3D11Device,
+    mirror: bool,
     progress: impl FnMut(),
-) -> Result<windows::core::Result<IDXGIOutputDuplication>, Stall> {
+) -> Result<windows::core::Result<hdr::Capture>, Stall> {
     let (output, device) = (output.clone(), device.clone());
     crate::stall::run(
         Call::DuplicateOutput,
-        move || unsafe { output.DuplicateOutput(&device) },
+        move || hdr::open(&output, &device, mirror),
         progress,
     )
 }
@@ -1999,7 +2014,7 @@ mod tests {
                 .expect("a device on the screen's card");
             let context = unsafe { device.GetImmediateContext() }.unwrap();
             let output: IDXGIOutput1 = listed.output.cast().expect("IDXGIOutput1");
-            let Ok(Ok(duplication)) = duplicate_output(&output, &device, || {}) else {
+            let Ok(Ok((duplication, _))) = duplicate_output(&output, &device, false, || {}) else {
                 eprintln!("{name}: not duplicated here (another session or card); skipped");
                 continue;
             };
