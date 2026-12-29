@@ -12,11 +12,7 @@ final class AudioOutput: AudioOutputDevice {
     private var sessionActive = false
 
     func start(pcm: AudioPCMBuffer) throws {
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .default)
-        try session.setPreferredSampleRate(48_000)
-        try session.setPreferredIOBufferDuration(0.01)
-        try session.setActive(true)
+        try DuplexSession.begin(recording: false)
         sessionActive = true
         let output = AVAudioEngine()
         let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
@@ -29,15 +25,22 @@ final class AudioOutput: AudioOutputDevice {
         output.attach(source)
         output.connect(source, to: output.mainMixerNode, format: format)
         output.prepare()
-        try output.start()
+        do {
+            try output.start()
+        } catch {
+            // A failed start must not leave playback holding the shared session.
+            output.stop()
+            stop(deactivate: true)
+            throw error
+        }
         engine = output
     }
 
     func stop(deactivate: Bool) {
         engine?.stop()
         engine = nil
-        if deactivate, sessionActive {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if sessionActive {
+            DuplexSession.end(recording: false, deactivate: deactivate)
             sessionActive = false
         }
     }

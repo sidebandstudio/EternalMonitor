@@ -73,6 +73,39 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # Windows
 
 See the [build guide](https://eternalmonitor.dev/docs/build/) for Windows, macOS, the iPad app, tests and environment variables. [ARCHITECTURE.md](ARCHITECTURE.md) explains how it works.
 
+### Try the microphone on Windows (experimental)
+
+This source build can send microphone audio to an existing **Steam Streaming
+Microphone** input. It needs both the Windows and iOS changes. The camera can
+stay off. The app does not install a driver or change your default devices.
+
+1. On x64 Windows, check that the Steam virtual microphone has both a playback
+   and a recording endpoint. Build the host and place the x64 PortAudio v19
+   runtime with WDM-KS support beside the host executable as
+   `libportaudio64bit.dll`. Restart the host. Without the DLL the host does
+   not offer microphone sharing.
+2. Connect the iPad to the PC as a screen using the paired private connection.
+   Open the controls at the top of the picture. Tap **Microphone**, then
+   **Share this time** or **Share automatically with this PC**. Allow the
+   system microphone request. Automatic sharing is off by default and applies
+   only to that paired PC.
+3. Select **Steam Streaming Microphone** in your call. Other apps with access
+   to this input may hear you. Headphones help avoid echo.
+4. Tap **Microphone on · Stop** on the iPad to stop until the next connection.
+   Choose **Turn off automatic sharing** to revoke that preference. On Windows,
+   **Stop** pauses reception. Choose **Continue** and start sharing again on
+   the iPad. If Windows shows **Unavailable**, close any other program writing
+   to the virtual device and check that the endpoint is enabled.
+
+For a local test build, the following commands copy the non-ASIO PortAudio DLL
+from the Windows x64 sounddevice wheel. Run them in PowerShell from the repo
+root after a release build. The host itself does not need Python.
+
+```powershell
+py -m pip install --only-binary=:all: --no-deps --target build/portaudio sounddevice==0.5.6
+Copy-Item build/portaudio/_sounddevice_data/portaudio-binaries/libportaudio64bit.dll target/release/
+```
+
 ## Join in
 
 You don't need code experience to help. Start with a typo in the docs, a translation, a device report or a [good first issue](https://github.com/sidebandstudio/EternalMonitor/labels/good%20first%20issue). Read [CONTRIBUTING.md](CONTRIBUTING.md) to get started.

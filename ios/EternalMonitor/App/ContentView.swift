@@ -93,6 +93,12 @@ struct ContentView: View {
             connectionManager.waitsForWhatsNew = false
         }
         .onChange(of: language.current) { _, language in connectionManager.deck.changeLanguage(language) }
+        .overlay(alignment: .topLeading) {
+            if showsControls && connectionManager.state == .connected && !connectionManager.sessionHostIsMac
+                && !connectionManager.signalLost && !connectionManager.pcLocked {
+                MicControl(mic: connectionManager.microphone, panelOpen: controls.isOpen)
+            }
+        }
         .modifier(CameraLayer(model: connectionManager.camera, overPicture: connectionManager.state == .connected))
         .environmentObject(controls)
         .onChange(of: showsControls) { _, shown in if !shown { controls.reset() } }

@@ -360,3 +360,25 @@ campaign proves DXGI, hardware encoders, WASAPI, SendInput and installer behavio
 The physical iPad runbook covers device decoding, cable trust, LAN discovery,
 latency/input feel and ProMotion. None of those hardware results are inferred
 from a compile or simulator pass.
+
+## Microphone return path (experimental, Windows)
+
+Only a streaming v3 session advertising `FEATURE_MICROPHONE` (bit 15) with
+screen and camera rights can carry microphone data. Camera rights gate access
+to the private media channel. The iPad independently requires microphone
+permission and consent for the paired host identity. The host cannot turn
+capture on. A companion, deck-only or unsealed connection gets no offer.
+
+| Sealed type | Sender | Body |
+| --- | --- | --- |
+| 0x66 | Windows | Version 1 and availability bit, one byte each, refreshed about once a second |
+| 0x67 | iPad | Little-endian u32 sequence and 441 mono signed little-endian i16 samples at 44.1 kHz |
+| 0x68 | iPad | Version 1, one byte, ends the stream |
+
+The iPad stops sending after three seconds without a valid offer. Going into
+the background, ending the screen session or stopping locally ends capture.
+Windows rejects stale sequences, bounds the queues and drops the output on
+inactivity even if the stop packet is lost. The worker opens only the Steam
+Streaming Microphone WDM-KS output. There is no speaker fallback, additional
+listener, pairing secret or audio file. The camera and microphone have no
+shared presentation clock or dedicated echo cancellation.

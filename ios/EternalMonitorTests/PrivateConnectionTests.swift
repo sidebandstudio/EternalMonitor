@@ -1479,6 +1479,45 @@ final class PrivateConnectionTests: XCTestCase {
         }
     }
 
+    func testMicrophoneNeedsPrivateRightsAndAnActiveReceiver() throws {
+        let key = clientKey(1, 2)
+        try hold(key)
+        for rights in [[.screen, .camera], [.screen]] as [DeviceRights] {
+            open()
+            var offers = [Data]()
+            connection.onCamera = { kind, body in
+                XCTAssertEqual(kind, DisplayMic.capability)
+                offers.append(body)
+            }
+            queue.sync { connection.sendFromApp(hello()) }
+            let pc = try take(key, id: 41, rights: rights)
+            try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), pc.sealer)
+            _ = try (sent(), heard())
+            let write = queue.sync { connection.cameraWay }
+            let pcm = DisplayMic.payload(Data(repeating: 0, count: 882), sequence: 7)
+            func offer(_ bytes: [UInt8]) throws {
+                let record = try pc.sealer.seal(innerType: DisplayMic.capability, body: bytes)
+                queue.sync { connection.receive(Data(record)) }
+            }
+            try offer([2, 1])
+            write?(DisplayMic.pcm, pcm)
+            XCTAssertTrue(sent().isEmpty)
+            try offer([1, 1])
+            write?(DisplayMic.pcm, pcm)
+            let out = try sent().map(pc.opener.open)
+            if rights.contains(.camera) {
+                XCTAssertEqual(out.map { $0.innerType }, [DisplayMic.pcm])
+                XCTAssertEqual(out.first?.body, Array(pcm))
+            } else { XCTAssertTrue(out.isEmpty) }
+            try offer([1, 0])
+            write?(DisplayMic.pcm, pcm)
+            write?(DisplayMic.ended, Data([1]))
+            XCTAssertEqual(try sent().map { try pc.opener.open($0).innerType }, rights.contains(.camera) ? [DisplayMic.ended] : [])
+            XCTAssertEqual(offers, rights.contains(.camera) ? [Data([1, 1]), Data([1, 0])] : [])
+            XCTAssertTrue(try heard().isEmpty)
+        }
+    }
+
     /// A PC that lost the session, with a new one before the app gives up:
     /// the app's session goes on.
     func testANewSessionGoesOnUnderTheOldOnesName() throws {

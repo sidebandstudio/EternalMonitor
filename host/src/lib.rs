@@ -42,6 +42,10 @@ pub mod local_network;
 pub mod local_time;
 pub mod log_repeat;
 pub mod logging;
+#[cfg(windows)]
+mod mic_output;
+#[cfg(windows)]
+mod microphone;
 pub mod network;
 pub mod pairing;
 pub mod picture;

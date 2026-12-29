@@ -60,6 +60,8 @@ mod icons;
 mod mac_permission;
 #[cfg(target_os = "macos")]
 mod mac_quit;
+#[cfg(windows)]
+mod microphone_card;
 mod name_box;
 mod notices;
 mod page_agents;

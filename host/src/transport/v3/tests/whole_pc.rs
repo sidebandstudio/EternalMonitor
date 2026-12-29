@@ -2118,3 +2118,29 @@ fn the_cameras_way_ends_with_its_session() {
     pc.remove(Some(id(2)));
     assert!(pc.camera_way(second).is_none());
 }
+
+#[cfg(windows)]
+#[test]
+fn microphone_only_offered_on_negotiated_private_screen() {
+    use crate::microphone::{follow, Status};
+    use eternal_wire::microphone::OFFER;
+    use eternal_wire::v2::control::FEATURE_MICROPHONE;
+    let pc = Pc::new("mic-private");
+    let key = pc.move_over(wifi(5), 77, 2);
+    let mut older = pc.connect(5, 50_000, 77, &key).unwrap();
+    follow(&pc.shared);
+    assert!(pc.shared.microphone.status().is_none());
+    assert_eq!(pc.camera_says(&mut older), None);
+    let mut pad = pc
+        .connect_with(5, 50_001, 77, &key, FEATURE_MICROPHONE)
+        .unwrap();
+    follow(&pc.shared);
+    assert!(matches!(pc.shared.microphone.status(), Some(Status::Ready)));
+    assert_eq!(pc.camera_says(&mut pad), Some((OFFER, vec![1, 1])));
+    pc.shared.microphone.set_paused(true);
+    follow(&pc.shared);
+    assert_eq!(pc.camera_says(&mut pad), Some((OFFER, vec![1, 0])));
+    pc.remove(Some(id(2)));
+    follow(&pc.shared);
+    assert!(pc.shared.microphone.status().is_none());
+}

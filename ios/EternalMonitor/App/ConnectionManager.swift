@@ -84,6 +84,7 @@ struct ConnectionDebugState {
 final class ConnectionManager: ObservableObject {
     /// Only a private connection carries it: see `cameraWay`.
     let camera: CameraModel
+    let microphone = MicCapture()
     @Published var state: ConnectionState = .disconnected {
         didSet {
             #if DEBUG
@@ -181,7 +182,7 @@ final class ConnectionManager: ObservableObject {
             | (isUSB ? 0 : Hello2.featureSupportsNack | Hello2.featureMediaSize) | Hello2.featureChecksUpdates
             | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureTablet | Hello2.featureLiveHostCaps
             | Hello2.featureScreenControls | Hello2.featureDeviceSettings | Hello2.featureComputer | Hello2.featureDeck
-            | (E2E.drawsPointer ? Hello2.featureDrawsPointer : 0)
+            | Hello2.featureMicrophone | (E2E.drawsPointer ? Hello2.featureDrawsPointer : 0)
     }
     private var awaitingPairing = false
     /// The PC answered that it isn't streaming; the attempt waits for it.
@@ -1737,6 +1738,7 @@ final class ConnectionManager: ObservableObject {
 
     /// Whether the pairings are gone. The keychain can refuse.
     func forgetPairedHosts() -> Bool {
+        microphone.forgetHosts()
         NoVideoPaths.forgetAll()
         NoVideoSizes.forgetAll()
         ProvenPCs.forgetAll()
@@ -2231,6 +2233,9 @@ final class ConnectionManager: ObservableObject {
                 self.hostInfo = info
                 if let cameraWay {
                     self.camera.connected(to: self.sessionComputer?.fullInText ?? info.hostName, send: cameraWay)
+                    if let pairing, !self.sessionHostIsMac, !self.sessionWantsOnlyDeck {
+                        self.microphone.connect(host: pairing, name: self.sessionComputer?.fullInText ?? info.hostName, send: cameraWay)
+                    }
                 }
                 self.notPrivate = pairing != nil || !PrivateConnection.isOn ? nil : NotPrivate(info)
                 let changesScreen = info.hostCaps & HelloAck.hostCapScreenControls != 0
@@ -2740,9 +2745,16 @@ final class ConnectionManager: ObservableObject {
             Task { @MainActor in self?.record(.info, "private", message) }
         }
         connection.onCamera = { [weak self, weak connection] kind, body in
+            let received = ProcessInfo.processInfo.systemUptime
             Task { @MainActor in
                 guard let self, let connection, self.privateConnection === connection else { return }
-                self.camera.heard(kind, body)
+                if kind == DisplayMic.capability {
+                    guard self.state == .connected, !self.pcLocked, !self.signalLost,
+                          !self.showsOnlyDeck, !self.missesDeck else { return }
+                    self.microphone.hear(body, received: received)
+                } else {
+                    self.camera.heard(kind, body)
+                }
             }
         }
         return connection
@@ -2869,6 +2881,7 @@ final class ConnectionManager: ObservableObject {
         guard state != .connected, !attemptPrivatePCs.isEmpty else { return }
         let target = transportMode == "USB" ? nil : lastTarget
         let hostIds = attemptPrivatePCs
+        microphone.forgetHosts(hostIds.map(PairingStore.reference))
         let names = hostIds.flatMap(KnownPCs.names) + [attemptPCName].compactMap { $0 }
         // It may be asking the PC again by itself.
         cancel()
@@ -4237,6 +4250,7 @@ final class ConnectionManager: ObservableObject {
     /// `.userDisconnect`. `forTheMode`: the PC ends the session to change its
     /// mode, and comes back.
     func disconnect(_ end: AttemptEnd = .userDisconnect, forTheMode: Bool = false) {
+        microphone.disconnect()
         // Still checking the remembered address: nothing went out yet.
         if redirectCheck != nil {
             redirectCheck = nil

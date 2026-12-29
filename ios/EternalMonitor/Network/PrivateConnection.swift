@@ -191,6 +191,7 @@ final class PrivateConnection {
     private var lastSeq: UInt32 = 0
     /// The PC gave this iPad the right to be its camera.
     private var carriesCamera = false
+    private var micAvailableUntil: TimeInterval = 0
 
     /// `hostId`: the PC, if this iPad has a key for it or scanned its code.
     init(hostId: Id16?, scan: Invitation?, isUSB: Bool, pc: KnownPCs.PC = .init(), known: KnownPCs = .init(), decision: Decision = .none,
@@ -264,7 +265,15 @@ final class PrivateConnection {
     var cameraWay: CameraFeed.Send? {
         guard carriesCamera else { return nil }
         return { [weak self] kind, body in
-            self?.queue.async { [weak self] in self?.sendFromCamera(kind, body) }
+            let sampled = kind == DisplayMic.pcm ? ProcessInfo.processInfo.systemUptime : 0
+            self?.queue.async { [weak self] in
+                guard let self else { return }
+                if kind == DisplayMic.pcm {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    guard now < self.micAvailableUntil, now - sampled < 0.15, self.hasRoom() else { return }
+                }
+                self.sendFromCamera(kind, body)
+            }
         }
     }
 
@@ -815,6 +824,12 @@ final class PrivateConnection {
                 let isMedia = innerType == V2.mediaType || innerType == V2.audioType
                 // An older session's last messages would come out of order.
                 guard isMedia || !draining else { break }
+                if innerType == DisplayMic.capability {
+                    guard carriesCamera, let on = DisplayMic.availability(Data(body)) else { break }
+                    micAvailableUntil = on ? ProcessInfo.processInfo.systemUptime + DisplayMic.lease : 0
+                    onCamera?(innerType, Data(body))
+                    break
+                }
                 if (CameraMessage.piece...CameraMessage.spare).contains(innerType) {
                     if carriesCamera { onCamera?(innerType, Data(body)) }
                     break
@@ -853,6 +868,7 @@ final class PrivateConnection {
     }
 
     private func goLive(_ id: UInt32, _ accept: Accept) {
+        micAvailableUntil = 0
         firstSeq = lastSeq &+ 1
         carriesCamera = accept.rights.contains(.camera)
         guard sessionId == 0 else {

@@ -1,0 +1,438 @@
+//! Windows virtual microphone sink. Keep the x64 PortAudio DLL beside the
+//! executable. Never use the default output, even if Steam is unavailable.
+use std::ffi::{c_char, c_void, CStr};
+use std::os::windows::ffi::OsStrExt;
+use std::ptr;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+const DLL: &str = "libportaudio64bit.dll";
+const SAMPLES: usize = 441;
+const CAPACITY: usize = 16 * SAMPLES;
+const RATE: f64 = 44_100.0;
+const PA_FLOAT32: u32 = 1;
+const PA_WDMKS: i32 = 11;
+
+struct Playout {
+    samples: [f32; CAPACITY],
+    head: usize,
+    len: usize,
+    buffering_since: Option<Instant>,
+}
+
+impl Playout {
+    fn new() -> Self {
+        Self {
+            samples: [0.0; CAPACITY],
+            head: 0,
+            len: 0,
+            buffering_since: None,
+        }
+    }
+
+    fn push(&mut self, frame: &[f32; SAMPLES], now: Instant) {
+        if self.len == 0 {
+            self.buffering_since = Some(now);
+        }
+        let excess = (self.len + SAMPLES).saturating_sub(CAPACITY);
+        self.head = (self.head + excess) % CAPACITY;
+        self.len -= excess;
+        let tail = (self.head + self.len) % CAPACITY;
+        let first = SAMPLES.min(CAPACITY - tail);
+        self.samples[tail..tail + first].copy_from_slice(&frame[..first]);
+        self.samples[..SAMPLES - first].copy_from_slice(&frame[first..]);
+        self.len += SAMPLES;
+    }
+
+    fn render(&mut self, out: &mut [f32], now: Instant) {
+        // A single iPad audio tap can deliver ten frames together. Allow
+        // scheduling jitter even when the first burst fills the queue.
+        if let Some(since) = self.buffering_since {
+            if self.len < 4 * SAMPLES || now.duration_since(since) < Duration::from_millis(35) {
+                out.fill(0.0);
+                return;
+            }
+            self.buffering_since = None;
+        }
+        let count = self.len.min(out.len());
+        let first = count.min(CAPACITY - self.head);
+        out[..first].copy_from_slice(&self.samples[self.head..self.head + first]);
+        out[first..count].copy_from_slice(&self.samples[..count - first]);
+        out[count..].fill(0.0);
+        self.head = (self.head + count) % CAPACITY;
+        self.len -= count;
+    }
+}
+
+type Handle = *mut c_void;
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn LoadLibraryExW(name: *const u16, file: Handle, flags: u32) -> Handle;
+    fn FreeLibrary(module: Handle) -> i32;
+    fn GetProcAddress(module: Handle, name: *const c_char) -> Handle;
+}
+
+struct Library(Handle);
+
+impl Drop for Library {
+    fn drop(&mut self) {
+        // SAFETY: owns one reference returned by LoadLibraryExW.
+        unsafe { FreeLibrary(self.0) };
+    }
+}
+
+// PortAudio v19. On Windows, C unsigned long is 32 bits even on x64.
+// For the device and host descriptors we read only these immutable prefixes.
+#[repr(C)]
+struct DeviceInfo {
+    version: i32,
+    name: *const c_char,
+    api: i32,
+    inputs: i32,
+    outputs: i32,
+}
+
+#[repr(C)]
+struct HostInfo {
+    version: i32,
+    kind: i32,
+}
+
+#[repr(C)]
+struct StreamParameters {
+    device: i32,
+    channels: i32,
+    format: u32,
+    latency: f64,
+    extra: Handle,
+}
+
+type Callback = unsafe extern "C" fn(*const c_void, Handle, u32, *const c_void, u32, Handle) -> i32;
+type Open = unsafe extern "C" fn(
+    *mut Handle,
+    *const StreamParameters,
+    *const StreamParameters,
+    f64,
+    u32,
+    u32,
+    Callback,
+    Handle,
+) -> i32;
+type Operation = unsafe extern "C" fn(Handle) -> i32;
+type Global = unsafe extern "C" fn() -> i32;
+
+struct PortAudio {
+    _library: Library,
+    terminate: Global,
+    count: Global,
+    device: unsafe extern "C" fn(i32) -> *const DeviceInfo,
+    host: unsafe extern "C" fn(i32) -> *const HostInfo,
+    error: unsafe extern "C" fn(i32) -> *const c_char,
+    open: Open,
+    start: Operation,
+    active: Operation,
+    abort: Operation,
+    close: Operation,
+}
+
+impl PortAudio {
+    fn load() -> Result<Self, String> {
+        let path = std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .with_file_name(DLL);
+        let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: absolute, nul-terminated path. Search for dependencies only
+        // beside the DLL and in System32, never in the current directory.
+        let module = unsafe { LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x100 | 0x800) };
+        if module.is_null() {
+            return Err(format!(
+                "Cannot load {DLL}: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let library = Library(module);
+        macro_rules! load {
+            ($symbol:ident, $ty:ty) => {{
+                let name = concat!(stringify!($symbol), "\0");
+                // SAFETY: library stays loaded for the lifetime of PortAudio;
+                // each signature matches the named export in portaudio.h.
+                let addr = unsafe { GetProcAddress(module, name.as_ptr().cast()) };
+                if addr.is_null() {
+                    return Err(format!("{DLL} missing {}", stringify!($symbol)));
+                }
+                unsafe { std::mem::transmute::<Handle, $ty>(addr) }
+            }};
+        }
+        let init = load!(Pa_Initialize, Global);
+        let api = Self {
+            _library: library,
+            terminate: load!(Pa_Terminate, Global),
+            count: load!(Pa_GetDeviceCount, Global),
+            device: load!(
+                Pa_GetDeviceInfo,
+                unsafe extern "C" fn(i32) -> *const DeviceInfo
+            ),
+            host: load!(
+                Pa_GetHostApiInfo,
+                unsafe extern "C" fn(i32) -> *const HostInfo
+            ),
+            error: load!(Pa_GetErrorText, unsafe extern "C" fn(i32) -> *const c_char),
+            open: load!(Pa_OpenStream, Open),
+            start: load!(Pa_StartStream, Operation),
+            active: load!(Pa_IsStreamActive, Operation),
+            abort: load!(Pa_AbortStream, Operation),
+            close: load!(Pa_CloseStream, Operation),
+        };
+        // Call Pa_Terminate only after successful initialization.
+        let result = unsafe { init() };
+        if result < 0 {
+            return Err(api.error_message(result));
+        }
+        Ok(api)
+    }
+
+    fn error_message(&self, code: i32) -> String {
+        // SAFETY: PortAudio returns a static C string for an error code.
+        let message = unsafe { (self.error)(code) };
+        if message.is_null() {
+            return format!("PortAudio error {code}");
+        }
+        format!(
+            "PortAudio {code}: {}",
+            unsafe { CStr::from_ptr(message) }.to_string_lossy()
+        )
+    }
+
+    fn is_steam_output(name: &str) -> bool {
+        name.ends_with("(Steam Streaming Microphone Wave)")
+            || name.ends_with("(Steam Streaming Microphone)")
+            || name == "Steam Streaming Microphone Wave"
+            || name == "Steam Streaming Microphone"
+    }
+
+    fn endpoint(&self) -> Result<i32, String> {
+        // SAFETY: PortAudio owns these descriptors until Pa_Terminate.
+        unsafe {
+            let count = (self.count)();
+            if count < 0 {
+                return Err(self.error_message(count));
+            }
+            for index in 0..count {
+                let Some(device) = (self.device)(index).as_ref() else {
+                    continue;
+                };
+                let Some(api) = (self.host)(device.api).as_ref() else {
+                    continue;
+                };
+                if device.outputs < 1 || api.kind != PA_WDMKS || device.name.is_null() {
+                    continue;
+                }
+                let name = CStr::from_ptr(device.name).to_string_lossy();
+                if Self::is_steam_output(&name) {
+                    return Ok(index);
+                }
+            }
+        }
+        Err("Steam Streaming Microphone (WDM-KS) output unavailable".into())
+    }
+}
+
+unsafe extern "C" fn output(
+    _: *const c_void,
+    buffer: Handle,
+    frames: u32,
+    _: *const c_void,
+    _: u32,
+    context: Handle,
+) -> i32 {
+    if buffer.is_null() || context.is_null() {
+        return 2; // paAbort
+    }
+    // SAFETY: Pa_OpenStream requested interleaved mono float32. MicOutput
+    // holds the Arc alive until Pa_CloseStream has stopped all callbacks.
+    let samples = unsafe { std::slice::from_raw_parts_mut(buffer.cast::<f32>(), frames as usize) };
+    let ring = unsafe { &*context.cast::<Mutex<Playout>>() };
+    if let Ok(mut queue) = ring.try_lock() {
+        queue.render(samples, Instant::now());
+    } else {
+        // Never wait for a producer in the audio callback.
+        samples.fill(0.0);
+    }
+    0 // paContinue
+}
+
+pub(crate) struct MicOutput {
+    api: PortAudio,
+    stream: Handle,
+    ring: Arc<Mutex<Playout>>,
+    _exclusive: MutexGuard<'static, ()>,
+}
+
+impl MicOutput {
+    /// Only installations with the optional runtime advertise this extension.
+    pub(crate) fn installed() -> bool {
+        static INSTALLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *INSTALLED.get_or_init(|| {
+            std::env::current_exe().is_ok_and(|exe| exe.with_file_name(DLL).is_file())
+        })
+    }
+
+    pub(crate) fn open() -> Result<Self, String> {
+        // PortAudio startup/teardown must not overlap on different workers.
+        static EXCLUSIVE: Mutex<()> = Mutex::new(());
+        let exclusive = EXCLUSIVE
+            .try_lock()
+            .map_err(|_| "Microphone already in use")?;
+        let mut output = Self {
+            api: PortAudio::load()?,
+            stream: ptr::null_mut(),
+            ring: Arc::new(Mutex::new(Playout::new())),
+            _exclusive: exclusive,
+        };
+        let params = StreamParameters {
+            device: output.api.endpoint()?,
+            channels: 1,
+            format: PA_FLOAT32,
+            latency: 0.03,
+            extra: ptr::null_mut(),
+        };
+        let mut stream = ptr::null_mut();
+        // SAFETY: no input, valid output configuration. The context points
+        // into the Arc allocation and remains valid even when Self moves.
+        let result = unsafe {
+            (output.api.open)(
+                &mut stream,
+                ptr::null(),
+                &params,
+                RATE,
+                0,
+                0,
+                self::output,
+                Arc::as_ptr(&output.ring).cast_mut().cast(),
+            )
+        };
+        if result < 0 {
+            return Err(output.api.error_message(result));
+        }
+        output.stream = stream;
+        let result = unsafe { (output.api.start)(stream) };
+        if result < 0 {
+            return Err(output.api.error_message(result));
+        }
+        Ok(output)
+    }
+
+    pub(crate) fn push(&mut self, pcm: &[u8]) -> Result<(), String> {
+        if pcm.len() != 2 * SAMPLES {
+            return Err("Expected 441 mono i16 samples".into());
+        }
+        // SAFETY: only open() can construct Self with a live stream.
+        let active = unsafe { (self.api.active)(self.stream) };
+        if active < 0 {
+            return Err(self.api.error_message(active));
+        }
+        if active == 0 {
+            return Err("Steam Streaming Microphone stopped".into());
+        }
+        let mut frame = [0.0; SAMPLES];
+        for (value, pair) in frame.iter_mut().zip(pcm.as_chunks::<2>().0) {
+            *value = f32::from(i16::from_le_bytes(*pair)) / 32768.0;
+        }
+        self.ring
+            .lock()
+            .map_err(|_| "Mic buffer unavailable")?
+            .push(&frame, Instant::now());
+        Ok(())
+    }
+}
+
+impl Drop for MicOutput {
+    fn drop(&mut self) {
+        // SAFETY: a null stream means setup failed before Pa_OpenStream
+        // succeeded. Balance Pa_Initialize even in that case.
+        unsafe {
+            if !self.stream.is_null() {
+                (self.api.abort)(self.stream);
+                (self.api.close)(self.stream);
+            }
+            (self.api.terminate)();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_speaker_fallback() {
+        assert!(PortAudio::is_steam_output(
+            "Speakers (Steam Streaming Microphone Wave)"
+        ));
+        assert!(!PortAudio::is_steam_output(
+            "Speakers (Steam Streaming Speakers Wave)"
+        ));
+        assert!(!PortAudio::is_steam_output("Speakers (Realtek Audio)"));
+        assert!(!PortAudio::is_steam_output(
+            "Steam Streaming Microphone Monitor"
+        ));
+    }
+
+    #[test]
+    fn jitter_and_wrap() {
+        let mut q = Playout::new();
+        let mut out = [0.; SAMPLES];
+        let t = Instant::now();
+        for tick in 0..34 {
+            let now = t + Duration::from_millis(10 * tick);
+            if matches!(tick, 0 | 12 | 20) {
+                for i in 1..=10 {
+                    q.push(&[(tick / 10 * 10 + i) as f32; SAMPLES], now);
+                }
+            }
+            q.render(&mut out, now);
+            assert!(out.iter().all(|x| *x == tick.saturating_sub(3) as f32));
+        }
+    }
+
+    #[test]
+    fn shed_old_samples_and_rebuffer_after_gap() {
+        let t = Instant::now();
+        let later = t + Duration::from_millis(50);
+        let mut q = Playout::new();
+        for i in 1..=20 {
+            q.push(&[i as f32; SAMPLES], t);
+        }
+        let mut first = [0.; 17];
+        q.render(&mut first, later);
+        assert_eq!(first, [5.; 17]);
+        let mut rest = [0.; CAPACITY];
+        q.render(&mut rest, later);
+        assert_eq!(rest[CAPACITY - 18], 20.);
+        assert_eq!(rest[CAPACITY - 17], 0.);
+        q.push(&[0.5; SAMPLES], later);
+        q.render(&mut first, later);
+        assert_eq!(first, [0.; 17]);
+    }
+
+    #[test]
+    #[ignore = "writes a 997 Hz test signal only to the Steam virtual microphone"]
+    fn virtual_tone() {
+        let mut sink = MicOutput::open().unwrap();
+        assert!(sink.push(&[0; 2]).is_err());
+        let start = Instant::now();
+        for i in 0..190 {
+            let mut frame = [0; SAMPLES * 2];
+            if (35..135).contains(&i) {
+                for (n, dest) in frame.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                    let phase = (i * SAMPLES + n) as f64 * std::f64::consts::TAU * 997.0 / RATE;
+                    dest.copy_from_slice(&((phase.sin() * 1600.) as i16).to_le_bytes());
+                }
+            }
+            sink.push(&frame).unwrap();
+            let target = start + Duration::from_millis(10 * (i as u64 + 1));
+            std::thread::sleep(target.saturating_duration_since(Instant::now()));
+        }
+    }
+}

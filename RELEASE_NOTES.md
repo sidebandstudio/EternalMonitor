@@ -1,3 +1,10 @@
+## EternalMonitor unreleased
+
+- Experimental Windows builds with PortAudio and Steam Streaming Microphone
+  can receive audio from a paired iPad during a screen session. Choose
+  **Microphone** on the iPad to share once or automatically with that PC.
+  You can stop sharing without disconnecting the screen or camera.
+
 ## EternalMonitor v0.4.0
 
 Released December 26, 2026.
