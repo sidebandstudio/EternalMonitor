@@ -6,6 +6,10 @@ use std::ptr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use crate::audio::wasapi::CaptureLevel;
+mod dynamics;
+use dynamics::Dynamics;
+
 const DLL: &str = "libportaudio64bit.dll";
 const SAMPLES: usize = 441;
 const CAPACITY: usize = 16 * SAMPLES;
@@ -266,6 +270,9 @@ pub(crate) struct MicOutput {
     api: PortAudio,
     stream: Handle,
     ring: Arc<Mutex<Playout>>,
+    level: Option<CaptureLevel>,
+    next_check: Instant,
+    dynamics: Dynamics,
     _exclusive: MutexGuard<'static, ()>,
 }
 
@@ -288,6 +295,9 @@ impl MicOutput {
             api: PortAudio::load()?,
             stream: ptr::null_mut(),
             ring: Arc::new(Mutex::new(Playout::new())),
+            level: None,
+            next_check: Instant::now(),
+            dynamics: Dynamics::new(),
             _exclusive: exclusive,
         };
         let params = StreamParameters {
@@ -339,6 +349,22 @@ impl MicOutput {
         for (value, pair) in frame.iter_mut().zip(pcm.as_chunks::<2>().0) {
             *value = f32::from(i16::from_le_bytes(*pair)) / 32768.0;
         }
+        let now = Instant::now();
+        if now >= self.next_check {
+            if self.level.is_none() {
+                self.level = CaptureLevel::find(PortAudio::is_steam_output);
+            }
+            let db = self.level.as_ref().and_then(CaptureLevel::db);
+            self.dynamics.set_endpoint(db);
+            self.next_check = now
+                + if db.is_some() {
+                    Duration::from_millis(200)
+                } else {
+                    self.level = None;
+                    Duration::from_secs(2)
+                };
+        }
+        self.dynamics.process(&mut frame);
         self.ring
             .lock()
             .map_err(|_| "Mic buffer unavailable")?

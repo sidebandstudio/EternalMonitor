@@ -97,6 +97,12 @@ stay off. The app does not install a driver or change your default devices.
    the iPad. If Windows shows **Unavailable**, close any other program writing
    to the virtual device and check that the endpoint is enabled.
 
+The Windows host adjusts speech gain automatically and uses about 2 ms of
+lookahead to limit sudden peaks. It reads the Steam microphone's recording
+level without changing it. If Windows cannot report that level, the host
+reserves extra headroom and the microphone may sound quieter. A call app's
+own gain control can still change the level after this step.
+
 For a local test build, the following commands copy the non-ASIO PortAudio DLL
 from the Windows x64 sounddevice wheel. Run them in PowerShell from the repo
 root after a release build. The host itself does not need Python.
