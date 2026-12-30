@@ -919,20 +919,25 @@ fn run_active_capture_loop(
                     }
                 };
 
-                if let Some(data) = frame_data {
+                'readback: {
+                    let Some(data) = frame_data else {
+                        break 'readback;
+                    };
                     picture.cached();
                     let watching = client_connected(&shared);
                     if idle.on_frame(watching, now) == FrameUse::Publish {
                         let duplicate =
                             watching && published && settle::unchanged(&data, &last_frame);
                         if duplicate {
-                            let since = last_send.elapsed();
-                            if !shared.force_next_idr.load(Ordering::SeqCst)
-                                && !keepalive_due(since, false, true)
-                                && !settle::due(last_send, &shared.desktop_key_picture)
-                            {
+                            if settle::skip_duplicate(
+                                last_send,
+                                shared.force_next_idr.load(Ordering::SeqCst),
+                                &shared.desktop_key_picture,
+                            ) {
+                                // Reuse the readback buffer, but still pay this
+                                // round's frame budget at the common pace.wait.
                                 spare = Some(data);
-                                continue;
+                                break 'readback;
                             }
                         } else if watching {
                             published = true;

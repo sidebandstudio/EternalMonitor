@@ -5,7 +5,7 @@ use super::{
     icons::Icon,
     theme::*,
     widgets::{self, Tone},
-    AnalyzerApp, ClientSnapshot, Copied, StatsSnapshot, StreamState,
+    AnalyzerApp, ClientSnapshot, Copied, ReceiverReport, StatsSnapshot, StreamState,
 };
 use crate::{
     camera::{pc_camera::Problem, wishes::Status as Cam},
@@ -19,12 +19,16 @@ use std::time::{Duration, Instant};
 pub(super) struct Dashboard {
     pub(super) from_home: bool,
     session: Option<u32>,
+    live_loss: LiveLoss,
     running: Option<Scan>,
     report: Option<Report>,
 }
 
+const SCAN_TIME: Duration = Duration::from_secs(2);
+
 struct Scan {
     start: Instant,
+    baseline: Option<ReceiverReport>,
     frames: u64,
     camera_seen: bool,
 }
@@ -46,6 +50,69 @@ impl Report {
         }
         lines.join("\n")
     }
+}
+
+impl Dashboard {
+    pub(super) fn leave(&mut self) {
+        self.running = None;
+        self.live_loss = LiveLoss::default();
+    }
+
+    fn refresh(&mut self, now: Instant, session: Option<u32>) {
+        if self.session != session {
+            self.leave();
+            self.session = session;
+            self.report = None;
+        }
+        // A suspended window can miss the end of a scan even on this page.
+        // Allow scheduling jitter, never fold a long pause into two seconds.
+        if self.running.as_ref().is_some_and(|scan| {
+            now.duration_since(scan.start) > SCAN_TIME + Duration::from_millis(500)
+        }) {
+            self.running = None;
+        }
+    }
+}
+
+#[derive(Default)]
+struct LiveLoss {
+    previous: Option<(Instant, ReceiverReport)>,
+    percent: Option<f64>,
+}
+
+impl LiveLoss {
+    fn sample(&mut self, now: Instant, report: Option<ReceiverReport>) -> Option<f64> {
+        let Some(report) = report else {
+            *self = Self::default();
+            return None;
+        };
+        if let Some((at, previous)) = self.previous {
+            if now.duration_since(at) > SCAN_TIME {
+                self.percent = None;
+            } else if previous == report {
+                // Several repaints can observe the same receiver report.
+                return self.percent;
+            } else {
+                self.percent = interval_loss(Some(previous), Some(report));
+            }
+        }
+        self.previous = Some((now, report));
+        self.percent
+    }
+}
+
+// Receiver counters accumulate only within one stream epoch. A reset or
+// an interval without fragments gives no measurement, not zero loss.
+fn interval_loss(start: Option<ReceiverReport>, end: Option<ReceiverReport>) -> Option<f64> {
+    let (start, end) = (start?, end?);
+    if start.stream_epoch != end.stream_epoch {
+        return None;
+    }
+    loss(
+        end.frags_received.checked_sub(start.frags_received)?,
+        end.frags_repaired.checked_sub(start.frags_repaired)?,
+        end.frags_lost.checked_sub(start.frags_lost)?,
+    )
 }
 
 fn loss(received: u32, repaired: u32, lost: u32) -> Option<f64> {
@@ -190,11 +257,7 @@ impl AnalyzerApp {
         client: &ClientSnapshot,
     ) {
         let now = Instant::now();
-        if self.monitor.session != client.session_id {
-            self.monitor.session = client.session_id;
-            self.monitor.running = None;
-            self.monitor.report = None;
-        }
+        self.monitor.refresh(now, client.session_id);
         let state = StreamState::of(snap, client);
         let live =
             state == StreamState::Streaming && client.viewer().is_some() && !self.tablet_mode();
@@ -228,7 +291,7 @@ impl AnalyzerApp {
         let rtt = r
             .filter(|v| v.rtt_ms_x10 > 0)
             .map(|v| f64::from(v.rtt_ms_x10) / 10.0);
-        let loss = r.and_then(|v| loss(v.frags_received, v.frags_repaired, v.frags_lost));
+        let loss = self.monitor.live_loss.sample(now, r.copied());
         let link = if client.info.is_some() {
             client.link_name()
         } else {
@@ -307,6 +370,7 @@ impl AnalyzerApp {
         if start {
             self.monitor.running = Some(Scan {
                 start: now,
+                baseline: r.copied(),
                 frames: snap.encode_frame_count,
                 camera_seen: cam.active,
             });
@@ -315,7 +379,7 @@ impl AnalyzerApp {
         if let Some(run) = &mut self.monitor.running {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
             run.camera_seen |= cam.active;
-            if run.start.elapsed() >= Duration::from_secs(2) {
+            if now.duration_since(run.start) >= SCAN_TIME {
                 let mut rows = Vec::new();
                 let stalled = live && snap.encode_frame_count == run.frames;
                 let screen_text = if stalled {
@@ -330,13 +394,13 @@ impl AnalyzerApp {
                     screen.message()
                 };
                 rows.push((tr("Screen"), screen_text, screen.warn || stalled));
+                let scan_loss = interval_loss(run.baseline, r.copied());
+                let issue = scan_loss.is_some() && link_issue(rtt, scan_loss);
                 let network = if !live {
                     tr("Not connected").to_string()
-                } else if r.is_none() {
-                    tr("Waiting").into()
-                } else {
+                } else if let Some(percent) = scan_loss {
                     format!(
-                        "{link} · RTT {delay} ms · {} {percent}% {}",
+                        "{link} · RTT {delay} ms · {} {percent:.2}% {}",
                         tr("Unrecovered loss"),
                         if issue {
                             tr("Move closer to your Wi-Fi router, or plug the iPad in with a cable.")
@@ -344,6 +408,8 @@ impl AnalyzerApp {
                             ""
                         }
                     )
+                } else {
+                    tr("Waiting").into()
                 };
                 rows.push((tr("Network"), network, issue));
                 rows.push((
@@ -437,6 +503,83 @@ impl AnalyzerApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn counters(received: u32, lost: u32) -> ReceiverReport {
+        ReceiverReport {
+            stream_epoch: 4,
+            frags_received: received,
+            frags_lost: lost,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn live_and_scan_have_different_baselines() {
+        let mut live = LiveLoss::default();
+        let now = Instant::now();
+        let start = Some(counters(99_000, 0));
+        let end = Some(counters(99_900, 100));
+        assert_eq!(live.sample(now, start), None);
+        assert_eq!(live.sample(now, Some(counters(99_500, 0))), Some(0.0));
+        assert_eq!(live.sample(now, end), Some(20.0));
+        assert_eq!(live.sample(now, end), Some(20.0));
+        let scan = interval_loss(start, end);
+        assert_eq!(scan, Some(10.0));
+        assert!(link_issue(Some(5.0), scan));
+        assert_eq!(live.sample(now + Duration::from_secs(3), end), None);
+        assert_eq!(live.sample(now, None), None);
+        assert_eq!(live.sample(now, end), None);
+    }
+
+    #[test]
+    fn ignore_missing_stale_or_reset_counters() {
+        let a = counters(10, 1);
+        let b = ReceiverReport {
+            frags_repaired: 1,
+            ..counters(108, 2)
+        };
+        assert_eq!(interval_loss(Some(a), Some(b)), Some(1.0));
+        for end in [
+            None,
+            Some(a),
+            Some(counters(9, 2)),
+            Some(counters(12, 0)),
+            Some(ReceiverReport {
+                stream_epoch: 5,
+                ..b
+            }),
+        ] {
+            assert_eq!(interval_loss(Some(a), end), None);
+        }
+        assert_eq!(interval_loss(None, Some(b)), None);
+        assert_eq!(interval_loss(Some(b), Some(counters(109, 3))), None);
+    }
+
+    #[test]
+    fn leaving_or_suspending_discards_unfinished_scans() {
+        let now = Instant::now();
+        let start = || Scan {
+            start: now,
+            baseline: None,
+            frames: 0,
+            camera_seen: false,
+        };
+        let mut panel = Dashboard {
+            session: Some(7),
+            running: Some(start()),
+            ..Default::default()
+        };
+        panel.refresh(now + SCAN_TIME, Some(7));
+        assert!(panel.running.is_some());
+        panel.leave();
+        assert!(panel.running.is_none());
+        panel.running = Some(start());
+        panel.refresh(now + Duration::from_secs(30), Some(7));
+        assert!(panel.running.is_none());
+        panel.running = Some(start());
+        panel.refresh(now, Some(8));
+        assert!(panel.running.is_none());
+    }
+
     #[test]
     fn empty_reports_are_not_zero_loss() {
         assert_eq!(loss(0, 0, 0), None);

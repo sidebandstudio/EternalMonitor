@@ -1895,6 +1895,10 @@ impl eframe::App for AnalyzerApp {
         }
 
         self.draw_bar(ui, &snap);
+        #[cfg(windows)]
+        if self.page != Page::Performance {
+            self.monitor.leave();
+        }
         if self.page == Page::Settings {
             self.restart_bar(ui);
         }

@@ -11,8 +11,8 @@ final class CameraScreenTests: UITestCase {
         return app
     }
 
-    private func capture(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    private func capture(_ name: String, element: XCUIElement? = nil) {
+        let attachment = XCTAttachment(screenshot: element?.screenshot() ?? XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
@@ -139,6 +139,9 @@ final class CameraScreenTests: UITestCase {
         XCTAssertTrue(app.buttons["camera.expand"].label.contains("Camera on"))
         assertNoRedEdge("over the screen")
         capture("camera-over-the-screen")
+        // Check the dot and Stop independently, regardless of display size.
+        capture("camera-compact-status", element: app.buttons["camera.expand"])
+        capture("camera-compact-stop", element: app.buttons["camera.stop"])
     }
 
     func testCompactCameraRevealsPreviewAndKeepsStopAvailable() {
