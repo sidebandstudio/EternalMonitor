@@ -1,11 +1,14 @@
 //! Only a desktop started with Deck permission gets these sources. Desktop
 //! entries are launched by GIO, never interpreted as command lines here.
+mod media;
+
 use super::{
     explorer::{Explorer, Found, System},
     keys::{Keyboard, Keys, Mod, Shortcuts},
-    music::{Music, Order, Player, Playing},
+    music::Music,
     open::{Open, Target},
-    sound::Sound,
+    sound::{Card, Sound},
+    source::{say, Do, Face, Group, Look, Now, Press, Source, Words},
     speakers::{self, Device, Hal, Side, Speakers},
     Computer, Deck, Ready,
 };
@@ -26,8 +29,13 @@ impl Deck {
     pub(crate) fn on_linux(host: Arc<Host>, session: SharedSession) -> Self {
         let deck = Self::with(move || {
             let pc = Computer::new(ready)
-                .with("sound", || Sound::new(Speakers::noting(Pulse)))
-                .with("music", || Music::new(Media))
+                .with("sound", || {
+                    Pulsed::new(Sound::new(Speakers::noting(Pulse)), pactl_works)
+                })
+                .with("music", || {
+                    let playerctl = |args: &[&str]| run("playerctl", args);
+                    Music::new(media::Media::new(playerctl, media::caches()))
+                })
                 .with("open", || Open::new(Explorer::<Desktop>::new()));
             if host.options.input {
                 let keyboard = KeyboardTarget {
@@ -82,11 +90,40 @@ fn ready() -> Ready {
     }
 }
 
+/// What a program that was asked gave.
+#[derive(Debug, Clone, PartialEq)]
+enum Ran {
+    /// It isn't installed, or may not be started.
+    Missing,
+    /// It failed, and said this.
+    Failed(String),
+    Out(String),
+}
+
+fn run(program: &str, args: &[&str]) -> Ran {
+    use std::io::ErrorKind;
+    match Command::new(program).args(args).output() {
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::NotFound | ErrorKind::PermissionDenied
+            ) =>
+        {
+            Ran::Missing
+        }
+        Err(_) => Ran::Failed(String::new()),
+        Ok(out) if out.status.success() => {
+            Ran::Out(String::from_utf8_lossy(&out.stdout).into_owned())
+        }
+        Ok(out) => Ran::Failed(String::from_utf8_lossy(&out.stderr).into_owned()),
+    }
+}
+
 fn read(program: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(program).args(args).output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    match run(program, args) {
+        Ran::Out(out) => Some(out.trim().to_owned()),
+        _ => None,
+    }
 }
 
 struct Pulse;
@@ -178,28 +215,75 @@ impl Hal for Pulse {
     }
 }
 
-struct Media;
-impl Player for Media {
-    fn playing(&mut self) -> Option<Playing> {
-        let data = read(
-            "playerctl",
-            &["metadata", "--format", "{{status}}\n{{title}}\n{{artist}}"],
-        )?;
-        let mut fields = data.lines();
-        Some(Playing {
-            plays: fields.next()? == "Playing",
-            title: fields.next().unwrap_or_default().into(),
-            artist: fields.next().unwrap_or_default().into(),
-            cover: None,
-        })
+/// Whether `pactl` lists the devices as JSON, as everything above does.
+/// Older ones can't, and without a sound server it lists nothing.
+fn pactl_works() -> bool {
+    ["sinks", "sources"]
+        .into_iter()
+        .all(|kind| lists_devices(run("pactl", &["-f", "json", "list", kind])))
+}
+
+fn lists_devices(ran: Ran) -> bool {
+    matches!(ran, Ran::Out(out) if serde_json::from_str::<Vec<Value>>(&out).is_ok())
+}
+
+/// The sound, unless `pactl` can't tell of it. Then nothing is said about
+/// speakers or microphones, and nothing is changed.
+struct Pulsed<C, P> {
+    sound: Sound<C>,
+    works: P,
+    usable: bool,
+}
+
+impl<C: Card, P: FnMut() -> bool> Pulsed<C, P> {
+    fn new(sound: Sound<C>, works: P) -> Self {
+        Self {
+            sound,
+            works,
+            usable: false,
+        }
     }
-    fn order(&mut self, order: Order) -> Option<bool> {
-        let verb = match order {
-            Order::PlayOrPause => "play-pause",
-            Order::Next => "next",
-            Order::Back => "previous",
-        };
-        Some(read("playerctl", &[verb]).is_some())
+
+    fn mark(&self, face: &mut Face, what: &Do) {
+        let ours = matches!(what.what.as_str(), "volume" | "mute" | "microphone");
+        if ours && !self.usable {
+            face.now = Now::new(Look::Gone, say("Unavailable"));
+        }
+    }
+}
+
+impl<C: Card, P: FnMut() -> bool> Source for Pulsed<C, P> {
+    fn refresh(&mut self) {
+        self.usable = (self.works)();
+        if self.usable {
+            self.sound.refresh();
+        }
+    }
+
+    fn offers(&mut self) -> Vec<Group> {
+        let mut groups = self.sound.offers();
+        for offer in groups.iter_mut().flat_map(|group| &mut group.offers) {
+            self.mark(&mut offer.face, &offer.what);
+        }
+        groups
+    }
+
+    fn first(&mut self) -> Vec<Do> {
+        self.sound.first()
+    }
+
+    fn face(&mut self, what: &Do) -> Face {
+        let mut face = self.sound.face(what);
+        self.mark(&mut face, what);
+        face
+    }
+
+    fn press(&mut self, what: &Do, press: &Press) -> Result<(), Words> {
+        self.usable = (self.works)();
+        if !self.usable {
+            return Err(say("Unavailable"));
+        }
+        self.sound.press(what, press)
     }
 }
 
@@ -408,6 +492,105 @@ impl Keyboard for KeyboardTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::deck::sound::Levels;
+    use crate::deck::source::Part;
+    use std::{cell::Cell, rc::Rc};
+
+    /// Speakers and a microphone that are only here.
+    struct Fake {
+        levels: Levels,
+        changes: usize,
+    }
+
+    impl Card for Fake {
+        fn levels(&mut self) -> Levels {
+            self.levels
+        }
+        fn set_volume(&mut self, percent: u8) -> bool {
+            self.changes += 1;
+            self.levels.sound.as_mut().unwrap().0 = percent;
+            true
+        }
+        fn mute(&mut self, muted: bool) -> bool {
+            self.changes += 1;
+            self.levels.sound.as_mut().unwrap().1 = muted;
+            true
+        }
+        fn mute_mic(&mut self, muted: bool) -> bool {
+            self.changes += 1;
+            self.levels.mic_muted = Some(muted);
+            true
+        }
+        fn keeps_off(&mut self) -> bool {
+            false
+        }
+    }
+
+    fn sound_action(what: &str) -> Do {
+        Do::new("sound", what, Value::Null)
+    }
+
+    #[test]
+    fn without_pactl_the_sound_is_unavailable_and_unchanged() {
+        let works = Rc::new(Cell::new(false));
+        let asked = Rc::clone(&works);
+        let card = Fake {
+            levels: Levels {
+                sound: Some((40, false)),
+                mic_muted: Some(false),
+                ..Levels::default()
+            },
+            changes: 0,
+        };
+        let mut sound = Pulsed::new(Sound::new(card), move || asked.get());
+        let unavailable = Now::new(Look::Gone, say("Unavailable"));
+        let press = |sound: &mut Pulsed<Fake, _>, what: &str, part| {
+            sound.press(&sound_action(what), &Press::on(part))
+        };
+        sound.refresh();
+        for what in ["volume", "mute", "microphone"] {
+            assert_eq!(sound.face(&sound_action(what)).now, unavailable, "{what}");
+            let pressed = press(&mut sound, what, Part::Middle);
+            assert_eq!(pressed, Err(say("Unavailable")), "{what}");
+        }
+        let offers = sound.offers().remove(0).offers;
+        assert_eq!(offers.len(), 3);
+        assert!(offers.iter().all(|offer| offer.face.now == unavailable));
+        assert_eq!(sound.sound.card.changes, 0);
+        // A button of a later version stays one.
+        let later = sound.face(&sound_action("balance")).now;
+        assert_eq!(later.says, Some(say("This version can't do that.")));
+
+        works.set(true);
+        sound.refresh();
+        let volume = sound.face(&sound_action("volume")).now;
+        assert_eq!((volume.look, volume.level), (Look::Plain, Some(40)));
+        assert_eq!(press(&mut sound, "volume", Part::More), Ok(()));
+        assert_eq!(sound.sound.card.levels.sound, Some((45, false)));
+        // Gone between the last look and the press.
+        works.set(false);
+        let pressed = press(&mut sound, "microphone", Part::Middle);
+        assert_eq!(pressed, Err(say("Unavailable")));
+        assert_eq!(sound.sound.card.changes, 1);
+    }
+
+    #[test]
+    fn only_a_pactl_that_lists_json_is_used() {
+        assert!(lists_devices(Ran::Out("[]\n".into())));
+        assert!(lists_devices(Ran::Out(
+            r#"[{"index":0,"name":"auto_null"}]"#.into()
+        )));
+        for ran in [
+            Ran::Missing,
+            Ran::Failed("pactl: invalid option -- 'f'\n".into()),
+            Ran::Failed("Connection failure: Connection refused\n".into()),
+            Ran::Out("Sink #0\n\tState: RUNNING\n".into()),
+            Ran::Out("{}".into()),
+        ] {
+            assert!(!lists_devices(ran.clone()), "{ran:?}");
+        }
+    }
+
     #[test]
     fn desktop_file_icons_are_square_and_executable_urls_are_rejected() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/icon_256.png");

@@ -140,8 +140,11 @@ impl<P: Player> Source for Music<P> {
             return Err(why);
         }
         let done = self.player.order(order).ok_or_else(no_answer)?;
-        done.then_some(())
-            .ok_or_else(|| say("The program that plays didn't do it."))
+        done.then_some(()).ok_or_else(|| {
+            self.player
+                .blocked()
+                .unwrap_or_else(|| say("The program that plays didn't do it."))
+        })
     }
 }
 
