@@ -2356,12 +2356,13 @@ pub(crate) trait Driver {
     }
     /// Turn the display on. On failure, what the Enable task found wrong
     /// with the device, or why it could not say.
-    fn enable(&self) -> Result<(), EnableReport> {
-        if self.set_enabled(true) {
+    /// None when the request ended before the task was submitted.
+    fn enable(&self) -> Option<Result<(), EnableReport>> {
+        Some(if self.set_enabled(true) {
             Ok(())
         } else {
             Err(Err("display task failed"))
-        }
+        })
     }
     /// Bring a display that just attached to `wanted`, the mode asked for
     /// now, and return it as it ends up. None leaves the mode to Windows.
@@ -2716,13 +2717,18 @@ fn extend_if_stuck(
     output.filter(|_| selected())
 }
 
+#[cfg(any(windows, test, debug_assertions))]
+fn attachment_wanted(shared: &SharedControl) -> bool {
+    shared.second_screen_chosen() && !quitting(shared) && !ending_queued(shared)
+}
+
 /// Turn the display on, wait for it to attach, and record the result. A
 /// viewer leaving does not cancel it. Stop, a mode change or quitting does.
 /// Capture keeps mirroring throughout.
 #[cfg(any(windows, test, debug_assertions))]
 pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Duration) {
     let _exit = AttachExit(shared);
-    let selected = || shared.second_screen_chosen() && !quitting(shared) && !ending_queued(shared);
+    let selected = || attachment_wanted(shared);
     if !selected() {
         return;
     }
@@ -3787,7 +3793,7 @@ fn enable(
     if !selected() {
         return None;
     }
-    let enabled = driver.enable();
+    let enabled = driver.enable()?;
     shared.second_screen.lock().note_toggle(driver.now());
     match enabled {
         Err(report) if crate::vdd::enable_may_finish(report) => {
@@ -4097,12 +4103,13 @@ impl Driver for WindowsDriver<'_> {
         self.note_start();
     }
 
-    fn enable(&self) -> Result<(), EnableReport> {
-        let result = crate::vdd::enable(|| {});
+    fn enable(&self) -> Option<Result<(), EnableReport>> {
+        let shared = self.shared.clone();
+        let result = crate::vdd::enable(move || attachment_wanted(&shared))?;
         if result.is_ok() {
             self.note_start();
         }
-        result
+        Some(result)
     }
 
     fn settle(&self, chosen: OutputInfo, wanted: Option<VddMode>) -> (OutputInfo, bool, bool) {
@@ -4645,11 +4652,11 @@ mod tests {
             Some(Duration::from_secs(600) + self.elapsed.get())
         }
 
-        fn enable(&self) -> Result<(), EnableReport> {
+        fn enable(&self) -> Option<Result<(), EnableReport>> {
             if self.enable_already_done {
-                return Ok(());
+                return Some(Ok(()));
             }
-            match self.enable_fails {
+            Some(match self.enable_fails {
                 Some(report) => {
                     self.sleep(self.enable_takes);
                     self.calls.borrow_mut().push(Call::Enable);
@@ -4658,7 +4665,7 @@ mod tests {
                 }
                 None if self.set_enabled(true) => Ok(()),
                 None => Err(Err("display task failed")),
-            }
+            })
         }
 
         fn settle(

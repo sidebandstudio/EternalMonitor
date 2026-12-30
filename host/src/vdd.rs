@@ -65,6 +65,8 @@ enum Gate {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TaskOutcome {
     Done,
+    /// The viewer's mode changed or Stop was queued before submission.
+    Cancelled,
     TimedOut,
     Queued,
     Missing,
@@ -92,6 +94,7 @@ impl TaskOutcome {
             Self::Queued => Err("display task queued"),
             Self::Missing | Self::MissingBeforeRun => Err("display tasks missing"),
             Self::Done => Err("display task finished"),
+            Self::Cancelled => Err("display request cancelled"),
         }
     }
 }
@@ -160,6 +163,9 @@ impl TaskGate {
     }
 
     fn after(&mut self, enabled: bool, outcome: TaskOutcome, now: Instant) {
+        if outcome == TaskOutcome::Cancelled {
+            return;
+        }
         self.known_enabled = None;
         if enabled
             && !matches!(
@@ -185,7 +191,7 @@ impl TaskGate {
             TaskOutcome::Missing | TaskOutcome::MissingBeforeRun => {
                 self.health = VddTaskHealth::TasksMissing
             }
-            TaskOutcome::Rejected | TaskOutcome::Failed(_) => {}
+            TaskOutcome::Cancelled | TaskOutcome::Rejected | TaskOutcome::Failed(_) => {}
         }
     }
 }
@@ -373,7 +379,9 @@ impl DriverTasks {
         self.gate.lock().after(enabled, outcome, Instant::now());
         match outcome {
             TaskOutcome::Done => Ok(()),
-            TaskOutcome::Rejected | TaskOutcome::MissingBeforeRun => Err(TaskFailure::Rejected),
+            TaskOutcome::Cancelled | TaskOutcome::Rejected | TaskOutcome::MissingBeforeRun => {
+                Err(TaskFailure::Rejected)
+            }
             _ => Err(TaskFailure::Unknown),
         }
     }
@@ -394,7 +402,11 @@ pub(crate) fn save_display_change(keep: bool) -> bool {
 /// Run one of the two installer-owned actions on a fresh COM thread. A
 /// scheduler RPC can hang just like a call to the graphics driver.
 #[cfg(windows)]
-fn run_task(task: &'static str, progress: &mut dyn FnMut()) -> TaskOutcome {
+fn run_task(
+    task: &'static str,
+    progress: &mut dyn FnMut(),
+    wanted: impl Fn() -> bool + Send + 'static,
+) -> TaskOutcome {
     use crate::stall::{self, Call, Stall};
     use std::sync::Arc;
 
@@ -413,7 +425,7 @@ fn run_task(task: &'static str, progress: &mut dyn FnMut()) -> TaskOutcome {
     let worker = Arc::clone(&submission);
     let result = stall::run(
         call,
-        move || scheduler::run(task, started, &worker),
+        move || scheduler::run(task, started, &worker, wanted),
         progress,
     );
     let outcome = match result {
@@ -421,6 +433,9 @@ fn run_task(task: &'static str, progress: &mut dyn FnMut()) -> TaskOutcome {
         Err(Stall::Refused { .. }) => TaskOutcome::Rejected,
         Err(Stall::TimedOut { .. }) => submission.expire(),
     };
+    if outcome == TaskOutcome::Cancelled {
+        return outcome;
+    }
     submission.report(task, outcome);
     let took_ms = started.elapsed().as_millis() as u64;
     if outcome == TaskOutcome::Done {
@@ -513,7 +528,7 @@ pub(crate) fn disable_pending() -> Option<bool> {
         || {},
         |_, progress| {
             attempted = release_if_ours(&dir, || {
-                guarded_change(false, Purpose::Attempt, false, progress)
+                guarded_change(false, Purpose::Attempt, false, progress, || true)
             });
             attempted.unwrap_or(TaskOutcome::Rejected)
         },
@@ -554,17 +569,35 @@ pub(crate) fn enable_failure_reason(report: EnableReport) -> &'static str {
     }
 }
 
-/// Turn the virtual display on. On failure, what the Enable task found
-/// wrong with the device, or why it could not say.
-#[cfg_attr(not(windows), allow(dead_code))] // Only Windows capture asks.
-pub(crate) fn enable(progress: impl FnMut()) -> Result<(), EnableReport> {
-    let mut ran = None;
-    #[cfg(windows)]
+/// An Enable can wait first for the driver and then for the scheduler.
+/// None means the request ended before anything was submitted.
+#[cfg(windows)]
+pub(crate) fn enable(
+    wanted: impl Fn() -> bool + Send + 'static,
+) -> Option<Result<(), EnableReport>> {
     disabled_late();
-    if request(true, Purpose::Connect, progress, &mut ran) {
-        Ok(())
-    } else {
-        Err(ran.map_or_else(|| refused(task_health()), TaskOutcome::report))
+    let mut ran = None;
+    let done = TASKS.set_enabled_on_turn(
+        true,
+        Purpose::Connect,
+        || {},
+        || {},
+        |enabled, progress| {
+            let outcome = if wanted() {
+                run_on_turn_if(enabled, Purpose::Connect, progress, wanted)
+            } else {
+                TaskOutcome::Cancelled
+            };
+            ran = Some(outcome);
+            outcome
+        },
+    );
+    match ran {
+        Some(TaskOutcome::Cancelled) => None,
+        _ if done.is_ok() => Some(Ok(())),
+        _ => Some(Err(
+            ran.map_or_else(|| refused(task_health()), TaskOutcome::report)
+        )),
     }
 }
 
@@ -605,6 +638,16 @@ fn request_on_turn(
 /// Run the driver task for `enabled`, once the gate let a request run.
 #[cfg(windows)]
 fn run_on_turn(enabled: bool, purpose: Purpose, progress: &mut dyn FnMut()) -> TaskOutcome {
+    run_on_turn_if(enabled, purpose, progress, || true)
+}
+
+#[cfg(windows)]
+fn run_on_turn_if(
+    enabled: bool,
+    purpose: Purpose,
+    progress: &mut dyn FnMut(),
+    wanted: impl Fn() -> bool + Send + 'static,
+) -> TaskOutcome {
     let mut outcome = TaskOutcome::Failed(None);
     // Read here, after the gate decided and before the task runs.
     let display_off = TASKS.gate.lock().known_enabled == Some(false);
@@ -614,7 +657,7 @@ fn run_on_turn(enabled: bool, purpose: Purpose, progress: &mut dyn FnMut()) -> T
         } else {
             None
         };
-        outcome = guarded_change(enabled, purpose, display_off, progress);
+        outcome = guarded_change(enabled, purpose, display_off, progress, wanted);
         if outcome != TaskOutcome::Done {
             return false;
         }
@@ -645,6 +688,7 @@ fn guarded_change(
     purpose: Purpose,
     display_off: bool,
     progress: &mut dyn FnMut(),
+    wanted: impl Fn() -> bool + Send + 'static,
 ) -> TaskOutcome {
     let change = crate::display_guard::Change {
         enabled,
@@ -656,7 +700,13 @@ fn guarded_change(
     };
     crate::display_guard::around(
         change,
-        || run_task(if enabled { TASK_ENABLE } else { TASK_DISABLE }, progress),
+        || {
+            run_task(
+                if enabled { TASK_ENABLE } else { TASK_DISABLE },
+                progress,
+                wanted,
+            )
+        },
         |outcome| *outcome == TaskOutcome::Done,
         // Left on: the next turn off tries again.
         || TaskOutcome::Rejected,
@@ -849,7 +899,7 @@ pub(crate) fn disable_for_ended(
             };
             crate::display_guard::around(
                 change,
-                || run_task(TASK_DISABLE, &mut || {}),
+                || run_task(TASK_DISABLE, &mut || {}, || true),
                 |outcome| *outcome == TaskOutcome::Done,
                 || TaskOutcome::Failed(None),
             ) == TaskOutcome::Done
@@ -1774,6 +1824,18 @@ mod tests {
             Some(true)
         );
         assert_eq!(*runs.lock().unwrap(), vec![true, false]);
+    }
+
+    #[test]
+    fn a_cancelled_enable_leaves_the_known_device_state_alone() {
+        let tasks = DriverTasks::new();
+        tasks.gate.lock().known_enabled = Some(false);
+        let done = tasks.set_enabled(true, Purpose::Connect, || {}, |_, _| TaskOutcome::Cancelled);
+        assert!(!done);
+        let gate = tasks.gate.lock();
+        assert_eq!(gate.known_enabled, Some(false));
+        assert!(!gate.enable_ran);
+        assert_eq!(gate.health, VddTaskHealth::Ok);
     }
 
     #[test]

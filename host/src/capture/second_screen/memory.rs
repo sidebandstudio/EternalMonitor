@@ -2761,13 +2761,13 @@ mod tests {
             self.display.set_enabled(enabled)
         }
 
-        fn enable(&self) -> Result<(), crate::vdd::EnableReport> {
+        fn enable(&self) -> Option<Result<(), crate::vdd::EnableReport>> {
             self.display.set_enabled(true);
             if self.start == Start::EnableFails {
                 self.display.disables.set(self.display.disables.get() + 1);
-                return Err(Err("display task failed"));
+                return Some(Err(Err("display task failed")));
             }
-            Ok(())
+            Some(Ok(()))
         }
 
         fn device(&self) -> Option<crate::vdd_device::DeviceState> {
