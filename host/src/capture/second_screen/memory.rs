@@ -2734,6 +2734,10 @@ mod tests {
     }
 
     impl Driver for Windows10 {
+        fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
+            Some(super::super::fake_paths(&self.outputs()))
+        }
+
         fn outputs(&self) -> Vec<OutputInfo> {
             let mut outputs = self.display.outputs();
             if self.start == Start::Attaches && self.on() {

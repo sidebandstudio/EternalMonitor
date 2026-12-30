@@ -63,6 +63,8 @@ struct Inner {
     facts: Arc<Mutex<Option<GpuFacts>>>,
     /// See [`FakeDisplay::move_virtual_display`].
     virtual_on_other_card: AtomicBool,
+    /// See [`FakeDisplay::give_name_to_a_monitor`].
+    name_on_a_monitor: AtomicBool,
     /// See [`FakeDisplay::while_listing`].
     while_listing: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     size: Mutex<(u32, u32)>,
@@ -86,6 +88,7 @@ impl FakeDisplay {
             desktop_away: Arc::new(AtomicBool::new(false)),
             facts: Arc::new(Mutex::new(Some(screen_on(None)))),
             virtual_on_other_card: AtomicBool::new(false),
+            name_on_a_monitor: AtomicBool::new(false),
             while_listing: Mutex::new(None),
             size: Mutex::new((1920, 1080)),
             settle: Mutex::new(None),
@@ -157,6 +160,13 @@ impl FakeDisplay {
             .store(other_card, Ordering::Relaxed);
     }
 
+    /// Have Windows give the virtual display's name to a PC's monitor
+    /// (true), or not (false, at first): listed as before, its path is not
+    /// the virtual display's.
+    pub fn give_name_to_a_monitor(&self, given: bool) {
+        self.0.name_on_a_monitor.store(given, Ordering::Relaxed);
+    }
+
     /// Call `run` during the next listing of the outputs, once.
     pub fn while_listing(&self, run: impl FnOnce() + Send + 'static) {
         *self.0.while_listing.lock() = Some(Box::new(run));
@@ -184,12 +194,9 @@ impl FakeDisplay {
     }
 }
 
-impl Driver for FakeDisplay {
-    fn outputs(&self) -> Vec<OutputInfo> {
-        let while_listing = self.0.while_listing.lock().take();
-        if let Some(run) = while_listing {
-            run();
-        }
+impl FakeDisplay {
+    /// The displays as Windows lists them now.
+    fn listing(&self) -> Vec<OutputInfo> {
         let attached = self
             .0
             .on_since
@@ -223,6 +230,26 @@ impl Driver for FakeDisplay {
             });
         }
         outputs
+    }
+}
+
+impl Driver for FakeDisplay {
+    fn outputs(&self) -> Vec<OutputInfo> {
+        let while_listing = self.0.while_listing.lock().take();
+        if let Some(run) = while_listing {
+            run();
+        }
+        self.listing()
+    }
+
+    fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
+        let mut paths = super::fake_paths(&self.listing());
+        if self.0.name_on_a_monitor.load(Ordering::Relaxed) {
+            paths
+                .iter_mut()
+                .for_each(|path| path.virtual_display = false);
+        }
+        Some(paths)
     }
 
     fn prepare(&self, _outputs: &[OutputInfo]) {}
