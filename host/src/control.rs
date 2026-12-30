@@ -15,6 +15,15 @@ pub struct TabletLeft {
     pub ipad: Option<u64>,
 }
 
+/// Keep an external speaker choice through a capture restart. A click in
+/// the app supersedes it, even when two clicks fall between audio polls.
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+pub(crate) struct LinuxPlayback {
+    pub speaker_session: Option<u32>,
+    pub revision: u64,
+}
+
 #[derive(Clone)]
 pub struct SharedControl {
     pub running: Arc<AtomicBool>,
@@ -224,10 +233,8 @@ pub struct SharedControl {
     pub audio_enabled: Arc<AtomicBool>,
     /// This computer goes on playing while the device has its sound.
     pub computer_plays_too: Arc<AtomicBool>,
-    /// The desktop chose another output while this session was playing.
-    /// It stays there through a capture restart, without changing settings.
     #[cfg(target_os = "linux")]
-    pub(crate) linux_speaker_choice: Arc<Mutex<Option<u32>>>,
+    pub(crate) linux_playback: Arc<Mutex<LinuxPlayback>>,
     /// The session whose device said last whether it plays the sound itself,
     /// and what it said. Older apps never do.
     pub device_plays: Arc<Mutex<Option<(u32, bool)>>>,
@@ -432,7 +439,7 @@ impl SharedControl {
             // Until the settings are read: nothing is silenced by default.
             computer_plays_too: Arc::new(AtomicBool::new(true)),
             #[cfg(target_os = "linux")]
-            linux_speaker_choice: Default::default(),
+            linux_playback: Default::default(),
             device_plays: Default::default(),
             audio_again: Default::default(),
             active_codec: Arc::new(AtomicU8::new(eternal_wire::v2::control::CODEC_H264)),
@@ -483,6 +490,18 @@ impl SharedControl {
         match (said, session) {
             (Some((by, plays)), Some(session)) if by == session => plays,
             _ => mac,
+        }
+    }
+
+    /// A choice made explicitly in the window or on the device.
+    pub(crate) fn set_computer_plays_too(&self, too: bool) {
+        #[cfg(target_os = "linux")]
+        let mut playback = self.linux_playback.lock();
+        self.computer_plays_too.store(too, Ordering::SeqCst);
+        #[cfg(target_os = "linux")]
+        {
+            playback.speaker_session = None;
+            playback.revision = playback.revision.wrapping_add(1);
         }
     }
 

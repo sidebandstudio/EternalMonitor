@@ -343,7 +343,16 @@ pub(super) mod tests {
 
     /// The tone comes through `output` within a few seconds.
     pub fn hears(output: &mut Capture) -> bool {
-        (0..80).any(|_| output.read().unwrap().is_some_and(|b| loud(&b.samples)))
+        // A read waits up to 40 ms, but an active monitor can already
+        // have 10 ms blocks of silence queued while the tone starts.
+        // Give the tone the same wall-clock budget on either monitor.
+        let until = Instant::now() + Duration::from_millis(3_200);
+        while Instant::now() < until {
+            if output.read().unwrap().is_some_and(|b| loud(&b.samples)) {
+                return true;
+            }
+        }
+        false
     }
 
     /// `output` gives a second of sound, all of it silent, once what was on

@@ -1474,12 +1474,7 @@ impl AnalyzerApp {
     }
 
     fn set_computer_plays_too(&mut self, too: bool) {
-        #[cfg(target_os = "linux")]
-        self.control.shared.linux_speaker_choice.lock().take();
-        self.control
-            .shared
-            .computer_plays_too
-            .store(too, Ordering::SeqCst);
+        self.control.shared.set_computer_plays_too(too);
         self.persist_settings();
     }
 

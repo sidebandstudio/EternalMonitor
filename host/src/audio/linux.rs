@@ -224,8 +224,10 @@ impl Output {
         let (changes, receiver) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let reopen = Arc::new(AtomicBool::new(false));
+        let preference = shared.linux_playback.lock().revision;
         let mut follow = Follow {
             session,
+            preference,
             reopen: reopen.clone(),
             shared,
             captured: sink.clone(),
@@ -334,6 +336,7 @@ impl Drop for Output {
 struct Follow {
     shared: SharedControl,
     session: Option<u32>,
+    preference: u64,
     reopen: Arc<AtomicBool>,
     /// The output the audio thread captures.
     captured: String,
@@ -356,13 +359,16 @@ impl Follow {
             if self.shared.session.lock().audio_session_id() == Some(session)
                 && !self.shared.computer_plays_too.load(Ordering::SeqCst)
             {
-                *self.shared.linux_speaker_choice.lock() = Some(session);
+                let mut playback = self.shared.linux_playback.lock();
+                if playback.revision == self.preference {
+                    playback.speaker_session = Some(session);
+                }
             }
         }
     }
 
     fn speaker_chosen(&self) -> bool {
-        self.session.is_some() && *self.shared.linux_speaker_choice.lock() == self.session
+        self.session.is_some() && self.shared.linux_playback.lock().speaker_session == self.session
     }
 
     fn run(&mut self) {
@@ -375,10 +381,9 @@ impl Follow {
             let wanted = self.shared.sound_moves();
             // Who lets the PC play and then wants it silent again gets
             // another try.
-            self.plays_too &= wanted;
-            if self.shared.computer_plays_too.load(Ordering::SeqCst) && self.speaker_chosen() {
-                self.shared.linux_speaker_choice.lock().take();
-            }
+            let preference = self.shared.linux_playback.lock().revision;
+            self.plays_too &= wanted && self.preference == preference;
+            self.preference = preference;
             // Never mute the speaker sink. Some Linux audio servers apply
             // that mute to its monitor as well. Only move sound after this
             // specific device has acknowledged it is playing audio.
@@ -697,9 +702,9 @@ mod tests {
         assert_eq!(replacement.name, "test_headphones");
         assert_eq!(route::default_sink().unwrap(), "test_headphones");
         assert!(notes().is_empty());
-        shared.computer_plays_too.store(true, Ordering::SeqCst);
-        read_for(&mut replacement, Duration::from_millis(400));
-        shared.computer_plays_too.store(false, Ordering::SeqCst);
+        // Both changes can reach the app between two polls of the output.
+        shared.set_computer_plays_too(true);
+        shared.set_computer_plays_too(false);
         read_until(&mut replacement, "a new preference moves the sound", routed);
         drop(replacement);
         plays_on("test_headphones");
@@ -720,7 +725,7 @@ mod tests {
         set_default("test_headphones");
         drop(output);
         assert_eq!(
-            *shared.linux_speaker_choice.lock(),
+            shared.linux_playback.lock().speaker_session,
             shared.session.lock().audio_session_id()
         );
         let mut next = Output::open(shared.clone()).unwrap();
@@ -799,9 +804,9 @@ mod tests {
         assert_eq!(output.name, SPEAKER);
         assert!(notes().is_empty());
         assert!(!shared.computer_plays_too.load(Ordering::SeqCst));
-        shared.computer_plays_too.store(true, Ordering::SeqCst);
-        read_for(&mut output, Duration::from_secs(1));
-        shared.computer_plays_too.store(false, Ordering::SeqCst);
+        // Both changes can reach the app between two polls of the output.
+        shared.set_computer_plays_too(true);
+        shared.set_computer_plays_too(false);
         read_until(&mut output, "the sound moves again", |o| {
             routed(o) && o.name != first
         });
