@@ -247,12 +247,24 @@ async function run() {
       await sleep(300);
       const before = releases(), pressed = recorded().split('LeftDown').length;
       await page.mouse.move(across += 40, 300);
+      await page.evaluate(() => {
+        document.querySelector('video').addEventListener('pointerdown', event => {
+          window.testMouseId = event.pointerId;
+        }, {once: true});
+      });
       await page.mouse.down();
       await until('pressed', () => recorded().split('LeftDown').length > pressed);
+      const captured = () => page.evaluate(() =>
+        document.querySelector('video').hasPointerCapture(window.testMouseId));
+      if (!await captured()) throw new Error('the video never captured the pointer ' + how);
       const from = Date.now();
       await act();
       const let_go = await until('let go', () => releases() > before, 2500).catch(() => false);
+      // A stale capture can send a later click in another tab back here.
+      // Check before the physical release, while this document still exists.
+      const retained = !how.includes('leaving') && await captured();
       await page.mouse.up().catch(() => {});
+      if (retained) throw new Error('the video kept pointer capture ' + how);
       check(let_go, `a held button is let go ${how}`, { ms: Date.now() - from });
       if (how.includes('error')) check((await status(page)).includes('Reload this page') && !(await open(page)), 'and the form is back');
     }
@@ -266,8 +278,10 @@ async function run() {
     await second.goto(host.url);
     await until('offered to switch tabs', async () => (await second.textContent('#start')) === 'Show it here');
     check(await open(page) && !(await open(second)), 'opening another tab leaves the first alone');
+    main = second;
     await second.click('#start');
     await viewing(second);
+    main = page;
     await until('told the first tab', async () => (await status(page)).includes('another'));
     check(!(await open(page)), 'a second tab takes over, and the first says so');
     if (await second.isHidden('#disconnect')) await second.press('#toggle', 'Enter');

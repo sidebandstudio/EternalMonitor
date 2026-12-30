@@ -338,6 +338,17 @@ export class Controls {
   }
 
   release() {
+    // Ending control can precede pointerup, including navigation with a
+    // button down. Firefox can keep routing the next tab's click here.
+    const captures = new Set(this.fingers.keys());
+    if (this.held) captures.add(this.held.id);
+    for (const id of captures) {
+      try {
+        if (this.video.hasPointerCapture(id)) this.video.releasePointerCapture(id);
+      } catch {
+        // A pointer can disappear as the page closes. Still let go on the PC.
+      }
+    }
     clearTimeout(this.holdTimer);
     this.tapStart = undefined;
     if (this.touchscreen && this.fingers.size) {
