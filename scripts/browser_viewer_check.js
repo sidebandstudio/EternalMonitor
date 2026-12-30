@@ -217,7 +217,8 @@ async function run() {
       'a reload waits with control and sound off');
     await page.click('#start');
     await viewing(page);
-    check((await shown(page)).fps >= 40, 'one tap reconnects without a code');
+    const resumed = await shown(page);
+    check(resumed.fps >= 40, 'one tap reconnects without a code', resumed);
 
     // Held as the view ends, in each way it can. Playwright shows no page as
     // hidden, so that one is told.
