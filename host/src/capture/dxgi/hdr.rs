@@ -32,6 +32,7 @@ pub(super) fn open(output: &IDXGIOutput1, device: &ID3D11Device, mirror: bool) -
                     );
                     return Ok((duplication, Some(mapper)));
                 }
+                Err(error) if super::device_lost(&error) => return Err(error),
                 Err(error) => {
                     tracing::warn!(%error, "HDR capture unavailable; using standard duplication")
                 }

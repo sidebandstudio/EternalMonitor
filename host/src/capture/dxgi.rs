@@ -787,15 +787,24 @@ fn run_active_capture_loop(
                         if second_screen {
                             super::note_vdd_size(publisher, &chosen.device_name, upright);
                         }
-                        staging_texture = unsafe {
-                            let mut tex = None;
+                        let mut tex = None;
+                        let resized = unsafe {
                             device.CreateTexture2D(
                                 &make_staging_desc(tex_width, tex_height),
                                 None,
                                 Some(&mut tex),
-                            )?;
-                            tex.expect("CreateTexture2D returned None")
+                            )
                         };
+                        // This allocation is common to both formats. Switching
+                        // to BGRA can't repair it, but we still own a frame.
+                        if let Err(error) = resized {
+                            let released = unsafe { dupl.ReleaseFrame() };
+                            if !device_lost(&error) {
+                                released?;
+                            }
+                            return Err(error.into());
+                        }
+                        staging_texture = tex.expect("CreateTexture2D returned None");
                     }
                 }
                 let seen_image = &mut picture.seen_image;
@@ -1078,6 +1087,7 @@ fn run_active_capture_loop(
                                 Instant::now(),
                             );
                         }
+                        Err(error) if device_lost(&error) => return Err(error.into()),
                         Err(retry_error) => {
                             debug!(error = %retry_error, "DuplicateOutput retry failed");
                             last_code = retry_error.code();
@@ -1315,9 +1325,25 @@ fn no_output_listed(adapters: u32) -> CaptureUnavailable {
     }
 }
 
-/// HDR surfaces are allocated on the first FP16 frame and on resize. If
-/// staging fails, use the access-loss handler to drop the duplication and
-/// reopen it in BGRA for the rest of this capture. Release errors take priority.
+/// Reopening duplication on a lost device cannot work. Leave these failures
+/// to the outer capture stage, which can replace the D3D device itself.
+fn device_lost(error: &windows::core::Error) -> bool {
+    use windows::Win32::Graphics::Dxgi::{
+        DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
+        DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+    };
+    matches!(
+        error.code(),
+        DXGI_ERROR_DEVICE_HUNG
+            | DXGI_ERROR_DEVICE_REMOVED
+            | DXGI_ERROR_DEVICE_RESET
+            | DXGI_ERROR_DRIVER_INTERNAL_ERROR
+    )
+}
+
+/// An HDR surface may fail to allocate on the first FP16 frame or a resize.
+/// Drop the duplication through the normal access-loss path and use BGRA for
+/// the rest of this capture. Always release the frame before returning.
 fn finish_staging(
     try_hdr: &mut bool,
     staged: windows::core::Result<()>,
@@ -1325,6 +1351,8 @@ fn finish_staging(
 ) -> windows::core::Result<()> {
     let released = release();
     match staged {
+        Err(error) if device_lost(&error) => Err(error),
+        Err(error) if error.code() == DXGI_ERROR_ACCESS_LOST => released.and(Err(error)),
         Err(error) if *try_hdr => {
             warn!(%error, "HDR staging failed; reopening with standard duplication");
             *try_hdr = false;
@@ -1881,6 +1909,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_lost_device_is_not_retried_on_the_same_device() {
+        use windows::Win32::Graphics::Dxgi::{
+            DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
+            DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+        };
+        for code in [
+            DXGI_ERROR_DEVICE_HUNG,
+            DXGI_ERROR_DEVICE_REMOVED,
+            DXGI_ERROR_DEVICE_RESET,
+            DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+        ] {
+            let mut try_hdr = true;
+            let mut releases = 0;
+            let error = finish_staging(&mut try_hdr, Err(code.into()), || {
+                releases += 1;
+                Err(DXGI_ERROR_ACCESS_LOST.into())
+            })
+            .unwrap_err();
+            assert_eq!(releases, 1);
+            assert_eq!(error.code(), code);
+            assert!(access_lost_or(error).is_err());
+            assert!(try_hdr);
+        }
+    }
+
+    #[test]
     fn hdr_surface_failure_releases_the_frame_and_reopens_without_hdr() {
         use windows::Win32::Foundation::E_OUTOFMEMORY;
 
@@ -1912,6 +1966,11 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code(), DXGI_ERROR_ACCESS_LOST);
         assert!(try_hdr);
+
+        let error = finish_staging(&mut try_hdr, Err(DXGI_ERROR_ACCESS_LOST.into()), || Ok(()))
+            .unwrap_err();
+        assert_eq!(error.code(), DXGI_ERROR_ACCESS_LOST);
+        assert!(try_hdr, "A routine desktop switch can still use HDR");
 
         let error = finish_staging(&mut try_hdr, Err(E_OUTOFMEMORY.into()), || {
             Err(E_FAIL.into())
