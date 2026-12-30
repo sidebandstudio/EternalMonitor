@@ -25,10 +25,15 @@ final class TourTests: UITestCase {
     private func words(_ app: XCUIApplication) -> XCUIElement { app.staticTexts["tour.words"] }
 
     private func says(_ app: XCUIApplication, _ text: String, file: StaticString = #filePath, line: UInt = #line) {
-        let words = words(app)
-        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND label BEGINSWITH %@", text), object: words)
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 6), .completed,
-                       "\(text): \(words.exists ? words.label : "no tour")", file: file, line: line)
+        // Match the identifier and words in one snapshot. Reading exists and
+        // label separately can outlast the wait even with the right text.
+        let step = app.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label BEGINSWITH %@", "tour.words", text
+        )).firstMatch
+        guard step.waitForExistence(timeout: 6) else {
+            let shown = words(app)
+            return XCTFail("\(text): \(shown.exists ? shown.label : "no tour")", file: file, line: line)
+        }
         capture(text, app)
     }
 
@@ -89,14 +94,12 @@ final class TourTests: UITestCase {
     }
 
     /// Everything else goes on working, and the tour comes along.
-    func testItWaitsWhileThePanelIsClosed() {
+    func testItWaitsWhileThePanelIsClosed() throws {
         let app = launch("second")
         says(app, "Tap this small bar")
-        let before = app.inputs ?? 0
+        let before = try XCTUnwrap(app.inputs)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        let sent = NSPredicate { _, _ in (app.inputs ?? 0) > before }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: sent, object: nil)], timeout: 5), .completed,
-                       "the PC doesn't get the touch")
+        XCTAssertTrue(looks(within: 5) { (app.inputs ?? 0) > before }, "the PC doesn't get the touch")
         app.touch(app.controlsHandle)
         says(app, "Too small to read?")
         // On a small iPhone the bubble goes down to the bottom margin.
@@ -279,8 +282,8 @@ final class TourTests: UITestCase {
     func testOnlyANewInstallGetsItByItself() {
         let app = XCUIApplication()
         app.launchArguments = arguments
-        app.launchEnvironment = ["EM_UI_PREVIEW": "help-back", "EM_FRESH_INSTALL": "1", "EM_NO_PAIRINGS": "1"]
-        launchCleanly(app)
+        app.launchEnvironment = ["EM_UI_PREVIEW": "help-back", "EM_FRESH_INSTALL": "1"]
+        launchCleanly(app, withoutPairings: true)
         let close = app.buttons["help.cancel"]
         XCTAssertTrue(close.waitForExistence(timeout: 15))
         XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 15))

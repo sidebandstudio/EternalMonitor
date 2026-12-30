@@ -10,13 +10,13 @@ use crate::control::SharedControl;
 #[cfg(any(windows, test, debug_assertions))]
 use crate::supervisor::Publisher;
 
-/// Made only here: the DXGI enumerator and the debug-build fake display take
-/// one, so every listing either makes passes through this module.
-#[cfg(any(windows, debug_assertions))]
+/// Both DXGI and the fake display require this token, so every listing
+/// has to pass through this module.
+#[cfg(any(windows, test, debug_assertions))]
 pub(super) struct Judged(());
 
 /// The outputs attached to the desktop, judged for `shared`'s second screen.
-/// In debug builds with a fake virtual display installed, the fake's.
+/// Unit tests and debug builds can install a fake virtual display.
 pub fn outputs(shared: &SharedControl) -> Vec<OutputInfo> {
     let outputs = unjudged(shared);
     super::second_screen::observe_listing(shared, &outputs);
@@ -73,12 +73,12 @@ pub fn startup_display_label() -> String {
 }
 
 fn unjudged(shared: &SharedControl) -> Vec<OutputInfo> {
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     if let Some(outputs) = super::second_screen::fake::outputs(shared, Judged(())) {
         return outputs;
     }
-    // Only the debug-build fake reads it.
-    #[cfg(not(debug_assertions))]
+    // Only the fake display reads it.
+    #[cfg(not(any(test, debug_assertions)))]
     let _ = shared;
     from_dxgi()
 }

@@ -52,7 +52,7 @@ final class DuoFoldTests: UITestCase {
 
     func testConnectAndPairOnBothScreens() throws {
         let environment = ProcessInfo.processInfo.environment
-        let code = try XCTUnwrap(environment["EM_PAIRING_CODE"], "Harness must read the real host's startup code")
+        let code = try pairingCode()
         let host = try XCTUnwrap(environment["EM_PAIRING_HOST"]).split(separator: ":").map(String.init)
         XCTAssertEqual(host.count, 2)
         fold(to: 0)
@@ -61,7 +61,7 @@ final class DuoFoldTests: UITestCase {
                                "-playPCaudio", "NO", "-pictureFit", "fit"]
         app.launchEnvironment["EM_UI_PREVIEW"] = "address"
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
-        launchCleanly(app)
+        launchCleanly(app, withoutPairings: true)
         let hostField = app.textFields["connect.host"]
         let connect = app.buttons["connect.button"]
         XCTAssertTrue(hostField.waitForExistence(timeout: 15))
@@ -114,11 +114,8 @@ final class DuoFoldTests: UITestCase {
         if screen.waitForExistence(timeout: 5) { screen.tap() }
         XCTAssertTrue(screen.waitForNonExistence(timeout: 5))
 
-        // Leave no pairing behind for PairingFlowTests.
-        app.tapControl("display.settings", until: app.buttons["settings.done"])
-        app.forgetPairedPCs()
-        app.buttons["settings.done"].tap()
-        // The preview opens the address screen again.
+        // PairingFlowTests covers forgetting and pairing again. This test
+        // disconnects on the outer screen and returns to the address page.
         app.tapControl("display.disconnect", until: app.buttons["connect.addressBack"])
     }
 
@@ -327,20 +324,27 @@ final class DuoFoldTests: UITestCase {
     func testFoldingWhileThePCChangesTheMode() {
         // It doesn't finish on its own.
         fold(to: 0)
-        var app = launchPreview("mirror", ["EM_UI_PANEL": "tiles", "EM_UI_PC_SLOW": "600000"])
-        let words = app.descendants(matching: .any)["display.modeOnItsWay"].firstMatch
+        var app = launchPreview("mirror", ["EM_UI_PANEL": "tiles", "EM_UI_PC_HOLD_MODE": "1"])
+        var words: XCUIElement { app.descendants(matching: .any)["display.modeOnItsWay"].firstMatch }
+        func stillChanging(file: StaticString = #filePath, line: UInt = #line) {
+            // SwiftUI replaces the activity indicator when the panel moves.
+            let message = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier == %@ AND label == %@", "display.modeOnItsWay", "Adding your second screen"
+            )).firstMatch
+            XCTAssertTrue(message.waitForExistence(timeout: 5), "The second screen message disappeared", file: file, line: line)
+        }
         XCTAssertTrue(app.buttons["display.mode.1"].waitForExistence(timeout: 15))
         app.buttons["display.mode.1"].tap()
         XCTAssertTrue(words.waitForExistence(timeout: 5))
         for (degrees, screen) in [(180.0, Screen.inner), (0, .outer)] {
             fold(to: degrees, app: app, expecting: screen)
-            XCTAssertEqual(words.label, "Adding your second screen")
+            stillChanging()
             capture("changing-panel", on: screen, app: app)
         }
         closePanel(app)
         for (degrees, screen) in [(180.0, Screen.inner), (0, .outer)] {
             fold(to: degrees, app: app, expecting: screen)
-            XCTAssertEqual(words.label, "Adding your second screen")
+            stillChanging()
         }
         app.terminate()
 
@@ -414,10 +418,10 @@ final class DuoFoldTests: UITestCase {
             for (degrees, screen) in [(0.0, Screen.outer), (180, .inner), (110, .inner), (0, .outer)] {
                 fold(to: degrees, app: app, expecting: screen)
                 XCTAssertTrue(stays.exists, "\(page) at \(Int(degrees))°")
-                let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == YES"), object: app.buttons["settings.done"])
-                let answered = XCTWaiter().wait(for: [done], timeout: 10)
+                let done = app.buttons["settings.done"]
+                let answered = done.wait(for: \.isHittable, toEqual: true, timeout: 10)
                 capture("settings-\(page)-\(Int(degrees))", on: screen, app: app)
-                XCTAssertEqual(answered, .completed, "\(page): Done at \(Int(degrees))°")
+                XCTAssertTrue(answered, "\(page): Done at \(Int(degrees))°")
             }
         }
         XCTAssertTrue(app.switches["settings.connectByItself"].waitForExistence(timeout: 15))
