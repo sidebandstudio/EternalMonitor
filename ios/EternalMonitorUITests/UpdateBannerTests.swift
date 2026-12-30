@@ -76,8 +76,12 @@ final class UpdateBannerTests: UITestCase {
         let banner = app.otherElements["update.banner"]
         XCTAssertTrue(banner.waitForExistence(timeout: 20))
         let close = app.buttons["update.dismiss"]
-        XCTAssertGreaterThanOrEqual(close.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(close.frame.height, 44)
+        // Subtracting fractional screen coordinates can report a 44-point
+        // side as 43.999999999999986. Still reject even a single missing pixel.
+        let minimum: CGFloat = 44 - 0.000_001
+        let size = close.frame.size
+        XCTAssertGreaterThanOrEqual(size.width, minimum)
+        XCTAssertGreaterThanOrEqual(size.height, minimum)
         // Inside the new target but outside the old 28-point square.
         close.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.08)).tap()
         XCTAssertFalse(banner.waitForExistence(timeout: 2))
