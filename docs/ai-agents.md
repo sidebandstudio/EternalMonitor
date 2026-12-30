@@ -47,14 +47,22 @@ page says so and offers **Connect now** again.
 
 **Disconnect** takes the entry out, and the key in it stops working at once. The
 app's own record (`agents.json` in its data folder) holds a fingerprint of the key,
-never the key.
+never the key, and where the entry was written and how it was left there. What a later
+version of the app wrote into that record stays when an earlier one saves it.
 
 An agent can ask before it uses a tool, as its own settings say. EternalMonitor
 changes nothing about that.
 
-Uninstalling on Windows takes the entry out of every connected agent too, whether or not
-your settings stay. Only what you entered yourself with **Another agent** is yours to take
-out. **On a Mac, disconnect your agents before you delete EternalMonitor**: an agent that
+Uninstalling on Windows, or on Linux with `scripts/install-linux.py --uninstall`, takes
+the entry out of every connected agent too, whether or not your settings stay. It looks
+where the app wrote the entry, also if `CODEX_HOME` or `CLAUDE_CONFIG_DIR`, say, is
+different now, and takes out only an entry with that installation's key that starts that
+installation's program, as the app left it. It changes Claude Code's settings file itself
+and never starts the `claude` command. An entry of another copy of EternalMonitor stays,
+and so does one you changed, its arguments, its environment or anything you added to it:
+on Linux the uninstall names it for you. An agent connected with an earlier version, which
+didn't note where, is disconnected only where the agent looks by default in your home, and
+only if its entry has nothing but what EternalMonitor writes. What you entered yourself with **Another agent** is yours to take out. **On a Mac, disconnect your agents before you delete EternalMonitor**: an agent that
 is still connected would look for a program that is gone. If that happened, take the entry
 `eternalmonitor` out of its settings, or run `claude mcp remove eternalmonitor --scope
 user` for Claude Code.

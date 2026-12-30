@@ -1,16 +1,18 @@
 //! Puts this program into an agent's own settings, and takes it out again.
 //!
 //! Most read a file, where only this program's entry is touched. Claude Code
-//! keeps its settings itself, so its own command changes them. Where each
-//! looks, and what it reads there, is in docs/ai-agents.md.
+//! keeps its settings itself, so its own command changes them, except for the
+//! uninstaller, which never starts it. Where each looks, and what it reads
+//! there, is in docs/ai-agents.md.
 
 use std::ffi::OsString;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
 use tracing::{info, warn};
 
 use super::file::{self, New, HALF_WRITTEN};
@@ -164,6 +166,114 @@ impl Folders {
     }
 }
 
+/// Where [`add`] wrote an agent's entry. The app's record keeps it, so that
+/// the uninstaller looks there, also when it was started with other folders in
+/// its environment (another `CODEX_HOME`, say).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Written {
+    /// Its settings files. For Claude Code the one its command writes.
+    #[serde(default)]
+    pub files: Vec<PathBuf>,
+    /// `CLAUDE_CONFIG_DIR`, as Claude Code's command had it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_code: Option<PathBuf>,
+    /// The entry in each of the files as this app left it, without its key:
+    /// only that is the uninstaller's to take out. Null where it isn't all
+    /// this app's. Empty before a version that noted it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<Value>,
+    /// What a later version notes of it, kept as it was. Then this version
+    /// can't tell what it means, and takes nothing out.
+    #[serde(flatten)]
+    pub(crate) rest: Map<String, Value>,
+}
+
+impl Written {
+    /// Where [`add`] has just written `agent`'s entry, and how it is there.
+    pub fn of(agent: Agent, folders: &Folders, place: &str) -> Self {
+        let (files, claude_code) = match agent {
+            Agent::ClaudeCode => (vec![claude_code_file(folders)], folders.claude_code.clone()),
+            Agent::Other => return Self::default(),
+            _ => (folders.files(agent), None),
+        };
+        let made = |file: &PathBuf| {
+            let text = file::read(file)
+                .ok()
+                .flatten()
+                .and_then(|text| String::from_utf8(text).ok());
+            let entry = text.and_then(|text| whole(agent, &text));
+            // Claude Code's command wrote all of it anew. Elsewhere what was
+            // there before stays in it, and that is the person's.
+            let own = entry.filter(|entry| as_made(agent, entry, place));
+            own.map_or(Value::Null, |entry| unkeyed(&entry))
+        };
+        Self {
+            entries: files.iter().map(made).collect(),
+            files,
+            claude_code,
+            rest: Map::new(),
+        }
+    }
+
+    /// Whether these are files `agent` reads, named as it names them, and
+    /// on Unix this user's. The record is a file anybody could have changed.
+    fn are_its(&self, agent: Agent) -> bool {
+        let ends: &[&str] = match agent {
+            Agent::Claude => &["Claude", "claude_desktop_config.json"],
+            Agent::ClaudeCode => &[".claude.json"],
+            Agent::Codex => &["config.toml"],
+            Agent::Cursor => &[".cursor", "mcp.json"],
+            Agent::VsCode => &["mcp-config.json"],
+            Agent::GeminiCli => &[".gemini", "settings.json"],
+            Agent::Antigravity => &[".gemini", "config", "mcp_config.json"],
+            Agent::Other => return false,
+        };
+        let plain = |path: &Path| {
+            path.is_absolute()
+                && (path.components()).all(|part| {
+                    matches!(
+                        part,
+                        Component::Prefix(_) | Component::RootDir | Component::Normal(_)
+                    )
+                })
+        };
+        let named =
+            |file: &PathBuf| plain(file) && file.ends_with(ends.iter().collect::<PathBuf>());
+        let claude_code = match (agent, &self.claude_code) {
+            (Agent::ClaudeCode, Some(dir)) => self.files == [dir.join(".claude.json")],
+            (_, dir) => dir.is_none(),
+        };
+        let files = &self.files;
+        let entries = self.entries.is_empty() || self.entries.len() == files.len();
+        !files.is_empty()
+            && claude_code
+            && entries
+            && self.rest.is_empty()
+            && files.iter().all(named)
+            && files.iter().all(|f| own(f))
+    }
+}
+
+/// Whether nobody but this user has made `file`, where it leads. One that
+/// isn't there is nobody's.
+fn own(file: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: it only reads who this process is.
+        let me = unsafe { libc::geteuid() };
+        match std::fs::metadata(file) {
+            Ok(there) => there.uid() == me,
+            Err(error) => error.kind() == ErrorKind::NotFound,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = file;
+        true
+    }
+}
+
 /// What the agent starts.
 #[derive(Clone)]
 pub struct Helper {
@@ -305,12 +415,215 @@ pub fn remove(agent: Agent, folders: &Folders) -> Result<(), Failed> {
     }
 }
 
+/// For the uninstaller: takes this installation's entry out of `agent`'s
+/// settings, where `written` says it went. For a record of an older version,
+/// that only noted the key, where the agent looks by default in this home:
+/// the environment of the uninstaller says nothing of where the app wrote.
+///
+/// Only an entry with a key that is `ours`, that starts `program` and that is
+/// as the app left it goes. One with neither key nor program is somebody
+/// else's, another copy's say, and stays. Ok when this installation's entry is
+/// no longer there. An error when it is, or when nobody can tell: then it is
+/// for the person to look at. No program is started, also not Claude Code's
+/// command: its file is changed as the others are.
+pub fn remove_ours(
+    agent: Agent,
+    folders: &Folders,
+    written: Option<&Written>,
+    (program, place): (&Path, &str),
+    ours: impl Fn(&str) -> bool,
+) -> Result<(), Failed> {
+    let unclear = |why: &str| Err(Failed::Other(why.into()));
+    let usual = Folders {
+        codex: None,
+        copilot: None,
+        gemini_home: None,
+        claude_code: None,
+        ..folders.clone()
+    };
+    let (files, entries) = match written {
+        Some(written) if written.are_its(agent) => (written.files.clone(), &written.entries[..]),
+        Some(_) => return unclear("not the agent's files"),
+        None if agent == Agent::ClaudeCode => (vec![claude_code_file(&usual)], &[][..]),
+        None => (usual.files(agent), &[][..]),
+    };
+    if files.is_empty() {
+        return unclear("nobody knows where its entry is");
+    }
+    let is = |file: &Path, made: Option<&Value>| match file::read(file) {
+        Ok(None) if file.is_symlink() => Found::Unclear,
+        Ok(None) => Found::Nothing,
+        Ok(Some(text)) => std::str::from_utf8(&text).map_or(Found::Unclear, |text| {
+            found(agent, text, program, place, &ours, made)
+        }),
+        Err(_) => Found::Unclear,
+    };
+    // An older record says nothing of where: elsewhere is possible.
+    let proven = |found: Found| match found {
+        Found::Nothing | Found::Theirs => written.is_some(),
+        Found::Ours | Found::Unclear => false,
+    };
+    let mut took_ours = false;
+    let gone: Vec<_> = files
+        .into_iter()
+        .enumerate()
+        .map(|(at, file)| -> Result<(), Failed> {
+            let made = entries.get(at);
+            match is(&file, made) {
+                Found::Ours => {
+                    let settings = Settings::at(agent, file, &folders.home)?;
+                    // Only if it is still ours when it is written.
+                    settings.change(|text| {
+                        match found(agent, text, program, place, &ours, made) {
+                            Found::Ours => changed(agent, text, None),
+                            Found::Nothing | Found::Theirs => Ok(None),
+                            Found::Unclear => Err("it changed meanwhile".into()),
+                        }
+                    })?;
+                    settings.tidy();
+                    took_ours = true;
+                    Ok(())
+                }
+                other if proven(other) => Ok(()),
+                _ => unclear("not proven"),
+            }
+        })
+        .collect();
+    let gone: Result<(), Failed> = gone.into_iter().collect();
+    match gone {
+        Ok(()) if written.is_none() && !took_ours => unclear("not proven"),
+        gone => gone,
+    }
+}
+
+/// What a settings file has of this installation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Found {
+    /// No entry of this program's name.
+    Nothing,
+    /// This installation's: its key, it starts this program, and it is as the
+    /// app left it.
+    Ours,
+    /// One with this program's name, but with another key and another
+    /// program.
+    Theirs,
+    /// Ours with a change someone made, or a file nobody can read.
+    Unclear,
+}
+
+/// `made` is the entry as the app left it, without its key. None for a record
+/// that didn't note it: then only an entry with nothing but what the app
+/// writes is ours.
+fn found(
+    agent: Agent,
+    text: &str,
+    program: &Path,
+    place: &str,
+    ours: impl Fn(&str) -> bool,
+    made: Option<&Value>,
+) -> Found {
+    if changed(agent, text, None).is_err() {
+        return Found::Unclear;
+    }
+    let Some(entry) = whole(agent, text) else {
+        return Found::Nothing;
+    };
+    let key = entry["env"][bridge::KEY].as_str().is_some_and(ours);
+    let command = entry["command"].as_str();
+    let command = command.is_some_and(|command| same(Path::new(command), program));
+    let as_left = match made {
+        Some(made) => !made.is_null() && *made == unkeyed(&entry),
+        None => as_made(agent, &entry, place),
+    };
+    match (key, command) {
+        (true, true) if as_left => Found::Ours,
+        (false, false) => Found::Theirs,
+        _ => Found::Unclear,
+    }
+}
+
+/// This program's entry in the settings `text`, all of it. For Codex
+/// [`entry_of`] has only what this app reads of it.
+fn whole(agent: Agent, text: &str) -> Option<Value> {
+    if agent != Agent::Codex {
+        return entry_of(agent, text);
+    }
+    let settings = toml_edit::Document::parse(text).ok()?;
+    // codex::SERVERS
+    let entry = settings.get("mcp_servers")?.as_table_like()?.get(NAME)?;
+    Some(json_of(entry))
+}
+
+/// The TOML `item` as JSON. Null for what JSON doesn't have, a date say.
+fn json_of(item: &toml_edit::Item) -> Value {
+    use toml_edit::Value as Toml;
+    if let Some(table) = item.as_table_like() {
+        let members = table.iter().map(|(name, item)| (name, json_of(item)));
+        return members.collect();
+    }
+    match item.as_value() {
+        Some(Toml::String(text)) => text.value().as_str().into(),
+        Some(Toml::Integer(number)) => (*number.value()).into(),
+        Some(Toml::Float(number)) => json!(*number.value()),
+        Some(Toml::Boolean(yes)) => (*yes.value()).into(),
+        Some(Toml::Array(array)) => array
+            .iter()
+            .map(|value| json_of(&toml_edit::Item::Value(value.clone())))
+            .collect(),
+        _ => Value::Null,
+    }
+}
+
+/// Whether `entry` has nothing but what this app writes, or Claude Code's
+/// command for it: what someone added stays theirs.
+fn as_made(agent: Agent, entry: &Value, place: &str) -> bool {
+    let Some(command) = entry["command"].as_str() else {
+        return false;
+    };
+    let helper = Helper {
+        program: command.into(),
+        place: place.into(),
+        key: String::new(),
+    };
+    let mut expected = helper.entry(agent);
+    if agent == Agent::ClaudeCode {
+        expected["type"] = "stdio".into();
+    }
+    unkeyed(&expected) == unkeyed(entry)
+}
+
+/// `entry` without its key, as the app's record keeps it.
+fn unkeyed(entry: &Value) -> Value {
+    let mut entry = entry.clone();
+    let env = entry.get_mut("env");
+    if let Some(key) = env.and_then(|env| env.get_mut(bridge::KEY)) {
+        *key = Value::Null;
+    }
+    entry
+}
+
+/// Whether `command` is `program`, also by another name.
+fn same(command: &Path, program: &Path) -> bool {
+    let named = command == program
+        || cfg!(windows)
+            && command
+                .as_os_str()
+                .eq_ignore_ascii_case(program.as_os_str());
+    let real = |path| std::fs::canonicalize(path).ok();
+    named || real(command).is_some_and(|command| Some(command) == real(program))
+}
+
+/// Where Claude Code keeps what its command adds for this user.
+fn claude_code_file(folders: &Folders) -> PathBuf {
+    let folder = folders.claude_code.as_ref().unwrap_or(&folders.home);
+    folder.join(".claude.json")
+}
+
 /// Whether this program is in Claude Code's settings, or could be: its command
 /// says the same when it finds nothing and when it can't do it.
 fn in_claude_code(folders: &Folders) -> bool {
-    let folder = folders.claude_code.as_ref().unwrap_or(&folders.home);
     let agent = Agent::ClaudeCode;
-    let file = folder.join(".claude.json");
+    let file = claude_code_file(folders);
     match file::read(&file) {
         Ok(None) => file.is_symlink(),
         Ok(Some(text)) => !std::str::from_utf8(&text).is_ok_and(|text| {

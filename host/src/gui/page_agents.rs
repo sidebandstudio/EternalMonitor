@@ -399,9 +399,17 @@ impl AnalyzerApp {
             self.agents_page.failed = Some((agent, "no key".into()));
             return;
         };
-        self.control.shared.agents.connected(agent, &helper.key);
+        let agents = std::sync::Arc::clone(&self.control.shared.agents);
+        agents.connected(agent, &helper.key);
         self.change_agent(ui, agent, move |folders| {
-            connect::add(agent, folders, &helper)
+            connect::add(agent, folders, &helper)?;
+            // For the uninstaller, which can have other folders.
+            agents.wrote(
+                agent,
+                &helper.key,
+                connect::Written::of(agent, folders, &helper.place),
+            );
+            Ok(())
         });
     }
 

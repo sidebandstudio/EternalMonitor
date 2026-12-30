@@ -21,7 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // nothing else: no settings, log, window or single-instance check.
     eternal_host::firewall_fix::run_if_requested();
     // The uninstaller asks for this before it removes the program.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     eternal_host::clean_up::run_if_requested();
     // The helper an AI agent starts, with no window, settings or log either.
     eternal_host::agents::bridge::run_if_requested();

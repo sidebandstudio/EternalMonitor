@@ -12,6 +12,13 @@
 //! starts its helper again.
 //!
 //! Setup never starts it, so an update or a repair loses nothing.
+//!
+//! On Linux `scripts/install-linux.py --uninstall` starts it the same way, as
+//! the person, before it removes the program. There only the AI agents are
+//! disconnected: the settings and paired devices stay, and nothing else was
+//! made.
+// Linux uses only the agents' part.
+#![cfg_attr(not(any(windows, test)), allow(dead_code))]
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -48,6 +55,8 @@ struct Person {
     local: PathBuf,
     /// Where AI agents keep their own settings.
     agents: connect::Folders,
+    /// The installed program, which the agents' entries start.
+    program: PathBuf,
 }
 
 /// What Windows keeps of the app for one person.
@@ -70,7 +79,7 @@ fn clean_up(person: &Person, registry: &mut dyn Registry, settings: bool) -> i32
         registry.play_again().is_ok(),
         registry.forget_app().is_ok(),
         registry.forget_camera().is_ok(),
-        disconnect_agents(person),
+        disconnect_agents(&person.settings, &person.agents, &person.program),
         remove(&person.local.join("updates")).is_ok(),
     ];
     let mut code = 0;
@@ -93,19 +102,25 @@ fn clean_up(person: &Person, registry: &mut dyn Registry, settings: bool) -> i32
     code
 }
 
-/// Takes this program out of the agents it was connected to: they would look
-/// for it in vain. False if one of them kept it. Claude Code comes last,
-/// because its own command does it, and that can hang.
-fn disconnect_agents(person: &Person) -> bool {
+/// Takes `program` out of the agents it was connected to: they would look for
+/// it in vain. Only its own entries as the app left them, where it wrote them
+/// ([`connect::remove_ours`]), and without starting any agent's program.
+/// False if one of them kept it, or nobody can tell: that agent stays in the
+/// record, for the person to look at.
+fn disconnect_agents(settings: &Path, folders: &connect::Folders, program: &Path) -> bool {
     let agents = Agents::default();
-    agents.open(&person.settings, String::new());
+    agents.open(settings, String::new());
+    let Some(place) = crate::agents::channel::place_for(program, settings) else {
+        return false;
+    };
     let mut all = true;
-    let files = Agent::ALL.into_iter().filter(|a| *a != Agent::ClaudeCode);
-    for agent in files.chain([Agent::ClaudeCode]) {
-        if agents.connection(agent).is_none() {
+    for agent in Agent::ALL {
+        let Some(connection) = agents.connection(agent) else {
             continue;
-        }
-        if connect::remove(agent, &person.agents).is_ok() {
+        };
+        let written = connection.written.as_ref();
+        let ours = |key: &str| connection.has(key);
+        if connect::remove_ours(agent, folders, written, (program, &place), ours).is_ok() {
             agents.disconnected(agent);
         } else {
             all = false;
@@ -165,12 +180,36 @@ pub fn run_if_requested() {
     std::process::exit(code.recv_timeout(WITHIN).unwrap_or(late));
 }
 
+/// The same on Linux, where only the AI agents are disconnected. The uninstall
+/// script reads [`LEFT_SOMETHING`] as an agent that kept this program.
+#[cfg(target_os = "linux")]
+pub fn run_if_requested() {
+    if std::env::args_os().nth(1).is_none_or(|arg| arg != ARG) {
+        return;
+    }
+    let (done, code) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let settings = crate::settings::app_data_dir();
+        let folders = connect::Folders::of_this_user();
+        let program = std::env::current_exe().ok();
+        let all = match (settings, folders, program) {
+            (Some(settings), Some(folders), Some(program)) => {
+                disconnect_agents(&settings, &folders, &program)
+            }
+            _ => false,
+        };
+        let _ = done.send(if all { 0 } else { LEFT_SOMETHING });
+    });
+    std::process::exit(code.recv_timeout(WITHIN).unwrap_or(LEFT_SOMETHING));
+}
+
 #[cfg(windows)]
 fn this_person() -> Option<Person> {
     Some(Person {
         settings: crate::settings::app_data_dir()?,
         local: crate::transport::v3::store_dir()?.parent()?.to_owned(),
         agents: connect::Folders::of_this_user()?,
+        program: installed(&std::env::current_exe().ok()?),
     })
 }
 
@@ -300,6 +339,7 @@ mod tests {
                     settings: dir.join("Roaming"),
                     ..Default::default()
                 },
+                program: OURS.into(),
             };
             let claude = dir.join("Roaming/Claude/claude_desktop_config.json");
             for (file, text) in [
@@ -315,38 +355,81 @@ mod tests {
                 std::fs::create_dir_all(file.parent().unwrap()).unwrap();
                 std::fs::write(file, text).unwrap();
             }
-            let helper = connect::Helper {
-                program: "EternalMonitor-host.exe".into(),
-                place: "ab12".into(),
-                key: "0f".repeat(32),
-            };
-            connect::add(Agent::Claude, &person.agents, &helper).unwrap();
-            let agents = Agents::default();
-            agents.open(&person.settings, String::new());
-            agents.connected(Agent::Claude, &helper.key);
-            Self {
+            let used = Self {
                 dir,
                 person,
                 claude,
-            }
+            };
+            used.connect(Agent::Claude);
+            used
         }
 
-        /// Connects the rest: those with a file, Claude Code by a command of
-        /// that name that ends with `code`, and one nobody knows.
-        fn connect_everyone(&self, code: u8) {
+        /// As the app does it.
+        fn connect(&self, agent: Agent) {
+            let folders = &self.person.agents;
+            connect::add(agent, folders, &helper()).unwrap();
+            let agents = Agents::default();
+            agents.open(&self.person.settings, String::new());
+            agents.connected(agent, &helper().key);
+            agents.wrote(
+                agent,
+                &helper().key,
+                connect::Written::of(agent, folders, &helper().place),
+            );
+        }
+
+        /// As a version before did it, which only noted the key.
+        fn connect_as_before(&self, agent: Agent) {
+            let mut old = helper();
+            old.place =
+                crate::agents::channel::place_for(&old.program, &self.person.settings).unwrap();
+            connect::add(agent, &self.person.agents, &old).unwrap();
+            let agents = Agents::default();
+            agents.open(&self.person.settings, String::new());
+            agents.connected(agent, &helper().key);
+        }
+
+        /// Claude Code's own settings, with this program's entry or `entry`.
+        fn claude_code_has(&self, entry: Option<serde_json::Value>) {
+            let entry = entry.unwrap_or_else(claude_code_entry);
+            let text = json!({"theme": "dark", "mcpServers": {"eternalmonitor": entry}});
+            std::fs::write(self.dir.join(".claude.json"), text.to_string()).unwrap();
+        }
+
+        /// Connects the rest that this program can disconnect: those with a
+        /// file, and Claude Code, which has a command `claude` that must
+        /// never start.
+        fn connect_everyone(&self) {
+            self.claude_command();
+            for (agent, file) in OTHERS {
+                let file = self.dir.join(file);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                let toml = file.extension().is_some_and(|kind| kind == "toml");
+                std::fs::write(&file, if toml { "a = 1\n" } else { "{}" }).unwrap();
+                self.connect(agent);
+                assert!(std::fs::read_to_string(&file).unwrap().contains(OURS));
+            }
+            // What `claude mcp add` does.
+            self.claude_code_has(None);
+            let agents = Agents::default();
+            agents.open(&self.person.settings, String::new());
+            agents.connected(Agent::ClaudeCode, &helper().key);
+            let written =
+                connect::Written::of(Agent::ClaudeCode, &self.person.agents, &helper().place);
+            agents.wrote(Agent::ClaudeCode, &helper().key, written);
+        }
+
+        /// A command `claude` that notes when it is started, and takes the
+        /// entry out of the settings of its environment.
+        fn claude_command(&self) {
             let bin = self.dir.join(".local/bin");
             std::fs::create_dir_all(&bin).unwrap();
             let (name, script) = if cfg!(windows) {
-                let files = OTHERS.map(|(_, file)| file.replace('/', "\\")).join(" ");
-                let script = format!(
-                    "@type {files} > seen.txt 2>nul\r\n@echo %* >> seen.txt\r\n@exit /b {code}\r\n"
-                );
+                let script =
+                    "@echo %* [%CLAUDE_CONFIG_DIR%] >> seen.txt\r\n@echo {}> .claude.json\r\n";
                 ("claude.cmd", script)
             } else {
-                let files = OTHERS.map(|(_, file)| file).join(" ");
-                let script = format!(
-                    "#!/bin/sh\ncat {files} > seen.txt 2>/dev/null\necho \"$@\" >> seen.txt\nexit {code}\n"
-                );
+                let script = "#!/bin/sh\necho \"$@\" \"[$CLAUDE_CONFIG_DIR]\" >> seen.txt\nprintf '{}' > \"${CLAUDE_CONFIG_DIR:-.}/.claude.json\"\n";
                 ("claude", script)
             };
             let claude = bin.join(name);
@@ -357,24 +440,32 @@ mod tests {
                 let runs = std::fs::Permissions::from_mode(0o755);
                 std::fs::set_permissions(&claude, runs).unwrap();
             }
-            let agents = Agents::default();
-            agents.open(&self.person.settings, String::new());
-            let helper = connect::Helper {
-                program: "EternalMonitor-host.exe".into(),
-                place: "ab12".into(),
-                key: "0f".repeat(32),
-            };
-            for (agent, file) in OTHERS {
-                let file = self.dir.join(file);
-                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-                let toml = file.extension().is_some_and(|kind| kind == "toml");
-                std::fs::write(&file, if toml { "a = 1\n" } else { "{}" }).unwrap();
-                connect::add(agent, &self.person.agents, &helper).unwrap();
-                assert!(std::fs::read_to_string(&file).unwrap().contains(OURS));
-                agents.connected(agent, &helper.key);
+        }
+
+        /// Codex and Claude Code have folders of their own, as the app found
+        /// them, with this program's entry in them. The usual ones are there
+        /// too, without it.
+        fn moved(&self, codex: &Path, claude_code: &Path) -> connect::Folders {
+            for dir in [
+                codex.to_owned(),
+                claude_code.to_owned(),
+                self.dir.join(".codex"),
+            ] {
+                std::fs::create_dir_all(dir).unwrap();
             }
-            agents.connected(Agent::ClaudeCode, &helper.key);
-            agents.connected(Agent::Other, &helper.key);
+            std::fs::write(self.dir.join(".codex/config.toml"), "a = 1\n").unwrap();
+            std::fs::write(codex.join("config.toml"), "a = 1\n").unwrap();
+            let mut app = self.person.agents.clone();
+            app.codex = Some(codex.to_owned());
+            app.claude_code = Some(claude_code.to_owned());
+            connect::add(Agent::Codex, &app, &helper()).unwrap();
+            let text = json!({"mcpServers": {"eternalmonitor": claude_code_entry()}});
+            std::fs::write(claude_code.join(".claude.json"), text.to_string()).unwrap();
+            app
+        }
+
+        fn seen(&self) -> String {
+            std::fs::read_to_string(self.dir.join("seen.txt")).unwrap_or_default()
         }
 
         fn connected(&self) -> Vec<Agent> {
@@ -391,6 +482,40 @@ mod tests {
     }
 
     const OURS: &str = "EternalMonitor-host.exe";
+
+    fn helper() -> connect::Helper {
+        connect::Helper {
+            program: OURS.into(),
+            place: "ab12".into(),
+            key: "0f".repeat(32),
+        }
+    }
+
+    /// What `claude mcp add` writes for [`helper`].
+    fn claude_code_entry() -> serde_json::Value {
+        json!({
+            "type": "stdio",
+            "command": OURS,
+            "args": [crate::agents::bridge::ARG, "ab12"],
+            "env": {"ETERNAL_AGENT_KEY": helper().key},
+        })
+    }
+
+    /// `entry` with `name` set to `value`, or without it.
+    fn edited(name: &str, value: Option<serde_json::Value>) -> serde_json::Value {
+        let mut entry = claude_code_entry();
+        let parts: Vec<_> = name.split('.').collect();
+        let (last, path) = parts.split_last().unwrap();
+        let object = path
+            .iter()
+            .fold(&mut entry, |entry, part| &mut entry[*part]);
+        let object = object.as_object_mut().unwrap();
+        match value {
+            Some(value) => object.insert(last.to_string(), value),
+            None => object.remove(*last),
+        };
+        entry
+    }
     /// Those with a file, beside Claude.
     const OTHERS: [(Agent, &str); 5] = [
         (Agent::Codex, ".codex/config.toml"),
@@ -463,12 +588,14 @@ mod tests {
         assert!(!used.person.settings.exists());
     }
 
+    /// Claude Code's settings are changed as the others' are: its command
+    /// could be anybody's, and would look where its environment says.
     #[test]
-    fn every_agent_is_disconnected_and_claude_code_last() {
+    fn every_agent_is_disconnected_and_no_program_started() {
         for settings in [false, true] {
             let used = Used::new(&format!("clean-up-agents-{settings}"));
-            used.connect_everyone(0);
-            assert_eq!(used.connected(), Agent::ALL);
+            used.connect_everyone();
+            assert_eq!(used.connected(), &Agent::ALL[..7]);
             let code = clean_up(&used.person, &mut Fake::default(), settings);
             assert_eq!(code, 0);
             for (agent, file) in OTHERS {
@@ -476,35 +603,363 @@ mod tests {
                 assert!(!text.contains(OURS), "{agent:?} {text}");
             }
             assert_eq!(used.claude_says()["mcpServers"], json!({"other": {}}));
-            // What the others had when its command came.
-            let seen = std::fs::read_to_string(used.dir.join("seen.txt")).unwrap();
-            assert!(!seen.contains(OURS), "{seen}");
-            assert!(seen.contains("mcp remove eternalmonitor"), "{seen}");
+            let text = std::fs::read_to_string(used.dir.join(".claude.json")).unwrap();
+            let claude_code: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(claude_code, json!({"theme": "dark", "mcpServers": {}}));
+            assert_eq!(used.seen(), "", "no command was started");
             assert_eq!(used.connected(), []);
         }
+    }
+
+    /// Only the person knows where they entered it.
+    #[test]
+    fn another_agent_is_left_for_the_person() {
+        let used = Used::new("clean-up-other");
+        let agents = Agents::default();
+        agents.open(&used.person.settings, String::new());
+        agents.connected(Agent::Other, &helper().key);
+        let code = clean_up(&used.person, &mut Fake::default(), false);
+        assert_eq!(code, LEFT_SOMETHING);
+        assert_eq!(used.connected(), [Agent::Other]);
+        assert_eq!(used.claude_says()["mcpServers"], json!({"other": {}}));
     }
 
     #[test]
     fn an_agent_that_was_removed_before_is_not_something_left() {
         let used = Used::new("clean-up-gone");
-        used.connect_everyone(1);
+        used.connect_everyone();
         std::fs::remove_dir_all(used.dir.join(".cursor")).unwrap();
         std::fs::remove_file(used.dir.join(".codex/config.toml")).unwrap();
         std::fs::write(used.dir.join(".copilot/mcp-config.json"), "{}").unwrap();
-        // The command ends like this, too, when it has no such entry.
+        // As `claude mcp remove` leaves it.
+        let claude_code = r#"{"theme":"dark","mcpServers":{}}"#;
+        std::fs::write(used.dir.join(".claude.json"), claude_code).unwrap();
         let code = clean_up(&used.person, &mut Fake::default(), false);
         assert_eq!(code, 0);
         assert_eq!(used.connected(), []);
         assert!(!used.dir.join(".cursor").exists());
+        assert!(!used.dir.join(".codex/config.toml").exists());
+        let read = |name: &str| std::fs::read_to_string(used.dir.join(name)).unwrap();
+        assert_eq!(read(".claude.json"), claude_code);
+        assert_eq!(read(".copilot/mcp-config.json"), "{}");
 
-        // But it is said when the entry is still there.
-        let used = Used::new("clean-up-stays");
-        used.connect_everyone(1);
-        let text = json!({"mcpServers": {"eternalmonitor": {"command": OURS}}});
-        std::fs::write(used.dir.join(".claude.json"), text.to_string()).unwrap();
+        // Claude Code began anew, without its settings.
+        let used = Used::new("clean-up-gone-file");
+        used.connect_everyone();
+        std::fs::remove_file(used.dir.join(".claude.json")).unwrap();
+        let code = clean_up(&used.person, &mut Fake::default(), false);
+        assert_eq!(code, 0);
+        assert_eq!(used.connected(), []);
+        assert!(!used.dir.join(".claude.json").exists());
+        assert_eq!(used.seen(), "", "nothing was started");
+    }
+
+    /// Another copy of the program has its own entry, and someone may have
+    /// changed this one's. Neither is taken out.
+    #[test]
+    fn an_entry_that_isnt_this_installations_stays() {
+        let theirs =
+            json!({"command": "/elsewhere/eternal-host", "env": {"ETERNAL_AGENT_KEY": "ee"}});
+        let changed =
+            json!({"command": "/usr/bin/wrapper", "env": {"ETERNAL_AGENT_KEY": helper().key}});
+        let old_key = json!({"command": OURS, "env": {"ETERNAL_AGENT_KEY": "ee"}});
+        // The person's own changes to this installation's entry.
+        let args = json!([crate::agents::bridge::ARG, "ab12", "--verbose"]);
+        let place = json!([crate::agents::bridge::ARG, "cd34"]);
+        for (name, entry, proven) in [
+            ("theirs", theirs, true),
+            ("changed", changed, false),
+            ("old-key", old_key, false),
+            ("args", edited("args", Some(args)), false),
+            ("place", edited("args", Some(place)), false),
+            ("env", edited("env.RUST_LOG", Some(json!("debug"))), false),
+            ("extra", edited("timeout", Some(json!(5000))), false),
+            ("off", edited("disabled", Some(json!(true))), false),
+            ("no-type", edited("type", None), false),
+        ] {
+            let used = Used::new(&format!("clean-up-not-ours-{name}"));
+            used.connect_everyone();
+            let cursor = used.dir.join(".cursor/mcp.json");
+            let text = json!({"mcpServers": {"eternalmonitor": entry.clone()}}).to_string();
+            std::fs::write(&cursor, &text).unwrap();
+            used.claude_code_has(Some(entry));
+            let code = clean_up(&used.person, &mut Fake::default(), false);
+            assert_eq!(code == 0, proven, "{name}");
+            assert_eq!(std::fs::read_to_string(&cursor).unwrap(), text, "{name}");
+            let claude_code = std::fs::read_to_string(used.dir.join(".claude.json")).unwrap();
+            assert!(claude_code.contains("eternalmonitor"), "{name}");
+            assert_eq!(used.seen(), "", "{name}: its command never ran");
+            let left = if proven {
+                vec![]
+            } else {
+                vec![Agent::ClaudeCode, Agent::Cursor]
+            };
+            assert_eq!(used.connected(), left, "{name}");
+        }
+    }
+
+    /// The app had other folders in its environment than the uninstaller.
+    #[test]
+    fn the_entry_is_taken_out_where_it_was_written() {
+        let used = Used::new("clean-up-where");
+        used.claude_command();
+        let (codex, claude_code) = (used.dir.join("moved-codex"), used.dir.join("moved-claude"));
+        let app = used.moved(&codex, &claude_code);
+        let agents = Agents::default();
+        agents.open(&used.person.settings, String::new());
+        for agent in [Agent::Codex, Agent::ClaudeCode] {
+            agents.connected(agent, &helper().key);
+            agents.wrote(
+                agent,
+                &helper().key,
+                connect::Written::of(agent, &app, &helper().place),
+            );
+        }
+        // The uninstaller has yet another home and CLAUDE_CONFIG_DIR, also
+        // with this installation's entry: that is another profile's.
+        let (home, profile) = (used.dir.join("other-home"), used.dir.join("profile"));
+        let entry = json!({"mcpServers": {"eternalmonitor": claude_code_entry()}}).to_string();
+        for dir in [&home, &profile] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join(".claude.json"), &entry).unwrap();
+        }
+        let folders = connect::Folders {
+            home: home.clone(),
+            claude_code: Some(profile.clone()),
+            codex: Some(profile.clone()),
+            ..used.person.agents.clone()
+        };
+        let person = &used.person;
+        assert!(disconnect_agents(
+            &person.settings,
+            &folders,
+            &person.program
+        ));
+        let read = |file: PathBuf| std::fs::read_to_string(file).unwrap();
+        assert_eq!(read(codex.join("config.toml")), "a = 1\n");
+        assert!(!read(claude_code.join(".claude.json")).contains("eternalmonitor"));
+        assert_eq!(read(home.join(".claude.json")), entry);
+        assert_eq!(read(profile.join(".claude.json")), entry);
+        assert_eq!(used.seen(), "", "no command was started");
+        assert_eq!(used.connected(), []);
+    }
+
+    /// A version before noted only the key. Where the entry isn't found now,
+    /// it can be elsewhere: that is for the person to look at.
+    #[test]
+    fn an_older_record_is_disconnected_only_where_its_entry_is_found() {
+        let used = Used::new("clean-up-older");
+        used.claude_command();
+        std::fs::create_dir_all(used.dir.join(".cursor")).unwrap();
+        used.connect_as_before(Agent::Cursor);
+        let (codex, claude_code) = (used.dir.join("moved-codex"), used.dir.join("moved-claude"));
+        used.moved(&codex, &claude_code);
+        let agents = Agents::default();
+        agents.open(&used.person.settings, String::new());
+        for agent in [Agent::Codex, Agent::ClaudeCode] {
+            agents.connected(agent, &helper().key);
+        }
         let code = clean_up(&used.person, &mut Fake::default(), false);
         assert_eq!(code, LEFT_SOMETHING);
-        assert_eq!(used.connected(), [Agent::ClaudeCode]);
+        let cursor = std::fs::read_to_string(used.dir.join(".cursor/mcp.json")).unwrap();
+        assert!(!cursor.contains(OURS), "{cursor}");
+        let files = [codex.join("config.toml"), claude_code.join(".claude.json")];
+        let before = files
+            .clone()
+            .map(|file| std::fs::read_to_string(file).unwrap());
+        assert!(before.iter().all(|text| text.contains(OURS)));
+        assert_eq!(used.connected(), [Agent::ClaudeCode, Agent::Codex]);
+
+        // Not even where the uninstaller's environment says now: that can
+        // be another profile.
+        let folders = connect::Folders {
+            claude_code: Some(claude_code.clone()),
+            codex: Some(codex.clone()),
+            ..used.person.agents.clone()
+        };
+        let person = &used.person;
+        assert!(!disconnect_agents(
+            &person.settings,
+            &folders,
+            &person.program
+        ));
+        let after = files.map(|file| std::fs::read_to_string(file).unwrap());
+        assert_eq!(after, before);
+        assert_eq!(used.connected(), [Agent::ClaudeCode, Agent::Codex]);
+
+        // Where Claude Code looks by default it is taken out, as it was
+        // made, without starting its command.
+        let mut entry = claude_code_entry();
+        entry["args"][1] = crate::agents::channel::place_for(&person.program, &person.settings)
+            .unwrap()
+            .into();
+        used.claude_code_has(Some(entry));
+        assert!(!disconnect_agents(
+            &person.settings,
+            &folders,
+            &person.program
+        ));
+        let text = std::fs::read_to_string(used.dir.join(".claude.json")).unwrap();
+        let claude_code: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(claude_code, json!({"theme": "dark", "mcpServers": {}}));
+        assert_eq!(used.connected(), [Agent::Codex]);
+        assert_eq!(used.seen(), "", "no command was started");
+    }
+
+    /// An older record didn't note the entry: then only one with nothing
+    /// but what the app writes goes.
+    #[test]
+    fn a_changed_channel_in_a_legacy_registration_stays() {
+        let used = Used::new("clean-up-legacy-channel");
+        std::fs::create_dir_all(used.dir.join(".cursor")).unwrap();
+        used.connect_as_before(Agent::Cursor);
+        let file = used.dir.join(".cursor/mcp.json");
+        let mut doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        doc["mcpServers"]["eternalmonitor"]["args"][1] = "changed".into();
+        let edited = doc.to_string();
+        std::fs::write(&file, &edited).unwrap();
+        assert_eq!(
+            clean_up(&used.person, &mut Fake::default(), false),
+            LEFT_SOMETHING
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+    }
+
+    #[test]
+    fn what_the_person_added_stays_also_with_an_older_record() {
+        let ours = format!("ETERNAL_AGENT_KEY = \"{}\" }}", helper().key);
+        let extra = format!("{ours}\nstartup_timeout_sec = 30\n");
+        for older in [false, true] {
+            let used = Used::new(&format!("clean-up-added-{older}"));
+            for (agent, file) in [(Agent::Codex, ".codex"), (Agent::Cursor, ".cursor")] {
+                std::fs::create_dir_all(used.dir.join(file)).unwrap();
+                match older {
+                    true => used.connect_as_before(agent),
+                    false => used.connect(agent),
+                }
+            }
+            let codex = used.dir.join(".codex/config.toml");
+            let text = std::fs::read_to_string(&codex).unwrap();
+            assert!(text.ends_with(&format!("{ours}\n")), "{text}");
+            std::fs::write(&codex, text.replace(&format!("{ours}\n"), &extra)).unwrap();
+            let cursor = used.dir.join(".cursor/mcp.json");
+            let mut entry = edited("env.RUST_LOG", Some(json!("debug")));
+            if older {
+                entry["args"][1] =
+                    crate::agents::channel::place_for(&used.person.program, &used.person.settings)
+                        .unwrap()
+                        .into();
+            }
+            let theirs = json!({"mcpServers": {"eternalmonitor": entry}}).to_string();
+            std::fs::write(&cursor, &theirs).unwrap();
+            let before = std::fs::read_to_string(&codex).unwrap();
+            let code = clean_up(&used.person, &mut Fake::default(), false);
+            assert_eq!(code, LEFT_SOMETHING);
+            assert_eq!(std::fs::read_to_string(&codex).unwrap(), before);
+            assert_eq!(std::fs::read_to_string(&cursor).unwrap(), theirs);
+            assert_eq!(used.connected(), [Agent::Codex, Agent::Cursor], "{older}");
+        }
+    }
+
+    /// The record is only a file: what it says is not followed anywhere.
+    #[test]
+    fn a_place_in_the_record_that_isnt_the_agents_stays() {
+        let used = Used::new("clean-up-elsewhere");
+        let decoy = used.dir.join("notes.json");
+        let ours = json!({"command": OURS, "env": {"ETERNAL_AGENT_KEY": helper().key}});
+        let text = json!({"mcpServers": {"eternalmonitor": ours}}).to_string();
+        std::fs::write(&decoy, &text).unwrap();
+        std::fs::create_dir_all(used.dir.join(".cursor")).unwrap();
+        std::fs::write(used.dir.join(".cursor/mcp.json"), &text).unwrap();
+        let gemini = [".gemini/settings.json", ".gemini/config/mcp_config.json"];
+        for file in gemini {
+            let file = used.dir.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, &text).unwrap();
+        }
+        let cursor = |file: PathBuf| connect::Written {
+            files: vec![file],
+            ..Default::default()
+        };
+        let mine = used.dir.join(".cursor/mcp.json");
+        for (agent, written) in [
+            (Agent::Cursor, cursor(decoy.clone())),
+            (Agent::Cursor, cursor(".cursor/mcp.json".into())),
+            (
+                Agent::Cursor,
+                cursor(used.dir.join("x/../.cursor/mcp.json")),
+            ),
+            (Agent::Cursor, connect::Written::default()),
+            // A later version noted more, or not one entry for each file.
+            (
+                Agent::Cursor,
+                connect::Written {
+                    rest: [("later".to_owned(), json!(1))].into_iter().collect(),
+                    ..cursor(mine.clone())
+                },
+            ),
+            (
+                Agent::Cursor,
+                connect::Written {
+                    entries: vec![serde_json::Value::Null; 2],
+                    ..cursor(mine.clone())
+                },
+            ),
+            // Where the app noted nothing of its own.
+            (
+                Agent::Cursor,
+                connect::Written {
+                    entries: vec![serde_json::Value::Null],
+                    ..cursor(mine.clone())
+                },
+            ),
+            // The other agent's file in the same folder.
+            (Agent::Antigravity, cursor(used.dir.join(gemini[0]))),
+            (Agent::GeminiCli, cursor(used.dir.join(gemini[1]))),
+            (Agent::ClaudeCode, cursor(decoy.clone())),
+            (
+                Agent::ClaudeCode,
+                connect::Written {
+                    files: vec![used.dir.join(".claude.json")],
+                    claude_code: Some(used.dir.join("other")),
+                    ..Default::default()
+                },
+            ),
+        ] {
+            let agents = Agents::default();
+            agents.open(&used.person.settings, String::new());
+            agents.connected(agent, &helper().key);
+            agents.wrote(agent, &helper().key, written.clone());
+            let code = clean_up(&used.person, &mut Fake::default(), false);
+            assert_eq!(code, LEFT_SOMETHING, "{written:?}");
+            assert_eq!(std::fs::read_to_string(&decoy).unwrap(), text);
+            for file in [".cursor/mcp.json", gemini[0], gemini[1]] {
+                let file = std::fs::read_to_string(used.dir.join(file));
+                assert_eq!(file.unwrap(), text, "{written:?}");
+            }
+            assert_eq!(used.connected(), [agent], "{written:?}");
+            let agents = Agents::default();
+            agents.open(&used.person.settings, String::new());
+            agents.disconnected(agent);
+        }
+    }
+
+    /// What the Linux uninstall asks for: only the agents.
+    #[test]
+    fn linux_disconnects_only_the_agents() {
+        let used = Used::new("clean-up-only-agents");
+        let person = &used.person;
+        let program = &person.program;
+        assert!(disconnect_agents(&person.settings, &person.agents, program));
+        assert_eq!(used.claude_says()["theme"], "dark");
+        assert_eq!(used.claude_says()["mcpServers"], json!({"other": {}}));
+        assert!(used.connected().is_empty());
+        assert!(person.settings.join("settings.json").is_file());
+        assert!(person.local.join("credentials/host-id").is_file());
+        assert!(person.local.join("updates/ab12/Setup.exe").is_file());
+        // Once more finds nothing to do.
+        assert!(disconnect_agents(&person.settings, &person.agents, program));
     }
 
     #[test]

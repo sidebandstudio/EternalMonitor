@@ -48,9 +48,15 @@ enum Said {
 
 /// Names this app's channel: another copy with its own settings has another.
 pub fn place() -> Option<String> {
+    place_for(
+        &std::env::current_exe().ok()?,
+        &crate::settings::app_data_dir()?,
+    )
+}
+
+pub(crate) fn place_for(program: &Path, settings: &Path) -> Option<String> {
     use crate::single_instance::{canonical, mutex_name};
-    let exe = canonical(&std::env::current_exe().ok()?);
-    let name = mutex_name(&exe, &canonical(&crate::settings::app_data_dir()?));
+    let name = mutex_name(&canonical(program), &canonical(settings));
     name.rsplit('-').next().map(str::to_owned)
 }
 

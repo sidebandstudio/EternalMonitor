@@ -654,6 +654,121 @@ fn an_unknown_agent_leaves_the_others_connected() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A later version's agents and notes stay when this one saves the record:
+/// its uninstaller can still name them.
+#[test]
+fn what_a_later_version_wrote_stays() {
+    let dir = folder("agents-later");
+    let later = json!({"key": "ab", "may_change": true, "seen": true, "where": ["/x"]});
+    let record = json!({
+        "version": "9.0.0", "on": false,
+        "agents": {"claude": later, "newer": later, "cursor": {"key": 1}},
+        "changes": [], "settings": {"a": 1},
+    });
+    std::fs::write(dir.join(RECORD), record.to_string()).unwrap();
+    let agents = Agents::default();
+    agents.open(&dir, "later".into());
+    assert!(agents.connection(Agent::Claude).is_some());
+    let written = connect::Written {
+        files: vec![dir.join(".cursor/mcp.json")],
+        ..Default::default()
+    };
+    agents.connected(Agent::Cursor, "key");
+    agents.wrote(Agent::Cursor, "another key", written.clone());
+    assert_eq!(agents.connection(Agent::Cursor).unwrap().written, None);
+    agents.wrote(Agent::Cursor, "key", written.clone());
+    agents.disconnected(Agent::Claude);
+    let saved: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join(RECORD)).unwrap()).unwrap();
+    assert_eq!(saved["agents"]["newer"], later);
+    assert_eq!(saved["settings"], json!({"a": 1}));
+    assert!(saved["agents"].get("claude").is_none());
+    let again = Agents::default();
+    again.open(&dir, "later".into());
+    assert_eq!(
+        again.connection(Agent::Cursor).unwrap().written,
+        Some(written)
+    );
+
+    // An entry of its own keeps what a later version noted of it.
+    std::fs::write(dir.join(RECORD), record.to_string()).unwrap();
+    let agents = Agents::default();
+    agents.open(&dir, "later".into());
+    agents.set_may_change(Agent::Claude, false);
+    let saved: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join(RECORD)).unwrap()).unwrap();
+    assert_eq!(saved["agents"]["claude"]["where"], json!(["/x"]));
+    assert_eq!(saved["agents"]["claude"]["may_change"], false);
+    assert_eq!(saved["agents"]["newer"], later);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Changes of a later version, and what it notes of where an entry was
+/// written, stay too: in their place, and a new change comes after them.
+#[test]
+fn changes_and_notes_a_later_version_wrote_stay() {
+    let dir = folder("agents-later-changes");
+    let known = json!({"id": 3, "at": 1, "agent": "claude", "device": 1, "kind": 0,
+                       "before": 1, "after": 2, "undone": false, "overruled": false, "future": {"value": 1}});
+    let unknown = json!({"id": 4, "at": 2, "agent": "claude", "lens": {"a": 1}, "undone": false});
+    let unnumbered = json!({"at": 0, "agent": "newer"});
+    let noted = json!({"files": ["/x/.cursor/mcp.json"], "entries": [null], "later": true});
+    let cursor = json!({"key": "ab", "may_change": true, "seen": true, "written": noted});
+    let record = json!({
+        "version": "9.0.0", "on": false, "agents": {"cursor": cursor},
+        "changes": [unknown, known, unnumbered],
+    });
+    std::fs::write(dir.join(RECORD), record.to_string()).unwrap();
+    let agents = Agents::default();
+    agents.open(&dir, "later".into());
+    assert_eq!(agents.changes().len(), 1);
+    let written = agents.connection(Agent::Cursor).unwrap().written.unwrap();
+    assert_eq!(
+        written.rest,
+        [("later".to_owned(), json!(true))]
+            .into_iter()
+            .collect::<Map<_, _>>()
+    );
+    let what = What::Screen {
+        device: 1,
+        kind: 0,
+        before: 2,
+        after: 3,
+    };
+    assert_eq!(agents.note(Agent::Claude, what), 5);
+    let saved: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join(RECORD)).unwrap()).unwrap();
+    let changes = saved["changes"].as_array().unwrap();
+    let ids: Vec<_> = changes.iter().map(|made| made["id"].clone()).collect();
+    assert_eq!(ids, [Value::Null, json!(3), json!(4), json!(5)]);
+    assert_eq!(
+        (&changes[0], &changes[1], &changes[2]),
+        (&unnumbered, &known, &unknown)
+    );
+    assert_eq!(saved["agents"]["cursor"]["written"], noted);
+
+    // When too many are kept, the oldest goes, whichever it is.
+    let agents = Agents::default();
+    agents.open(&dir, "later".into());
+    for _ in 0..KEPT {
+        agents.note(
+            Agent::Claude,
+            What::Screen {
+                device: 1,
+                kind: 0,
+                before: 3,
+                after: 4,
+            },
+        );
+    }
+    let saved: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join(RECORD)).unwrap()).unwrap();
+    let changes = saved["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), KEPT);
+    assert_eq!(changes[0]["id"], 6);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn too_many_changes_are_refused_with_the_time_to_wait() {
     let dir = folder("agents-pace");

@@ -209,8 +209,16 @@ all options, including `--fps`, `--hevc`, `--camera` and `--deck`.
 Release checks link to available releases. For a source installation, update
 the checkout and rerun `python3 scripts/install-linux.py`. Quit the host and
 run `python3 scripts/install-linux.py --uninstall` to remove the installed
-files, launcher and managed login entry. This keeps the keyring and preferences
-under `$XDG_CONFIG_HOME/EternalMonitor` (usually `~/.config/EternalMonitor`).
+files, launcher and managed login entry. First the installed program takes
+its `eternalmonitor` entry out of the AI agents it connected, where the app
+wrote it, and only if it is still that installation's own (see
+[AI agents](docs/ai-agents.md)). The script starts only the program that this
+installation put in place, and only when nobody but you, or root above your
+files, can change it, its libraries or a folder on the way to them; it starts
+it without your `LD_*` or `NODE_OPTIONS` variables. It names every agent whose
+entry is left for you, and where. Add `--dry-run` to only list what would go.
+This keeps the keyring and preferences under `$XDG_CONFIG_HOME/EternalMonitor`
+(usually `~/.config/EternalMonitor`).
 
 ## Test the host
 
