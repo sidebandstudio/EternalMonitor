@@ -1115,8 +1115,8 @@ impl CursorMemory {
 }
 
 /// Whether the installed driver reads `<cursor>` at all: releases from
-/// 24.10.27 on do. `version` is its installer's display version, such as
-/// `25.05.03`; not one that doesn't read as a version.
+/// 24.10.27 on do. `version` is the release from the package or
+/// the installer, such as `25.05.03`.
 pub fn driver_reads_cursor(version: &str) -> bool {
     let parts: Option<Vec<u32>> = version
         .trim()
@@ -1616,9 +1616,24 @@ fn marker_matches(marker: &str, location: &str, version: &str) -> bool {
     marker.to_lowercase() == expected.to_lowercase()
 }
 
-/// The virtual display driver's version, as its own setup registered it.
+/// The virtual display driver's release, if it can be determined.
 pub fn driver_version() -> Option<String> {
-    driver_registration().map(|(_, version)| version)
+    #[cfg(windows)]
+    let package = crate::vdd_device::package_version();
+    #[cfg(not(windows))]
+    let package = None;
+    release_of(package, driver_registration().map(|(_, version)| version))
+}
+
+/// The driver's release: the version of the `package` its device uses, when
+/// that names one, such as 26.12.3.103. The package the 25.05.03 setup
+/// installs says 23.40.36.27, so there it is the version that `setup`
+/// registered. Updating the package separately may leave the old
+/// registration in place.
+fn release_of(package: Option<String>, setup: Option<String>) -> Option<String> {
+    package
+        .filter(|version| driver_reads_cursor(version))
+        .or(setup)
 }
 
 /// Where the driver's own setup registered it, and its version, as the
@@ -3329,6 +3344,23 @@ mod tests {
         }
     }
 
+    /// The registration stays 25.05.03 after a manual driver update.
+    #[test]
+    fn the_release_is_the_packages_own_version_when_it_names_one() {
+        let release = |package: Option<&str>, setup: Option<&str>| {
+            release_of(package.map(String::from), setup.map(String::from))
+        };
+        let (old, new) = (Some("23.40.36.27"), Some("26.12.3.103"));
+        let setup = Some("25.05.03");
+        assert_eq!(release(new, setup).as_deref(), new, "updated");
+        assert_eq!(release(new, None).as_deref(), new, "no vendor registration");
+        assert_eq!(release(old, setup).as_deref(), setup, "not updated");
+        assert_eq!(release(None, setup).as_deref(), setup, "no device read");
+        assert_eq!(release(old, None), None);
+        assert_eq!(release(Some("unexpected"), setup).as_deref(), setup);
+        assert_eq!(release(None, None), None);
+    }
+
     #[test]
     fn render_names_the_main_screens_graphics_card() {
         let xml = render(
@@ -3978,6 +4010,23 @@ mod tests {
     /// The driver's own vdd_settings.xml from Virtual-Display-Driver 25.5.2
     /// (MIT), byte for byte: single-quoted declaration, many comments.
     const VENDOR_FILE: &str = include_str!("../tests/fixtures/vdd_settings-25.5.2.xml");
+
+    /// The same from 26.12.3, when installed separately.
+    const VENDOR_FILE_26: &str = include_str!("../tests/fixtures/vdd_settings-26.12.3.xml");
+
+    #[test]
+    fn the_26_12_3_defaults_are_read_and_only_their_card_changes() {
+        assert_eq!(named_gpu(VENDOR_FILE_26), Ok(None));
+        assert_eq!(cursor_set_by(VENDOR_FILE_26), hardware(128, 128));
+        assert_eq!(
+            with_gpu(VENDOR_FILE_26, "Intel(R) Iris(R) Xe Graphics"),
+            Some(VENDOR_FILE_26.replace(
+                "<friendlyname>default</friendlyname>",
+                "<friendlyname>Intel(R) Iris(R) Xe Graphics</friendlyname>"
+            ))
+        );
+        assert!(VENDOR_FILE_26.contains("<D3D12SwapChain>true</D3D12SwapChain>"));
+    }
 
     #[test]
     fn only_the_shapes_this_host_and_the_driver_write_are_edited() {
