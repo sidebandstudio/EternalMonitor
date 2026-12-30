@@ -4055,6 +4055,7 @@ fn find_ffmpeg_exe() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     mod card_return;
+    mod hardware_sizes;
     use super::*;
     use crate::stats::PIPELINE_STATS;
 
