@@ -73,6 +73,8 @@ scripts/setup.sh    # Mac or Linux
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # Windows
 ```
 
+[Проверьте изменения в EM Dev](../CONTRIBUTING.md#test-with-em-dev) с отдельными настройками или [помогите без программирования](https://github.com/sidebandstudio/EternalMonitor/labels/no%20code%20needed).
+
 В [руководстве по сборке](https://eternalmonitor.dev/docs/build/) есть всё о сборке для Windows, macOS и iPad, о тестах и переменных окружения. Как всё устроено, рассказывает [ARCHITECTURE.md](../ARCHITECTURE.md).
 
 ## Присоединяйтесь
@@ -96,6 +98,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # Windows
 <a href="https://github.com/Feycry"><img src="../.github/contributors/feycry.webp" width="64" height="64" alt="Feycry" title="Feycry"></a>
 <a href="https://github.com/naman0r"><img src="../.github/contributors/naman0r.webp" width="64" height="64" alt="Naman Rusia" title="Naman Rusia"></a>
 <a href="https://github.com/zhll6502-glitch"><img src="../.github/contributors/zhll6502-glitch.webp" width="64" height="64" alt="zhll6502-glitch" title="zhll6502-glitch"></a>
+<a href="https://github.com/Song-d-s"><img src="../.github/contributors/song-d-s.webp" width="64" height="64" alt="Dansaem Song" title="Dansaem Song"></a>
 <a href="https://github.com/shijianover"><img src="../.github/contributors/shijianover.webp" width="64" height="64" alt="shijianover" title="shijianover"></a>
 <a href="../CONTRIBUTING.md"><img src="../.github/contributors/you.svg" width="64" height="64" alt="You?" title="Join them"></a>
 <!-- contributors:end -->

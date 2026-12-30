@@ -63,7 +63,11 @@ mod windows_impl {
     };
 
     const RUN_KEY_PATH: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-    const RUN_VALUE_NAME: PCWSTR = w!("EternalMonitor");
+    const RUN_VALUE_NAME: PCWSTR = if crate::build_identity::DEVELOPER {
+        w!("EternalMonitor Dev")
+    } else {
+        w!("EternalMonitor")
+    };
     /// Where Windows notes that someone turned the entry off in Task Manager.
     const APPROVED_KEY_PATH: PCWSTR =
         w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");

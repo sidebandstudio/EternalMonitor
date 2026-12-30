@@ -189,6 +189,18 @@ final class DisplayStateTests: UITestCase {
         add(screenshot)
     }
 
+    /// The system-colored notice must be legible on its own. A bright
+    /// desktop or a colored icon elsewhere must not make a missing note pass.
+    private func captureNotice(_ name: String, on app: XCUIApplication, note: XCUIElement) {
+        XCTAssertTrue(app.frame.contains(note.frame), "The notice fits on the picture")
+        for (label, element) in [(name, app as XCUIElement), (name + "-notice", note)] {
+            let shot = XCTAttachment(screenshot: element.screenshot())
+            shot.name = label
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+    }
+
     func testAWeakWiFiIsNamedOverThePictureAndNotOverThePanel() {
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-tourWaits", "NO", "-allowUSB", "NO"]
@@ -197,10 +209,7 @@ final class DisplayStateTests: UITestCase {
         let note = app.descendants(matching: .any)["display.weakWiFi"]
         XCTAssertTrue(note.waitForExistence(timeout: 10), "a picture that lags must say why")
         XCTAssertEqual(note.label, "Weak Wi-Fi")
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "weak-wifi"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
+        captureNotice("weak-wifi", on: app, note: note)
         app.openControls()
         XCTAssertTrue(app.buttons["display.disconnect"].isHittable)
         XCTAssertTrue(note.waitForNonExistence(timeout: 5), "the open panel must not be covered")
@@ -215,10 +224,7 @@ final class DisplayStateTests: UITestCase {
         XCTAssertTrue(note.waitForExistence(timeout: 10), "a locked PC must not look like a frozen picture")
         XCTAssertEqual(note.label, "Your PC is locked. Unlock it to continue.")
         XCTAssertFalse(app.otherElements["display.restoringPicture"].exists)
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "pc-locked"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
+        captureNotice("pc-locked", on: app, note: note)
     }
 
     func testAPCWithNoDisplaySaysSoOverTheHeldPicture() {
@@ -230,9 +236,6 @@ final class DisplayStateTests: UITestCase {
         XCTAssertTrue(note.waitForExistence(timeout: 10), "a PC with no display on must not look like a frozen picture")
         XCTAssertEqual(note.label, "Your PC has no active display. Turn on a screen to continue.")
         XCTAssertFalse(app.otherElements["display.pcLocked"].exists)
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "pc-no-display"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
+        captureNotice("pc-no-display", on: app, note: note)
     }
 }

@@ -63,6 +63,7 @@
     </array>
     <key>DiagnosticsEndpoint</key><string>$(ETERNAL_DIAGNOSTICS_ENDPOINT)</string>
     <key>DiagnosticsIngestKey</key><string>$(ETERNAL_DIAGNOSTICS_INGEST_KEY)</string>
+    <key>EMDevRevision</key><string>$(ETERNAL_DEV_REVISION)</string>
     <key>EMDistribution</key><string>$(ETERNAL_DISTRIBUTION)</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Send audio to your paired Windows PC when you turn on the microphone or enable automatic sharing for that PC. Tap Stop to end sharing.</string>

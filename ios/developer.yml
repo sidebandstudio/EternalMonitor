@@ -1,0 +1,26 @@
+# An opt-in overlay. The shipping project never includes the Dev artwork.
+include: [project.yml]
+name: EternalMonitorDev
+targets:
+  EternalMonitor:
+    sources:
+      - path: Developer/Developer.xcassets
+    settings:
+      base:
+        PRODUCT_NAME: EM Dev
+        PRODUCT_MODULE_NAME: EternalMonitor
+        PRODUCT_BUNDLE_IDENTIFIER: com.eternal.monitor.dev$(DEVELOPMENT_TEAM)
+        DEVELOPMENT_TEAM: ""
+        ASSETCATALOG_COMPILER_APPICON_NAME: DevIcon
+        ETERNAL_DISTRIBUTION: Developer
+        ETERNAL_DEV_REVISION: local
+        ETERNAL_DIAGNOSTICS_ENDPOINT: ""
+        ETERNAL_DIAGNOSTICS_INGEST_KEY: ""
+  EternalMonitorTests:
+    settings:
+      base:
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/EM Dev.app/EM Dev"
+schemes:
+  EternalMonitor:
+    run:
+      config: Release

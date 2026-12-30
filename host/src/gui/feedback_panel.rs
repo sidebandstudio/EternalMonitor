@@ -76,7 +76,7 @@ pub(super) fn details(
 ) -> feedback::Details {
     feedback::Details {
         platform,
-        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        app_version: crate::build_identity::version(),
         windows: windows(),
         graphics: graphics().to_vec(),
         mode: match mode {
