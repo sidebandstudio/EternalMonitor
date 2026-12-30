@@ -213,7 +213,17 @@ impl TestWindow {
         };
         let link = crate::transport::v3::qr_link(shared, &address, None);
         let session = shared.session.lock();
+        // The click can be ignored on a device without Pencil support. Only
+        // count the setting the device has reported for this session.
+        let drawing = session
+            .session_id()
+            .and_then(|id| shared.device_settings.said(id))
+            .and_then(|said| {
+                crate::device_settings::value_of(&said.settings, DEVICE_DRAWING_MODE)
+                    .map(|value| value.as_slice() == [1])
+            });
         let now = json!({
+            "drawing": drawing,
             "clicked": self.clicked,
             "mode": self.app.screen_mode().known_as().0,
             "running": running,

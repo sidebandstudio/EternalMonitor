@@ -15,7 +15,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 export PATH="$HOME/.cargo/bin:$PATH"
 export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-/opt/homebrew/opt/ffmpeg@7/lib/pkgconfig}"
-UDID="${EM_SIM_UDID:?the simulator to use}"
+# Drawing mode needs Pencil support. A regular iPhone omits the setting.
+UDID="${EM_SIM_UDID:?use an iPad or iPhone Duo simulator}"
 PORT=19880
 CABLE=""
 if [ -n "${EM_ROLE_DIR:-}${EM_ROLE_HOST:-}" ]; then

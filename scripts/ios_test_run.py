@@ -14,7 +14,7 @@ def make_run(products, environment, *, screenshots=False, ui_app=None):
     data = plistlib.loads(template.read_bytes())
     env = data["EternalMonitorUITests"].setdefault("EnvironmentVariables", {})
     # Older versions of both scripts wrote private values into the template.
-    for key in ("EM_PAIRING_CODE", "EM_PAIRING_HOST", "EM_PRIVATE", "EM_DECK_HOST",
+    for key in ("EM_PAIRING_CODE", "EM_PAIRING_HOST_LOG", "EM_PAIRING_HOST", "EM_PRIVATE", "EM_DECK_HOST",
                 "EM_INPUT_HOST_LOG", "EM_INPUT_HOST", "EM_LIFECYCLE_DIR",
                 "EM_INPUT_WIDTH", "EM_INPUT_HEIGHT", "EM_ROLE_DIR", "EM_ROLE_TABLE",
                 "EM_ROLE_WAY", "EM_ROLE_HOST", "EM_ROLE_USB_PORT", "EM_USB_CONSENT_PORT"):

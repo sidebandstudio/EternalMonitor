@@ -487,6 +487,7 @@ jobs:
               EternalMonitorTests/MovedPCTests
               EternalMonitorTests/NoVideoFallbackTests
               EternalMonitorUITests/ConnectScreenTests
+              EternalMonitorUITests/UITestLaunchingTests
           - part: buttons and welcome
             tests: >-
               EternalMonitorTests

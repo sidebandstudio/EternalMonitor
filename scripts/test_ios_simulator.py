@@ -41,6 +41,7 @@ class SimulatorRunTests(unittest.TestCase):
                 "EternalMonitorTests": {},
                 "EternalMonitorUITests": {"EnvironmentVariables": {
                     "EM_PAIRING_CODE": "stale", "EM_LIFECYCLE_DIR": "/old",
+                    "EM_PAIRING_HOST_LOG": "/another/test/host.log",
                     "EM_ROLE_HOST": "old", "EM_ROLE_USB_PORT": "19871", "OTHER": "kept",
                 }},
             })

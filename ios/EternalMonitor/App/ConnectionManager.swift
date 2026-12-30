@@ -612,7 +612,7 @@ final class ConnectionManager: ObservableObject {
     private var startingPCReturnTry = false
 
     init(timing: Timing = Timing(), udpReceiver: @escaping (UInt16) -> any MediaLink = { UDPReceiver(port: $0) },
-         pairingStore: PairingStore? = nil, computers: ComputerNames? = nil, privateKeys: any KeyStore = KeychainKeyStore(),
+         pairingStore: PairingStore? = nil, computers: ComputerNames? = nil, privateKeys: any KeyStore = KeychainPairingStorage.privateKeys,
          camera: CameraModel? = nil, microphone: MicCapture? = nil) {
         self.camera = camera ?? .make()
         self.microphone = microphone ?? .make()
@@ -1025,6 +1025,7 @@ final class ConnectionManager: ObservableObject {
 
     private func previewAnswer() {
         guard UIPreview.answers, var now = screen.state, let ask = screen.ask() else { return }
+        if UIPreview.holdsMode, screen.asksFor != nil { return }
         let environment = ProcessInfo.processInfo.environment
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(Int(environment["EM_UI_PC_SLOW"] ?? "") ?? 700))
@@ -1420,6 +1421,9 @@ final class ConnectionManager: ObservableObject {
     /// nothing else may be seen under it.
     private func watchTheChange() {
         guard changeWatch == nil, screen.isChanging(.mode) else { return }
+        #if DEBUG
+        if UIPreview.holdsMode { return }
+        #endif
         changeWatch = Task { @MainActor [weak self] in
             while true {
                 try? await Task.sleep(for: .seconds(1))

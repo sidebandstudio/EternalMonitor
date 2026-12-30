@@ -180,6 +180,20 @@ final class ScreenControlsTests: XCTestCase {
         XCTAssertNil(controls.ask())
     }
 
+    /// The fold preview deliberately stays on the message. An actual PC
+    /// that never acknowledges the request must still time out in Mirror.
+    func testAnUnansweredSecondScreenRequestReturnsToMirror() {
+        hear(handled: 0, mode: 2)
+        controls.choose(.mode, 1, at: 100)
+        _ = controls.ask()
+        XCTAssertEqual(controls.settle(at: 125), [])
+        XCTAssertEqual(controls.asksFor, .secondScreen)
+        XCTAssertEqual(controls.settle(at: 125.1), [.init(kind: .mode, value: 1)])
+        XCTAssertEqual(controls.mode, .mirror)
+        XCTAssertNil(controls.asksFor)
+        XCTAssertNil(controls.ask())
+    }
+
     /// Windows can need about 40 seconds for a second screen. While the PC
     /// says that it works on it, the choice stays.
     func testAPCThatIsBusyGetsMoreTime() {

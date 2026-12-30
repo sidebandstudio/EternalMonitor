@@ -88,11 +88,25 @@ extension XCTestCase {
 
     /// A previous launch can leave this simulator in buttons-only or
     /// drawing mode. Ask for video explicitly for the stream fixtures.
-    func launchScreen(_ app: XCUIApplication, returning: Bool = false) {
+    func launchScreen(_ app: XCUIApplication, returning: Bool = false, withoutPairings: Bool = false) {
         for key in ["-onlyDeck", "-drawingMode"] where !app.launchArguments.contains(key) {
             app.launchArguments += [key, "NO"]
         }
-        launchCleanly(app, returning: returning)
+        launchCleanly(app, returning: returning, withoutPairings: withoutPairings)
+    }
+
+    /// After a successful pairing the PC replaces its code. XCTest retries
+    /// run against the same PC, so ask for the latest code on each attempt.
+    func pairingCode(_ environment: [String: String] = ProcessInfo.processInfo.environment) throws -> String {
+        guard let log = environment["EM_PAIRING_HOST_LOG"] else {
+            return try XCTUnwrap(environment["EM_PAIRING_CODE"], "No code for the external PC")
+        }
+        let text = String(decoding: try Data(contentsOf: URL(fileURLWithPath: log)), as: UTF8.self)
+            .replacingOccurrences(of: #"\x1b\[[0-9;]*m"#, with: "", options: .regularExpression)
+        let mark = try XCTUnwrap(text.range(of: "pairing_code=", options: .backwards), "No code from the test PC")
+        let code = text[mark.upperBound...].prefix { $0.isNumber }
+        XCTAssertEqual(code.count, 6, "Incomplete code from the test PC")
+        return String(code)
     }
 
     /// Launches `app` with nothing left for XCTest to terminate first. If
@@ -106,7 +120,14 @@ extension XCTestCase {
     /// share the Mac's ports, and another test's PC may call at the usual one.
     /// It connects without a private connection unless the test asks for one:
     /// most tests' PC has none.
-    func launchCleanly(_ app: XCUIApplication, returning: Bool = false) {
+    /// Set withoutPairings on the first launch only. A token reconnect
+    /// needs the Keychain entries from the previous process.
+    func launchCleanly(_ app: XCUIApplication, returning: Bool = false, withoutPairings: Bool = false) {
+        // Includes tests which forget PCs in Settings or start the tour.
+        #if targetEnvironment(simulator)
+        app.launchEnvironment["EM_UI_PAIRING"] = "1"
+        app.launchEnvironment["EM_NO_PAIRINGS"] = withoutPairings ? "1" : nil
+        #endif
         let stay = ["-returnToLastPC", "NO"]
         if let index = app.launchArguments.firstIndex(of: stay[0]) { app.launchArguments.removeSubrange(index...index + 1) }
         if !returning { app.launchArguments += stay }
@@ -158,6 +179,20 @@ extension XCTestCase {
 
 final class UITestLaunchingTests: XCTestCase {
     private static let fault = "Failed to terminate com.eternal.monitor:20016: Failed to terminate com.eternal.monitor:0"
+
+    func testPairingReadsTheNewCodeOnARetry() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let first = "pairing_code=001234\n"
+        try Data(first.utf8).write(to: file)
+        let local = ["EM_PAIRING_HOST_LOG": file.path]
+        XCTAssertEqual(try pairingCode(local), "001234")
+
+        let next = first + "pairing_code=\u{1b}[32m043210\u{1b}[0m\n"
+        try Data(next.utf8).write(to: file)
+        XCTAssertEqual(try pairingCode(local), "043210")
+        XCTAssertEqual(try pairingCode(["EM_PAIRING_CODE": "000987"]), "000987")
+    }
 
     /// An issue as XCTest's runner raises it: an assertion failure with no
     /// source location. (Recording one from here would give it this file's

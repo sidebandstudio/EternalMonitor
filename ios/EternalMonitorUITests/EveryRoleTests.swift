@@ -19,7 +19,7 @@ final class EveryRoleTests: UITestCase {
     /// What the PC program says of itself, see host/src/gui/test_window.rs.
     private struct PC: Decodable, Equatable {
         let clicked: Int, mode: String, running: Bool, who: String, session: UInt32?, buttons: Bool, pictures: Int
-        let extra_monitor: Bool, monitor_switches: Int, link: String?
+        let extra_monitor: Bool, monitor_switches: Int, link: String?, drawing: Bool?
 
         var inShort: String {
             "mode=\(mode) running=\(running) who=\(who) session=\(session ?? 0) buttons=\(buttons) pictures=\(pictures) extra_monitor=\(extra_monitor) switches=\(monitor_switches)"
@@ -120,7 +120,7 @@ final class EveryRoleTests: UITestCase {
             (.computer, "deck", "second", tray("second")),
             (.device, "look", "second", showTheScreen),
             (.computer, "look", "tablet", tray("tablet")),
-            (.computer, "look", "mirror", { try self.click("tray", "mirror"); try self.tap("connect.retry") }),
+            (.computer, "look", "mirror", returnToMirror),
             (.device, "screen", "mirror", { try self.flip("display.touch", on: true) }),
             // The cards of the PC's home page: Deck, and a mode that brings
             // the screen back at the same time.
@@ -173,6 +173,10 @@ final class EveryRoleTests: UITestCase {
             if pc.extra_monitor != row.extra_monitor { return "the extra monitor is \(pc.extra_monitor ? "on" : "off")" }
             if !row.connected { return detail.exists ? detail.label == row.says ? nil : "it says: \(detail.label)" : "it says nothing" }
             if row.device == "deck" { return back.exists ? nil : "the device doesn't show the buttons alone" }
+            if row.device == "drawing", pc.drawing != true {
+                return pc.drawing == nil ? "no Drawing mode reported (use an iPad or iPhone Duo)" : "Drawing mode is off"
+            }
+            if row.device != "drawing", pc.drawing == true { return "Drawing mode is still on" }
             return screen.exists || panel.exists ? nil : "the device doesn't show the screen"
         }
         // The second screen goes 10 s after the last device with a picture,
@@ -267,12 +271,21 @@ final class EveryRoleTests: UITestCase {
         // whole predicate wait without querying either element. Read the
         // controls directly, as we do for every subsequent transition.
         let deadline = ProcessInfo.processInfo.systemUptime + 40
-        let screen = app.controlsHandle, back = app.buttons["deck.screen"]
-        while !screen.exists && !back.exists {
+        let screen = app.buttons["role.screen"]
+        let controls = app.controlsHandle, back = app.buttons["deck.screen"]
+        while !screen.exists && !controls.exists && !back.exists {
             guard ProcessInfo.processInfo.systemUptime < deadline else {
                 throw Trouble(words: "it didn't connect; \(try pc().inShort)")
             }
             Thread.sleep(forTimeInterval: 0.25)
+        }
+        // On a new iPhone the one-time choice covers the picture, but
+        // XCTest can already find the controls behind it.
+        if screen.exists {
+            screen.tap()
+            guard screen.waitForNonExistence(timeout: 5) else {
+                throw Trouble(words: "choosing Screen did not dismiss the first connection question")
+            }
         }
         if back.exists { try showTheScreen() }
         try click("device", "drawing off")
@@ -324,6 +337,17 @@ final class EveryRoleTests: UITestCase {
         XCTAssertTrue(app.buttons["connect.retry"].exists)
         XCTAssertEqual(help.becomes, "screen")
         try tap(help.turn_on)
+    }
+
+    /// With touch off, the cable tries again 30 seconds after the refusal.
+    /// Let it do so. A tap that XCTest delays until the app is idle could
+    /// otherwise land on the resumed picture. Wi-Fi needs an explicit retry.
+    private func returnToMirror() throws {
+        let retry = app.buttons["connect.retry"]
+        XCTAssertTrue(retry.exists && retry.isEnabled)
+        try click("tray", "mirror")
+        if way != "cable" { try tap("connect.retry") }
+        // The next flip checks that touch is still off.
     }
 
     // MARK: - On the PC

@@ -51,6 +51,7 @@ for argument in "$@"; do
         -only-testing:EternalMonitorUITests/DeckRealPCTests*) SELECTED=1 ;;
         -only-testing:EternalMonitorUITests/DuoFoldTests*) SELECTED=1; NEED_STREAM=1; NEED_PAIRING=1 ;;
         -only-testing:EternalMonitorUITests/USBStreamTests*) SELECTED=1; NEED_STREAM=1; NEED_USB=1 ;;
+        -only-testing:EternalMonitorUITests/UITestLaunchingTests*) SELECTED=1 ;;
         -only-testing:EternalMonitorUITests) SELECTED=0; break ;;
         -only-testing:*) SELECTED=1; NEED_STREAM=1 ;;
     esac
@@ -176,7 +177,12 @@ if sys.argv[5]=='1':
         if match: code=match[1]
         else: time.sleep(.1)
     if not code: sys.exit('No pairing code in the host log')
-    env.update(EM_PAIRING_CODE=code, EM_PAIRING_HOST=os.environ.get('EM_PAIRING_HOST','127.0.0.1:19878'),
+    if os.environ.get('EM_PAIRING_CODE'):
+        env['EM_PAIRING_CODE']=code
+    else:
+        # Our own PC rotates its code. Reread it in the test on a retry.
+        env['EM_PAIRING_HOST_LOG']=sys.argv[2]
+    env.update(EM_PAIRING_HOST=os.environ.get('EM_PAIRING_HOST','127.0.0.1:19878'),
                EM_PRIVATE=os.environ.get('EM_PRIVATE','0'))
 print(make_run(sys.argv[1], env, screenshots=os.environ.get("GITHUB_ACTIONS") == "true"))
 PYRUN
