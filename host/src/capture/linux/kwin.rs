@@ -14,23 +14,7 @@ const SERVICE: &str = "org.kde.KWin";
 const SCRIPTS: &str = "org.kde.kwin.Scripting";
 const PATH: &str = "/org/eternalmonitor/Edge";
 const INTERFACE: &str = "org.eternalmonitor.Edge";
-const SCRIPT: &str = r#"
-// A QPoint returned by QML is a live reference to the property.
-function snapshot(p) { return { x: p.x, y: p.y }; }
-let previous = snapshot(workspace.cursorPos);
-workspace.cursorPosChanged.connect(function() {
-    const old = previous;
-    const p = workspace.cursorPos;
-    previous = snapshot(p);
-    const output = workspace.screenAt(p);
-    if (!output) return;
-    const g = output.geometry;
-    if (p.x !== g.x && p.x !== g.x + g.width - 1 &&
-        p.y !== g.y && p.y !== g.y + g.height - 1) return;
-    callDBus("DESTINATION", "/org/eternalmonitor/Edge", "org.eternalmonitor.Edge",
-             "Arrived", JSON.stringify([old.x, old.y, p.x, p.y, options.edgeBarrier || 0]));
-});
-"#;
+const SCRIPT: &str = include_str!("kwin.js");
 
 struct SourceFile(PathBuf);
 impl Drop for SourceFile {
@@ -166,7 +150,10 @@ impl Crossing {
                 .mode(0o600)
                 .open(&path)?;
             let source = SourceFile(path);
-            file.write_all(SCRIPT.replace("DESTINATION", destination).as_bytes())?;
+            let script = SCRIPT
+                .replace("DESTINATION", destination)
+                .replace("SCRIPT_NAME", &name);
+            file.write_all(script.as_bytes())?;
             drop(file);
             let start = async {
                 let id: i32 = bus
