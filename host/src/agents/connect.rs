@@ -17,15 +17,23 @@ use tracing::{info, warn};
 
 use super::file::{self, New, HALF_WRITTEN};
 use super::{bridge, Agent};
+use crate::build_identity::DEVELOPER;
 
 mod codex;
 mod entry;
 
-/// This program's name in an agent's settings.
-const NAME: &str = "eternalmonitor";
-/// Added to the name of an agent's file: how that was before this program's
-/// entry came into it, the first time and the last time.
-const BEFORE: [&str; 2] = [".before-eternalmonitor", ".before-eternalmonitor-2"];
+/// Both builds can share an agent's settings without replacing each other's entry.
+pub(crate) const NAME: &str = if DEVELOPER {
+    "eternalmonitor-dev"
+} else {
+    "eternalmonitor"
+};
+/// Suffixes for this build's first and most recent backup of the agent's file.
+const BEFORE: [&str; 2] = if DEVELOPER {
+    [".before-eternalmonitor-dev", ".before-eternalmonitor-dev-2"]
+} else {
+    [".before-eternalmonitor", ".before-eternalmonitor-2"]
+};
 /// How often a change begins again when the agent writes its file meanwhile.
 const ROUNDS: usize = 10;
 /// An empty file younger than this is one that is being written.
@@ -1549,7 +1557,7 @@ mod tests {
         let its = dir.join(".cursor");
         std::fs::remove_dir(&its).unwrap();
         symlink(&shared, &its).unwrap();
-        both(&its, &dir.join(".cursor-mcp.json.before-eternalmonitor"));
+        both(&its, &dir.join(format!(".cursor-mcp.json{}", BEFORE[0])));
 
         // A folder further up is one.
         let other = dir.join("other");
@@ -1557,7 +1565,7 @@ mod tests {
         std::fs::write(other.join("config/mcp_config.json"), DOCS).unwrap();
         symlink(&other, dir.join(".gemini")).unwrap();
         add(Agent::Antigravity, &folders, &helper()).unwrap();
-        let copy = dir.join(".gemini-config-mcp_config.json.before-eternalmonitor");
+        let copy = dir.join(format!(".gemini-config-mcp_config.json{}", BEFORE[0]));
         assert_eq!(std::fs::read_to_string(copy).unwrap(), DOCS);
         assert_eq!(files_in(&other.join("config")), ["mcp_config.json"]);
         assert_eq!(files_in(&other), ["config"]);
@@ -1595,7 +1603,7 @@ mod tests {
         let json = text.replacen("\"env\": {", "\"env\": {\"MINE\": \"1\", ", 1);
         std::fs::write(&file, &json).unwrap();
         let text = std::fs::read_to_string(&codex).unwrap();
-        let toml = format!("{text}enabled = false # for now\n\n[mcp_servers.eternalmonitor.tools.remove_button]\napproval_mode = \"prompt\"\n");
+        let toml = format!("{text}enabled = false # for now\n\n[mcp_servers.{NAME}.tools.remove_button]\napproval_mode = \"prompt\"\n");
         std::fs::write(&codex, &toml).unwrap();
         let old = Value::from(gone.program.to_string_lossy()).to_string();
         let new = dir.join("new");
@@ -1701,7 +1709,8 @@ mod tests {
         let (dir, mut folders) = folder("connect-removed-code");
         assert!(!in_claude_code(&folders));
         std::fs::create_dir_all(dir.join("moved")).unwrap();
-        let entry = r#"{"mcpServers":{"eternalmonitor":{"command":"x"}}}"#;
+        let entry = json!({"mcpServers": {NAME: {"command": "x"}}}).to_string();
+        let entry = entry.as_str();
         for (text, there) in [
             ("{}", false),
             (r#"{"mcpServers":{"docs":{}}}"#, false),
@@ -2026,9 +2035,210 @@ mod tests {
         assert_eq!(
             helper().line(),
             format!(
-                "claude mcp add eternalmonitor --scope user --env ETERNAL_AGENT_KEY={} \"--\" \"C:\\Program Files\\EternalMonitor\\EternalMonitor-host.exe\" --agent ab12",
+                "claude mcp add {NAME} --scope user --env ETERNAL_AGENT_KEY={} \"--\" \"C:\\Program Files\\EternalMonitor\\EternalMonitor-host.exe\" --agent ab12",
                 "0f".repeat(32)
             )
         );
+    }
+
+    /// The other build's name: the installed app's beside a Dev build, and the
+    /// Dev build's beside the installed app.
+    const OTHER: &str = if DEVELOPER {
+        "eternalmonitor"
+    } else {
+        "eternalmonitor-dev"
+    };
+    const OTHER_BEFORE: &str = if DEVELOPER {
+        ".before-eternalmonitor"
+    } else {
+        ".before-eternalmonitor-dev"
+    };
+
+    #[test]
+    fn each_build_has_a_name_and_copies_of_its_own() {
+        let (name, before) = match DEVELOPER {
+            true => ("eternalmonitor-dev", ".before-eternalmonitor-dev"),
+            false => ("eternalmonitor", ".before-eternalmonitor"),
+        };
+        assert_eq!(NAME, name);
+        assert_eq!(BEFORE[0], before);
+        assert_eq!(BEFORE[1], format!("{before}-2"));
+        assert!(!BEFORE.contains(&OTHER_BEFORE));
+        // What Claude Code is told, and the line the person copies.
+        assert_eq!(helper().command()[..3], ["mcp", "add", NAME]);
+        assert_eq!(removal(), ["mcp", "remove", NAME, "--scope", "user"]);
+        let line = helper().line();
+        assert!(
+            line.starts_with(&format!("claude mcp add {NAME} ")),
+            "{line}"
+        );
+        assert!(!line.split(' ').any(|word| word == OTHER), "{line}");
+    }
+
+    /// `before` with the other build's entry, as another installation of it
+    /// left it.
+    fn with_the_other_build(agent: Agent, before: &str) -> String {
+        let other = Helper {
+            program: "/opt/other/EternalMonitor-host".into(),
+            place: "cd34".into(),
+            key: "ee".repeat(32),
+        };
+        let text = changed(agent, before, Some(&other)).unwrap().unwrap();
+        let theirs = renamed(&text);
+        assert!(entry_of(agent, &theirs).is_none(), "{theirs}");
+        theirs
+    }
+
+    /// `text` with this build's entry named as the other build names its.
+    fn renamed(text: &str) -> String {
+        let json = |name: &str| format!("\"{name}\"");
+        let toml = |name: &str| format!("[mcp_servers.{name}]");
+        let text = text.replace(&json(NAME), &json(OTHER));
+        text.replace(&toml(NAME), &toml(OTHER))
+    }
+
+    /// The other build's entry in `file`, all of it.
+    fn the_other_builds(agent: Agent, file: &Path) -> Value {
+        let text = std::fs::read_to_string(file).unwrap();
+        if agent != Agent::Codex {
+            return parsed(&text)["mcpServers"][OTHER].clone();
+        }
+        let settings = toml_edit::Document::parse(text.as_str()).unwrap();
+        let servers = settings
+            .get("mcp_servers")
+            .and_then(|item| item.as_table_like());
+        servers
+            .and_then(|servers| servers.get(OTHER))
+            .map_or(Value::Null, json_of)
+    }
+
+    /// The installed app and a Dev build are both connected. Connecting,
+    /// connecting again, a program that moved and disconnecting leave the
+    /// other's entry and its copy as they were.
+    #[test]
+    fn the_other_builds_entry_and_copy_stay_side_by_side() {
+        for (at, (agent, file, before)) in everyone().into_iter().enumerate() {
+            let (dir, folders) = folder(&format!("connect-side-by-side-{at}"));
+            let file = dir.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let theirs = with_the_other_build(agent, before);
+            std::fs::write(&file, &theirs).unwrap();
+            // As the file is now: one with this build's name would be tidied.
+            let mut their_copy = file.clone().into_os_string();
+            their_copy.push(OTHER_BEFORE);
+            let their_copy = PathBuf::from(their_copy);
+            std::fs::write(&their_copy, &theirs).unwrap();
+            let kept = the_other_builds(agent, &file);
+            assert!(kept.is_object(), "{agent:?} {theirs}");
+            let read = |file: &Path| std::fs::read_to_string(file).unwrap();
+            let stays = |when: &str| {
+                assert_eq!(the_other_builds(agent, &file), kept, "{agent:?} {when}");
+                assert_eq!(read(&their_copy), theirs, "{agent:?} {when}");
+            };
+
+            add(agent, &folders, &helper()).unwrap();
+            assert_eq!(
+                written(agent, &file).unwrap()["env"][bridge::KEY],
+                helper().key
+            );
+            assert_eq!(read(&copy_of(&file, 0)), theirs, "{agent:?}");
+            stays("connected");
+
+            let mut again = helper();
+            again.program = dir.join("gone");
+            again.key = "dd".repeat(32);
+            again.place = "ef56".into();
+            add(agent, &folders, &again).unwrap();
+            assert_eq!(
+                written(agent, &file).unwrap()["env"][bridge::KEY],
+                again.key
+            );
+            stays("connected again");
+
+            let new = dir.join("new");
+            super::mend(agent, &folders, (&new, "ef56"), |_| true);
+            let command = &written(agent, &file).unwrap()["command"];
+            assert_eq!(*command, *new.to_string_lossy(), "{agent:?}");
+            stays("moved");
+            // The other's key isn't this build's entry.
+            let their_key = |key: &str| key == "ee".repeat(32);
+            assert!(is_gone(agent, &folders, their_key), "{agent:?}");
+
+            remove(agent, &folders).unwrap();
+            assert_eq!(read(&file), theirs, "{agent:?}");
+            assert!(
+                !copy_of(&file, 0).exists(),
+                "{agent:?}: it is what the file is"
+            );
+            stays("disconnected");
+            remove(agent, &folders).unwrap();
+            assert_eq!(read(&file), theirs, "{agent:?}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// The uninstaller's way out, where the other build's entry is just like
+    /// this one's but for its name.
+    #[test]
+    fn the_uninstaller_takes_out_only_this_builds_entry() {
+        for (at, (agent, file, before)) in everyone().into_iter().enumerate() {
+            let (dir, folders) = folder(&format!("connect-side-by-side-out-{at}"));
+            let file = dir.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, before).unwrap();
+            let mut ours = helper();
+            ours.program = dir.join("EternalMonitor-host");
+            add(agent, &folders, &ours).unwrap();
+            let written = Written::of(agent, &folders, &ours.place);
+            let text = std::fs::read_to_string(&file).unwrap();
+            let same = renamed(&text);
+            let both = match agent {
+                Agent::Codex => {
+                    let table = same.find(&format!("[mcp_servers.{OTHER}]")).unwrap();
+                    format!("{text}\n{}", &same[table..])
+                }
+                _ => {
+                    let mut both = parsed(&text);
+                    let theirs = parsed(&same)["mcpServers"][OTHER].clone();
+                    both["mcpServers"][OTHER] = theirs;
+                    both.to_string()
+                }
+            };
+            std::fs::write(&file, &both).unwrap();
+            let kept = the_other_builds(agent, &file);
+            assert!(kept.is_object(), "{agent:?} {both}");
+            let is_ours = |key: &str| key == ours.key;
+            let installed = (&*ours.program, ours.place.as_str());
+            remove_ours(agent, &folders, Some(&written), installed, is_ours).unwrap();
+            let now = std::fs::read_to_string(&file).unwrap();
+            assert!(entry_of(agent, &now).is_none(), "{agent:?} {now}");
+            assert_eq!(the_other_builds(agent, &file), kept, "{agent:?} {now}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// Claude Code keeps its settings itself: its command only ever hears
+    /// this build's name.
+    #[cfg(unix)]
+    #[test]
+    fn claude_codes_command_names_only_this_build() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, folders) = folder("connect-claude-code-name");
+        let bin = dir.join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let claude = bin.join("claude");
+        std::fs::write(&claude, "#!/bin/sh\necho \"$@\" >> seen.txt\n").unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        add(Agent::ClaudeCode, &folders, &helper()).unwrap();
+        remove(Agent::ClaudeCode, &folders).unwrap();
+        let seen = std::fs::read_to_string(dir.join("seen.txt")).unwrap();
+        let said: Vec<Vec<&str>> = seen
+            .lines()
+            .map(|line| line.split(' ').take(3).collect())
+            .collect();
+        let removes = ["mcp", "remove", NAME];
+        assert_eq!(said, [removes, ["mcp", "add", NAME], removes], "{seen}");
+        assert!(!seen.split_whitespace().any(|word| word == OTHER), "{seen}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

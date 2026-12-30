@@ -90,7 +90,7 @@ jobs:
         run: |
           cargo fmt --check -p eternal-host
           scripts/linux-cargo.sh clippy --locked -p eternal-host --all-targets -- -D warnings
-          scripts/linux-cargo.sh test --locked -p eternal-host --features developer --lib build_identity
+          scripts/linux-cargo.sh test --locked -p eternal-host --features developer --lib -- build_identity:: agents:: clean_up::
           scripts/linux-cargo.sh test --locked --workspace --no-fail-fast -- --test-threads=4
           scripts/linux-cargo.sh test --locked -p eternal-host --lib -- --ignored every_language_font_draws_its_strings approval_and_error_frames_fit_each_language
       - name: Mirror, extend, rotate and disconnect on X11

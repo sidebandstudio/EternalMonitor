@@ -75,7 +75,13 @@ fn an_agent_that_begins_with_initialize_is_served() {
     );
     assert_eq!(said.len(), 3, "a notification has no answer: {said:?}");
     assert_eq!(said[0]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(said[0]["result"]["serverInfo"]["name"], "eternalmonitor");
+    // A Dev build says so: it is another server than the installed app's.
+    let (name, title) = match crate::build_identity::DEVELOPER {
+        true => ("eternalmonitor-dev", "EternalMonitor Dev"),
+        false => ("eternalmonitor", "EternalMonitor"),
+    };
+    assert_eq!(said[0]["result"]["serverInfo"]["name"], name);
+    assert_eq!(said[0]["result"]["serverInfo"]["title"], title);
     assert!(said[1]["result"]["tools"].as_array().unwrap().len() > 1);
     assert_eq!(said[1]["result"].get("resultType"), None);
     assert_eq!(said[2]["result"], json!({}));

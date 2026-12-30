@@ -264,8 +264,8 @@ fn respond(line: &[u8]) -> Next {
 
 fn server() -> Value {
     json!({
-        "name": "eternalmonitor",
-        "title": "EternalMonitor",
+        "name": super::connect::NAME,
+        "title": crate::build_identity::NAME,
         "version": env!("CARGO_PKG_VERSION"),
     })
 }

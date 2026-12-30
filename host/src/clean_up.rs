@@ -278,6 +278,7 @@ mod windows_registry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::connect::NAME;
     use serde_json::json;
 
     #[derive(Default)]
@@ -392,7 +393,7 @@ mod tests {
         /// Claude Code's own settings, with this program's entry or `entry`.
         fn claude_code_has(&self, entry: Option<serde_json::Value>) {
             let entry = entry.unwrap_or_else(claude_code_entry);
-            let text = json!({"theme": "dark", "mcpServers": {"eternalmonitor": entry}});
+            let text = json!({"theme": "dark", "mcpServers": {NAME: entry}});
             std::fs::write(self.dir.join(".claude.json"), text.to_string()).unwrap();
         }
 
@@ -459,7 +460,7 @@ mod tests {
             app.codex = Some(codex.to_owned());
             app.claude_code = Some(claude_code.to_owned());
             connect::add(Agent::Codex, &app, &helper()).unwrap();
-            let text = json!({"mcpServers": {"eternalmonitor": claude_code_entry()}});
+            let text = json!({"mcpServers": {NAME: claude_code_entry()}});
             std::fs::write(claude_code.join(".claude.json"), text.to_string()).unwrap();
             app
         }
@@ -680,14 +681,14 @@ mod tests {
             let used = Used::new(&format!("clean-up-not-ours-{name}"));
             used.connect_everyone();
             let cursor = used.dir.join(".cursor/mcp.json");
-            let text = json!({"mcpServers": {"eternalmonitor": entry.clone()}}).to_string();
+            let text = json!({"mcpServers": {NAME: entry.clone()}}).to_string();
             std::fs::write(&cursor, &text).unwrap();
             used.claude_code_has(Some(entry));
             let code = clean_up(&used.person, &mut Fake::default(), false);
             assert_eq!(code == 0, proven, "{name}");
             assert_eq!(std::fs::read_to_string(&cursor).unwrap(), text, "{name}");
             let claude_code = std::fs::read_to_string(used.dir.join(".claude.json")).unwrap();
-            assert!(claude_code.contains("eternalmonitor"), "{name}");
+            assert!(claude_code.contains(&format!("\"{NAME}\"")), "{name}");
             assert_eq!(used.seen(), "", "{name}: its command never ran");
             let left = if proven {
                 vec![]
@@ -696,6 +697,61 @@ mod tests {
             };
             assert_eq!(used.connected(), left, "{name}");
         }
+    }
+
+    /// The installed app and a Dev build were both connected, and the other
+    /// one's entry is just like this one's but for its name. The uninstaller
+    /// takes out only this build's, also Claude Code's.
+    #[test]
+    fn the_other_builds_entry_stays_even_when_it_is_the_same() {
+        let other = if crate::build_identity::DEVELOPER {
+            "eternalmonitor"
+        } else {
+            "eternalmonitor-dev"
+        };
+        let used = Used::new("clean-up-other-build");
+        used.connect_everyone();
+        let json_files = [
+            ".claude.json",
+            "Roaming/Claude/claude_desktop_config.json",
+            ".cursor/mcp.json",
+            ".copilot/mcp-config.json",
+            ".gemini/settings.json",
+            ".gemini/config/mcp_config.json",
+        ];
+        let read = |name: &str| std::fs::read_to_string(used.dir.join(name)).unwrap();
+        let parse = |name: &str| serde_json::from_str::<serde_json::Value>(&read(name)).unwrap();
+        for name in json_files {
+            let mut doc = parse(name);
+            let ours = doc["mcpServers"][NAME].clone();
+            assert!(ours.is_object(), "{name}");
+            doc["mcpServers"][other] = ours;
+            std::fs::write(used.dir.join(name), doc.to_string()).unwrap();
+        }
+        let codex = ".codex/config.toml";
+        let text = read(codex);
+        let (ours, theirs) = (
+            format!("[mcp_servers.{NAME}]"),
+            format!("[mcp_servers.{other}]"),
+        );
+        let table = text[text.find(&ours).unwrap()..].replacen(&ours, &theirs, 1);
+        std::fs::write(used.dir.join(codex), format!("{text}\n{table}")).unwrap();
+        let before: Vec<_> = json_files
+            .iter()
+            .map(|name| parse(name)["mcpServers"][other].clone())
+            .collect();
+
+        assert_eq!(clean_up(&used.person, &mut Fake::default(), false), 0);
+        assert_eq!(used.connected(), []);
+        assert_eq!(used.seen(), "", "no command was started");
+        for (name, kept) in json_files.iter().zip(before) {
+            let servers = &parse(name)["mcpServers"];
+            assert!(servers.get(NAME).is_none(), "{name}");
+            assert_eq!(servers[other], kept, "{name}");
+        }
+        let text = read(codex);
+        assert!(!text.contains(&ours), "{text}");
+        assert!(text.contains(&table), "{text}");
     }
 
     /// The app had other folders in its environment than the uninstaller.
@@ -718,7 +774,7 @@ mod tests {
         // The uninstaller has yet another home and CLAUDE_CONFIG_DIR, also
         // with this installation's entry: that is another profile's.
         let (home, profile) = (used.dir.join("other-home"), used.dir.join("profile"));
-        let entry = json!({"mcpServers": {"eternalmonitor": claude_code_entry()}}).to_string();
+        let entry = json!({"mcpServers": {NAME: claude_code_entry()}}).to_string();
         for dir in [&home, &profile] {
             std::fs::create_dir_all(dir).unwrap();
             std::fs::write(dir.join(".claude.json"), &entry).unwrap();
@@ -737,7 +793,7 @@ mod tests {
         ));
         let read = |file: PathBuf| std::fs::read_to_string(file).unwrap();
         assert_eq!(read(codex.join("config.toml")), "a = 1\n");
-        assert!(!read(claude_code.join(".claude.json")).contains("eternalmonitor"));
+        assert!(!read(claude_code.join(".claude.json")).contains(&format!("\"{NAME}\"")));
         assert_eq!(read(home.join(".claude.json")), entry);
         assert_eq!(read(profile.join(".claude.json")), entry);
         assert_eq!(used.seen(), "", "no command was started");
@@ -816,7 +872,7 @@ mod tests {
         let file = used.dir.join(".cursor/mcp.json");
         let mut doc: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-        doc["mcpServers"]["eternalmonitor"]["args"][1] = "changed".into();
+        doc["mcpServers"][NAME]["args"][1] = "changed".into();
         let edited = doc.to_string();
         std::fs::write(&file, &edited).unwrap();
         assert_eq!(
@@ -851,7 +907,7 @@ mod tests {
                         .unwrap()
                         .into();
             }
-            let theirs = json!({"mcpServers": {"eternalmonitor": entry}}).to_string();
+            let theirs = json!({"mcpServers": {NAME: entry}}).to_string();
             std::fs::write(&cursor, &theirs).unwrap();
             let before = std::fs::read_to_string(&codex).unwrap();
             let code = clean_up(&used.person, &mut Fake::default(), false);
@@ -868,7 +924,7 @@ mod tests {
         let used = Used::new("clean-up-elsewhere");
         let decoy = used.dir.join("notes.json");
         let ours = json!({"command": OURS, "env": {"ETERNAL_AGENT_KEY": helper().key}});
-        let text = json!({"mcpServers": {"eternalmonitor": ours}}).to_string();
+        let text = json!({"mcpServers": {NAME: ours}}).to_string();
         std::fs::write(&decoy, &text).unwrap();
         std::fs::create_dir_all(used.dir.join(".cursor")).unwrap();
         std::fs::write(used.dir.join(".cursor/mcp.json"), &text).unwrap();

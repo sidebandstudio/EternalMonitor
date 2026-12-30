@@ -9,11 +9,14 @@ The app is a server for the [Model Context Protocol](https://modelcontextprotoco
 ## Turning it on
 
 Settings → **Use with your AI agent** → **Let AI agents use EternalMonitor**, then
-**Connect now** next to an agent, on Windows and on a Mac. The page shows the agents
+**Connect now** next to an agent on Windows, macOS or Linux. The page shows the agents
 found on the computer, and the others behind **More agents**. An agent reads its
 settings when it starts, so it has to be closed completely and opened again.
 
-It adds an entry called `eternalmonitor` to the agent's own settings:
+The regular app adds `eternalmonitor` to the agent's settings. EM Dev uses
+`eternalmonitor-dev` so you can connect or disconnect either build independently.
+If you used an earlier Dev build, check which program the old `eternalmonitor`
+entry starts before removing it. The new Dev build leaves that entry alone.
 
 | Agent | Where |
 | --- | --- |
@@ -79,12 +82,14 @@ Before the entry comes in, the file as it was is kept beside it, with
 `.before-eternalmonitor` at the end of its name. Without that copy nothing is changed.
 The first copy is never written over. If the file is different the next time an entry comes
 in, that state is kept as `.before-eternalmonitor-2`, which a later one can replace.
+EM Dev keeps its own copies with the suffixes `.before-eternalmonitor-dev` and
+`.before-eternalmonitor-dev-2`.
 
 If the file or its folder is a link, the copy lies beside the link and never where the
 link leads, because many people keep these files in a synced or public folder. The copy
 of a linked `~/.cursor`, for example, is `~/.cursor-mcp.json.before-eternalmonitor`.
-The copies can hold keys, as the settings do. On a Mac only this user can read them, on
-Windows whoever can read the settings.
+The copies can hold keys, as the settings do. On macOS and Linux only this user
+can read them. On Windows anyone who can read the settings can read the copies.
 
 If the agent couldn't be connected, the copies are as they were before the try. After
 **Disconnect** a copy that is the same as the settings file goes away. One that

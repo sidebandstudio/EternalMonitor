@@ -366,6 +366,11 @@ mod tests {
         changed(text, Some(&entry())).unwrap().unwrap()
     }
 
+    /// `text` with this build's name for the entry.
+    fn named(text: &str) -> String {
+        text.replace("eternalmonitor", NAME)
+    }
+
     #[test]
     fn the_rest_of_the_settings_stays_letter_for_letter() {
         for before in [
@@ -393,7 +398,7 @@ mod tests {
         let before = "{\r\n  \"mcpServers\": {\r\n    \"a\": 1\r\n  }\r\n}";
         let program = r"C:\\Program Files\\EternalMonitor\\EternalMonitor-host.exe";
         let expected = format!(
-            "{{\r\n  \"mcpServers\": {{\r\n    \"a\": 1,\r\n    \"eternalmonitor\": {{\r\n      \"args\": [\"--agent\",\"ab12\"],\r\n      \"command\": \"{program}\",\r\n      \"env\": {{\r\n        \"ETERNAL_AGENT_KEY\": \"{}\"\r\n      }}\r\n    }}\r\n  }}\r\n}}",
+            "{{\r\n  \"mcpServers\": {{\r\n    \"a\": 1,\r\n    \"{NAME}\": {{\r\n      \"args\": [\"--agent\",\"ab12\"],\r\n      \"command\": \"{program}\",\r\n      \"env\": {{\r\n        \"ETERNAL_AGENT_KEY\": \"{}\"\r\n      }}\r\n    }}\r\n  }}\r\n}}",
             "0f".repeat(32)
         );
         assert_eq!(with(before), expected);
@@ -418,14 +423,15 @@ mod tests {
         ] {
             let with = with(before);
             assert!(parsed(&with)["mcpServers"][NAME].is_object(), "{with}");
-            assert!(with.starts_with(first.unwrap_or_default()), "{with}");
+            let first = named(first.unwrap_or_default());
+            assert!(with.starts_with(&first), "{with}");
             assert_eq!(with.starts_with('\u{feff}'), before.starts_with('\u{feff}'));
         }
     }
 
     #[test]
     fn the_entry_is_taken_out_from_every_place() {
-        let ours = r#""eternalmonitor":{"command":"old","mine":[1,"}"]}"#;
+        let ours = named(r#""eternalmonitor":{"command":"old","mine":[1,"}"]}"#);
         for (before, after) in [
             (format!("{{{ours}}}"), "{}"),
             (format!(r#"{{{ours},"b":2}}"#), r#"{"b":2}"#),
@@ -485,7 +491,7 @@ mod tests {
                 r#"{"mcpServers": {/* none */ }}"#,
             ),
         ] {
-            let taken = super::changed(with, None, true).unwrap();
+            let taken = super::changed(&named(with), None, true).unwrap();
             assert_eq!(taken.as_deref(), Some(without));
         }
         let open = super::changed("{} /* never ends", Some(&entry()), true);

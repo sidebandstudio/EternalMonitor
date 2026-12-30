@@ -185,6 +185,11 @@ mod tests {
         changed(text, Some(&helper())).unwrap().unwrap()
     }
 
+    /// `text` with this build's name for the entry.
+    fn named(text: &str) -> String {
+        text.replace("eternalmonitor", NAME)
+    }
+
     #[test]
     fn the_rest_of_the_settings_stays_letter_for_letter() {
         for before in [
@@ -217,6 +222,7 @@ mod tests {
     #[test]
     fn the_whole_entry_goes_wherever_its_parts_are() {
         let before = "a = 1\n\n[mcp_servers.eternalmonitor]\ncommand = \"x\" # ours\nenv.ETERNAL_AGENT_KEY = \"k\"\nargs = [\n  \"--agent\",\n]\n# about docs\n[mcp_servers.docs]\ncommand = \"d\"\n\n[mcp_servers.eternalmonitor.tools.get_status]\napproval_mode = \"approve\"\n\n[z]\n";
+        let before = &named(before);
         let after = "a = 1\n# about docs\n[mcp_servers.docs]\ncommand = \"d\"\n\n[z]\n";
         assert_eq!(of(before).unwrap()["env"]["ETERNAL_AGENT_KEY"], "k");
         assert_eq!(changed(before, None), Ok(Some(after.into())));
@@ -232,7 +238,7 @@ mod tests {
         ] {
             assert!(changed(wrong, Some(&helper())).is_err(), "{wrong:?}");
         }
-        let inline = "mcp_servers = { eternalmonitor = { command = 'x' } }\n";
-        assert!(changed(inline, None).is_err());
+        let inline = named("mcp_servers = { eternalmonitor = { command = 'x' } }\n");
+        assert!(changed(&inline, None).is_err());
     }
 }

@@ -52,6 +52,8 @@ EM Dev is the blue app with **dev** under the bars. Use it when testing a change
 It runs optimized code, keeps its own settings and pairings, and skips public update checks
 and automatic diagnostic uploads. Stable stays installed. **Quit the other desktop host first**,
 including its tray icon. Both use the same network port and Windows display driver.
+When you connect an AI agent, EM Dev registers as `eternalmonitor-dev` and keeps
+the regular app's `eternalmonitor` entry intact.
 
 From the root of your checkout, after setup, pick the side you want to test.
 
