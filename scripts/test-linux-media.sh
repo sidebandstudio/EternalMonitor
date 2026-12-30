@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Test loopback, Deck and the camera on a private PipeWire graph in a VM.
+# Test loopback, device-only sound, Deck and the camera on a private
+# PipeWire graph in a VM.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -32,7 +33,8 @@ dbus-run-session -- bash -euc '
     wp=$!
     pipewire-pulse >"$HOME/pulse.log" 2>&1 &
     pulse=$!
-    trap "kill $pulse $wp $pw 2>/dev/null || true; wait || true" EXIT
+    # Expanded on exit: the sound server is restarted below.
+    trap "kill \$pulse \$wp \$pw 2>/dev/null || true; wait || true" EXIT
     for i in {1..100}; do
         [[ $(pactl get-default-sink 2>/dev/null) == auto_null ]] && break
         sleep 0.1
@@ -45,7 +47,68 @@ dbus-run-session -- bash -euc '
     scripts/linux-cargo.sh build --locked -p eternal-host --bin eternal-host
     export ETERNAL_TEST_AUDIO_HOST="${CARGO_TARGET_DIR:-$PWD/target}/debug/eternal-host"
     scripts/linux-cargo.sh test --locked -p eternal-host --lib -- --ignored \
-        device_only_sound_survives_the_move_and_releases_the_output \
         monitor_delivers_output deck_changes_only_the_test_sink \
+        viewer_negotiates_each_offered_size_and_comes_back_at_another \
+        second_viewer_sees_nothing_until_let_in unsupported_size_is_never_claimed \
+        viewer_that_comes_back_sees_nothing_from_before \
+        camera_comes_back_alone_after_pipewire_removes_its_node \
         connected_viewer_receives_only_requested_frames --test-threads=1
+
+    # Device-only sound. A speaker in PipeWire itself outlives a restart of
+    # pipewire-pulse, as a sound card would; the tests plug in others.
+    pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=test_speaker node.description=Speaker media.class=Audio/Sink object.linger=true audio.position=[ FL FR ] }" >/dev/null
+    for i in {1..100}; do
+        pactl list short sinks | cut -f2 | grep -qx test_speaker && break
+        sleep 0.1
+    done
+    pactl set-default-sink test_speaker
+    for i in {1..100}; do
+        [[ $(pactl get-default-sink) == test_speaker ]] && break
+        sleep 0.1
+    done
+    [[ $(pactl get-default-sink) == test_speaker ]]
+    export ETERNAL_TEST_AUDIO=route
+    route_tests() {
+        scripts/linux-cargo.sh test --locked -p eternal-host --lib -- --ignored --test-threads=1 "$@"
+    }
+    route_tests device_only_sound_reaches_only_the_device_and_comes_back \
+        a_dead_helper_gives_the_output_back \
+        a_switch_that_fails_leaves_the_output_until_the_host_lets_go \
+        a_helper_that_dies_before_the_switch_leaves_the_speaker_alone \
+        no_output_is_guessed_when_the_speaker_left \
+        a_speaker_picked_by_hand_or_plugged_in_stays \
+        the_pc_plays_again_when_the_helper_dies_and_the_choice_stays \
+        a_new_capture_waits_for_the_last_to_give_its_route_back
+    # Each of these ends a host of its own by force, and is a next start in
+    # a process of its own.
+    route_tests ended_together_are_given_back_at_the_next_start
+    # A test stops the sound server, and starts it again, by creating these.
+    export ETERNAL_TEST_STOP_SERVER="$HOME/stop-server"
+    export ETERNAL_TEST_START_SERVER="$HOME/start-server"
+    across_restarts() {
+        route_tests "$@" &
+        local test=$!
+        while kill -0 $test 2>/dev/null; do
+            if [[ -e $ETERNAL_TEST_STOP_SERVER ]]; then
+                rm "$ETERNAL_TEST_STOP_SERVER"
+                kill $pulse
+                wait $pulse || true
+            fi
+            if [[ -e $ETERNAL_TEST_START_SERVER ]]; then
+                rm "$ETERNAL_TEST_START_SERVER"
+                pipewire-pulse >>"$HOME/pulse.log" 2>&1 &
+                pulse=$!
+            fi
+            sleep 0.1
+        done
+        wait $test
+    }
+    across_restarts helper_dies_during_a_sound_server_restart_is_given_back_in_the_same_run
+    across_restarts end_during_a_sound_server_restart
+    route_tests end_before_the_sound_server_restarts
+    # The next start begins while the sound server is down, and says when to
+    # start it again.
+    kill $pulse
+    wait $pulse || true
+    across_restarts gives_back_a_route_lost_in_a_sound_server_restart
 '

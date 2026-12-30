@@ -168,6 +168,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     #[cfg(windows)]
     eternal_host::audio::quiet::bring_back();
+    // The output a host and its audio helper left as they were ended at once.
+    #[cfg(target_os = "linux")]
+    if linux {
+        eternal_host::audio::give_back_outputs();
+    }
 
     // The other graphics card's driver may be what ends the app, so this comes
     // before anything asks for one.

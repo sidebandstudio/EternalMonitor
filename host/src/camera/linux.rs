@@ -1,60 +1,45 @@
 //! An opt-in PipeWire video source. Track actual links to the node so
 //! camera requests and per-viewer approval use the shared camera service.
+//! Viewers choose one of the sizes the Windows camera offers, and the
+//! device is asked for that size through the same wishes. A node that
+//! PipeWire ends has no viewers at once, and is made again under its name.
+mod source;
+#[cfg(test)]
+mod tests;
+
 use super::{Problem, Program, Programs, Taken, SIZES};
-use gstreamer_app::{gst, prelude::*, AppSrc};
-use parking_lot::Mutex;
-use serde_json::Value;
+use source::{Picture, Source};
 use std::{
     collections::HashMap,
-    io::BufReader,
-    process::{Child, Command, Stdio},
-    sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
+
+/// How long a node that stopped waits before it is made again, and between
+/// tries.
+const RETRY: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct Graph {
-    nodes: HashMap<u64, (String, String)>,
-    links: HashMap<u64, (u64, u64)>,
+    nodes: HashMap<u32, (String, String)>,
+    links: HashMap<u32, (u32, u32)>,
 }
 
 impl Graph {
-    fn update(&mut self, objects: &[Value]) {
-        for item in objects {
-            let Some(id) = item["id"].as_u64() else {
-                continue;
-            };
-            let info = &item["info"];
-            if info.is_null() {
-                self.nodes.remove(&id);
-                self.links.remove(&id);
-                continue;
-            }
-            let props = &info["props"];
-            match item["type"].as_str() {
-                Some("PipeWire:Interface:Node") => {
-                    if let (Some(name), Some(serial)) =
-                        (props["node.name"].as_str(), props["object.serial"].as_u64())
-                    {
-                        self.nodes.insert(id, (name.into(), format!("pw-{serial}")));
-                    }
-                }
-                Some("PipeWire:Interface:Link") => {
-                    if let (Some(out), Some(input)) = (
-                        info["output-node-id"].as_u64(),
-                        info["input-node-id"].as_u64(),
-                    ) {
-                        self.links.insert(id, (out, input));
-                    }
-                }
-                _ => (),
-            }
-        }
+    fn node(&mut self, id: u32, name: &str, serial: &str) {
+        self.nodes.insert(id, (name.into(), format!("pw-{serial}")));
     }
-    fn consumers(&self, source: &str) -> Vec<Program> {
+    fn link(&mut self, id: u32, output: u32, input: u32) {
+        self.links.insert(id, (output, input));
+    }
+    /// The object is gone, or a link failed and carries no pictures.
+    fn remove(&mut self, id: u32) {
+        self.nodes.remove(&id);
+        self.links.remove(&id);
+    }
+    fn consumers(&self, source: u32) -> Vec<Program> {
         let mut readers = Vec::new();
         for (from, to) in self.links.values() {
-            if self.nodes.get(from).is_some_and(|(name, _)| name == source) {
+            if *from == source {
                 if let Some((_, id)) = self.nodes.get(to) {
                     readers.push(Program {
                         id: id.clone(),
@@ -71,91 +56,119 @@ impl Graph {
 }
 
 pub struct LinuxCamera {
-    pipeline: gst::Pipeline,
-    feed: AppSrc,
-    watcher: Child,
-    viewers: Arc<Mutex<Vec<Program>>>,
-    black: gst::Buffer,
+    source: Source,
+    /// The viewers and their size, as the service last heard of them.
     requested: Vec<Program>,
+    size: Option<usize>,
+    /// Memory for the next picture.
+    spare: Vec<u8>,
+    /// When to make the node again, while it is stopped.
+    retry_at: Option<Instant>,
+}
+
+/// The node's name in PipeWire.
+fn node_name() -> String {
+    format!("eternal-camera-{}", std::process::id())
 }
 
 impl LinuxCamera {
     pub fn open() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        gst::init()?;
-        let name = format!("eternal-camera-{}", std::process::id());
-        let pipeline=gst::parse::launch(&format!(
-            "appsrc name=frames is-live=true format=time do-timestamp=true max-buffers=1 leaky-type=downstream caps=video/x-raw,format=NV12,width=1920,height=1080,framerate=30/1,colorimetry=bt709 ! videoconvert ! pipewiresink sync=false mode=provide stream-properties=\"props,media.class=Video/Source,node.name={name},node.description=EternalMonitor,media.role=Camera\""
-        ))?.downcast::<gst::Pipeline>().map_err(|_|"Missing camera pipeline")?;
-        let feed = pipeline
-            .by_name("frames")
-            .and_then(|e| e.downcast::<AppSrc>().ok())
-            .ok_or("Missing camera input")?;
-        let mut watcher = Command::new("pw-dump")
-            .args(["-m", "-N"])
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let stdout = watcher.stdout.take().ok_or("No PipeWire monitor")?;
-        let mut black = vec![128; SIZES[0].bytes()];
-        black[..1920 * 1080].fill(16);
-        let mut camera = Self {
-            pipeline,
-            feed,
-            watcher,
-            viewers: Arc::default(),
+        Ok(Self::with(Source::open(node_name())?))
+    }
+
+    fn with(source: Source) -> Self {
+        Self {
+            source,
             requested: vec![],
-            black: gst::Buffer::from_mut_slice(black),
+            size: None,
+            spare: vec![],
+            retry_at: None,
+        }
+    }
+
+    /// Makes a node that stopped again, a little later. The old one is gone
+    /// from PipeWire before the new one takes its name.
+    fn recover(&mut self) {
+        let Some(error) = self.source.shared.lock().error.clone() else {
+            return;
         };
-        let viewers = camera.viewers.clone();
-        std::thread::Builder::new()
-            .name("camera-links".into())
-            .spawn(move || {
-                let mut graph = Graph::default();
-                let data = serde_json::Deserializer::from_reader(BufReader::new(stdout))
-                    .into_iter::<Vec<Value>>();
-                for items in data.map_while(Result::ok) {
-                    graph.update(&items);
-                    *viewers.lock() = graph.consumers(&name);
-                }
-                viewers.lock().clear();
-            })?;
-        camera.pipeline.set_state(gst::State::Playing)?;
-        camera.clear();
-        Ok(camera)
+        let now = Instant::now();
+        let retry_at = *self.retry_at.get_or_insert_with(|| {
+            tracing::warn!(%error, "The PipeWire camera stopped");
+            now + RETRY
+        });
+        if now < retry_at {
+            return;
+        }
+        match self.source.restart() {
+            Ok(()) => {
+                tracing::info!("The PipeWire camera is back");
+                self.retry_at = None;
+            }
+            Err(error) => {
+                tracing::debug!(%error, "The PipeWire camera can't start again yet");
+                self.retry_at = Some(now + RETRY);
+            }
+        }
+    }
+
+    /// Whether the viewers and their size are still those of the last
+    /// [`Programs::wanted`].
+    fn is_current(&self, shared: &source::Shared) -> bool {
+        !self.requested.is_empty() && shared.size == self.size && shared.viewers == self.requested
     }
 }
 
 impl Programs for LinuxCamera {
     fn wanted(&mut self) -> Option<Taken> {
-        let programs = self.viewers.lock().clone();
-        self.requested.clone_from(&programs);
-        (!programs.is_empty()).then(|| Taken {
-            size: 0,
+        self.recover();
+        // A node that stopped has no viewers.
+        let shared = self.source.shared.lock();
+        self.requested.clone_from(&shared.viewers);
+        // A viewer that hasn't chosen a size yet takes no pictures.
+        self.size = shared.size.filter(|_| !shared.viewers.is_empty());
+        drop(shared);
+        Some(Taken {
+            size: self.size?,
             at: Instant::now(),
-            programs,
+            programs: self.requested.clone(),
         })
     }
     fn show(&mut self, size: usize, draw: &mut dyn FnMut(&mut [u8])) {
-        if size != 0 || self.requested.is_empty() || self.requested != *self.viewers.lock() {
-            self.clear();
-            return;
+        let generation = {
+            let mut shared = self.source.shared.lock();
+            if self.size != Some(size) || !self.is_current(&shared) {
+                shared.revoke();
+                return;
+            }
+            shared.revoked
+        };
+        let wanted = SIZES[size];
+        self.spare.resize(wanted.bytes(), 0);
+        // What draw leaves out is black, never an older picture.
+        source::black(&mut self.spare, wanted);
+        draw(&mut self.spare);
+        let picture = Picture {
+            size,
+            at: Instant::now(),
+            pixels: std::mem::take(&mut self.spare),
+        };
+        let mut shared = self.source.shared.lock();
+        // Another viewer may have come while this drew.
+        if generation == shared.revoked && self.is_current(&shared) {
+            if let Some(old) = shared.picture.replace(picture) {
+                self.spare = old.pixels;
+            }
+        } else {
+            shared.revoke();
+            self.spare = picture.pixels;
         }
-        let mut data = vec![0; SIZES[0].bytes()];
-        draw(&mut data);
-        let _ = self.feed.push_buffer(gst::Buffer::from_mut_slice(data));
     }
     fn say(&mut self, _: usize, _: &'static str) {
         self.clear()
     }
     fn clear(&mut self) {
-        let _ = self.feed.push_buffer(self.black.copy());
-    }
-}
-
-impl Drop for LinuxCamera {
-    fn drop(&mut self) {
-        let _ = self.watcher.kill();
-        let _ = self.watcher.wait();
-        let _ = self.pipeline.set_state(gst::State::Null);
+        self.source.shared.lock().revoke();
     }
 }
 
@@ -167,76 +180,4 @@ pub(super) fn make(on: bool) -> Result<Option<LinuxCamera>, Problem> {
         tracing::warn!(error=%e,"Cannot provide a PipeWire camera");
         Problem::PipeWire
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    #[test]
-    #[ignore = "requires an isolated PipeWire instance"]
-    fn connected_viewer_receives_only_requested_frames() {
-        assert_eq!(std::env::var("ETERNAL_TEST_AUDIO").as_deref(), Ok("null"));
-        let mut camera = LinuxCamera::open().unwrap();
-        let viewer=gst::parse::launch("pipewiresrc autoconnect=false stream-properties=\"props,node.name=em-test-viewer\" ! video/x-raw,format=NV12 ! appsink name=view max-buffers=1 drop=true sync=false").unwrap().downcast::<gst::Pipeline>().unwrap();
-        let sink = viewer
-            .by_name("view")
-            .unwrap()
-            .downcast::<gstreamer_app::AppSink>()
-            .unwrap();
-        // pipewiresrc can wait for negotiation inside set_state. Link
-        // concurrently, as a desktop session manager would.
-        let connector = std::thread::spawn(|| {
-            let port = format!("eternal-camera-{}:capture_1", std::process::id());
-            (0..150).any(|attempt| {
-                std::thread::sleep(std::time::Duration::from_millis(50));
-                let out = Command::new("pw-link")
-                    .args([&port, "em-test-viewer:input_1"])
-                    .output()
-                    .unwrap();
-                if attempt == 149 {
-                    eprintln!("{}", String::from_utf8_lossy(&out.stderr));
-                }
-                out.status.success()
-            })
-        });
-        viewer.set_state(gst::State::Playing).unwrap();
-        assert!(
-            connector.join().unwrap(),
-            "The camera and viewer ports did not connect"
-        );
-        let wait = || std::thread::sleep(std::time::Duration::from_millis(50));
-        assert!(
-            (0..60).any(|_| {
-                wait();
-                camera.wanted().is_some()
-            }),
-            "PipeWire viewer missing"
-        );
-        let white = (0..60).any(|_| {
-            camera.show(0, &mut |pixels| pixels[..1920 * 1080].fill(235));
-            sink.try_pull_sample(gst::ClockTime::from_mseconds(50))
-                .is_some_and(|s| s.buffer().unwrap().map_readable().unwrap()[0] == 235)
-        });
-        viewer.set_state(gst::State::Null).unwrap();
-        assert!(white, "The viewer did not receive a white frame");
-        assert!((0..60).any(|_| {
-            wait();
-            camera.wanted().is_none()
-        }));
-        camera.show(0, &mut |_| panic!("camera with no viewer"));
-    }
-    #[test]
-    fn permission_follows_a_reader_and_never_a_reused_node_number() {
-        let mut g = Graph::default();
-        let node = |id, name, serial| json!({"id":id,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":name,"object.serial":serial}}});
-        g.update(&[node(8,"source",88),node(9,"reader",99),json!({"id":17,"type":"PipeWire:Interface:Link","info":{"output-node-id":8,"input-node-id":9}})]);
-        assert_eq!(g.consumers("source")[0].id, "pw-99");
-        g.update(&[json!({"id":9,"info":null})]);
-        assert!(g.consumers("source").is_empty());
-        g.update(&[node(9, "reader", 101)]);
-        assert_eq!(g.consumers("source")[0].id, "pw-101");
-        g.update(&[json!({"id":17,"info":null})]);
-        assert!(g.consumers("source").is_empty());
-    }
 }
