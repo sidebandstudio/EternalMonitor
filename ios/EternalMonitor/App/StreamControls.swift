@@ -392,7 +392,7 @@ struct StreamControls: View {
     /// not from the PC: the tour can be on.
     private var tourIsClear: Bool {
         connection.state == .connected && connection.screenIsSettled && connection.note == nil && !model.hasSheet && !asksForRole
-            && scenePhase != .background
+            && microphoneChoice == nil && scenePhase != .background
     }
 
     /// Starts the tour once it can be on, and ends it when the device turns

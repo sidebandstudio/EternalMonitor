@@ -143,6 +143,13 @@ final class DuplexSession: @unchecked Sendable {
         NotificationCenter.default.post(name: Self.playbackInterrupted, object: pcm)
     }
 
+    /// Switching from playback to original sound would otherwise take
+    /// Bluetooth headphones off the list of outputs. Voice chat uses the
+    /// system's call routes, which can include a headset microphone.
+    static func recordingOptions(voice: Bool) -> AVAudioSession.CategoryOptions {
+        voice ? [.defaultToSpeaker] : [.defaultToSpeaker, .allowBluetoothA2DP]
+    }
+
     private static func configureSession(_ route: Route) throws {
         let session = AVAudioSession.sharedInstance()
         switch route {
@@ -152,7 +159,7 @@ final class DuplexSession: @unchecked Sendable {
         case .playback:
             if session.category != .playback { try session.setCategory(.playback, mode: .default) }
         case .duplex(let voice):
-            try session.setCategory(.playAndRecord, mode: voice ? .voiceChat : .default, options: [.defaultToSpeaker])
+            try session.setCategory(.playAndRecord, mode: voice ? .voiceChat : .default, options: recordingOptions(voice: voice))
         }
         // The voice processing unit has a rate and a slice size of its own.
         // Asking for others while it is set up can stop it.
