@@ -187,6 +187,7 @@ struct StreamControls: View {
     @AppStorage("tablet.grid") private var grid = TabletGrid.wide
     @AppStorage("tablet.strokes") private var strokes = TabletStrokes.fading
     @State private var frames = PanelFrames()
+    @State private var microphoneChoice: MicCapture.Offer?
     /// Where the open panel ends, and how much the words about a change of
     /// mode need below it.
     @State private var panelEnd: CGFloat = 0
@@ -283,7 +284,8 @@ struct StreamControls: View {
 
             GeometryReader { geometry in
                 if model.isOpen {
-                    ControlPanel(facts: facts(in: geometry), deck: connection.deck, page: model.page, focus: model.focus,
+                    ControlPanel(facts: facts(in: geometry), deck: connection.deck, microphone: connection.microphone,
+                                 microphoneChoice: $microphoneChoice, page: model.page, focus: model.focus,
                                  width: panelWidth(geometry.size.width), low: low, frames: frames, mover: model.deckMover, act: act, slide: slide)
                         .equatable()
                         .environment(\.tourTarget, model.tour?.target(on: model.page))
@@ -452,6 +454,7 @@ struct StreamControls: View {
         case .fit:
             connection.showPicture(settings.pictureFit == .fill ? .fit : .fill, settings)
             model.tourGoesOn(from: .picture, after: 0.7)
+        case .microphone: microphoneChoice = connection.microphone.offer
         case .sound: settings.playPCaudio.toggle()
         case .soundOnBoth:
             guard let both = connection.screen.soundOnBoth else { return }

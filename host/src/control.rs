@@ -87,6 +87,8 @@ pub struct SharedControl {
     /// An iPad's camera for the programs on this PC, once it is started
     /// (never without the private connection).
     pub camera: Arc<std::sync::OnceLock<crate::camera::Camera>>,
+    #[cfg(windows)]
+    pub(crate) microphone: Arc<crate::microphone::Receiver>,
     pub(crate) camera_sessions: Arc<crate::transport::camera::CameraSessions>,
     /// Set while Windows blocks screen capture (lock screen, UAC, a display
     /// it will not duplicate); the GUI explains it instead of a frozen picture.
@@ -365,6 +367,8 @@ impl SharedControl {
             vdd_status: Arc::new(Mutex::new(VddStatus::Inactive)),
             vdd_problem: Arc::new(Mutex::new(None)),
             camera: Arc::default(),
+            #[cfg(windows)]
+            microphone: Arc::default(),
             camera_sessions: Arc::default(),
             capture_block: Arc::new(Mutex::new(None)),
             #[cfg(target_os = "macos")]

@@ -1508,6 +1508,123 @@ final class PrivateConnectionTests: XCTestCase {
         }
     }
 
+    func testMicrophoneNeedsPrivateRightsAndAnActiveReceiver() throws {
+        let key = clientKey(1, 2)
+        try hold(key)
+        for rights in [[.screen, .camera], [.screen], [.camera]] as [DeviceRights] {
+            open()
+            var offers = [Data]()
+            connection.onCamera = { kind, body in
+                XCTAssertEqual(kind, DisplayMic.capability)
+                offers.append(body)
+            }
+            queue.sync { connection.sendFromApp(hello()) }
+            let pc = try take(key, id: 41, rights: rights)
+            try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), pc.sealer)
+            _ = try (sent(), heard())
+            let write = queue.sync { connection.cameraWay }
+            let pcm = DisplayMic.payload(Data(repeating: 0, count: 882), sequence: 7)
+            func offer(_ bytes: [UInt8]) throws {
+                let record = try pc.sealer.seal(innerType: DisplayMic.capability, body: bytes)
+                queue.sync { connection.receive(Data(record)) }
+            }
+            try offer([2, 1])
+            write?(DisplayMic.pcm, pcm)
+            XCTAssertTrue(sent().isEmpty)
+            try offer([1, 1])
+            write?(DisplayMic.pcm, pcm)
+            let out = try sent().map(pc.opener.open)
+            let carries = rights == [.screen, .camera]
+            if carries {
+                XCTAssertEqual(out.map { $0.innerType }, [DisplayMic.pcm])
+                XCTAssertEqual(out.first?.body, Array(pcm))
+            } else { XCTAssertTrue(out.isEmpty) }
+            try offer([1, 0])
+            write?(DisplayMic.pcm, pcm)
+            write?(DisplayMic.ended, Data([1]))
+            XCTAssertEqual(try sent().map { try pc.opener.open($0).innerType }, rights.contains(.camera) ? [DisplayMic.ended] : [])
+            XCTAssertEqual(offers, carries ? [Data([1, 1]), Data([1, 0])] : [])
+            XCTAssertTrue(try heard().isEmpty)
+        }
+    }
+
+    func testOnlyWifiRepeatsTheOriginalMicrophoneStop() throws {
+        let key = clientKey(1, 2)
+        try hold(key)
+        for wired in [false, true] {
+            open(to: host, isUSB: wired)
+            queue.sync { connection.sendFromApp(hello()) }
+            let pc = try take(key, id: 41, rights: [.screen, .camera])
+            try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), pc.sealer)
+            let offer = try pc.sealer.seal(innerType: DisplayMic.capability, body: [1, 1])
+            queue.sync { connection.receive(Data(offer)) }
+            _ = sent()
+            let write = try XCTUnwrap(queue.sync { connection.cameraWay })
+            write(DisplayMic.ended, Data([1]))
+            let stop = try XCTUnwrap(sent().first)
+            // Start sharing again before the first retry. Even if the PC
+            // missed Stop entirely, its counter precedes these samples.
+            write(DisplayMic.pcm, DisplayMic.payload(Data(repeating: 7, count: 882), sequence: 8))
+            let waitForCopies = expectation(description: "Wi-Fi retry window elapsed")
+            queue.asyncAfter(deadline: .now() + .milliseconds(150)) { waitForCopies.fulfill() }
+            wait(for: [waitForCopies], timeout: 3)
+            let packets = sent()
+            XCTAssertEqual(packets.filter { $0 == stop }.count, wired ? 0 : 2)
+            let first = try pc.opener.open(stop)
+            XCTAssertEqual(first.innerType, DisplayMic.ended)
+            let newer = try packets.filter { $0 != stop }.map(pc.opener.open)
+            XCTAssertEqual(newer.map(\.innerType), [DisplayMic.pcm])
+            XCTAssertGreaterThan(try XCTUnwrap(newer.first?.counter), first.counter)
+        }
+    }
+
+    /// The PC withdraws its offer, and an earlier one comes after that.
+    func testALateOfferDoesNotMakeTheMicrophoneAvailableAgain() throws {
+        let key = clientKey(1, 2)
+        try hold(key)
+        open()
+        var offers = [Data]()
+        connection.onCamera = { offers.append($1) }
+        queue.sync { connection.sendFromApp(hello()) }
+        let pc = try take(key, id: 41, rights: [.screen, .camera])
+        let early = try pc.sealer.seal(innerType: DisplayMic.capability, body: [1, 1])
+        let late = try pc.sealer.seal(innerType: DisplayMic.capability, body: [1, 0])
+        queue.sync {
+            connection.receive(Data(late))
+            connection.receive(Data(early))
+        }
+        XCTAssertEqual(offers, [Data([1, 0])])
+        _ = sent()
+        let write = queue.sync { connection.cameraWay }
+        write?(DisplayMic.pcm, DisplayMic.payload(Data(repeating: 0, count: 882), sequence: 0))
+        XCTAssertTrue(sent().isEmpty)
+    }
+
+    func testTheMicrophoneIsAnnouncedUntilThePCOffersToTakeIt() throws {
+        let key = clientKey(1, 2)
+        try hold(key)
+        for rights in [[.screen, .camera], [.screen], [.camera]] as [DeviceRights] {
+            open()
+            queue.sync { connection.sendFromApp(hello()) }
+            let pc = try take(key, id: 41, rights: rights)
+            queue.sync { connection.announcesMicrophone = true }
+            try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), pc.sealer)
+            func announcements(for seconds: TimeInterval) throws -> Int {
+                Thread.sleep(forTimeInterval: seconds)
+                return try sent().map(pc.opener.open).filter { $0.innerType == DisplayMic.capable && $0.body == [1] }.count
+            }
+            guard rights == [.screen, .camera] else {
+                XCTAssertEqual(try announcements(for: 0.5), 0)
+                continue
+            }
+            XCTAssertGreaterThanOrEqual(try announcements(for: 1.6), 1)
+            let offer = try pc.sealer.seal(innerType: DisplayMic.capability, body: [1, 0])
+            queue.sync { connection.receive(Data(offer)) }
+            _ = sent()
+            XCTAssertEqual(try announcements(for: 1.3), 0)
+        }
+    }
+
     /// A PC that lost the session, with a new one before the app gives up:
     /// the app's session goes on.
     func testANewSessionGoesOnUnderTheOldOnesName() throws {
@@ -1543,6 +1660,35 @@ final class PrivateConnectionTests: XCTestCase {
         _ = sent()
         camera(CameraMessage.state, Data([7]))
         XCTAssertEqual(try sent().map { try opener.open($0).body }, [[7]])
+    }
+
+    /// The same app connection can be renewed under a narrower set of rights.
+    /// Neither the tap nor a queued packet can rely on the previous grant.
+    func testLosingMicrophoneRightsOnRenewalWithdrawsTheOfferImmediately() throws {
+        let key = clientKey(1, 2)
+        try hold(key)
+        open()
+        var offers = [Data]()
+        connection.onCamera = { kind, body in if kind == DisplayMic.capability { offers.append(body) } }
+        queue.sync { connection.sendFromApp(hello()) }
+        let first = try take(key, id: 41, rights: [.screen, .camera])
+        try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), first.sealer)
+        let send = try XCTUnwrap(queue.sync { connection.cameraWay })
+        let offer = try first.sealer.seal(innerType: DisplayMic.capability, body: [1, 1])
+        queue.sync { connection.receive(Data(offer)) }
+        XCTAssertEqual(offers, [Data([1, 1])])
+        _ = sent()
+        let deadline = Date().addingTimeInterval(30)
+        while queue.sync(execute: { toPC.isEmpty }), Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+        let second = try queue.sync { try TestResponder(msg1: XCTUnwrap(toPC.last), kDev: key.kDev, hostId: host) }
+        let (msg2, session) = second.writeMsg2(.accept(accept(77, rights: [.screen])))
+        let (sealer, opener) = try XCTUnwrap(session).responder(sessionId: 77)
+        queue.sync { connection.receive(Data(msg2)) }
+        try give(.pong(WirePong(t1Us: 2, t2Us: 2, t3Us: 2)), sealer)
+        XCTAssertEqual(offers, [Data([1, 1]), Data([1, 0])])
+        _ = sent()
+        send(DisplayMic.pcm, DisplayMic.payload(Data(repeating: 42, count: 882), sequence: 1))
+        XCTAssertFalse(try sent().map(opener.open).contains { $0.innerType == DisplayMic.pcm })
     }
 
     /// The PC's new session hears nothing that was left over from the old one,

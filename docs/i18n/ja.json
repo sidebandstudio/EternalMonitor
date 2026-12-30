@@ -81,7 +81,7 @@
   "index.cam.mom": "お母さん",
   "index.cam.camera": "カメラ",
   "index.cam.ask": "「ビデオ通話」がこの iPhone のカメラを使おうとしています。",
-  "index.cam.askNote": "選ぶまで、カメラはオフのままです。音声は送られません。",
+  "index.cam.askNote": "選択するまでカメラはオフのままです。マイクの共有は別に設定します。",
   "index.cam.front": "前面",
   "index.cam.back": "背面",
   "index.cam.not": "今はしない",

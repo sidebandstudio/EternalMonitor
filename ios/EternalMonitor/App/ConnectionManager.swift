@@ -93,11 +93,13 @@ struct ConnectionDebugState {
 final class ConnectionManager: ObservableObject {
     /// Only a private connection carries it: see `cameraWay`.
     let camera: CameraModel
+    let microphone: MicCapture
     @Published var state: ConnectionState = .disconnected {
         didSet {
             #if DEBUG
             if state == .connected && oldValue != .connected { UITestProbe.shared.connected() }
             #endif
+            if state != .connected, oldValue == .connected { microphone.invalidate() }
             if state == .connected, isSwitchingDeck {
                 switchingDeck?.cancel()
                 isSwitchingDeck = false
@@ -228,7 +230,9 @@ final class ConnectionManager: ObservableObject {
     /// Live stream health for the HUD, recomputed at the 4 Hz flush.
     @Published private(set) var stats = StreamStats()
     /// Host heartbeats/frames stopped arriving; the frozen frame is stale.
-    @Published private(set) var signalLost = false
+    @Published private(set) var signalLost = false {
+        didSet { if signalLost { microphone.invalidate() } }
+    }
     /// The PC's screen, as this iPad may change it.
     @Published private(set) var screen = ScreenControls() { didSet { watchTheChange() } }
     /// The PC couldn't do what was asked, for as long as the iPad says so.
@@ -243,7 +247,9 @@ final class ConnectionManager: ObservableObject {
     @Published var wifiIsWeak = false
     /// The PC is locked or shows a permission prompt, so it can't capture and
     /// the picture is held. Its heartbeats say so until capture works again.
-    @Published var pcLocked = false
+    @Published var pcLocked = false {
+        didSet { if pcLocked { microphone.invalidate() } }
+    }
     /// The Mac isn't allowed to show its screen yet; its picture says so.
     @Published var macNeedsScreenRecording = false
     /// The PC has no display turned on, so there is nothing to capture and
@@ -601,8 +607,9 @@ final class ConnectionManager: ObservableObject {
 
     init(timing: Timing = Timing(), udpReceiver: @escaping (UInt16) -> any MediaLink = { UDPReceiver(port: $0) },
          pairingStore: PairingStore? = nil, computers: ComputerNames? = nil, privateKeys: any KeyStore = KeychainKeyStore(),
-         camera: CameraModel? = nil) {
+         camera: CameraModel? = nil, microphone: MicCapture? = nil) {
         self.camera = camera ?? .make()
+        self.microphone = microphone ?? .make()
         self.privateKeys = privateKeys
         self.timing = timing
         self.makeUDPLink = udpReceiver
@@ -1783,6 +1790,7 @@ final class ConnectionManager: ObservableObject {
 
     /// Whether the pairings are gone. The keychain can refuse.
     func forgetPairedHosts() -> Bool {
+        microphone.forgetHosts()
         stopWake()
         WakeCards.forgetAll()
         NoVideoPaths.forgetAll()
@@ -2321,8 +2329,14 @@ final class ConnectionManager: ObservableObject {
                 self.movedLookup?.cancel()
                 self.hostInfo = info
                 self.sessionCamera = cameraWay
-                if !self.picturePaused, let cameraWay {
-                    self.camera.connected(to: self.sessionComputer?.fullInText ?? info.hostName, send: cameraWay)
+                if let cameraWay {
+                    let name = self.sessionComputer?.fullInText ?? info.hostName
+                    if !self.picturePaused { self.camera.connected(to: name, send: cameraWay) }
+                    // Install the new sender even while the last picture is held.
+                    // Offers stay blocked until the replacement picture arrives.
+                    if let pairing, !self.sessionHostIsMac, !self.sessionWantsOnlyDeck {
+                        self.microphone.connect(host: pairing, name: name, session: connectionID, send: cameraWay)
+                    }
                 }
                 self.notPrivate = pairing != nil || !PrivateConnection.isOn ? nil : NotPrivate(info)
                 let changesScreen = info.hostCaps & HelloAck.hostCapScreenControls != 0
@@ -2851,6 +2865,7 @@ final class ConnectionManager: ObservableObject {
         connection.onDiagnostic = { [weak self] message in
             Task { @MainActor in self?.record(.info, "private", message) }
         }
+        connection.announcesMicrophone = true
         connection.onWake = { [weak self, weak connection] id, card in
             Task { @MainActor in
                 guard let self, let connection, self.privateConnection === connection else { return }
@@ -2858,9 +2873,17 @@ final class ConnectionManager: ObservableObject {
             }
         }
         connection.onCamera = { [weak self, weak connection] kind, body in
-            Task { @MainActor in
+            let received = ProcessInfo.processInfo.systemUptime
+            // Preserve the private queue's order when a withdrawal follows an offer.
+            DispatchQueue.main.async { [weak self, weak connection] in
                 guard let self, let connection, self.privateConnection === connection else { return }
-                self.camera.heard(kind, body)
+                if kind == DisplayMic.capability {
+                    guard self.state == .connected, !self.pcLocked, !self.signalLost, !self.picturePaused,
+                          !self.showsOnlyDeck, !self.missesDeck else { return }
+                    self.microphone.hear(body, received: received)
+                } else {
+                    self.camera.heard(kind, body)
+                }
             }
         }
         return connection
@@ -2989,6 +3012,7 @@ final class ConnectionManager: ObservableObject {
         guard state != .connected, !attemptPrivatePCs.isEmpty else { return }
         let target = transportMode == "USB" ? nil : lastTarget
         let hostIds = attemptPrivatePCs
+        microphone.forgetHosts(hostIds.map(PairingStore.reference))
         let names = hostIds.flatMap(KnownPCs.names) + [attemptPCName].compactMap { $0 }
         // It may be asking the PC again by itself.
         cancel()
@@ -4551,7 +4575,7 @@ final class ConnectionManager: ObservableObject {
     private func startOver() {
         let isUSB = mediaLink?.isUSB == true
         let target = lastTarget
-        disconnect()
+        disconnect(renegotiating: true)
         if !isUSB, let target { connect(host: target.host, port: target.port) }
     }
 
@@ -4565,10 +4589,7 @@ final class ConnectionManager: ObservableObject {
         } else if state != .disconnected {
             // Audio is negotiated in HELLO2. Enabling it after an audio-free
             // session needs a new handshake; USB's listener accepts the retry.
-            let isUSB = mediaLink?.isUSB == true
-            let target = lastTarget
-            disconnect()
-            if !isUSB, let target { connect(host: target.host, port: target.port) }
+            startOver()
         }
     }
 
@@ -4741,7 +4762,10 @@ final class ConnectionManager: ObservableObject {
     /// Ends the attempt. `end` says why; only the user's own action is
     /// `.userDisconnect`. `forTheMode`: the PC ends the session to change its
     /// mode, and comes back.
-    func disconnect(_ end: AttemptEnd = .userDisconnect, forTheMode: Bool = false) {
+    /// An internal change of settings uses the same goodbye on the wire, but
+    /// it must never clear the person's decision to stop the microphone.
+    func disconnect(_ end: AttemptEnd = .userDisconnect, forTheMode: Bool = false, renegotiating: Bool = false) {
+        microphone.disconnect(reconnecting: renegotiating || end != .userDisconnect)
         stopCardSearch()
         if end == .userDisconnect || end == .connectTimeout || forTheMode { releasePicture() }
         // Still checking the remembered address: nothing went out yet.

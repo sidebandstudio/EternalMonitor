@@ -26,7 +26,7 @@
 
 ## More than a screen
 
-- Webcam: choose the camera "EternalMonitor" in Zoom, Teams or Discord on Windows 11. The iPhone or iPad asks first. No sound is sent.
+- Webcam: choose the camera "EternalMonitor" in Zoom, Teams or Discord on Windows 11. The iPhone or iPad asks first. The camera sends video only. Experimental Windows builds can offer separate microphone sharing during a private screen session.
 - Deck: big buttons for volume, microphone, music, shortcuts, programs, folders, web pages and OBS. A free alternative to a hardware button deck.
 - Touchscreen: use fingers on the iPad as on a Windows tablet. Windows only.
 - Graphics tablet: draw on the iPad while watching the PC monitor. Windows only.

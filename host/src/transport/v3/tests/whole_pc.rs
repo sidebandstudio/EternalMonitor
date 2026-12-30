@@ -2118,3 +2118,44 @@ fn the_cameras_way_ends_with_its_session() {
     pc.remove(Some(id(2)));
     assert!(pc.camera_way(second).is_none());
 }
+
+/// An iPad's words about its microphone, sealed as it sends them.
+#[cfg(windows)]
+fn from_mic(pad: &mut Pad, kind: u8, body: &[u8]) -> Vec<u8> {
+    pad.client.seal(Duration::ZERO, kind, body).unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn microphone_only_offered_on_negotiated_private_screen() {
+    use crate::microphone::{follow, Status};
+    use eternal_wire::microphone::{CAPABLE, OFFER};
+    let pc = Pc::new("mic-private");
+    let key = pc.move_over(wifi(5), 77, 2);
+    let mut pad = pc.connect(5, 50_000, 77, &key).unwrap();
+    pc.shared.microphone.pretend_ready();
+    // An older app says nothing about a microphone.
+    follow(&pc.shared);
+    assert!(pc.shared.microphone.status().is_none());
+    assert_eq!(pc.camera_says(&mut pad), None);
+    let can = from_mic(&mut pad, CAPABLE, &[1]);
+    pc.say(PeerId::udp(pad.addr), &can);
+    follow(&pc.shared);
+    assert!(matches!(pc.shared.microphone.status(), Some(Status::Ready)));
+    assert_eq!(pc.camera_says(&mut pad), Some((OFFER, vec![1, 1])));
+    pc.shared.microphone.set_paused(true);
+    follow(&pc.shared);
+    assert_eq!(pc.camera_says(&mut pad), Some((OFFER, vec![1, 0])));
+    // The next session says it for itself.
+    let mut again = pc.connect(5, 50_001, 77, &key).unwrap();
+    follow(&pc.shared);
+    assert!(pc.shared.microphone.status().is_none());
+    assert_eq!(pc.camera_says(&mut again), None);
+    let can = from_mic(&mut again, CAPABLE, &[1]);
+    pc.say(PeerId::udp(again.addr), &can);
+    follow(&pc.shared);
+    assert_eq!(pc.camera_says(&mut again), Some((OFFER, vec![1, 0])));
+    pc.remove(Some(id(2)));
+    follow(&pc.shared);
+    assert!(pc.shared.microphone.status().is_none());
+}
