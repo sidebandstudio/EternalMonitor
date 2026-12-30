@@ -85,8 +85,8 @@ final class DuplexSession: @unchecked Sendable {
 
     /// Tries `path` and then what it falls back to, each once.
     func record(_ path: MicPath, current: () -> Bool = { true }, send: @escaping (Data) -> Void) throws -> MicPath {
-        let (result, interrupted) = state.withLockUnchecked { s -> (Result<MicPath, Error>, Bool) in
-            guard current() else { return (.failure(CancellationError()), false) }
+        let (result, interrupted) = state.withLockUnchecked { s -> (Result<MicPath, Error>, AudioPCMBuffer?) in
+            guard current() else { return (.failure(CancellationError()), nil) }
             s.close()
             var next = path
             while true {
@@ -95,7 +95,7 @@ final class DuplexSession: @unchecked Sendable {
                     guard current() else { throw CancellationError() }
                     s.unit = try open((next, send), speaker)
                     s.recording = true
-                    return (.success(next), false)
+                    return (.success(next), nil)
                 } catch {
                     guard current(), let fallback = next.fallback else {
                         s.recording = false
@@ -105,7 +105,7 @@ final class DuplexSession: @unchecked Sendable {
                 }
             }
         }
-        if interrupted { askForPlayback() }
+        if let interrupted { askForPlayback(interrupted) }
         return try result.get()
     }
 
@@ -117,28 +117,30 @@ final class DuplexSession: @unchecked Sendable {
     }
 
     func stopRecording() {
-        let interrupted = state.withLockUnchecked { s in
-            guard s.recording else { return false }
+        let interrupted = state.withLockUnchecked { s -> AudioPCMBuffer? in
+            guard s.recording else { return nil }
             s.close()
             s.recording = false
             return returnToPlayback(&s)
         }
-        if interrupted { askForPlayback() }
+        if let interrupted { askForPlayback(interrupted) }
     }
 
-    /// Whether a player was heard until now.
-    private func returnToPlayback(_ s: inout State) -> Bool {
+    /// Only the player whose output we interrupted needs to reopen it.
+    /// A replacement may already be playing by the time the lock is released.
+    private func returnToPlayback(_ s: inout State) -> AudioPCMBuffer? {
         try? configure(s.players.isEmpty ? .inactive : .playback)
-        guard s.speaking != nil else { return false }
-        speaker.withLock { $0 = nil }
         s.speaking = nil
-        return true
+        return speaker.withLock { pcm in
+            defer { pcm = nil }
+            return pcm
+        }
     }
 
-    /// The player opens its output again with the next packet, away from the
-    /// main thread, and says so itself if that fails.
-    private func askForPlayback() {
-        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: nil)
+    static let playbackInterrupted = Notification.Name("EternalMonitor.playbackInterrupted")
+
+    private func askForPlayback(_ pcm: AudioPCMBuffer) {
+        NotificationCenter.default.post(name: Self.playbackInterrupted, object: pcm)
     }
 
     private static func configureSession(_ route: Route) throws {

@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import SwiftUI
 
 /// The panel offers a choice. Nothing on the PC can press this button.
@@ -225,12 +226,14 @@ struct MicLifetime: ViewModifier {
             .onChange(of: scene) { _, phase in
                 if phase == .background || (phase == .inactive && (mic.phase == .live || mic.preparing)) { mic.stop() }
             }
-            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+                .receive(on: DispatchQueue.main)) { note in
                 if note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
                     mic.stop()
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { note in
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+                .receive(on: DispatchQueue.main)) { note in
                 // Don't silently switch a live recording to a different input.
                 guard mic.phase == .live || mic.preparing,
                       let code = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
@@ -238,7 +241,8 @@ struct MicLifetime: ViewModifier {
                       reason == .oldDeviceUnavailable || reason == .newDeviceAvailable else { return }
                 mic.stop(L("The audio input changed. Start the microphone again."))
             }
-            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification)
+                .receive(on: DispatchQueue.main)) { _ in
                 if mic.phase != .off { mic.stop(L("Microphone capture was interrupted.")) }
             }
             .onDisappear { mic.stop() }

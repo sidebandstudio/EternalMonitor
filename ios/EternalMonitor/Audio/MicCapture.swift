@@ -190,7 +190,10 @@ final class MicCapture: ObservableObject {
     func disconnect(reconnecting: Bool = false) {
         // A live automatic share can follow a transport handover, but an
         // unanswered permission sheet and a share that was stopped cannot.
-        let keepPause = reconnecting && (phase == .permission || pausedHost != nil)
+        // Opening the hardware after permission is different from waiting
+        // for consent. Only an existing grant can follow a handover then.
+        let awaitingPermission = phase == .permission && !preparing
+        let keepPause = reconnecting && (awaitingPermission || pausedHost != nil)
         invalidate()
         if !keepPause { pausedHost = nil }
         display = nil
