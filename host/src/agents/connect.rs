@@ -493,7 +493,7 @@ fn remove_from(
         Ok(None) if file.is_symlink() => vec![Found::Unclear],
         Ok(None) => vec![Found::Nothing],
         Ok(Some(text)) => std::str::from_utf8(&text).map_or(vec![Found::Unclear], |text| {
-            names.iter().map(|name| found(text, *name, made)).collect()
+            names.iter().map(|name| found(text, name, made)).collect()
         }),
         Err(_) => vec![Found::Unclear],
     };
@@ -515,9 +515,9 @@ fn remove_from(
                     let mut new: Option<String> = None;
                     for (name, was) in names.iter().zip(&there) {
                         let now = new.as_deref().unwrap_or(text);
-                        match (was, found(now, *name, made)) {
+                        match (was, found(now, name, made)) {
                             (Found::Ours, Found::Ours) => {
-                                new = removed_named(agent, now, *name)?.or(new);
+                                new = removed_named(agent, now, name)?.or(new);
                             }
                             (Found::Ours, Found::Unclear) => {
                                 return Err("it changed meanwhile".into());
@@ -1002,7 +1002,7 @@ fn take_over_from(
         }
         // Only if it is still ours when it is written.
         let settings = Settings::at(agent, file.clone(), &folders.home);
-        match settings.and_then(|settings| settings.change_alone(&make)) {
+        match settings.and_then(|settings| settings.change_alone(make)) {
             Ok(None) => {}
             Ok(Some(was)) => {
                 info!(
