@@ -440,17 +440,32 @@ pub fn remove(agent: Agent, folders: &Folders) -> Result<(), Failed> {
 /// else's, another copy's say, and stays. Ok when this installation's entry is
 /// no longer there. An error when it is, or when nobody can tell: then it is
 /// for the person to look at. No program is started, also not Claude Code's
-/// command: its file is changed as the others are. An older Dev build's
-/// entry is named as this one's first ([`take_over`]).
+/// command: its file is changed as the others are.
+///
+/// A Dev build also takes out what an older one wrote under the installed
+/// app's name ([`LEGACY`]), where it is, without naming it first: only where
+/// the record notes it as the app left it, and it starts `program` with
+/// `place`. The installed app's own entry stays, and one that may be this
+/// installation's but isn't proven so leaves the record as it is.
 pub fn remove_ours(
+    agent: Agent,
+    folders: &Folders,
+    written: Option<&Written>,
+    installed: (&Path, &str),
+    ours: impl Fn(&str) -> bool,
+) -> Result<(), Failed> {
+    remove_from(agent, folders, written, installed, ours, LEGACY)
+}
+
+/// The same, where an older build of this one wrote `older`.
+fn remove_from(
     agent: Agent,
     folders: &Folders,
     written: Option<&Written>,
     (program, place): (&Path, &str),
     ours: impl Fn(&str) -> bool,
+    older: Option<&str>,
 ) -> Result<(), Failed> {
-    // An older Dev build's entry that is proven this one's goes as well.
-    take_over(agent, folders, written, (program, place), &ours);
     let unclear = |why: &str| Err(Failed::Other(why.into()));
     let usual = Folders {
         codex: None,
@@ -468,13 +483,19 @@ pub fn remove_ours(
     if files.is_empty() {
         return unclear("nobody knows where its entry is");
     }
+    let names: Vec<&str> = std::iter::once(NAME).chain(older).collect();
+    let installed = (program, place);
+    let found = |text: &str, name: &str, made: Option<&Value>| match name == NAME {
+        true => found_named(agent, text, name, installed, &ours, made),
+        false => found_older(agent, text, name, installed, &ours, made),
+    };
     let is = |file: &Path, made: Option<&Value>| match file::read(file) {
-        Ok(None) if file.is_symlink() => Found::Unclear,
-        Ok(None) => Found::Nothing,
-        Ok(Some(text)) => std::str::from_utf8(&text).map_or(Found::Unclear, |text| {
-            found(agent, text, program, place, &ours, made)
+        Ok(None) if file.is_symlink() => vec![Found::Unclear],
+        Ok(None) => vec![Found::Nothing],
+        Ok(Some(text)) => std::str::from_utf8(&text).map_or(vec![Found::Unclear], |text| {
+            names.iter().map(|name| found(text, *name, made)).collect()
         }),
-        Err(_) => Found::Unclear,
+        Err(_) => vec![Found::Unclear],
     };
     // An older record says nothing of where: elsewhere is possible.
     let proven = |found: Found| match found {
@@ -487,23 +508,34 @@ pub fn remove_ours(
         .enumerate()
         .map(|(at, file)| -> Result<(), Failed> {
             let made = entries.get(at);
-            match is(&file, made) {
-                Found::Ours => {
-                    let settings = Settings::at(agent, file, &folders.home)?;
-                    // Only if it is still ours when it is written.
-                    settings.change(|text| {
-                        match found(agent, text, program, place, &ours, made) {
-                            Found::Ours => changed(agent, text, None),
-                            Found::Nothing | Found::Theirs => Ok(None),
-                            Found::Unclear => Err("it changed meanwhile".into()),
+            let there = is(&file, made);
+            if there.contains(&Found::Ours) {
+                let settings = Settings::at(agent, file, &folders.home)?;
+                // Only what is still ours when it is written.
+                settings.change(|text| {
+                    let mut new: Option<String> = None;
+                    for (name, was) in names.iter().zip(&there) {
+                        let now = new.as_deref().unwrap_or(text);
+                        match (was, found(now, *name, made)) {
+                            (Found::Ours, Found::Ours) => {
+                                new = removed_named(agent, now, *name)?.or(new);
+                            }
+                            (Found::Ours, Found::Unclear) => {
+                                return Err("it changed meanwhile".into());
+                            }
+                            _ => {}
                         }
-                    })?;
-                    settings.tidy();
-                    took_ours = true;
-                    Ok(())
-                }
-                other if proven(other) => Ok(()),
-                _ => unclear("not proven"),
+                    }
+                    Ok(new)
+                })?;
+                settings.tidy();
+                took_ours = true;
+            }
+            // What stays has to be proven somebody else's.
+            let left = there.iter().filter(|found| **found != Found::Ours);
+            match left.copied().all(|found| proven(found)) {
+                true => Ok(()),
+                false => unclear("not proven"),
             }
         })
         .collect();
@@ -529,21 +561,22 @@ enum Found {
     Unclear,
 }
 
-/// `made` is the entry as the app left it, without its key. None for a record
-/// that didn't note it: then only an entry with nothing but what the app
-/// writes is ours.
-fn found(
+/// What the entry called `name` is. `made` is the entry as the app left it,
+/// without its key. None for a record that didn't note it: then only an entry
+/// with nothing but what the app writes is ours. Ours only if it can be taken
+/// out.
+fn found_named(
     agent: Agent,
     text: &str,
-    program: &Path,
-    place: &str,
+    name: &str,
+    (program, place): (&Path, &str),
     ours: impl Fn(&str) -> bool,
     made: Option<&Value>,
 ) -> Found {
     if changed(agent, text, None).is_err() {
         return Found::Unclear;
     }
-    let Some(entry) = whole(agent, text) else {
+    let Some(entry) = whole_named(agent, text, name) else {
         return Found::Nothing;
     };
     let key = entry["env"][bridge::KEY].as_str().is_some_and(ours);
@@ -554,9 +587,37 @@ fn found(
         None => as_made(agent, &entry, place),
     };
     match (key, command) {
-        (true, true) if as_left => Found::Ours,
+        (true, true) if as_left && removed_named(agent, text, name).is_ok() => Found::Ours,
         (false, false) => Found::Theirs,
         _ => Found::Unclear,
+    }
+}
+
+/// The same of the entry `name` an older Dev build wrote: ours only where the
+/// record notes it as the app left it, and it starts this program with
+/// `place`. A record without the entry proves nothing.
+fn found_older(
+    agent: Agent,
+    text: &str,
+    name: &str,
+    (program, place): (&Path, &str),
+    ours: impl Fn(&str) -> bool,
+    made: Option<&Value>,
+) -> Found {
+    let made = made.unwrap_or(&Value::Null);
+    let found = found_named(agent, text, name, (program, place), ours, Some(made));
+    let here = |entry: Value| as_made(agent, &entry, place);
+    match found {
+        Found::Ours if !whole_named(agent, text, name).is_some_and(here) => Found::Unclear,
+        found => found,
+    }
+}
+
+/// `text` without the entry called `name`. None when there is none.
+fn removed_named(agent: Agent, text: &str, name: &str) -> Result<Option<String>, String> {
+    match agent {
+        Agent::Codex => codex::removed(text, name),
+        _ => entry::removed(text, name, comments(agent)),
     }
 }
 
@@ -756,96 +817,209 @@ fn as_mended(
     if made.is_null() || unkeyed(&before) != *made {
         return None;
     }
-    let mut expected = made.clone();
-    expected["command"] = program.to_string_lossy().into();
-    expected["args"] = json!([bridge::ARG, place]);
+    let expected = moved_to(made, (program, place));
     (unkeyed(&after) == expected).then_some(expected)
 }
 
-/// A Dev build before this one called its entry as the installed app does
-/// ([`LEGACY`]). Such an entry gets this build's name, where it is proven to be
-/// this installation's, and the installed app's entry is never touched. Nothing
-/// in a build that isn't a Dev build.
-pub(super) fn take_over(
-    agent: Agent,
-    folders: &Folders,
-    written: Option<&Written>,
-    installed: (&Path, &str),
-    ours: impl Fn(&str) -> bool,
-) {
-    if let Some(legacy) = LEGACY {
-        take_over_from(agent, folders, written, installed, ours, legacy);
-    }
+/// The entry `made` notes, as the app gives it a new program and place.
+fn moved_to(made: &Value, (program, place): (&Path, &str)) -> Value {
+    let mut moved = made.clone();
+    moved["command"] = program.to_string_lossy().into();
+    moved["args"] = json!([bridge::ARG, place]);
+    moved
 }
 
-/// Gives the entry `from` this program's name, only where all of this says it
-/// is this installation's: the file is one the record notes, of the profile
-/// the app has now; the entry has the key of `ours`, starts `program` with
-/// `place`, and is as the app left it there. Not if this program has an entry
-/// there already. Only the name changes, and each file for itself, and no copy
-/// is made: the file was never without this program. How many files changed.
-fn take_over_from(
+/// Whether there is nothing at `program`, for certain: no file, no link, and
+/// not a place that can't be reached now.
+fn certainly_gone(program: &Path) -> bool {
+    let missing = std::fs::symlink_metadata(program);
+    program.is_absolute() && missing.is_err_and(|error| error.kind() == ErrorKind::NotFound)
+}
+
+/// Whether the entry the record notes as `made` was this app's when it was
+/// at another program that is gone now: its channel was the one `was_at`
+/// gives that program. Never one of a program that is still there, another
+/// copy's say, or of this one.
+fn of_a_program_gone(
     agent: Agent,
-    folders: &Folders,
-    written: Option<&Written>,
-    (program, place): (&Path, &str),
-    ours: impl Fn(&str) -> bool,
-    from: &str,
-) -> usize {
-    let noted = written.filter(|written| written.are_its(agent) && !written.entries.is_empty());
-    let Some(written) = noted else {
-        return 0;
+    made: &Value,
+    program: &Path,
+    was_at: &dyn Fn(&Path) -> Option<String>,
+) -> bool {
+    let Some(old) = made["command"].as_str().map(Path::new) else {
+        return false;
     };
-    // Those of another profile stay.
-    let now = match agent {
+    let channel = || was_at(old).is_some_and(|place| as_made(agent, made, &place));
+    !made.is_null() && !same(old, program) && certainly_gone(old) && channel()
+}
+
+/// The files of the record that `agent` reads with the profile the app has
+/// now. Those of another profile stay.
+fn of_this_profile(agent: Agent, folders: &Folders, written: &Written) -> Vec<PathBuf> {
+    match agent {
         Agent::ClaudeCode if written.claude_code == folders.claude_code => {
             vec![claude_code_file(folders)]
         }
         Agent::ClaudeCode | Agent::Other => Vec::new(),
         _ => folders.files(agent),
+    }
+}
+
+/// The app gave an entry its new place ([`mend`], [`take_over`]), and the
+/// record of that couldn't be saved. The entry is then just as the app made
+/// it, of this program, and the record still notes it as it was. What it gives
+/// back notes the entry as it is, for the uninstaller; None when nothing in
+/// the record changes. Only where all of this holds: the file is one the
+/// record notes, of this profile; the entry has the key of `ours`, starts
+/// `program` with `place`, and is what the noted one becomes with them; the
+/// program it noted is gone, and its channel was that program's.
+pub(super) fn reconcile(
+    agent: Agent,
+    folders: &Folders,
+    written: Option<&Written>,
+    (program, place): (&Path, &str),
+    was_at: &dyn Fn(&Path) -> Option<String>,
+    ours: impl Fn(&str) -> bool,
+) -> Option<Written> {
+    let written =
+        written.filter(|written| written.are_its(agent) && !written.entries.is_empty())?;
+    let now = of_this_profile(agent, folders, written);
+    let mut noted = written.clone();
+    let mut renewed = false;
+    for (file, made) in noted.files.iter().zip(&mut noted.entries) {
+        if !now.contains(file) || !of_a_program_gone(agent, made, program, was_at) {
+            continue;
+        }
+        let there = file::look(file).ok().flatten();
+        let text = there
+            .as_deref()
+            .and_then(|text| std::str::from_utf8(text).ok());
+        let Some(entry) = text.and_then(|text| whole(agent, text)) else {
+            continue;
+        };
+        let key = entry["env"][bridge::KEY].as_str().is_some_and(&ours);
+        let command = entry["command"].as_str();
+        let command = command.is_some_and(|command| same(Path::new(command), program));
+        let expected = moved_to(made, (program, place));
+        if key && command && as_made(agent, &entry, place) && unkeyed(&entry) == expected {
+            info!(
+                agent = agent.name(),
+                "The record has the AI agent's new place"
+            );
+            *made = expected;
+            renewed = true;
+        }
+    }
+    renewed.then_some(noted)
+}
+
+/// A Dev build before this one called its entry as the installed app does
+/// ([`LEGACY`]). Such an entry gets this build's name, where it is proven to be
+/// this installation's, and the installed app's entry is never touched. Nothing
+/// in a build that isn't a Dev build. What it gives back is as [`mend`] gives
+/// it.
+pub(super) fn take_over(
+    agent: Agent,
+    folders: &Folders,
+    written: Option<&Written>,
+    installed: (&Path, &str),
+    was_at: &dyn Fn(&Path) -> Option<String>,
+    ours: impl Fn(&str) -> bool,
+) -> Option<Written> {
+    let legacy = LEGACY?;
+    take_over_from(agent, folders, written, installed, was_at, ours, legacy).1
+}
+
+/// Gives the entry `from` this program's name, only where all of this says it
+/// is this installation's: the file is one the record notes, of the profile
+/// the app has now; the entry has the key of `ours` and is as the app left it
+/// there; it starts `program` with `place`, or a program that is gone with
+/// the channel `was_at` gives that one ([`of_a_program_gone`]). Then it also
+/// gets this program and place, as [`mend`] does it. Not if this program has
+/// an entry there already. Only the entry changes, each file for itself, and no
+/// copy is made: the file was never without this program. How many files
+/// changed, and the record with the new place, if one was given.
+fn take_over_from(
+    agent: Agent,
+    folders: &Folders,
+    written: Option<&Written>,
+    (program, place): (&Path, &str),
+    was_at: &dyn Fn(&Path) -> Option<String>,
+    ours: impl Fn(&str) -> bool,
+    from: &str,
+) -> (usize, Option<Written>) {
+    let noted = written.filter(|written| written.are_its(agent) && !written.entries.is_empty());
+    let Some(written) = noted else {
+        return (0, None);
     };
+    let now = of_this_profile(agent, folders, written);
     let mut renamed = 0;
-    for (file, made) in written.files.iter().zip(&written.entries) {
+    let mut record = written.clone();
+    let mut renewed = false;
+    for (file, made) in record.files.iter().zip(&mut record.entries) {
         if made.is_null() || !now.contains(file) {
             continue;
         }
-        let is_ours = |text: &str| {
-            let Some(entry) = whole_named(agent, text, from) else {
-                return false;
+        let gone = of_a_program_gone(agent, made, program, was_at);
+        // Its key, if it is ours as it was left, and whether it moves.
+        let is_ours = |text: &str| -> Option<(String, bool)> {
+            let entry = whole_named(agent, text, from)?;
+            let key = entry["env"][bridge::KEY]
+                .as_str()
+                .filter(|&key| ours(key))?;
+            let command = entry["command"].as_str()?;
+            let here = same(Path::new(command), program) && as_made(agent, &entry, place);
+            let left = unkeyed(&entry) == *made;
+            (left && (here || gone)).then(|| (key.to_owned(), !here))
+        };
+        let make = |text: &str| -> Result<Option<String>, String> {
+            let Some((key, moves)) = is_ours(text) else {
+                return Ok(None);
             };
-            let key = entry["env"][bridge::KEY].as_str().is_some_and(&ours);
-            let command = entry["command"].as_str();
-            let command = command.is_some_and(|command| same(Path::new(command), program));
-            key && command
-                && entry["args"] == json!([bridge::ARG, place])
-                && as_made(agent, &entry, place)
-                && unkeyed(&entry) == *made
+            let Some(named) = renamed_in(agent, text, from)? else {
+                return Ok(None);
+            };
+            if !moves {
+                return Ok(Some(named));
+            }
+            let helper = Helper {
+                program: program.into(),
+                place: place.into(),
+                key,
+            };
+            Ok(Some(
+                changed(agent, &named, Some(&helper))?.unwrap_or(named),
+            ))
         };
         let there = file::look(file).ok().flatten();
         let text = there
             .as_deref()
             .and_then(|text| std::str::from_utf8(text).ok());
-        let Some(text) = text.filter(|text| is_ours(text)) else {
-            continue;
-        };
-        if let Err(why) = renamed_in(agent, text, from) {
-            warn!(agent = agent.name(), %why, "An older entry of this app stays");
-            continue;
+        match text.map(&make) {
+            None | Some(Ok(None)) => continue,
+            Some(Err(why)) => {
+                warn!(agent = agent.name(), %why, "An older entry of this app stays");
+                continue;
+            }
+            Some(Ok(Some(_))) => {}
         }
         // Only if it is still ours when it is written.
-        let make = |text: &str| match is_ours(text) {
-            true => renamed_in(agent, text, from),
-            false => Ok(None),
-        };
         let settings = Settings::at(agent, file.clone(), &folders.home);
-        match settings.and_then(|settings| settings.change_alone(make)) {
+        match settings.and_then(|settings| settings.change_alone(&make)) {
             Ok(None) => {}
-            Ok(Some(_)) => {
+            Ok(Some(was)) => {
                 info!(
                     agent = agent.name(),
                     "An older entry of this app has its name"
                 );
                 renamed += 1;
+                let after = std::str::from_utf8(&was.after).ok();
+                let after = after.and_then(|after| whole(agent, after));
+                let moved = moved_to(made, (program, place));
+                if after.is_some_and(|after| unkeyed(&after) == moved) && moved != *made {
+                    *made = moved;
+                    renewed = true;
+                }
             }
             Err(error) => warn!(
                 agent = agent.name(),
@@ -854,7 +1028,7 @@ fn take_over_from(
             ),
         }
     }
-    renamed
+    (renamed, renewed.then_some(record))
 }
 
 /// The settings `text` with the entry `from` called as this program's.
@@ -2349,7 +2523,10 @@ mod tests {
     }
 
     /// The uninstaller's way out, where the other build's entry is just like
-    /// this one's but for its name.
+    /// this one's but for its name. Beside a Dev build the installed app's has
+    /// its own key and program too: one with this connection's key is an older
+    /// Dev build's, which goes as well
+    /// ([`the_uninstaller_takes_out_an_older_entry_where_the_record_says`]).
     #[test]
     fn the_uninstaller_takes_out_only_this_builds_entry() {
         for (at, (agent, file, before)) in everyone().into_iter().enumerate() {
@@ -2362,7 +2539,19 @@ mod tests {
             add(agent, &folders, &ours).unwrap();
             let written = Written::of(agent, &folders, &ours.place);
             let text = std::fs::read_to_string(&file).unwrap();
-            let same = renamed(&text);
+            let installed_apps = Helper {
+                program: "/opt/other/EternalMonitor-host".into(),
+                place: "cd34".into(),
+                key: "ee".repeat(32),
+            };
+            let same = match DEVELOPER {
+                true => renamed(
+                    &changed(agent, &text, Some(&installed_apps))
+                        .unwrap()
+                        .unwrap(),
+                ),
+                false => renamed(&text),
+            };
             let both = match agent {
                 Agent::Codex => {
                     let table = same.find(&format!("[mcp_servers.{OTHER}]")).unwrap();
@@ -2446,17 +2635,25 @@ mod tests {
             |key: &str| key == self.ours.key
         }
 
+        /// The channel of the program that connected it, as the app finds it.
+        fn was_at(&self) -> impl Fn(&Path) -> Option<String> + '_ {
+            |old: &Path| (old == self.ours.program).then(|| self.ours.place.clone())
+        }
+
         /// The entry was taken over: as this build writes it, and nothing more.
         fn taken_over(&self, agent: Agent) -> usize {
             let written = Some(&self.written);
-            take_over_from(
+            let taken = take_over_from(
                 agent,
                 &self.folders,
                 written,
                 self.installed(),
+                &self.was_at(),
                 self.ours(),
                 OTHER,
-            )
+            );
+            assert_eq!(taken.1, None, "{agent:?}: the record stays as it is");
+            taken.0
         }
     }
 
@@ -2470,6 +2667,8 @@ mod tests {
         std::fs::write(&file, before).unwrap();
         let mut ours = helper();
         ours.program = dir.join("EternalMonitor-host");
+        // It is still there.
+        std::fs::write(&ours.program, "").unwrap();
         if agent == Agent::ClaudeCode {
             let text = changed(agent, before, Some(&ours)).unwrap().unwrap();
             let mut settings = parsed(&text);
@@ -2576,8 +2775,11 @@ mod tests {
                          ours: &dyn Fn(&str) -> bool| {
                 std::fs::write(&older.file, text).unwrap();
                 let beside = files_in(folder);
-                let taken = take_over_from(agent, folders, written, (program, place), ours, OTHER);
-                assert_eq!(taken, 0, "{agent:?}: {why}");
+                let was_at = older.was_at();
+                let installed = (program, place);
+                let taken =
+                    take_over_from(agent, folders, written, installed, &was_at, ours, OTHER);
+                assert_eq!(taken, (0, None), "{agent:?}: {why}");
                 assert_eq!(text_of(&older.file), text, "{agent:?}: {why}");
                 assert_eq!(files_in(folder), beside, "{agent:?}: {why}");
             };
@@ -2709,6 +2911,53 @@ mod tests {
                 installed,
                 &ours,
             );
+
+            // The program that connected it is gone now, and the app is
+            // elsewhere: still nothing that isn't proven goes along.
+            std::fs::remove_file(&older.ours.program).unwrap();
+            let new = older.dir.join("New/EternalMonitor-host");
+            let elsewhere = (&*new, "cd34");
+            type Case<'a> = (
+                &'a str,
+                &'a String,
+                &'a Folders,
+                &'a Written,
+                &'a dyn Fn(&str) -> bool,
+            );
+            let theirs = |_: &str| false;
+            let cases: [Case; 6] = [
+                ("the installed app's key", legacy, folders, written, &theirs),
+                ("not as the app left it", legacy, folders, &nothing, &ours),
+                ("an older record", legacy, folders, &older_record, &ours),
+                ("a later record", legacy, folders, &later, &ours),
+                ("someone changed it", &changed, folders, written, &ours),
+                ("this build has one", &both, folders, written, &ours),
+            ];
+            for (why, text, folders, written, ours) in cases {
+                let why = format!("{why}, the program gone");
+                stays(&why, text, folders, Some(written), elsewhere, ours);
+            }
+            if agent != Agent::Cursor {
+                let why = "another profile, the program gone";
+                stays(why, legacy, &moved, Some(written), elsewhere, &ours);
+            }
+            // Its channel wasn't the one of the program that is gone.
+            for channel in [None, Some("zz99")] {
+                std::fs::write(&older.file, legacy).unwrap();
+                let was_at = |_: &Path| channel.map(str::to_owned);
+                let ours = older.ours();
+                let taken = take_over_from(
+                    agent,
+                    folders,
+                    Some(written),
+                    elsewhere,
+                    &was_at,
+                    ours,
+                    OTHER,
+                );
+                assert_eq!(taken, (0, None), "{agent:?}: {channel:?}");
+                assert_eq!(text_of(&older.file), *legacy, "{agent:?}: {channel:?}");
+            }
             std::fs::remove_dir_all(&older.dir).unwrap();
         }
     }
@@ -2728,7 +2977,15 @@ mod tests {
                 before,
             );
             let (folders, written) = (&older.folders, Some(&older.written));
-            take_over(agent, folders, written, older.installed(), older.ours());
+            let taken = take_over(
+                agent,
+                folders,
+                written,
+                older.installed(),
+                &older.was_at(),
+                older.ours(),
+            );
+            assert_eq!(taken, None, "{agent:?}: the record stays as it is");
             let now = text_of(&older.file);
             let expected = if DEVELOPER {
                 &older.named
@@ -2873,6 +3130,359 @@ mod tests {
                 let entry = written(agent, &file).unwrap();
                 assert_eq!(entry["command"], *new.to_string_lossy(), "{agent:?}");
             }
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// `now` is `before` again, with the person's note beside it. Claude
+    /// Code's file is written as JSON writes it, with what it keeps besides.
+    fn is_as_before(agent: Agent, now: &str, before: &str) {
+        if agent == Agent::ClaudeCode {
+            let (now, before) = (parsed(now), parsed(before));
+            for kept in ["projects", "numStartups", "mcpServers"] {
+                assert_eq!(now[kept], before[kept], "{kept}");
+            }
+        } else {
+            let note = if comments(agent) { "// mine\n" } else { "" };
+            assert_eq!(now, format!("{note}{before}"), "{agent:?}");
+        }
+    }
+
+    /// `text` with an entry of this build's name for `helper`, as the app
+    /// writes it, or Claude Code's command.
+    fn with_entry(agent: Agent, text: &str, helper: &Helper) -> String {
+        let text = changed(agent, text, Some(helper)).unwrap().unwrap();
+        if agent != Agent::ClaudeCode {
+            return text;
+        }
+        let mut settings = parsed(&text);
+        settings["mcpServers"][NAME]["type"] = "stdio".into();
+        serde_json::to_string_pretty(&settings).unwrap()
+    }
+
+    /// An older Dev build's entry goes where the record says, without being
+    /// named as this build's first: also when the uninstaller has another
+    /// profile than the app, before the app was started again, and where this
+    /// build has an entry of its own beside it. The installed app's stays.
+    #[test]
+    fn the_uninstaller_takes_out_an_older_entry_where_the_record_says() {
+        for (at, (agent, file, before)) in with_claude_code().into_iter().enumerate() {
+            let older = older(agent, &format!("connect-out-older-{at}"), file, before);
+            let folder = older.file.parent().unwrap();
+            let (legacy, written) = (&older.legacy, Some(&older.written));
+            let out = |text: &str, folders: &Folders| {
+                std::fs::write(&older.file, text).unwrap();
+                let beside = files_in(folder);
+                let installed = older.installed();
+                let gone = remove_from(
+                    agent,
+                    folders,
+                    written,
+                    installed,
+                    older.ours(),
+                    Some(OTHER),
+                );
+                assert_eq!(gone, Ok(()), "{agent:?}");
+                assert_eq!(files_in(folder), beside, "{agent:?}: no copy");
+                let now = text_of(&older.file);
+                assert!(whole_named(agent, &now, OTHER).is_none(), "{agent:?} {now}");
+                let docs = |text: &str| whole_named(agent, text, "docs");
+                assert_eq!(docs(&now), docs(before), "{agent:?} {now}");
+                now
+            };
+            let mut elsewhere = older.folders.clone();
+            let profile = older.dir.join("Profile");
+            std::fs::create_dir_all(&profile).unwrap();
+            elsewhere.codex = Some(profile.clone());
+            elsewhere.gemini_home = Some(profile.clone());
+            elsewhere.claude_code = Some(profile);
+            for folders in [&older.folders, &elsewhere] {
+                let now = out(legacy, folders);
+                is_as_before(agent, &now, before);
+            }
+
+            // This build's name has the installed app's entry, or this
+            // installation's as well.
+            let installed_apps = Helper {
+                program: older.dir.join("Installed/EternalMonitor-host"),
+                place: "cd34".into(),
+                key: "ee".repeat(32),
+            };
+            let theirs = with_entry(agent, legacy, &installed_apps);
+            let now = out(&theirs, &older.folders);
+            assert_eq!(whole(agent, &now), whole(agent, &theirs), "{agent:?}");
+            let both = with_entry(agent, legacy, &older.ours);
+            let now = out(&both, &older.folders);
+            assert_eq!(whole(agent, &now), None, "{agent:?} {now}");
+            if let Some(copy) = &older.copy {
+                assert_eq!(text_of(copy), before, "{agent:?}: the older copy stays");
+            }
+            std::fs::remove_dir_all(&older.dir).unwrap();
+        }
+    }
+
+    /// Where an older Dev build's entry may be this installation's, but isn't
+    /// proven so, or can't be taken out, it stays letter for letter and the
+    /// record with it. The installed app's own entry stays, and that is no
+    /// failure.
+    #[test]
+    fn an_older_entry_that_is_not_proven_ours_stays_with_the_record() {
+        for (at, (agent, file, before)) in with_claude_code().into_iter().enumerate() {
+            let older = older(agent, &format!("connect-out-not-older-{at}"), file, before);
+            let folder = older.file.parent().unwrap();
+            let folders = &older.folders;
+            let (legacy, written) = (&older.legacy, &older.written);
+            let ours = older.ours();
+            let out = |text: &str,
+                       written: Option<&Written>,
+                       installed: (&Path, &str),
+                       ours: &dyn Fn(&str) -> bool| {
+                std::fs::write(&older.file, text).unwrap();
+                let beside = files_in(folder);
+                let gone = remove_from(agent, folders, written, installed, ours, Some(OTHER));
+                assert_eq!(text_of(&older.file), text, "{agent:?}");
+                assert_eq!(files_in(folder), beside, "{agent:?}");
+                gone
+            };
+            let installed = older.installed();
+            let other_program = older.dir.join("Other/EternalMonitor-host");
+            let other = (&*other_program, installed.1);
+            let theirs = out(legacy, Some(written), other, &|_: &str| false);
+            assert_eq!(theirs, Ok(()), "{agent:?}: the installed app's");
+
+            let changed = if agent == Agent::Codex {
+                format!("{legacy}enabled = false\n")
+            } else {
+                let plain = legacy.trim_start_matches("// mine\n");
+                let mut settings = parsed(plain);
+                settings["mcpServers"][OTHER]["disabled"] = true.into();
+                serde_json::to_string_pretty(&settings).unwrap()
+            };
+            let nothing = Written {
+                entries: vec![Value::Null],
+                ..written.clone()
+            };
+            let older_record = Written {
+                entries: Vec::new(),
+                ..written.clone()
+            };
+            let new_program = older.dir.join("New/EternalMonitor-host");
+            let moved = (&*new_program, "cd34");
+            for (why, text, written, installed) in [
+                ("someone changed it", &changed, Some(written), installed),
+                ("another copy's program", legacy, Some(written), other),
+                (
+                    "another copy's place",
+                    legacy,
+                    Some(written),
+                    (installed.0, "zz99"),
+                ),
+                ("not as the app left it", legacy, Some(&nothing), installed),
+                ("an older record", legacy, Some(&older_record), installed),
+                ("no record", legacy, None, installed),
+            ] {
+                let gone = out(text, written, installed, &ours);
+                assert!(gone.is_err(), "{agent:?}: {why}");
+            }
+            // It can't be written.
+            std::fs::write(&older.file, legacy).unwrap();
+            let rights = std::fs::metadata(&older.file).unwrap().permissions();
+            let mut read_only = rights.clone();
+            read_only.set_readonly(true);
+            std::fs::set_permissions(&older.file, read_only).unwrap();
+            let beside = files_in(folder);
+            let gone = remove_from(agent, folders, Some(written), installed, ours, Some(OTHER));
+            assert_eq!(gone, Err(Failed::ReadOnly), "{agent:?}");
+            assert_eq!(text_of(&older.file), *legacy, "{agent:?}");
+            assert_eq!(files_in(folder), beside, "{agent:?}");
+            std::fs::set_permissions(&older.file, rights).unwrap();
+            // The app was moved, and its program is gone: only the app itself
+            // proves it its own, at its next start.
+            std::fs::remove_file(&older.ours.program).unwrap();
+            let gone = out(legacy, Some(written), moved, &ours);
+            assert!(gone.is_err(), "{agent:?}: moved");
+            std::fs::remove_dir_all(&older.dir).unwrap();
+        }
+    }
+
+    /// An older Dev build connected the agent, and its program is gone: the
+    /// app was moved, or a new one is elsewhere. The entry gets this build's
+    /// name, program and place, and the record follows, so that the
+    /// uninstaller takes it out.
+    #[test]
+    fn an_older_entry_of_a_program_that_is_gone_moves_along() {
+        for (at, (agent, file, before)) in with_claude_code().into_iter().enumerate() {
+            let older = older(
+                agent,
+                &format!("connect-take-over-moved-{at}"),
+                file,
+                before,
+            );
+            std::fs::remove_file(&older.ours.program).unwrap();
+            let folder = older.file.parent().unwrap();
+            let beside = files_in(folder);
+            let new = older.dir.join("New/EternalMonitor-host");
+            let taken = take_over_from(
+                agent,
+                &older.folders,
+                Some(&older.written),
+                (&new, "cd34"),
+                &older.was_at(),
+                older.ours(),
+                OTHER,
+            );
+            let (1, Some(record)) = taken.clone() else {
+                panic!("{agent:?}: {taken:?}");
+            };
+            let moved = Helper {
+                program: new.clone(),
+                place: "cd34".into(),
+                key: older.ours.key.clone(),
+            };
+            let now = text_of(&older.file);
+            let expected = changed(agent, &older.named, Some(&moved)).unwrap().unwrap();
+            assert_eq!(now, expected, "{agent:?}");
+            assert_eq!(files_in(folder), beside, "{agent:?}: no copy");
+            assert_eq!(record.files, older.written.files);
+            let made = &record.entries[0];
+            assert_eq!(made["command"], *new.to_string_lossy(), "{agent:?}");
+            assert_eq!(made["args"], json!([bridge::ARG, "cd34"]), "{agent:?}");
+            assert_eq!(
+                made["env"][bridge::KEY],
+                Value::Null,
+                "no key in the record"
+            );
+            assert_eq!(*made, unkeyed(&whole(agent, &now).unwrap()), "{agent:?}");
+            let again = take_over_from(
+                agent,
+                &older.folders,
+                Some(&record),
+                (&new, "cd34"),
+                &older.was_at(),
+                older.ours(),
+                OTHER,
+            );
+            assert_eq!(again, (0, None), "{agent:?}: once");
+
+            let ours = older.ours();
+            remove_from(
+                agent,
+                &older.folders,
+                Some(&record),
+                (&new, "cd34"),
+                ours,
+                Some(OTHER),
+            )
+            .unwrap();
+            is_as_before(agent, &text_of(&older.file), before);
+            std::fs::remove_dir_all(&older.dir).unwrap();
+        }
+    }
+
+    /// The app gave the agent its new place, and the record of that couldn't
+    /// be saved. At the next start the record notes the entry as it is, only
+    /// where nothing says it may be somebody else's, and the uninstaller then
+    /// takes it out.
+    #[test]
+    fn an_entry_whose_new_place_the_record_missed_is_noted_again() {
+        for (at, (agent, file, before)) in everyone().into_iter().enumerate() {
+            let (dir, folders) = folder(&format!("connect-reconcile-{at}"));
+            let file = dir.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, before).unwrap();
+            let mut gone = helper();
+            gone.program = dir.join("gone");
+            add(agent, &folders, &gone).unwrap();
+            let record = Written::of(agent, &folders, &gone.place);
+            let (new, ours) = (dir.join("new"), |key: &str| key == gone.key);
+            let installed = (&*new, "cd34");
+            let mended = super::mend(agent, &folders, Some(&record), installed, ours);
+            let mended = mended.unwrap_or_else(|| panic!("{agent:?}"));
+            let was_at = |old: &Path| (old == gone.program).then(|| gone.place.clone());
+            let known = |folders: &Folders,
+                         record: &Written,
+                         installed: (&Path, &str),
+                         was_at: &dyn Fn(&Path) -> Option<String>,
+                         ours: &dyn Fn(&str) -> bool| {
+                reconcile(agent, folders, Some(record), installed, was_at, ours)
+            };
+            let noted = known(&folders, &record, installed, &was_at, &ours);
+            assert_eq!(noted.as_ref(), Some(&mended), "{agent:?}");
+            let again = known(&folders, &mended, installed, &was_at, &ours);
+            assert_eq!(again, None, "{agent:?}: nothing more");
+            assert!(remove_ours(agent, &folders, Some(&record), installed, ours).is_err());
+
+            // Where anything says otherwise the record stays as it is.
+            let elsewhere = dir.join("elsewhere");
+            let nothing = Written {
+                entries: vec![Value::Null],
+                ..record.clone()
+            };
+            let mut moved = folders.clone();
+            let profile = dir.join("Profile");
+            std::fs::create_dir_all(&profile).unwrap();
+            moved.codex = Some(profile.clone());
+            moved.copilot = Some(profile.clone());
+            moved.gemini_home = Some(profile);
+            let none = |_: &Path| -> Option<String> { None };
+            let zz = |_: &Path| Some("zz99".to_owned());
+            let theirs = |_: &str| false;
+            type Case<'a> = (
+                &'a str,
+                &'a Written,
+                (&'a Path, &'a str),
+                &'a dyn Fn(&Path) -> Option<String>,
+                &'a dyn Fn(&str) -> bool,
+            );
+            let cases: [Case; 6] = [
+                ("no channel known", &record, installed, &none, &ours),
+                ("another channel", &record, installed, &zz, &ours),
+                ("another key", &record, installed, &was_at, &theirs),
+                (
+                    "another program",
+                    &record,
+                    (&*elsewhere, "cd34"),
+                    &was_at,
+                    &ours,
+                ),
+                ("another place", &record, (&*new, "zz99"), &was_at, &ours),
+                (
+                    "not as the app left it",
+                    &nothing,
+                    installed,
+                    &was_at,
+                    &ours,
+                ),
+            ];
+            for (why, record, installed, was_at, ours) in cases {
+                let noted = known(&folders, record, installed, was_at, ours);
+                assert_eq!(noted, None, "{agent:?}: {why}");
+            }
+            if matches!(agent, Agent::Codex | Agent::VsCode | Agent::GeminiCli) {
+                let noted = known(&moved, &record, installed, &was_at, &ours);
+                assert_eq!(noted, None, "{agent:?}: another profile");
+            }
+            // The program it had is there again: another copy's, say.
+            std::fs::write(&gone.program, "").unwrap();
+            assert_eq!(known(&folders, &record, installed, &was_at, &ours), None);
+            std::fs::remove_file(&gone.program).unwrap();
+            // Someone changed it since.
+            let text = text_of(&file);
+            let changed = match agent {
+                Agent::Codex => format!("{text}enabled = false\n"),
+                _ => {
+                    let mut settings = parsed(&text);
+                    settings["mcpServers"][NAME]["disabled"] = true.into();
+                    settings.to_string()
+                }
+            };
+            std::fs::write(&file, &changed).unwrap();
+            assert_eq!(known(&folders, &record, installed, &was_at, &ours), None);
+            std::fs::write(&file, &text).unwrap();
+
+            let noted = known(&folders, &record, installed, &was_at, &ours).unwrap();
+            remove_ours(agent, &folders, Some(&noted), installed, ours).unwrap();
+            assert_eq!(text_of(&file), before, "{agent:?}");
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }

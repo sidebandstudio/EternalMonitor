@@ -701,14 +701,19 @@ mod tests {
 
     /// The installed app and a Dev build were both connected, and the other
     /// one's entry is just like this one's but for its name. The uninstaller
-    /// takes out only this build's, also Claude Code's.
+    /// takes out only this build's, also Claude Code's. Beside a Dev build the
+    /// installed app's entry has its own key and program: one with this
+    /// connection's key is an older Dev build's, and goes too
+    /// ([`an_older_dev_builds_entry_goes_only_where_it_is_proven`]).
     #[test]
     fn the_other_builds_entry_stays_even_when_it_is_the_same() {
-        let other = if crate::build_identity::DEVELOPER {
+        let dev = crate::build_identity::DEVELOPER;
+        let other = if dev {
             "eternalmonitor"
         } else {
             "eternalmonitor-dev"
         };
+        let (their_key, their_program) = ("ee".repeat(32), "/opt/other/EternalMonitor-host");
         let used = Used::new("clean-up-other-build");
         used.connect_everyone();
         let json_files = [
@@ -723,9 +728,13 @@ mod tests {
         let parse = |name: &str| serde_json::from_str::<serde_json::Value>(&read(name)).unwrap();
         for name in json_files {
             let mut doc = parse(name);
-            let ours = doc["mcpServers"][NAME].clone();
-            assert!(ours.is_object(), "{name}");
-            doc["mcpServers"][other] = ours;
+            let mut theirs = doc["mcpServers"][NAME].clone();
+            assert!(theirs.is_object(), "{name}");
+            if dev {
+                theirs["env"]["ETERNAL_AGENT_KEY"] = their_key.clone().into();
+                theirs["command"] = their_program.into();
+            }
+            doc["mcpServers"][other] = theirs;
             std::fs::write(used.dir.join(name), doc.to_string()).unwrap();
         }
         let codex = ".codex/config.toml";
@@ -734,7 +743,12 @@ mod tests {
             format!("[mcp_servers.{NAME}]"),
             format!("[mcp_servers.{other}]"),
         );
-        let table = text[text.find(&ours).unwrap()..].replacen(&ours, &theirs, 1);
+        let mut table = text[text.find(&ours).unwrap()..].replacen(&ours, &theirs, 1);
+        if dev {
+            table = table.replace(&helper().key, &their_key);
+            table = table.replace(&format!("\"{OURS}\""), &format!("\"{their_program}\""));
+            assert!(!table.contains(OURS), "{table}");
+        }
         std::fs::write(used.dir.join(codex), format!("{text}\n{table}")).unwrap();
         let before: Vec<_> = json_files
             .iter()
@@ -752,6 +766,98 @@ mod tests {
         let text = read(codex);
         assert!(!text.contains(&ours), "{text}");
         assert!(text.contains(&table), "{text}");
+    }
+
+    /// A Dev build before it had a name of its own connected agents under
+    /// the installed app's. A Dev build's uninstaller takes such an entry out
+    /// where the record says, though its own profile is another (no
+    /// `CODEX_HOME`) and the app never started again to name it as its own.
+    /// One that may be this installation's but isn't proven so stays, and so
+    /// does the agent in the record. The installed app's uninstaller leaves a
+    /// Dev build's entries.
+    #[test]
+    fn an_older_dev_builds_entry_goes_only_where_it_is_proven() {
+        let dev = crate::build_identity::DEVELOPER;
+        let other = if dev {
+            "eternalmonitor"
+        } else {
+            "eternalmonitor-dev"
+        };
+        let as_older = |text: String| {
+            let json = text.replace(&format!("\"{NAME}\""), &format!("\"{other}\""));
+            json.replace(
+                &format!("[mcp_servers.{NAME}]"),
+                &format!("[mcp_servers.{other}]"),
+            )
+        };
+        for changed in [false, true] {
+            let used = Used::new(&format!("clean-up-older-dev-{changed}"));
+            let codex = used.dir.join("moved-codex");
+            let app = used.moved(&codex, &used.dir.join("moved-claude"));
+            std::fs::create_dir_all(used.dir.join(".cursor")).unwrap();
+            // With the channel the app has.
+            let mut ours = helper();
+            let person = &used.person;
+            ours.place =
+                crate::agents::channel::place_for(&person.program, &person.settings).unwrap();
+            let agents = Agents::default();
+            agents.open(&person.settings, String::new());
+            for (agent, folders) in [
+                (Agent::Claude, &person.agents),
+                (Agent::Codex, &app),
+                (Agent::Cursor, &person.agents),
+            ] {
+                connect::add(agent, folders, &ours).unwrap();
+                agents.connected(agent, &ours.key);
+                let written = connect::Written::of(agent, folders, &ours.place);
+                agents.wrote(agent, &ours.key, written);
+            }
+            let cursor = used.dir.join(".cursor/mcp.json");
+            let files = [
+                used.claude.clone(),
+                cursor.clone(),
+                codex.join("config.toml"),
+            ];
+            let read = |file: &Path| std::fs::read_to_string(file).unwrap();
+            for file in &files {
+                assert!(read(file).contains(OURS), "{file:?}");
+                std::fs::write(file, as_older(read(file))).unwrap();
+            }
+            if changed {
+                let mut doc: serde_json::Value = serde_json::from_str(&read(&cursor)).unwrap();
+                doc["mcpServers"][other]["disabled"] = true.into();
+                std::fs::write(&cursor, doc.to_string()).unwrap();
+            }
+            let before = files.clone().map(|file| read(&file));
+
+            let code = clean_up(&used.person, &mut Fake::default(), false);
+            let after = files.clone().map(|file| read(&file));
+            assert_eq!(used.seen(), "", "no command was started");
+            if !dev {
+                assert_eq!(code, 0, "{changed}");
+                assert_eq!(used.connected(), [], "{changed}");
+                assert_eq!(after, before, "{changed}: the Dev build's");
+                continue;
+            }
+            for (file, (now, was)) in files.iter().zip(after.iter().zip(&before)) {
+                match changed && *file == cursor {
+                    true => assert_eq!(now, was, "{file:?}: someone changed it"),
+                    false => assert!(!now.contains(OURS), "{file:?} {now}"),
+                }
+            }
+            assert_eq!(used.claude_says()["mcpServers"], json!({"other": {}}));
+            assert_eq!(read(&codex.join("config.toml")), "a = 1\n");
+            match changed {
+                true => {
+                    assert_eq!(code, LEFT_SOMETHING);
+                    assert_eq!(used.connected(), [Agent::Cursor]);
+                }
+                false => {
+                    assert_eq!(code, 0);
+                    assert_eq!(used.connected(), []);
+                }
+            }
+        }
     }
 
     /// The app had other folders in its environment than the uninstaller.

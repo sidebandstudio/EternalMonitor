@@ -553,20 +553,38 @@ impl Agents {
 
     /// Gives connected agents this program's new place, if it was moved. A Dev
     /// build also takes over what an older one wrote under the installed app's
-    /// name ([`connect::take_over`]).
+    /// name ([`connect::take_over`]). And where the app did that before, and
+    /// the record of it couldn't be saved, the record notes the entry as it is
+    /// now ([`connect::reconcile`]).
     pub fn mend(&self, folders: &connect::Folders, program: &std::path::Path) {
-        let (agents, place) = {
+        let (agents, place, settings) = {
             let state = self.0.lock();
-            (state.record.agents.clone(), state.place.clone())
+            let settings = state.path.as_ref().and_then(|path| path.parent());
+            let settings = settings.map(std::path::Path::to_owned);
+            (state.record.agents.clone(), state.place.clone(), settings)
         };
+        // The channel the app had at another program.
+        let was_at = |old: &std::path::Path| channel::place_for(old, settings.as_deref()?);
+        let installed = (program, place.as_str());
         for (agent, connection) in agents {
             let ours = |key: &str| connection.has(key);
-            let written = connection.written.as_ref();
-            connect::take_over(agent, folders, written, (program, &place), ours);
-            let Some(mended) = connect::mend(agent, folders, written, (program, &place), ours)
-            else {
+            let mut noted = connection.written.clone();
+            if let Some(now) =
+                connect::reconcile(agent, folders, noted.as_ref(), installed, &was_at, ours)
+            {
+                noted = Some(now);
+            }
+            if let Some(now) =
+                connect::take_over(agent, folders, noted.as_ref(), installed, &was_at, ours)
+            {
+                noted = Some(now);
+            }
+            if let Some(now) = connect::mend(agent, folders, noted.as_ref(), installed, ours) {
+                noted = Some(now);
+            }
+            if noted == connection.written {
                 continue;
-            };
+            }
             // The uninstaller still knows it. Not if it was disconnected
             // meanwhile, or connected again.
             let mut state = self.0.lock();
@@ -575,7 +593,7 @@ impl Agents {
                 continue;
             };
             if now.written == connection.written {
-                now.written = Some(mended);
+                now.written = noted;
                 state.save();
             }
         }

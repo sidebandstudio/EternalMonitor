@@ -1271,10 +1271,11 @@ fn only_this_user_may_open_the_socket_file() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A made-up home with Cursor in it, where an app at `program` connected it.
+/// A made-up home with Cursor in it, where an app at `program` with the
+/// channel `place` connected it.
 fn cursor_connected(
     dir: &std::path::Path,
-    program: &std::path::Path,
+    (program, place): (&std::path::Path, &str),
 ) -> (connect::Folders, Agents) {
     let home = dir.join("home");
     let folders = connect::Folders {
@@ -1290,10 +1291,10 @@ fn cursor_connected(
     )
     .unwrap();
     let agents = Agents::default();
-    agents.open(dir, "ab12".into());
+    agents.open(dir, place.into());
     let helper = connect::Helper {
         program: program.into(),
-        place: "ab12".into(),
+        place: place.into(),
         key: "0f".repeat(32),
     };
     agents.connected(Agent::Cursor, &helper.key);
@@ -1314,7 +1315,7 @@ fn servers(folders: &connect::Folders) -> Value {
 #[test]
 fn moving_the_app_keeps_the_record_of_its_entry() {
     let dir = folder("agents-mended-record");
-    let (folders, agents) = cursor_connected(&dir, &dir.join("gone"));
+    let (folders, agents) = cursor_connected(&dir, (&dir.join("gone"), "ab12"));
     let new = dir.join("new");
     agents.mend(&folders, &new);
     let written = agents.connection(Agent::Cursor).unwrap().written.unwrap();
@@ -1349,7 +1350,7 @@ fn a_dev_build_takes_over_its_older_entry_at_the_start() {
     };
     let dir = folder("agents-take-over");
     let program = dir.join("EternalMonitor-host");
-    let (folders, agents) = cursor_connected(&dir, &program);
+    let (folders, agents) = cursor_connected(&dir, (&program, "ab12"));
     let file = folders.home.join(".cursor/mcp.json");
     let named = std::fs::read_to_string(&file).unwrap();
     let older = named.replace(&format!("\"{}\"", connect::NAME), &format!("\"{other}\""));
@@ -1362,5 +1363,117 @@ fn a_dev_build_takes_over_its_older_entry_at_the_start() {
         false => assert_eq!(now, older),
     }
     assert_eq!(std::fs::read_to_string(dir.join(RECORD)).unwrap(), record);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The app at `program` starts with the record in `dir`, as at the start.
+fn started(dir: &std::path::Path, folders: &connect::Folders, program: &std::path::Path) -> Agents {
+    let agents = Agents::default();
+    agents.open(dir, channel::place_for(program, dir).unwrap());
+    agents.mend(folders, program);
+    agents
+}
+
+/// Takes the entry out as the uninstaller does, with the record on the disk.
+fn uninstalled(
+    dir: &std::path::Path,
+    folders: &connect::Folders,
+    program: &std::path::Path,
+) -> bool {
+    let agents = Agents::default();
+    agents.open(dir, String::new());
+    let connection = agents.connection(Agent::Cursor).unwrap();
+    let place = channel::place_for(program, dir).unwrap();
+    let ours = |key: &str| connection.has(key);
+    let written = connection.written.as_ref();
+    connect::remove_ours(Agent::Cursor, folders, written, (program, &place), ours).is_ok()
+}
+
+/// The app was moved and gave the agent its new place, but the record of
+/// that couldn't be saved. At the next start the record notes it, so that the
+/// uninstaller still takes the entry out.
+#[test]
+fn a_move_that_the_record_missed_is_noted_at_the_next_start() {
+    let dir = folder("agents-unsaved-move");
+    let gone = dir.join("gone/EternalMonitor-host");
+    let place = channel::place_for(&gone, &dir).unwrap();
+    let (folders, _) = cursor_connected(&dir, (&gone, &place));
+    let path = dir.join(RECORD);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let new = dir.join("new/EternalMonitor-host");
+    let moved = Agents::default();
+    moved.open(&dir, channel::place_for(&new, &dir).unwrap());
+    // Nothing can be put in the place of a folder.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    moved.mend(&folders, &new);
+    assert!(moved.unsaved());
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, &saved).unwrap();
+    let mended = servers(&folders);
+    let command = &mended[connect::NAME]["command"];
+    assert_eq!(
+        *command,
+        *new.to_string_lossy(),
+        "the entry has the new place"
+    );
+    assert!(
+        !uninstalled(&dir, &folders, &new),
+        "the record didn't know it"
+    );
+
+    let again = started(&dir, &folders, &new);
+    assert!(!again.unsaved());
+    let written = again.connection(Agent::Cursor).unwrap().written.unwrap();
+    assert_eq!(written.entries[0]["command"], *new.to_string_lossy());
+    assert_ne!(std::fs::read_to_string(&path).unwrap(), saved);
+    assert!(uninstalled(&dir, &folders, &new));
+    let servers = servers(&folders);
+    assert!(servers.get(connect::NAME).is_none(), "{servers}");
+    assert!(servers["docs"].is_object(), "{servers}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An older Dev build connected Cursor under the installed app's name, and
+/// its program is gone: the app was moved. At the start a Dev build gives the
+/// entry its own name and place, and the record follows. The installed app
+/// leaves a Dev build's entry as it is.
+#[test]
+fn a_dev_build_takes_over_its_older_entry_of_a_program_that_is_gone() {
+    let dev = crate::build_identity::DEVELOPER;
+    let other = if dev {
+        "eternalmonitor"
+    } else {
+        "eternalmonitor-dev"
+    };
+    let dir = folder("agents-take-over-moved");
+    let gone = dir.join("gone/EternalMonitor-host");
+    let place = channel::place_for(&gone, &dir).unwrap();
+    let (folders, _) = cursor_connected(&dir, (&gone, &place));
+    let file = folders.home.join(".cursor/mcp.json");
+    let named = std::fs::read_to_string(&file).unwrap();
+    let older = named.replace(&format!("\"{}\"", connect::NAME), &format!("\"{other}\""));
+    std::fs::write(&file, &older).unwrap();
+    let record = std::fs::read_to_string(dir.join(RECORD)).unwrap();
+    let new = dir.join("new/EternalMonitor-host");
+    let started = started(&dir, &folders, &new);
+    let written = started.connection(Agent::Cursor).unwrap().written.unwrap();
+    if !dev {
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), older);
+        assert_eq!(std::fs::read_to_string(dir.join(RECORD)).unwrap(), record);
+        std::fs::remove_dir_all(&dir).unwrap();
+        return;
+    }
+    let servers = servers(&folders);
+    assert!(servers.get(other).is_none(), "{servers}");
+    let entry = &servers[connect::NAME];
+    assert_eq!(entry["command"], *new.to_string_lossy(), "{servers}");
+    let new_place = channel::place_for(&new, &dir).unwrap();
+    assert_eq!(entry["args"][1], new_place, "{servers}");
+    assert_eq!(written.entries[0]["command"], *new.to_string_lossy());
+    assert!(uninstalled(&dir, &folders, &new));
+    let servers = self::servers(&folders);
+    assert!(servers.get(connect::NAME).is_none(), "{servers}");
+    assert!(servers["docs"].is_object(), "{servers}");
     std::fs::remove_dir_all(&dir).unwrap();
 }

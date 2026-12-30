@@ -16,12 +16,12 @@ const SERVERS: &str = "mcp_servers";
 /// person's.
 pub fn changed(text: &str, helper: Option<&Helper>) -> Result<Option<String>, String> {
     let Some(helper) = helper else {
-        return without(text);
+        return removed(text, NAME);
     };
     if let Some(new) = renewed(text, helper)? {
         return Ok(Some(new));
     }
-    let without = without(text)?;
+    let without = removed(text, NAME)?;
     let mut new = without.unwrap_or_else(|| text.to_owned());
     let line_end = if new.contains("\r\n") { "\r\n" } else { "\n" };
     if !new.trim_start_matches('\u{feff}').is_empty() {
@@ -208,12 +208,18 @@ fn read(text: &str) -> Result<Document<&str>, String> {
 }
 
 fn ours<'a>(settings: &'a Document<&str>) -> Option<&'a Item> {
-    settings.get(SERVERS)?.as_table_like()?.get(NAME)
+    named(settings, NAME)
 }
 
-fn without(text: &str) -> Result<Option<String>, String> {
+fn named<'a>(settings: &'a Document<&str>, name: &str) -> Option<&'a Item> {
+    settings.get(SERVERS)?.as_table_like()?.get(name)
+}
+
+/// `text` without the entry called `name`, with all of its tables. `None`
+/// when there is none.
+pub fn removed(text: &str, name: &str) -> Result<Option<String>, String> {
     let settings = read(text)?;
-    let Some(ours) = ours(&settings) else {
+    let Some(ours) = named(&settings, name) else {
         return Ok(None);
     };
     let mut parts = Vec::new();
@@ -227,7 +233,7 @@ fn without(text: &str) -> Result<Option<String>, String> {
     }
     rest += &text[from..];
     let gone = read(&rest)?;
-    match self::ours(&gone) {
+    match named(&gone, name) {
         None => Ok(Some(rest)),
         Some(_) => Err("the entry is written in parts".into()),
     }

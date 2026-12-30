@@ -26,7 +26,7 @@ pub fn changed(
     let empty = text[start..].trim().is_empty();
     let settings = if empty { "{}" } else { &text[start..] };
     let new = match entry {
-        None => without(settings, comments)?,
+        None => without(settings, NAME, comments)?,
         Some(entry) if of(settings, comments).is_some_and(|there| there.is_object()) => {
             let mut new = settings.to_owned();
             for part in [&["command"][..], &["args"], &["env", bridge::KEY]] {
@@ -41,8 +41,20 @@ pub fn changed(
     Ok(new.map(|new| [&text[..start], &new].concat()))
 }
 
-/// `settings` without this program's entry, or `None` if there is none.
-fn without(settings: &str, comments: bool) -> Result<Option<String>, String> {
+/// `text` without the entry called `name`, and nothing else changed. `None`
+/// when there is none.
+pub fn removed(text: &str, name: &str, comments: bool) -> Result<Option<String>, String> {
+    let start = text.len() - text.trim_start_matches('\u{feff}').len();
+    let settings = &text[start..];
+    if settings.trim().is_empty() {
+        return Ok(None);
+    }
+    let new = without(settings, name, comments)?;
+    Ok(new.map(|new| [&text[..start], &new].concat()))
+}
+
+/// `settings` without the entry `name`, or `None` if there is none.
+fn without(settings: &str, name: &str, comments: bool) -> Result<Option<String>, String> {
     let plain = plain(settings, comments);
     let root = Object::read(&plain)?;
     let Some(member) = root.member(SERVERS) else {
@@ -51,7 +63,7 @@ fn without(settings: &str, comments: bool) -> Result<Option<String>, String> {
     let all = member.value.clone();
     let servers = Object::read(&plain[all.clone()]).map_err(|_| no_object())?;
     let here = (&plain[all.clone()], &settings[all.clone()]);
-    let gone = servers.without(here, NAME);
+    let gone = servers.without(here, name);
     Ok(gone.map(|(gone, rest)| put(settings, moved(gone, all.start), &rest)))
 }
 
