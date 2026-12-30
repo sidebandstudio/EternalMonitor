@@ -1088,6 +1088,13 @@ fn run_encode_loop(
 
                     let (timestamp, sequence) =
                         encoder.packet_origin((raw_frame.timestamp, raw_frame.frame_number));
+                    #[cfg(windows)]
+                    if is_keyframe
+                        && encoder.opened_encoder.ends_with("_nvenc")
+                        && tx.capacity() > 0
+                    {
+                        *shared.desktop_key_picture.lock() = Some(timestamp);
+                    }
                     let nal = NALUnit {
                         data: nal_data,
                         sequence,

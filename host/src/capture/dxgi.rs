@@ -4,6 +4,7 @@
 //! display reconciliation) stays in the parent module.
 
 mod hdr;
+mod settle;
 
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
@@ -345,6 +346,8 @@ fn run_active_capture_loop(
         // it, and the next pipeline wants it.
         return Ok(ActiveExit::Stop);
     }
+    *shared.display_monitor.lock() = None;
+    let mut last_white = None;
     info!("Desktop duplication active");
     note_gpu_outcome(&shared, Outcome::Worked);
     if !second_screen {
@@ -412,6 +415,7 @@ fn run_active_capture_loop(
     let mut dirty_rect_buf: Vec<RECT> = Vec::with_capacity(64);
     // Time of the last frame handed downstream — drives the idle keepalive (T1d).
     let mut last_send = Instant::now();
+    let mut published = false;
     let mut last_look: Option<Instant> = None;
 
     // Desktop Duplication never bakes the mouse cursor into the desktop image — it sends
@@ -525,6 +529,10 @@ fn run_active_capture_loop(
         // it when the connected client's answer differs from the cache's.
         place = place_of(&cursor);
         let draws_pointer = pointer_apart(shared.client_draws_pointer(), place);
+        if !client_connected(&shared) || !picture.real() || last_frame_has_pointer == draws_pointer
+        {
+            published = false;
+        }
         if picture.seen_image && last_frame_has_pointer == draws_pointer {
             let mut pixel_buf = frame_buffer(frame_bytes);
             // A lost duplication goes to the handler below, which keeps the
@@ -754,12 +762,13 @@ fn run_active_capture_loop(
                         }
                         if skip == Acquired::PointerOnly
                             && client_connected(&shared)
-                            && keepalive_due(
+                            && keepalive_allowed(picture.real(), second_screen)
+                            && (keepalive_due(
                                 last_send.elapsed(),
                                 shared.force_next_idr.load(Ordering::SeqCst),
                                 picture.real(),
-                            )
-                            && keepalive_allowed(picture.real(), second_screen)
+                            ) || (picture.real()
+                                && settle::due(last_send, &shared.desktop_key_picture)))
                         {
                             resend_last_frame(
                                 slot,
@@ -778,13 +787,13 @@ fn run_active_capture_loop(
                 let staged = stage_and_release(
                     || {
                         let Some(resource) = desktop_resource.as_ref() else {
-                            return Ok(false);
+                            return Ok(None);
                         };
                         let texture = match resource.cast::<ID3D11Texture2D>() {
                             Ok(texture) => texture,
                             Err(error) => {
                                 warn!(%error, "Failed to cast IDXGIResource to ID3D11Texture2D");
-                                return Ok(false);
+                                return Ok(None);
                             }
                         };
                         // The acquired image is authoritative if its dimensions
@@ -808,6 +817,7 @@ fn run_active_capture_loop(
                             row_bytes = (frame_width * 4) as usize;
                             frame_bytes = row_bytes * frame_height as usize;
                             spare = None;
+                            published = false;
                             last_frame = Arc::new(frame_buffer(frame_bytes));
                             picture.resized();
                             start_picture.duplicated(Instant::now());
@@ -821,15 +831,22 @@ fn run_active_capture_loop(
                             &device_context,
                             &texture,
                             &staging_texture,
-                        )?;
-                        Ok(true)
+                        )
+                        .map(Some)
                     },
                     || unsafe { dupl.ReleaseFrame() },
                 );
                 let frame_data =
                     read_back_image(&shared, generation, &mut picture.seen_image, || {
-                        if !staged? {
+                        let Some(white) = staged? else {
                             return Ok(None);
+                        };
+                        if last_white != Some(white)
+                            && super::capture_is_current(&shared, generation)
+                        {
+                            *shared.display_monitor.lock() =
+                                Some((generation, second_screen, white));
+                            last_white = Some(white);
                         }
                         let mut pixel_buf =
                             match spare.take().and_then(|arc| Arc::try_unwrap(arc).ok()) {
@@ -869,9 +886,29 @@ fn run_active_capture_loop(
                     }
                 };
 
-                if let Some(data) = frame_data {
+                'readback: {
+                    let Some(data) = frame_data else {
+                        break 'readback;
+                    };
                     picture.cached();
-                    if idle.on_frame(client_connected(&shared), now) == FrameUse::Publish {
+                    let watching = client_connected(&shared);
+                    if idle.on_frame(watching, now) == FrameUse::Publish {
+                        let duplicate =
+                            watching && published && settle::unchanged(&data, &last_frame);
+                        if duplicate {
+                            if settle::skip_duplicate(
+                                last_send,
+                                shared.force_next_idr.load(Ordering::SeqCst),
+                                &shared.desktop_key_picture,
+                            ) {
+                                // Reuse the readback buffer, but still pay this
+                                // round's frame budget at the common pace.wait.
+                                spare = Some(data);
+                                break 'readback;
+                            }
+                        } else if watching {
+                            published = true;
+                        }
                         if !super::note_frame(publisher, (frame_width, frame_height)) {
                             return Ok(ActiveExit::Stop);
                         }
@@ -881,7 +918,7 @@ fn run_active_capture_loop(
                             data: Arc::clone(&data),
                             width: frame_width,
                             height: frame_height,
-                            cached: false,
+                            cached: duplicate,
                         });
                         last_send = now;
                     } else if super::capture_is_current(&shared, generation) {
@@ -910,12 +947,13 @@ fn run_active_capture_loop(
                 // black before the first real frame, which is still a valid keyframe). A
                 // pending keyframe request is answered without waiting for the keepalive.
                 if client_connected(&shared)
-                    && keepalive_due(
+                    && keepalive_allowed(picture.real(), second_screen)
+                    && (keepalive_due(
                         last_send.elapsed(),
                         shared.force_next_idr.load(Ordering::SeqCst),
                         picture.real(),
-                    )
-                    && keepalive_allowed(picture.real(), second_screen)
+                    ) || (picture.real()
+                        && settle::due(last_send, &shared.desktop_key_picture)))
                 {
                     resend_last_frame(
                         slot,
@@ -982,6 +1020,8 @@ fn run_active_capture_loop(
                 // Windows refuses a second duplication of the same output.
                 duplication = None;
                 drop(mapper.take());
+                last_white = None;
+                *shared.display_monitor.lock() = None;
                 let mut last_code = e.code();
                 // Set while the last try was a driver call that did not
                 // return in time. The last try decides, as for errors.
@@ -1361,11 +1401,12 @@ fn device_lost(error: &windows::core::Error) -> bool {
 }
 
 /// A successful acquire owns exactly one frame, even when a resize or
-/// conversion fails. A missing texture still needs a release but no readback.
+/// conversion fails. None skips readback after release. Some(0) is a regular
+/// BGRA frame, and a positive value is the HDR desktop's SDR white in nits.
 fn stage_and_release(
-    stage: impl FnOnce() -> Result<bool, hdr::ReadError>,
+    stage: impl FnOnce() -> Result<Option<u32>, hdr::ReadError>,
     release: impl FnOnce() -> windows::core::Result<()>,
-) -> Result<bool, hdr::ReadError> {
+) -> Result<Option<u32>, hdr::ReadError> {
     use hdr::ReadError::{Frame, Surfaces};
     let staged = stage();
     let released = release();
@@ -1976,7 +2017,12 @@ mod tests {
     fn staging_releases_even_on_a_missing_frame_or_failed_resize() {
         use hdr::ReadError::Frame;
         use windows::Win32::Foundation::E_OUTOFMEMORY;
-        for staged in [Ok(true), Ok(false), Err(Frame(E_OUTOFMEMORY.into()))] {
+        for staged in [
+            Ok(Some(0)),
+            Ok(Some(180)),
+            Ok(None),
+            Err(Frame(E_OUTOFMEMORY.into())),
+        ] {
             let mut releases = 0;
             let expected = staged.as_ref().ok().copied();
             let result = stage_and_release(
@@ -2011,7 +2057,7 @@ mod tests {
             || Err(E_FAIL.into()),
         );
         assert!(matches!(result, Err(Frame(e)) if e.code() == E_FAIL));
-        for staged in [Ok(true), Err(Surfaces(DXGI_ERROR_ACCESS_LOST.into()))] {
+        for staged in [Ok(Some(180)), Err(Surfaces(DXGI_ERROR_ACCESS_LOST.into()))] {
             let result = stage_and_release(|| staged, || Err(DXGI_ERROR_ACCESS_LOST.into()));
             assert!(matches!(result, Err(Frame(e)) if e.code() == DXGI_ERROR_ACCESS_LOST));
         }
@@ -2038,7 +2084,7 @@ mod tests {
                 ),
                 (Err(Frame(code.into())), Ok(())),
                 (Err(Surfaces(E_OUTOFMEMORY.into())), Err(code.into())),
-                (Ok(true), Err(code.into())),
+                (Ok(Some(0)), Err(code.into())),
             ] {
                 let mut releases = 0;
                 let result = stage_and_release(

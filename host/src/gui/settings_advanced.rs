@@ -153,6 +153,10 @@ impl AnalyzerApp {
             },
         );
         if clicked {
+            #[cfg(windows)]
+            {
+                self.monitor.from_home = false;
+            }
             self.page = Page::Performance;
         }
     }

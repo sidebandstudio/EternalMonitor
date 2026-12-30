@@ -48,7 +48,10 @@ final class CameraModel: ObservableObject {
     }
 
     @Published private(set) var phase = Phase.idle {
-        didSet { StaysAwake.forCamera = phase.isFilming }
+        didSet {
+            StaysAwake.forCamera = phase.isFilming
+            if !phase.isFilming && previewExpanded { previewExpanded = false }
+        }
     }
     /// The PC that asks, and what the program there calls itself.
     private(set) var pc = ""
@@ -74,6 +77,8 @@ final class CameraModel: ObservableObject {
     var previewLayer: CameraPreviewLayer? { feed?.source.preview }
     /// How high the bar over the PC's screen is now, as large as its text.
     @Published var barHeight: CGFloat = 0
+    /// Keep the preview choice while another program's question replaces the bar.
+    @Published var previewExpanded = false
     /// What the bar takes of the bottom of the screen. The deck's keys end
     /// above it.
     var barRoom: CGFloat { phase.isFilming && barHeight > 0 ? barHeight + Self.barMargin : 0 }

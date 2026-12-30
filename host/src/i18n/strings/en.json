@@ -1365,5 +1365,14 @@
   "{number} devices were paired": "{number} devices were paired",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Not all yours? Show them and remove the one that isn't.",
   "Play on the PC too": "Play on the PC too",
-  "Play on the Mac too": "Play on the Mac too"
+  "Play on the Mac too": "Play on the Mac too",
+  "Live performance": "Live performance",
+  "Diagnostics": "Diagnostics",
+  "Run diagnostics": "Run diagnostics",
+  "Front camera": "Front camera",
+  "Rear camera": "Rear camera",
+  "Checks the stream for two seconds without starting the camera.": "Checks the stream for two seconds without starting the camera.",
+  "No new frames. Move a window and check again.": "No new frames. Move a window and check again.",
+  "Software encoding in use. Check your graphics driver.": "Software encoding in use. Check your graphics driver.",
+  "No device names, addresses or pairing codes.": "No device names, addresses or pairing codes."
 }

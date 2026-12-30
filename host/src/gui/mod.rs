@@ -77,6 +77,8 @@ mod settings_advanced;
 mod sign_in;
 mod star_ask;
 mod store_code;
+#[cfg(windows)]
+mod stream_monitor;
 mod streaming;
 mod tablet_monitor;
 #[cfg(all(debug_assertions, feature = "test-hooks"))]
@@ -475,6 +477,8 @@ impl History {
 /// Which "copy" button last succeeded, to show a check mark briefly.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Copied {
+    #[cfg(windows)]
+    Diagnostics,
     Address,
     Logs,
     Email,
@@ -618,6 +622,8 @@ pub struct AnalyzerApp {
     restart_refused: Option<Reason>,
     update_refused: bool,
     quit_ask: quit_ask::QuitAsk,
+    #[cfg(windows)]
+    monitor: stream_monitor::Dashboard,
     history: History,
     quality: QualityMeter,
     /// The logo for a scale and the window renderer's device it was made
@@ -891,6 +897,8 @@ impl AnalyzerApp {
             #[cfg(target_os = "macos")]
             quit: None,
             update_refused: false,
+            #[cfg(windows)]
+            monitor: stream_monitor::Dashboard::default(),
             history: History::new(),
             quality: QualityMeter::default(),
             logo: None,
@@ -1887,6 +1895,10 @@ impl eframe::App for AnalyzerApp {
         }
 
         self.draw_bar(ui, &snap);
+        #[cfg(windows)]
+        if self.page != Page::Performance {
+            self.monitor.leave();
+        }
         if self.page == Page::Settings {
             self.restart_bar(ui);
         }
@@ -2187,6 +2199,18 @@ impl AnalyzerApp {
                                             open = Some(Page::Settings);
                                         }
                                         self.help_menu(ui, snap);
+                                        #[cfg(windows)]
+                                        if self.welcome.is_none()
+                                            && widgets::tool_button(
+                                                ui,
+                                                Icon::Activity,
+                                                crate::i18n::tr("Live performance"),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.monitor.from_home = true;
+                                            open = Some(Page::Performance);
+                                        }
                                         if self.welcome.is_none() {
                                             self.whats_new_button(ui);
                                             self.small_update_button(ui);
@@ -2215,6 +2239,11 @@ impl AnalyzerApp {
             Page::Fix => return self.leave_fix(),
             Page::WhatsNew => return self.leave_whats_new(),
             Page::Changes => return self.leave_changes(),
+            #[cfg(windows)]
+            Page::Performance if self.monitor.from_home => {
+                self.monitor.from_home = false;
+                self.page = Page::Home;
+            }
             Page::Performance | Page::Agents => self.page = Page::Settings,
             Page::Obs => self.page = Page::Buttons,
             _ => self.page = Page::Home,

@@ -1,5 +1,5 @@
 //! Keeps the refresh rates of the PC's own monitors while the second screen
-//! is on.
+//! comes on and restores the primary rate when it goes off.
 //!
 //! Windows saves one arrangement for each set of screens. For the PC's with
 //! the second screen it may pick 60 Hz for a monitor that runs faster
@@ -16,8 +16,7 @@
 //! stays. A new rate without the second screen starts over.
 //!
 //! A game or a film player can run a monitor at another rate for now, which
-//! Windows doesn't save. That rate isn't the monitor's own, so it is left
-//! alone.
+//! Windows doesn't save. We never persist such a rate.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -161,7 +160,7 @@ pub fn put_back<M: Monitors>(monitors: &mut M, rates: &Rates, before: &[Monitor]
                 );
                 continue;
             }
-            match change(monitors, &now, &monitor, *hz) {
+            match change(monitors, &now, &monitor, *hz, true) {
                 Ok((after, saved)) => {
                     info!(%device, from, to = hz, saved, "Gave a monitor its refresh rate back");
                     now = after;
@@ -180,6 +179,97 @@ pub fn put_back<M: Monitors>(monitors: &mut M, rates: &Rates, before: &[Monitor]
             }
         }
         rates.note(&set, id, *hz);
+    }
+}
+
+/// The primary must have a known rate and its own unshared screen. The
+/// device name can change when Windows enumerates the screens again.
+#[cfg(any(windows, test))]
+fn primary(screens: &[Monitor]) -> Option<(&Monitor, u32)> {
+    let mut at_origin = screens.iter().filter(|m| m.place == (0, 0));
+    let m = at_origin.next()?;
+    let saved = m.saved?;
+    (!m.ipad
+        && at_origin.next().is_none()
+        && !m.id.is_empty()
+        && !m.device.is_empty()
+        && screens
+            .iter()
+            .filter(|other| other.device == m.device)
+            .count()
+            == 1
+        && m.hz > 1
+        && saved > 1)
+        .then_some((m, saved))
+}
+
+/// Only the iPad may have come or gone. Use monitor paths, not enumeration
+/// order, and leave a rearranged or resized desktop alone.
+#[cfg(any(windows, test))]
+fn same_pc(before: &[Monitor], screens: &[Monitor]) -> bool {
+    screens.iter().filter(|m| !m.ipad).count() == before.len()
+        && before.iter().all(|old| {
+            !old.ipad
+                && !old.id.is_empty()
+                && screens
+                    .iter()
+                    .filter(|m| {
+                        !m.ipad && m.id == old.id && m.place == old.place && m.size == old.size
+                    })
+                    .count()
+                    == 1
+        })
+}
+
+/// A successful Disable can return before Windows loads the old desktop's
+/// slower profile. Check once it has settled, still on the same driver turn.
+/// A temporary rate is eligible only if Windows saved it with the iPad and
+/// then went back to the exact old profile. Never save that rate ourselves.
+#[cfg(any(windows, test))]
+pub(crate) fn after_disable<M: Monitors>(
+    monitors: &mut M,
+    before: &[Monitor],
+    extended: &[Monitor],
+) {
+    let (Some((old, saved)), Some((active, _))) = (primary(before), primary(extended)) else {
+        return;
+    };
+    if extended.len() != before.len() + 1
+        || !same_pc(before, extended)
+        || active.passing()
+        || !same(active.hz, old.hz)
+        || (old.passing() && saved > old.hz)
+    {
+        return;
+    }
+
+    monitors.sleep(SETTLES);
+    let Some(now) = monitors.read() else { return };
+    let Some((current, _)) = primary(&now) else {
+        return;
+    };
+    if now.len() != before.len()
+        || !same_pc(before, &now)
+        || current.passing()
+        || current.hz >= old.hz
+        || same(current.hz, old.hz)
+        || (old.passing() && !same(saved, current.hz))
+    {
+        return;
+    }
+    // A profile or a device name still in flux isn't safe to change.
+    monitors.sleep(LOOK_EVERY);
+    if monitors.read().as_deref() != Some(&now) {
+        return;
+    }
+    let (device, from, to) = (&current.device, current.hz, old.hz);
+    match change(monitors, &now, current, to, !old.passing()) {
+        Ok((_, saved)) => {
+            info!(%device, from, to, saved, "Restored the primary refresh rate after Disable")
+        }
+        Err(error) => {
+            warn!(%device, from, to, ?error, "Could not restore the primary refresh rate after Disable")
+        }
     }
 }
 
@@ -202,6 +292,7 @@ fn change<M: Monitors>(
     now: &[Monitor],
     monitor: &Monitor,
     hz: u32,
+    keep: bool,
 ) -> Result<(Vec<Monitor>, bool), NotChanged> {
     monitors.check(monitor, hz).map_err(NotChanged::Refused)?;
     monitors
@@ -214,7 +305,7 @@ fn change<M: Monitors>(
     let mut left = SETTLES;
     loop {
         if let Some(after) = monitors.read().filter(|after| alike(after, &wanted)) {
-            let saved = monitors.apply(monitor, hz, true).is_ok();
+            let saved = keep && monitors.apply(monitor, hz, true).is_ok();
             return Ok((after, saved));
         }
         if left.is_zero() {
@@ -372,6 +463,8 @@ mod tests {
         keeps: bool,
         /// How many of the next reads after a change fail.
         blind: u32,
+        late_profile: Option<u32>,
+        next_profile: Option<u32>,
     }
 
     impl Desktop {
@@ -388,6 +481,8 @@ mod tests {
                 side_effect: |_| {},
                 keeps: true,
                 blind: 0,
+                late_profile: None,
+                next_profile: None,
             };
             desktop.save();
             desktop
@@ -455,7 +550,16 @@ mod tests {
             Some(now)
         }
 
-        fn sleep(&mut self, _: Duration) {}
+        fn sleep(&mut self, duration: Duration) {
+            let profile = if duration >= Duration::from_millis(600) {
+                self.late_profile.take()
+            } else {
+                self.next_profile.take()
+            };
+            if let Some(hz) = profile {
+                self.pick(LEFT, hz);
+            }
+        }
 
         fn check(&mut self, _monitor: &Monitor, hz: u32) -> Result<(), i32> {
             if hz <= self.highest {
@@ -479,6 +583,119 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    /// Start with the primary at `hz`, as either its own rate or a
+    /// temporary one. Windows loads the slower profile late on Disable.
+    fn cycle(hz: u32, saved: u32) -> (Desktop, Vec<Monitor>, Vec<Monitor>) {
+        let mut windows = Desktop::new();
+        windows.pick(LEFT, saved);
+        windows.now[0].hz = hz;
+        let before = windows.read().unwrap();
+        windows.turn_on(&Rates::default(), "ipad");
+        let extended = windows.read().unwrap();
+        windows.turn_off();
+        windows.pick(LEFT, hz);
+        windows.late_profile = Some(59);
+        windows.changes.clear();
+        (windows, before, extended)
+    }
+
+    #[test]
+    fn a_late_drop_after_disable_is_repaired_at_the_monitors_own_rate() {
+        for hz in [75, 144, 240] {
+            let (mut windows, before, mut extended) = cycle(hz, hz);
+            extended.reverse();
+            windows.now[0].device = "renumbered".into();
+            assert_eq!(windows.hz(LEFT), hz);
+            after_disable(&mut windows, &before, &extended);
+            assert_eq!(
+                windows.changes,
+                [(LEFT.into(), hz, false), (LEFT.into(), hz, true)]
+            );
+            assert_eq!(windows.read().unwrap()[0].saved, Some(hz));
+            assert_eq!(windows.hz(LEFT), hz);
+            assert_eq!(windows.hz(RIGHT), 500);
+        }
+    }
+
+    #[test]
+    fn a_temporary_high_rate_is_restored_but_never_saved() {
+        let (mut windows, before, extended) = cycle(165, 60);
+        after_disable(&mut windows, &before, &extended);
+        assert_eq!(windows.changes, [(LEFT.into(), 165, false)]);
+        let now = windows.read().unwrap();
+        assert_eq!((now[0].hz, now[0].saved), (165, Some(59)));
+    }
+
+    #[test]
+    fn an_unconfirmed_or_changed_rate_is_left_alone_on_disable() {
+        for (hz, saved, active, profile, returned) in [
+            (144, 144, 120, Some(120), 60), // picked while extended
+            (144, 144, 144, Some(60), 60),  // temporary while extended
+            (144, 144, 144, None, 60),
+            (144, 144, 144, Some(144), 165), // higher
+            (144, 144, 144, Some(144), 143), // rounding
+            (144, 60, 144, Some(144), 75),   // different profile
+            (50, 120, 50, Some(50), 24),     // temporary lower rate
+            (144, 144, 144, Some(144), 1),   // unknown rate
+        ] {
+            let (mut windows, before, mut extended) = cycle(hz, saved);
+            extended[0].hz = active;
+            extended[0].saved = profile;
+            windows.late_profile = Some(returned);
+            after_disable(&mut windows, &before, &extended);
+            assert!(windows.changes.is_empty());
+        }
+    }
+
+    #[test]
+    fn disable_requires_the_same_desktop_and_an_unshared_primary() {
+        let changes = |modify: fn(&mut Desktop, &mut Vec<Monitor>, &mut Vec<Monitor>)| {
+            let (mut windows, mut before, mut extended) = cycle(144, 144);
+            modify(&mut windows, &mut before, &mut extended);
+            after_disable(&mut windows, &before, &extended);
+            windows.changes
+        };
+        assert_eq!(changes(|_, b, _| b[0].saved = None), []);
+        assert_eq!(changes(|_, _, e| e.retain(|m| !m.ipad)), []);
+        assert_eq!(changes(|_, _, e| e[1].device = LEFT.into()), []);
+        assert_eq!(changes(|w, _, _| w.now[0].id = "another".into()), []);
+        assert_eq!(changes(|w, _, _| w.now[0].size.0 /= 2), []);
+        assert_eq!(changes(|w, _, _| w.now[1].place.0 += 1), []);
+        assert_eq!(changes(|w, _, _| w.now[1].place = (0, 0)), []);
+        assert_eq!(changes(|w, _, _| w.now.retain(|m| m.id == LEFT)), []);
+        assert_eq!(changes(|w, _, e| w.now = e.clone()), []);
+    }
+
+    #[test]
+    fn disable_leaves_a_changing_profile_or_temporary_mode_alone() {
+        let (mut windows, before, extended) = cycle(144, 144);
+        windows.next_profile = Some(120);
+        after_disable(&mut windows, &before, &extended);
+        assert_eq!(windows.hz(LEFT), 120);
+        assert!(windows.changes.is_empty());
+
+        windows.now[0].hz = 50;
+        after_disable(&mut windows, &before, &extended);
+        assert_eq!(windows.hz(LEFT), 50);
+        assert!(windows.changes.is_empty());
+    }
+
+    #[test]
+    fn disable_checks_support_and_undoes_unexpected_changes() {
+        let (mut windows, before, extended) = cycle(144, 144);
+        windows.highest = 120;
+        after_disable(&mut windows, &before, &extended);
+        assert!(windows.changes.is_empty());
+        windows.highest = 240;
+        windows.side_effect = |now| now[1].place.1 ^= 1;
+        after_disable(&mut windows, &before, &extended);
+        assert_eq!(
+            windows.changes,
+            [(LEFT.into(), 144, false), (LEFT.into(), 59, false)]
+        );
+        assert_eq!(windows.hz(LEFT), 59);
     }
 
     fn given(hz: u32) -> Vec<(String, u32, bool)> {

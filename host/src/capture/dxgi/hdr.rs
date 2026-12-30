@@ -265,12 +265,13 @@ pub(super) fn stage(
     ctx: &ID3D11DeviceContext,
     src: &ID3D11Texture2D,
     dst: &ID3D11Texture2D,
-) -> std::result::Result<(), ReadError> {
+) -> std::result::Result<u32, ReadError> {
     if let Some(mapper) = mapper {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         unsafe { src.GetDesc(&mut desc) };
         if desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT {
-            return mapper.convert(device, ctx, src, (desc.Width, desc.Height), dst);
+            mapper.convert(device, ctx, src, (desc.Width, desc.Height), dst)?;
+            return Ok((mapper.white.SDRWhiteLevel * 80 + 500) / 1000);
         }
         if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
             return Err(ReadError::Frame(
@@ -279,7 +280,7 @@ pub(super) fn stage(
         }
     }
     unsafe { ctx.CopyResource(dst, src) };
-    Ok(())
+    Ok(0)
 }
 
 #[cfg(test)]
@@ -334,7 +335,7 @@ mod tests {
         let result = stage_and_release(
             || {
                 create_staging(&device, 0, 1)?;
-                Ok(true)
+                Ok(Some(0))
             },
             || {
                 releases += 1;
@@ -407,7 +408,13 @@ mod tests {
         let dst = create_staging(device, width, height)?;
         // SAFETY: the input has exactly height rows at this pitch.
         unsafe { ctx.UpdateSubresource(&src, 0, None, bytes.as_ptr().cast(), pitch, 0) };
-        stage(mapper, device, &ctx, &src, &dst).expect("stage test frame");
+        let white = stage(mapper, device, &ctx, &src, &dst).expect("stage test frame");
+        if format == DXGI_FORMAT_R16G16B16A16_FLOAT {
+            let level = mapper.as_ref().unwrap().white.SDRWhiteLevel;
+            assert_eq!(white, (level * 80 + 500) / 1000);
+        } else {
+            assert_eq!(white, 0);
+        }
         let size = (width, height);
         let row = rotation.upright(size).0 as usize * 4;
         let mut pixels = vec![[0; 4]; (width * height) as usize];
@@ -574,12 +581,37 @@ mod tests {
             let gray = pixels[0][0];
             let brightest = pixels[1][0];
             assert!(gray.abs_diff(188) <= 1, "{pixels:?}");
-            assert!(brightest.abs_diff(250) <= 1, "{pixels:?}");
+            assert!(brightest.abs_diff(253) <= 1, "{pixels:?}");
             assert_eq!(pixels[0], [gray, gray, gray, 255]);
             assert_eq!(pixels[1], [brightest, brightest, brightest, 255]);
             assert_eq!(pixels[2], [0, gray, 0, 255]);
             assert_eq!(pixels[3], [brightest, 0, 0, 255]);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn hdr_keeps_light_dividers_visible_and_reserves_highlight_headroom() -> Result<()> {
+        // Two one-pixel dividers (sRGB 245 and 250) on a 180-nit white
+        // background, followed by 1.125x and 2x reference white in scRGB.
+        let row = [0x4080u16, 0x401c, 0x4080, 0x404d, 0x4080, 0x4110, 0x4480];
+        let bytes: Vec<_> = row
+            .into_iter()
+            .flat_map(|v| [v, v, v, 0x3c00])
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let result = render_row(DXGI_FORMAT_R16G16B16A16_FLOAT, &bytes, Some(2250))?;
+        let white = result[0][0];
+        assert_eq!(result[0], result[2]);
+        assert_eq!(result[0], result[4]);
+        for (divider, gray, min_gap) in [(result[1], 245, 8), (result[3], 250, 3)] {
+            assert!(divider[..3].iter().all(|c| c.abs_diff(gray) <= 1));
+            assert!(white.saturating_sub(divider[0]) >= min_gap, "{result:?}");
+        }
+        assert!(
+            white < result[5][0] && result[5][0] < result[6][0],
+            "{result:?}"
+        );
         Ok(())
     }
 
