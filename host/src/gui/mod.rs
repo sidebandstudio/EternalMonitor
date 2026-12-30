@@ -2577,30 +2577,18 @@ fn value_or_unknown(value: &str) -> &str {
 }
 
 pub fn detect_local_ip(listen_port: u16) -> String {
-    #[cfg(debug_assertions)]
-    if let Some(ip) = crate::network::test_address() {
-        let ip = ip.map_or_else(|| "unknown".to_string(), |ip| ip.to_string());
-        return format!("{ip}:{listen_port}");
-    }
-    // Primary: ask the OS which local interface would route toward a public address. This is the
-    // happy path on any machine with a normal default route.
-    if let Ok(addr) = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| {
-        s.connect("8.8.8.8:80")?;
-        s.local_addr()
-    }) {
-        let ip = addr.ip();
-        if !ip.is_unspecified() && !ip.is_loopback() {
-            return format!("{}:{}", ip, listen_port);
-        }
-    }
-
-    // Fallback: no default route (isolated LAN / no internet / blocked) — enumerate local
-    // adapters and use the first real LAN IPv4 so the displayed address and QR still work.
-    if let Some(ip) = first_lan_ipv4() {
-        return format!("{}:{}", ip, listen_port);
-    }
-
-    format!("unknown:{listen_port}")
+    let route = crate::network::default_route();
+    let ip = match crate::network::listed_home() {
+        Some(cards) => crate::network::automatic(&cards, route),
+        None => match route {
+            Some(std::net::IpAddr::V4(ip)) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip),
+            _ => first_lan_ipv4(),
+        },
+    };
+    ip.map_or_else(
+        || format!("unknown:{listen_port}"),
+        |ip| format!("{ip}:{listen_port}"),
+    )
 }
 
 /// Where iPads reach the stream: [`detect_local_ip`] when it listens on

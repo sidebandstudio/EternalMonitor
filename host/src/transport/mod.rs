@@ -1893,6 +1893,10 @@ fn follow_camera(shared: &SharedControl) {
 /// Tells a client that shows it what this computer is called and what kind it
 /// is. The next heartbeat repeats it, with a new name too.
 async fn send_computer(links: &TransportLinks, shared: &SharedControl) {
+    #[cfg(windows)]
+    if let Some((peer, datagram)) = crate::power::wake::current(shared) {
+        let _ = links.send_to(&datagram, peer).await;
+    }
     if !shared.session.lock().shows_computer() {
         return;
     }

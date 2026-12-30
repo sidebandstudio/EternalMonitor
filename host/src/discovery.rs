@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::thread;
 #[cfg(any(not(target_os = "macos"), test))]
 use std::time::Duration;
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(not(target_os = "macos"), test))]
 use std::time::Instant;
 
 #[cfg(not(target_os = "macos"))]
@@ -21,7 +21,7 @@ use crate::stats::PIPELINE_STATS;
 
 pub(crate) const SERVICE_TYPE: &str = "_eternaldisplay._udp.local.";
 const INSTANCE_NAME: &str = "EternalMonitor";
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(not(target_os = "macos"), test))]
 const RE_ADVERT_INTERVAL: Duration = Duration::from_secs(60);
 /// A re-advertisement with the addresses of the last logged one is logged
 /// once in this long, with how many there were. Every minute, it was one of
@@ -54,6 +54,182 @@ impl ReAdvertLog {
     }
 }
 
+/// Wake can leave the same address in place. In that case the daemon
+/// sees no interface change and peers can miss its announcement.
+#[cfg(not(target_os = "macos"))]
+static REFRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn network_changed() {
+    #[cfg(windows)]
+    crate::power::wake::invalidate();
+    address_changed();
+}
+
+/// The shown address can change even without an IP event, for example
+/// when the user selects a particular adapter in Settings.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn address_changed() {
+    if let Some(watch) = WATCH.lock().as_mut() {
+        *watch = Watch::checking(Instant::now());
+    }
+    REFRESH.store(true, std::sync::atomic::Ordering::Release);
+    #[cfg(windows)]
+    crate::firewall::network_changed();
+}
+
+#[cfg(not(target_os = "macos"))]
+fn refresh_due(changed: &std::sync::atomic::AtomicBool, renamed: bool, elapsed: Duration) -> bool {
+    changed.swap(false, std::sync::atomic::Ordering::AcqRel)
+        || renamed
+        || elapsed >= RE_ADVERT_INTERVAL
+}
+
+/// Registration is asynchronous. A successful enqueue alone doesn't
+/// mean an announcement was made, much less that a device heard it.
+#[cfg(any(not(target_os = "macos"), test))]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum Status {
+    Checking,
+    Ready,
+    Failed,
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+struct Watch {
+    status: Status,
+    until: Instant,
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+impl Watch {
+    fn checking(now: Instant) -> Self {
+        Self {
+            status: Status::Checking,
+            until: now + Duration::from_secs(8),
+        }
+    }
+
+    // Even a disconnected monitor can be followed by a wake or a change
+    // of address. Don't depend on another event to end that check.
+    fn status_at(&self, now: Instant) -> Status {
+        if now >= self.until {
+            Status::Failed
+        } else {
+            self.status
+        }
+    }
+
+    fn update(&mut self, now: Instant, result: Option<bool>) {
+        match result {
+            Some(true) => {
+                self.status = Status::Ready;
+                self.until = now + RE_ADVERT_INTERVAL + Duration::from_secs(15);
+            }
+            Some(false) => self.status = Status::Failed,
+            None => self.status = self.status_at(now),
+        }
+    }
+}
+
+/// mdns-sd reports a list of outgoing addresses on registration, and
+/// "hostname:interface name" for individual announcements after probing.
+#[cfg(any(windows, test))]
+fn matches_interface(detail: &str, ip: std::net::Ipv4Addr, name: &str) -> bool {
+    if let Some(list) = detail.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        list.split(',')
+            .any(|s| s.trim().parse::<std::net::Ipv4Addr>() == Ok(ip))
+    } else {
+        !name.is_empty()
+            && detail
+                .split_once(':')
+                .is_some_and(|(_, interface)| interface == name)
+    }
+}
+
+#[cfg(windows)]
+fn relevant(detail: &str) -> bool {
+    let shown = PIPELINE_STATS.lock().listen_addr.clone();
+    let Ok(addr) = shown.parse::<std::net::SocketAddrV4>() else {
+        return false;
+    };
+    let ip = *addr.ip();
+    if detail.starts_with('[') {
+        return matches_interface(detail, ip, "");
+    }
+    crate::network::adapters().is_some_and(|cards| {
+        cards.iter().any(|card| {
+            card.up && card.ipv4.contains(&ip) && matches_interface(detail, ip, &card.name)
+        })
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+static WATCH: Mutex<Option<Watch>> = Mutex::new(None);
+
+pub(crate) fn failed() -> bool {
+    #[cfg(not(target_os = "macos"))]
+    return WATCH
+        .lock()
+        .as_ref()
+        .is_some_and(|w| w.status_at(Instant::now()) == Status::Failed);
+    #[cfg(target_os = "macos")]
+    false
+}
+
+pub(crate) fn checking() -> bool {
+    #[cfg(not(target_os = "macos"))]
+    return WATCH
+        .lock()
+        .as_ref()
+        .is_some_and(|w| w.status_at(Instant::now()) == Status::Checking);
+    #[cfg(target_os = "macos")]
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
+fn announced(result: Option<bool>) {
+    let now = Instant::now();
+    let ready = {
+        let mut slot = WATCH.lock();
+        let watch = slot.get_or_insert_with(|| Watch::checking(now));
+        watch.update(now, result);
+        watch.status == Status::Ready
+    };
+    PIPELINE_STATS.lock().mdns_active = ready;
+}
+
+#[cfg(not(target_os = "macos"))]
+fn monitor(events: mdns_sd::Receiver<mdns_sd::DaemonEvent>) {
+    use mdns_sd::{DaemonEvent, RecvTimeoutError};
+    loop {
+        // Check the deadline even when waking didn't change an address.
+        let result = match events.recv_timeout(Duration::from_secs(1)) {
+            Ok(DaemonEvent::IpAdd(_) | DaemonEvent::IpDel(_)) => {
+                network_changed();
+                None
+            }
+            Ok(DaemonEvent::Announce(_, detail)) => {
+                #[cfg(windows)]
+                let relevant = relevant(&detail);
+                #[cfg(not(windows))]
+                let relevant = {
+                    let _ = detail;
+                    true
+                };
+                (relevant && !REFRESH.load(std::sync::atomic::Ordering::Acquire)).then_some(true)
+            }
+            Ok(DaemonEvent::Error(_)) => Some(false),
+            Err(RecvTimeoutError::Disconnected) => {
+                announced(Some(false));
+                return;
+            }
+            _ => None,
+        };
+        announced(result);
+    }
+}
+
 /// Registers the EternalMonitor service on the local network via mDNS/DNS-SD
 /// so the iOS app's NetworkScanner (NWBrowser) can discover it.
 ///
@@ -80,6 +256,7 @@ pub fn advertise_service(
     let mdns = match ServiceDaemon::new() {
         Ok(d) => d,
         Err(e) => {
+            announced(Some(false));
             error!(error = %e, "Failed to create mDNS daemon");
             return None;
         }
@@ -90,15 +267,18 @@ pub fn advertise_service(
 
     let mut names_seen = 0;
     computer.wait_for_change(&mut names_seen, Duration::ZERO);
-    let service_info = build_service_info(
+    let Some(service_info) = build_service_info(
         port,
         &host_fqdn,
         &instance_name,
         &computer.shown(),
         computer.proto(),
-    )?;
+    ) else {
+        announced(Some(false));
+        return None;
+    };
 
-    let full_name = service_info.get_fullname().to_string();
+    let events = mdns.monitor().ok();
     let initial_addrs: Vec<_> = service_info.get_addresses().iter().copied().collect();
     info!(
         service_type = SERVICE_TYPE,
@@ -109,23 +289,35 @@ pub fn advertise_service(
         "mDNS service registering — advertising on all non-loopback addresses"
     );
     if let Err(e) = mdns.register(service_info) {
+        announced(Some(false));
         error!(error = %e, "Failed to register mDNS service");
         return None;
     }
-    info!("mDNS service registered — iPad can now discover this host");
-    PIPELINE_STATS.lock().mdns_active = true;
+    *WATCH.lock() = Some(Watch::checking(Instant::now()));
+    let watching = events.and_then(|events| {
+        thread::Builder::new()
+            .name("mdns-status".into())
+            .spawn(move || monitor(events))
+            .ok()
+    });
+    if watching.is_none() {
+        announced(Some(false));
+    }
     watch_browsers(on_browse);
     *computer.mdns.lock() = Some(mdns.clone());
 
     let mdns_clone = mdns.clone();
     let host_fqdn_for_thread = host_fqdn.clone();
     let instance_for_thread = instance_name.clone();
-    let _ = full_name; // fullname only mattered for the old unregister cycle
     let mut log = ReAdvertLog::default();
+    let mut last = Instant::now();
     thread::spawn(move || loop {
-        if computer.wait_for_change(&mut names_seen, RE_ADVERT_INTERVAL) {
-            info!("mDNS announces this computer's new name");
+        // Coalesce the burst of removals and additions on a Wi-Fi change.
+        let renamed = computer.wait_for_change(&mut names_seen, Duration::from_secs(2));
+        if !refresh_due(&REFRESH, renamed, last.elapsed()) {
+            continue;
         }
+        last = Instant::now();
         let Some(info) = build_service_info(
             port,
             &host_fqdn_for_thread,
@@ -145,7 +337,10 @@ pub fn advertise_service(
                     info!(addrs = ?addrs, unchanged, "mDNS re-advertisement");
                 }
             }
-            Err(error) => warn!(error = %error, "mDNS re-advertisement register failed"),
+            Err(error) => {
+                announced(Some(false));
+                warn!(error = %error, "mDNS re-advertisement register failed");
+            }
         }
     });
 
@@ -719,6 +914,80 @@ mod tests {
         let info = build_service_info(9876, "PC.local.", "EternalMonitor (PC)", "PC", "2").unwrap();
         assert!(info.is_addr_auto());
         assert!(info.get_addresses().is_empty());
+    }
+
+    #[test]
+    fn discovery_waits_for_new_evidence_after_a_change() {
+        let start = Instant::now();
+        let mut watch = Watch::checking(start);
+        watch.update(start, Some(true));
+        assert_eq!(watch.status, Status::Ready);
+        watch.update(start + Duration::from_secs(75), None);
+        assert_eq!(watch.status, Status::Failed);
+        let back = start + Duration::from_secs(90);
+        watch = Watch::checking(back);
+        watch.update(back + Duration::from_secs(7), None);
+        assert_eq!(watch.status, Status::Checking);
+        watch.update(back + Duration::from_secs(8), None);
+        assert_eq!(watch.status, Status::Failed);
+    }
+
+    #[test]
+    fn checking_expires_even_if_the_monitor_has_stopped() {
+        let start = Instant::now();
+        let watch = Watch::checking(start);
+        assert_eq!(
+            watch.status_at(start + Duration::from_secs(8)),
+            Status::Failed
+        );
+    }
+
+    #[test]
+    fn a_tunnel_announcement_cannot_clear_a_wifi_timeout_or_finish_a_recheck() {
+        let start = Instant::now();
+        let at = |sec| start + Duration::from_secs(sec);
+        let ip = std::net::Ipv4Addr::new(192, 168, 1, 2);
+        let announcement = |detail| matches_interface(detail, ip, "home").then_some(true);
+        let mut watch = Watch::checking(start);
+        watch.update(start, announcement("monitor:home"));
+        assert_eq!(watch.status, Status::Ready);
+        watch.update(at(75), None);
+        assert_eq!(watch.status, Status::Failed);
+        watch.update(at(76), announcement("monitor:tunnel"));
+        assert_eq!(watch.status, Status::Failed);
+        // IP added, then deleted. Each change starts a new check.
+        for change in [77, 83] {
+            watch = Watch::checking(at(change));
+            watch.update(at(change + 1), announcement("monitor:tunnel"));
+            assert_eq!(watch.status, Status::Checking);
+        }
+        watch.update(at(85), announcement("monitor:home"));
+        assert_eq!(watch.status, Status::Ready);
+    }
+
+    #[test]
+    fn announcements_match_whole_addresses_or_interface_names() {
+        let ip = std::net::Ipv4Addr::new(192, 168, 1, 2);
+        assert!(matches_interface("[100.64.0.1, 192.168.1.2]", ip, "Wi-Fi"));
+        assert!(!matches_interface("[192.168.1.20]", ip, "Wi-Fi"));
+        assert!(matches_interface("host.local.:Wi-Fi", ip, "Wi-Fi"));
+        assert!(!matches_interface("host.local.:Wi-Fi 2", ip, "Wi-Fi"));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn wake_or_new_addresses_bring_the_next_announcement_forward() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let changed = AtomicBool::new(false);
+        let soon = Duration::from_secs(2);
+        assert!(!refresh_due(&changed, false, soon));
+        for _ in 0..3 {
+            changed.store(true, Ordering::Release);
+        }
+        assert!(refresh_due(&changed, false, soon));
+        assert!(!refresh_due(&changed, false, soon));
+        assert!(refresh_due(&changed, true, soon));
+        assert!(refresh_due(&changed, false, RE_ADVERT_INTERVAL));
     }
 
     /// The minute's re-advertisement is logged when its addresses change and

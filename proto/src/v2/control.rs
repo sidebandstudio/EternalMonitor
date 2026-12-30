@@ -82,6 +82,8 @@ pub const FEATURE_ONLY_DECK: u16 = 1 << 13;
 /// PC or a Mac, from a [`Computer`]. Without it, it knows the network name in
 /// [`HelloAck::host_name`] only.
 pub const FEATURE_COMPUTER: u16 = 1 << 14;
+/// The device understands [`Wake`] inside a paired v3 session.
+pub const FEATURE_WAKE: u16 = 1 << 15;
 pub const HOSTCAP_NACK: u16 = 1 << 0;
 pub const HOSTCAP_AUDIO: u16 = 1 << 1;
 pub const HOSTCAP_USB: u16 = 1 << 2;
@@ -1025,6 +1027,26 @@ pub struct Computer {
     pub name: String,
 }
 
+/// One physical adapter, or all zeros to forget an earlier reading.
+/// An unset bit means no or unknown. Neither bit promises a successful wake.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct Wake {
+    pub armed: bool,
+    pub sleep: bool,
+    pub prefix: u8,
+    pub ipv4: [u8; 4],
+    pub mac: [u8; 6],
+}
+
+impl std::fmt::Debug for Wake {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Wake")
+            .field("armed", &self.armed)
+            .field("sleep", &self.sleep)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Over a cable only the computer can call. This lets both sides say whether
 /// they want the call to become a session, without one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1083,6 +1105,7 @@ pub enum ControlMessage {
     DeviceState(DeviceState),
     Talk(Talk),
     Computer(Computer),
+    Wake(Wake),
 }
 
 impl ControlMessage {
@@ -1112,6 +1135,7 @@ impl ControlMessage {
             Self::DeviceState(_) => PacketType::DeviceState,
             Self::Talk(_) => PacketType::Talk,
             Self::Computer(_) => PacketType::Computer,
+            Self::Wake(_) => PacketType::Wake,
         }
     }
 }
@@ -1374,6 +1398,12 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
                 }
                 None => body.push(0),
             }
+        }
+        ControlMessage::Wake(wake) => {
+            body.push(u8::from(wake.armed) | (u8::from(wake.sleep) << 1));
+            body.push(wake.prefix);
+            body.extend_from_slice(&wake.ipv4);
+            body.extend_from_slice(&wake.mac);
         }
         ControlMessage::Computer(computer) => {
             let name = truncated(&computer.name, MAX_COMPUTER_NAME_LEN);
@@ -1827,6 +1857,20 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
             };
             ControlMessage::Talk(Talk { got, piece })
         }
+        PacketType::Wake => {
+            let flags = r.u8()?;
+            let prefix = r.u8()?;
+            if prefix > 32 || r.remaining() != 10 {
+                return Err(WireError::InvalidField("wake"));
+            }
+            ControlMessage::Wake(Wake {
+                armed: flags & 1 != 0,
+                sleep: flags & 2 != 0,
+                prefix,
+                ipv4: r.take(4)?.try_into().unwrap(),
+                mac: r.take(6)?.try_into().unwrap(),
+            })
+        }
         PacketType::Computer => ControlMessage::Computer(Computer {
             kind: r.u8()?,
             name: r.name(MAX_COMPUTER_NAME_LEN)?,
@@ -1962,6 +2006,37 @@ mod tests {
                 missing: vec![0, 2, 7],
             }),
         )
+    }
+
+    #[test]
+    fn wake_facts_have_a_fixed_layout() {
+        let mut frame = encode_control(7, 1, &ControlMessage::Bye(ByeReason::Error));
+        frame.truncate(CONTROL_HEADER_SIZE);
+        frame[3] = 0x28;
+        frame[6..8].copy_from_slice(&12u16.to_le_bytes());
+        frame.extend_from_slice(&[3, 24, 192, 168, 1, 10, 2, 17, 34, 51, 68, 85]);
+        let (_, facts) = parse_control(&frame).expect("wake facts");
+        assert_eq!(encode_control(7, 1, &facts), frame);
+        assert_eq!(
+            facts,
+            ControlMessage::Wake(Wake {
+                armed: true,
+                sleep: true,
+                prefix: 24,
+                ipv4: [192, 168, 1, 10],
+                mac: [2, 17, 34, 51, 68, 85],
+            })
+        );
+        frame[CONTROL_HEADER_SIZE + 1] = 33;
+        assert!(parse_control(&frame).is_err());
+        frame[CONTROL_HEADER_SIZE..].fill(0);
+        assert_eq!(
+            parse_control(&frame).unwrap().1,
+            ControlMessage::Wake(Wake::default())
+        );
+        frame.pop();
+        frame[6] = 11;
+        assert!(parse_control(&frame).is_err());
     }
 
     #[test]

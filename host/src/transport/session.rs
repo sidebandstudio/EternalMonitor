@@ -1147,6 +1147,16 @@ impl Session {
         self.active.as_ref().filter(|s| s.v3).map(|s| s.session_id)
     }
 
+    #[cfg(any(windows, test))]
+    pub(crate) fn requested_wake(&self) -> bool {
+        self.active.as_ref().is_some_and(|session| {
+            session.v3
+                && session.session_id & eternal_wire::v3::SESSION_ID_FLAG != 0
+                && session.accepted_hello.feature_caps & eternal_wire::v2::control::FEATURE_WAKE
+                    != 0
+        })
+    }
+
     pub fn is_active(&self) -> bool {
         self.active.is_some()
     }
@@ -1846,7 +1856,19 @@ impl Session {
         let mut actions = match message {
             ControlMessage::Bye(reason) => self.handle_bye(reason, now),
             ControlMessage::KeyframeRequest(request) => self.handle_keyframe(request, now),
-            ControlMessage::ReceiverReport(report) => self.handle_report(report, config, now),
+            ControlMessage::ReceiverReport(report) => {
+                #[cfg(windows)]
+                let (same_route, previous) = (
+                    session.peer == source && updated_route.is_none(),
+                    session.last_report,
+                );
+                let actions = self.handle_report(report, config, now);
+                #[cfg(windows)]
+                if same_route && actions.frames_sent_since_report > 0 {
+                    crate::firewall::streamed(source, previous, report, now);
+                }
+                actions
+            }
             ControlMessage::Ping(ping) => self.handle_ping(ping, now),
             ControlMessage::InputEvent(event) => {
                 self.handle_input(event, datagram.map(|(seq, _)| seq), now)
@@ -3367,6 +3389,55 @@ mod tests {
             auth_token: [0; 16],
             pairing_code: 0,
         })
+    }
+
+    fn check_wake_without_video(tablet: bool, features: u16) {
+        use eternal_wire::v2::control::FEATURE_WAKE;
+        let mut shared = crate::control::SharedControl::new(0, 1_000_000);
+        shared.tablet_mode = tablet;
+        for wake in [0, FEATURE_WAKE] {
+            let mut session = Session::new(3);
+            let hello = HelloPayload {
+                feature_caps: features | FEATURE_COMPUTER | wake,
+                listen_port: 50000,
+                ..Default::default()
+            };
+            let id = eternal_wire::v3::SESSION_ID_FLAG | 3;
+            let peer = addr([10, 0, 0, 2], 50000);
+            session.begin_v3(peer, id, &hello, &tablet_config(&shared), Instant::now());
+            assert_eq!(session.only_deck(), !tablet);
+            assert_eq!(session.active.as_ref().unwrap().tablet, tablet);
+            let report = crate::power::wake::packet(&mut session, Default::default());
+            assert_eq!(report.is_some(), wake != 0);
+        }
+    }
+
+    #[test]
+    fn wake_information_for_buttons_only() {
+        check_wake_without_video(false, FEATURE_ONLY_DECK | FEATURE_DECK);
+    }
+
+    #[test]
+    fn wake_information_for_a_drawing_tablet() {
+        check_wake_without_video(true, FEATURE_TABLET | FEATURE_WANTS_INPUT);
+    }
+
+    #[test]
+    fn older_sessions_never_receive_wake_information() {
+        let mut session = Session::new(3);
+        let ControlMessage::Hello2(mut hello) = hello(1, 50000) else {
+            unreachable!()
+        };
+        hello.feature_caps |= eternal_wire::v2::control::FEATURE_WAKE;
+        session.handle_control(
+            addr([10, 0, 0, 2], 50000),
+            0,
+            ControlMessage::Hello2(hello),
+            &TestConfig,
+            Instant::now(),
+        );
+        assert!(session.is_active());
+        assert!(crate::power::wake::packet(&mut session, Default::default()).is_none());
     }
 
     fn addr(ip: [u8; 4], port: u16) -> PeerId {
