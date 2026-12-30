@@ -1008,9 +1008,36 @@ fn connected_viewer_receives_only_requested_frames() {
         shows(&mut camera, &mut viewer, 1, &white),
         "The viewer did not receive the picture"
     );
+    // An extra callback between our own ticks would cause black flashes.
+    // Keep drawing and check every frame after the first live one.
+    let mut live = 0;
+    until("The picture stopped", || {
+        camera.show(1, &mut |to| to.copy_from_slice(&white));
+        while let Some(shown) = viewer.picture(Duration::ZERO, Some(&white)) {
+            assert!(shown, "Black frame during continuous playback");
+            live += 1;
+        }
+        live >= 12
+    });
     // A picture of another size is never drawn, and the viewer sees black.
     camera.show(0, &mut |_| panic!("drew a size nobody asked for"));
     viewer.black("The picture stayed", Some(&white));
+    // PipeWire 1.0 also pauses a stream when it flushes. The same link
+    // must keep sending black and resume with only the new approval's
+    // picture, even if the service keeps clearing while it waits.
+    let reader = camera.requested.clone();
+    for round in 1..=3 {
+        camera.clear();
+        viewer.black("The camera stopped sending black", None);
+        let next = pattern(SIZES[1], round);
+        assert!(
+            shows(&mut camera, &mut viewer, 1, &next),
+            "The camera stayed paused after withdrawing a picture"
+        );
+        camera.clear();
+        viewer.black("The viewer kept the withdrawn picture", Some(&next));
+        assert_eq!(camera.wanted().unwrap().programs, reader);
+    }
     drop(viewer);
     until("The viewer stayed", || camera.wanted().is_none());
     camera.show(1, &mut |_| panic!("camera with no viewer"));

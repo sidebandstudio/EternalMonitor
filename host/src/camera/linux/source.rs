@@ -234,8 +234,29 @@ struct Node {
     /// At most one frame per completed registry round trip. If the graph
     /// changes after the request, that cycle can send only black.
     permitted: Cell<Option<u64>>,
+    /// The generation of any live picture that might still be queued.
+    queued_for: Cell<Option<u64>>,
     /// Counts the buffers sent.
     sent: Cell<u64>,
+}
+
+impl Node {
+    fn withdraw(&self, stream: &Stream, generation: u64) -> Result<(), Error> {
+        if self.queued_for.get().is_none_or(|sent| sent == generation) {
+            return Ok(());
+        }
+        self.queued_for.set(None);
+        let streaming = matches!(stream.state(), StreamState::Streaming);
+        stream.flush(false)?;
+        // PipeWire 1.0 treats Flush as Pause. It won't request another
+        // frame until the stream is activated again. Only restart a stream
+        // that the flush itself paused. Never change an idle viewer's state.
+        if streaming && matches!(stream.state(), StreamState::Paused) {
+            stream.set_active(false)?;
+            stream.set_active(true)?;
+        }
+        Ok(())
+    }
 }
 
 fn run(
@@ -267,6 +288,7 @@ fn run(
     let node = Rc::new(Node {
         shared: shared.clone(),
         permitted: Cell::new(None),
+        queued_for: Cell::new(None),
         sent: Cell::new(0),
     });
 
@@ -299,6 +321,7 @@ fn run(
             if old == shared.revoked {
                 return;
             }
+            let generation = shared.revoked;
             drop(shared);
             // PipeWire registers a link before preparing it. On this same
             // core the registry event precedes the port's set_io that adds
@@ -307,7 +330,7 @@ fn run(
             // periodic sync alone leaves a gap after the reply.
             node.permitted.set(None);
             if let Some(stream) = stream.upgrade() {
-                if let Err(error) = stream.flush(false) {
+                if let Err(error) = node.withdraw(&stream, generation) {
                     node.shared.lock().fail(format!("PipeWire flush: {error}"));
                     let _ = stream.disconnect();
                 }
@@ -448,11 +471,13 @@ fn run(
     stream.connect(
         Direction::Output,
         None,
-        StreamFlags::DRIVER | StreamFlags::MAP_BUFFERS,
+        // The camera schedules its own output after the registry check.
+        // Driving the whole graph can stall viewers on older servers.
+        StreamFlags::TRIGGER | StreamFlags::MAP_BUFFERS,
         &mut [pod(&formats)?],
     )?;
 
-    // The node drives its viewers, at the rate of the camera on Windows.
+    // Offer frames at the rate of the camera on Windows.
     let every = Duration::from_secs(1) / FRAMES_PER_SECOND;
     // Request the latest link information before scheduling each frame.
     // Never modify a buffer after queue_raw_buffer, even to blank it.
@@ -471,23 +496,25 @@ fn run(
                 pending.set(None);
                 if matches!(stream.state(), StreamState::Streaming) {
                     node.permitted.set(Some(generation));
-                    // SAFETY: driver stream and loop live throughout the callback.
-                    unsafe { pw::sys::pw_stream_trigger_process(stream.as_raw_ptr()) };
+                    if let Err(error) = stream.trigger_process() {
+                        node.permitted.set(None);
+                        node.shared
+                            .lock()
+                            .fail(format!("PipeWire trigger: {error}"));
+                        let _ = stream.disconnect();
+                    }
                 }
             }
         })
         .register();
     let timer = main.0.loop_().add_timer({
         let (core, stream, node) = (core.clone(), stream.clone(), node.clone());
-        let flushed = Cell::new(0);
         move |_| {
             let generation = node.shared.lock().revoked;
-            if flushed.replace(generation) != generation {
-                node.permitted.set(None);
-                if let Err(error) = stream.flush(false) {
-                    node.shared.lock().fail(format!("PipeWire flush: {error}"));
-                    return;
-                }
+            if let Err(error) = node.withdraw(&stream, generation) {
+                node.shared.lock().fail(format!("PipeWire flush: {error}"));
+                let _ = stream.disconnect();
+                return;
             }
             if matches!(stream.state(), StreamState::Streaming) && pending.get().is_none() {
                 match core.sync(0) {
@@ -739,6 +766,9 @@ fn fill(stream: &Stream, node: &Node) {
     let Some(lent) = Lent::take(stream) else {
         return;
     };
+    if permitted && shared.picture.is_some() {
+        node.queued_for.set(Some(shared.revoked));
+    }
     let sent = node.sent.get().wrapping_add(1);
     node.sent.set(sent);
     // SAFETY: dequeued, so only this thread uses it until Lent queues it.
