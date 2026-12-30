@@ -810,6 +810,8 @@ pub async fn start_sender(
                 links.congestion.lock().settle(now());
                 call_ipads(&links, &shared).await;
                 follow_camera(&shared);
+                #[cfg(windows)]
+                crate::microphone::follow(&shared);
                 // Another store may have taken its place ([`v3::start_over`]).
                 v3_jobs = shared.v3.lock().as_ref().and_then(|v3| v3.notify());
                 ask_device(&links, &shared).await;

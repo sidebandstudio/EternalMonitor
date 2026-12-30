@@ -30,6 +30,68 @@ final class ControlPanelTests: UITestCase {
         add(shot)
     }
 
+    func testMicrophoneRequiresAChoiceAndStopStaysAboveSettings() {
+        let app = launch("mirror", ["EM_UI_MIC": "ready"])
+        let setup = app.buttons["mic.setup"], stop = app.buttons["mic.stop"]
+        XCTAssertFalse(stop.exists)
+        app.openControls()
+        XCTAssertTrue(app.swipeUp(toReveal: setup))
+        capture("microphone-controls", app: app)
+        setup.tap()
+        let once = app.buttons["Share this time"]
+        XCTAssertTrue(once.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Share automatically with this PC"].exists)
+        XCTAssertFalse(stop.exists)
+        capture("microphone-consent", app: app)
+        // The choice of sound alone starts nothing.
+        let voice = app.switches["mic.voice"].firstMatch
+        XCTAssertTrue(voice.waitForExistence(timeout: 8))
+        XCTAssertEqual(voice.value as? String, "1")
+        // SwiftUI exposes the full text row as the switch. Press the thumb
+        // at the trailing edge for more than one frame on every screen size.
+        voice.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -24, dy: 0)).press(forDuration: 0.15)
+        wait(voice, "value == %@", "0")
+        XCTAssertFalse(stop.exists)
+        XCTAssertTrue(once.isHittable)
+        once.tap()
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["mic.level"].waitForExistence(timeout: 8))
+        XCTAssertTrue(setup.label.contains("Original audio"), setup.label)
+        XCTAssertLessThanOrEqual(stop.frame.maxY, app.controlPanel.frame.minY)
+        capture("microphone-level", app: app)
+        app.closeControls()
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 5))
+        XCTAssertFalse(stop.frame.intersects(app.controlsHandle.frame))
+        app.openControls()
+        app.tapControl("display.settings", until: app.buttons["settings.done"])
+        XCTAssertTrue(stop.isHittable)
+        XCTAssertLessThanOrEqual(stop.frame.maxY, app.buttons["settings.done"].frame.minY)
+        capture("microphone-settings", app: app)
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings.done"].exists)
+    }
+
+    func testAutomaticMicrophoneSharingCanBeRevokedWhileLive() {
+        let app = launch("mirror", ["EM_UI_MIC": "ready"])
+        let setup = app.buttons["mic.setup"], stop = app.buttons["mic.stop"]
+        app.openControls()
+        XCTAssertTrue(app.swipeUp(toReveal: setup))
+        setup.tap()
+        let automatic = app.buttons["Share automatically with this PC"]
+        XCTAssertTrue(automatic.waitForExistence(timeout: 8))
+        automatic.tap()
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        setup.tap()
+        let revoke = app.buttons["Turn off automatic sharing"]
+        XCTAssertTrue(revoke.waitForExistence(timeout: 8))
+        revoke.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        setup.tap()
+        XCTAssertTrue(automatic.waitForExistence(timeout: 8))
+    }
+
     /// Hidden in Settings, the bar says once how to get it back. Then a tap in
     /// its place is the PC's, and a finger held there opens the panel.
     func testAHiddenBarSaysTheWayBackAndAlwaysOpens() {

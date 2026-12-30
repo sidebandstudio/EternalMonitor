@@ -81,7 +81,7 @@
   "index.cam.mom": "Maman",
   "index.cam.camera": "Caméra",
   "index.cam.ask": "« Appel vidéo » demande à utiliser la caméra de cet iPhone.",
-  "index.cam.askNote": "Elle reste éteinte jusqu’à votre choix. Aucun son n’est envoyé.",
+  "index.cam.askNote": "La caméra reste éteinte tant que vous n’avez pas fait votre choix. Le partage du micro est indépendant.",
   "index.cam.front": "Avant",
   "index.cam.back": "Arrière",
   "index.cam.not": "Pas maintenant",

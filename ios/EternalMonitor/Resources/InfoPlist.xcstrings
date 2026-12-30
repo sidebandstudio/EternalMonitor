@@ -144,6 +144,78 @@
           }
         }
       }
+    },
+    "NSMicrophoneUsageDescription" : {
+      "comment" : "System permission for the optional microphone on a private Windows screen session.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أرسل الصوت إلى كمبيوتر Windows المقترن عند تشغيل الميكروفون أو تفعيل المشاركة التلقائية لهذا الكمبيوتر. اضغط على إيقاف لإنهاء المشاركة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beim Einschalten des Mikrofons oder bei automatischer Freigabe wird Ton an deinen gekoppelten Windows-PC übertragen. Tippe zum Beenden auf „Stopp“."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send audio to your paired Windows PC when you turn on the microphone or enable automatic sharing for that PC. Tap Stop to end sharing."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envía audio al PC con Windows enlazado cuando activas el micrófono o el uso compartido automático para ese PC. Toca «Detener» para dejar de compartir."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyez le son au PC Windows jumelé en activant le micro ou le partage automatique pour ce PC. Touchez « Arrêter » pour mettre fin au partage."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "माइक्रोफ़ोन या इस पीसी के लिए अपने आप शेयर करना चालू करने पर ऑडियो आपके पेयर किए हुए Windows पीसी पर भेजा जाता है। शेयर करना बंद करने के लिए रोकें पर टैप करें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マイクをオンにするか、このPCとの自動共有を有効にすると、ペアリングしたWindows PCに音声が送信されます。「停止」をタップすると共有が終了します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마이크를 켜거나 이 PC에 자동 공유를 설정하면 페어링된 Windows PC로 오디오가 전송됩니다. 공유를 종료하려면 중지를 탭하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O áudio é enviado ao PC Windows emparelhado quando você liga o microfone ou ativa o compartilhamento automático com esse PC. Toque em “Parar” para encerrar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Звук передаётся на сопряжённый ПК с Windows, когда вы включаете микрофон или автоматический доступ для этого ПК. Нажмите «Остановить», чтобы завершить передачу."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启麦克风或为此电脑启用自动共享后，音频会发送到配对的 Windows 电脑。轻点“停止”可结束共享。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

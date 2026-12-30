@@ -187,6 +187,7 @@ struct StreamControls: View {
     @AppStorage("tablet.grid") private var grid = TabletGrid.wide
     @AppStorage("tablet.strokes") private var strokes = TabletStrokes.fading
     @State private var frames = PanelFrames()
+    @State private var microphoneChoice: MicCapture.Offer?
     /// Where the open panel ends, and how much the words about a change of
     /// mode need below it.
     @State private var panelEnd: CGFloat = 0
@@ -283,7 +284,8 @@ struct StreamControls: View {
 
             GeometryReader { geometry in
                 if model.isOpen {
-                    ControlPanel(facts: facts(in: geometry), deck: connection.deck, page: model.page, focus: model.focus,
+                    ControlPanel(facts: facts(in: geometry), deck: connection.deck, microphone: connection.microphone,
+                                 microphoneChoice: $microphoneChoice, page: model.page, focus: model.focus,
                                  width: panelWidth(geometry.size.width), low: low, frames: frames, mover: model.deckMover, act: act, slide: slide)
                         .equatable()
                         .environment(\.tourTarget, model.tour?.target(on: model.page))
@@ -326,7 +328,7 @@ struct StreamControls: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            PanelKeys(active: model.isOpen && !model.hasSheet, pressed: key)
+            PanelKeys(active: model.isOpen && !model.hasSheet && microphoneChoice == nil, pressed: key)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
@@ -340,7 +342,7 @@ struct StreamControls: View {
         .animation(Motion.fade, value: connection.screenFailure)
         .animation(reduceMotion ? nil : Motion.fade, value: connection.wifiIsWeak)
         .animation(Motion.fade, value: connection.note)
-        .sheet(isPresented: $model.settings) { SettingsView().appLanguage() }
+        .sheet(isPresented: $model.settings) { SettingsView().belowMicrophone().appLanguage() }
         .onChange(of: showsWeakWiFi, initial: true) { _, shows in
             // It can come and go for as long as the Wi-Fi is weak.
             guard shows, !saidWeakWiFi else { return }
@@ -390,7 +392,7 @@ struct StreamControls: View {
     /// not from the PC: the tour can be on.
     private var tourIsClear: Bool {
         connection.state == .connected && connection.screenIsSettled && connection.note == nil && !model.hasSheet && !asksForRole
-            && scenePhase != .background
+            && microphoneChoice == nil && scenePhase != .background
     }
 
     /// Starts the tour once it can be on, and ends it when the device turns
@@ -452,6 +454,7 @@ struct StreamControls: View {
         case .fit:
             connection.showPicture(settings.pictureFit == .fill ? .fit : .fill, settings)
             model.tourGoesOn(from: .picture, after: 0.7)
+        case .microphone: microphoneChoice = connection.microphone.offer
         case .sound: settings.playPCaudio.toggle()
         case .soundOnBoth:
             guard let both = connection.screen.soundOnBoth else { return }

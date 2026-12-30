@@ -14,6 +14,7 @@
 pub mod camera;
 pub mod h264;
 pub mod hevc;
+pub mod microphone;
 pub mod name;
 pub mod reassembly;
 pub mod v2;

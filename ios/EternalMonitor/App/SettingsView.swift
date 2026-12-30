@@ -230,7 +230,7 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings.whatsNew")
                 }
                 .sheet(isPresented: $showsWhatsNew) {
-                    WhatsNewView(since: newest) { showsWhatsNew = false }.appLanguage()
+                    WhatsNewView(since: newest) { showsWhatsNew = false }.belowMicrophone().appLanguage()
                 }
                 SettingsLine()
             }

@@ -369,6 +369,47 @@ pub fn run_state() -> crate::vdd_settings::DriverRun {
     run_from(root_devnodes().as_deref(), driver_start)
 }
 
+/// Only attribute a package version to the display if exactly one device
+/// can own it. The driver is normally disabled between connections.
+#[cfg(any(windows, test))]
+fn only_driver(devices: &[Devnode]) -> Option<u32> {
+    let mut found = None;
+    for device in devices {
+        match *device {
+            Devnode::Other => {}
+            Devnode::Driver { devinst, .. } if found.is_none() => found = Some(devinst),
+            Devnode::Driver { .. } | Devnode::Unread => return None,
+        }
+    }
+    found
+}
+
+/// The version of the driver package on the driver's device, on or off.
+#[cfg(windows)]
+pub fn package_version() -> Option<String> {
+    use windows::Win32::Devices::DeviceAndDriverInstallation::{
+        CM_Get_DevNode_PropertyW, CR_SUCCESS,
+    };
+    use windows::Win32::Devices::Properties::{
+        DEVPKEY_Device_DriverVersion, DEVPROPTYPE, DEVPROP_TYPE_STRING,
+    };
+    let devinst = only_driver(&root_devnodes()?)?;
+    let mut text = [0u16; 64];
+    let (mut kind, mut size) = (DEVPROPTYPE(0), std::mem::size_of_val(&text) as u32);
+    let result = unsafe {
+        CM_Get_DevNode_PropertyW(
+            devinst,
+            &DEVPKEY_Device_DriverVersion,
+            &mut kind,
+            Some(text.as_mut_ptr().cast()),
+            &mut size,
+            0,
+        )
+    };
+    (result == CR_SUCCESS && kind == DEVPROP_TYPE_STRING)
+        .then(|| String::from_utf16_lossy(text.split(|&unit| unit == 0).next().unwrap_or(&[])))
+}
+
 /// The start of the driver running on `devinst`: this boot and the
 /// device's last arrival.
 #[cfg(windows)]
@@ -622,6 +663,18 @@ pub fn query() -> DeviceState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_package_can_be_read_while_off_but_ambiguous_devices_have_no_one_version() {
+        let driver = |devinst| Devnode::Driver {
+            devinst,
+            status: Some((DN_HAS_PROBLEM, 22)),
+        };
+        assert_eq!(only_driver(&[Devnode::Other, driver(7)]), Some(7));
+        assert_eq!(only_driver(&[driver(7), driver(8)]), None);
+        assert_eq!(only_driver(&[driver(7), Devnode::Unread]), None);
+        assert_eq!(only_driver(&[Devnode::Other]), None);
+    }
 
     /// Setup installs no driver on Windows 10: a list where every root
     /// device was read, and none is the driver's, reads as a confirmed

@@ -51,7 +51,7 @@ final class CameraPreviewTests: XCTestCase {
             model.connected(to: "STUDIO-PC") { _, _ in }
             let window = UIWindow(windowScene: scene)
             window.rootViewController = UIHostingController(
-                rootView: CameraOverlay(model: model, overPicture: overPicture, notice: .constant(nil)))
+                rootView: CameraOverlay(model: model, microphone: MicCapture(), overPicture: overPicture, notice: .constant(nil)))
             window.isHidden = false
             defer { window.isHidden = true }
 
@@ -73,6 +73,12 @@ final class CameraPreviewTests: XCTestCase {
 
             model.heard(CameraMessage.wanted, Data([1, 0, 0, 0, 0xD0, 2, 0, 0, 0, 0, 0, 0, 0]))
             model.start(.front)
+            if overPicture {
+                await wait("compact camera bar") { model.barHeight > 0 }
+                XCTAssertFalse(model.previewExpanded)
+                XCTAssertTrue(previews(in: window.layer).isEmpty)
+                model.previewExpanded = true
+            }
             await staysShown("before the first picture")
             camera.pictures.isDark = false
             await wait("the first picture") { model.isOn }
@@ -89,6 +95,7 @@ final class CameraPreviewTests: XCTestCase {
             model.answerOther(maySee: true)
             await staysShown("after the question")
             model.disconnected()
+            XCTAssertFalse(model.previewExpanded)
         }
     }
 
