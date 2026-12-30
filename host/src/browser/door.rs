@@ -117,7 +117,7 @@ impl Door {
         }
     }
 
-    pub(super) fn open_book(&self) {
+    pub(crate) fn open_book(&self) {
         let _writer = self.writer.lock();
         let token = self.state.lock().book_token;
         if token == [0; 16] {
