@@ -22,10 +22,7 @@ public class EMTestPattern : Form {
     const string targetFile = @"__ROOT__\pattern.display";
     string targetDevice;
     protected override bool ShowWithoutActivation { get { return virtualDisplay; } }
-    // The virtual display is the screen that appears after the pattern starts;
-    // its size follows the connected iPad or simulator.
-    readonly System.Collections.Generic.HashSet<string> initialScreens =
-        new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    long nextCheck;
     long frame = -1;
     public EMTestPattern(int seconds, bool virtualDisplay, string displayName) {
         this.seconds = seconds;
@@ -37,7 +34,6 @@ public class EMTestPattern : Form {
             Opacity = 0;
             File.Delete(targetFile);
         }
-        foreach (var screen in Screen.AllScreens) initialScreens.Add(screen.DeviceName);
         Text = "EternalMonitor test pattern";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
@@ -63,12 +59,13 @@ public class EMTestPattern : Form {
         timer.Interval = 4;
         timer.Tick += delegate {
             if (clock.Elapsed.TotalSeconds >= seconds || File.Exists(@"__ROOT__\pattern.stop")) { Close(); return; }
-            if (this.virtualDisplay) {
+            if (this.virtualDisplay && clock.ElapsedMilliseconds >= nextCheck) {
+                nextCheck = clock.ElapsedMilliseconds + 100;
                 Screen target = null;
                 foreach (var screen in Screen.AllScreens) {
-                    if (!screen.Primary && !initialScreens.Contains(screen.DeviceName)) {
+                    if (!screen.Primary && EMVirtualMonitor.IsVirtual(screen.DeviceName)) {
+                        if (target != null) { target = null; break; }
                         target = screen;
-                        break;
                     }
                 }
                 if (target == null) {
@@ -114,6 +111,7 @@ public class EMTestPattern : Form {
     }
 }
 '@
+$source += (& (Join-Path $PSScriptRoot 'Virtual-Monitor.ps1'))
 Add-Type -TypeDefinition $source.Replace('__ROOT__', $root) -ReferencedAssemblies System.Windows.Forms,System.Drawing
 Remove-Item (Join-Path $root 'pattern.stop') -ErrorAction SilentlyContinue
 # Match capture dimensions in physical pixels, including secondary screens

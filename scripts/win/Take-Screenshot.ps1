@@ -4,13 +4,15 @@ if (![Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) 
     throw 'Screenshot must run inside the interactive console session'
 }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type @'
+$source = @'
 using System;
 using System.Runtime.InteropServices;
 public static class EMScreenshotDpi {
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 }
 '@
+if ($VirtualDisplay) { $source += (& (Join-Path $PSScriptRoot 'Virtual-Monitor.ps1')) }
+Add-Type -TypeDefinition $source
 New-Item -ItemType Directory -Force (Split-Path $Path -Parent) | Out-Null
 # PowerShell is only system-DPI-aware, so a monitor at another scale, such as
 # the iPad's virtual display at 125%, was measured and captured too small.
@@ -23,7 +25,9 @@ if ($VirtualDisplay) {
     $marker = Join-Path (Split-Path -Parent $PSScriptRoot) 'pattern.display'
     $name = (Get-Content -LiteralPath $marker -Raw).Trim()
     $target = @([Windows.Forms.Screen]::AllScreens | Where-Object { !$_.Primary -and $_.DeviceName -eq $name })
-    if ($target.Count -ne 1) { throw 'The test pattern has no active virtual screen' }
+    if ($target.Count -ne 1 -or ![EMVirtualMonitor]::IsVirtual($name)) {
+        throw 'The test pattern has no active virtual screen'
+    }
     $rect = $target[0].Bounds
 }
 $bitmap = New-Object Drawing.Bitmap $rect.Width,$rect.Height

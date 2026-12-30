@@ -126,10 +126,11 @@ async fn fake_service_lists_listens_reports_errors_and_switches_to_echo_tunnel()
 
 #[tokio::test]
 async fn closed_service_is_reported_as_unavailable() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    drop(listener);
-    let client = Client::new(Endpoint::Tcp(address));
+    // Reserve the address without listening. Dropping a listener here lets
+    // Windows reuse its port for the parallel fake service before we connect.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let client = Client::new(Endpoint::Tcp(socket.local_addr().unwrap()));
     assert!(matches!(
         client.list_devices().await,
         Err(Error::Unavailable(_))
