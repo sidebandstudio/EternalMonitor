@@ -79,7 +79,7 @@ def verify_vdd_host_exit(row, env):
             if time.monotonic() > deadline:
                 raise ValueError('VDD remained enabled after active host exit')
             time.sleep(.5)
-        run(['xcrun','simctl','io',udid,'screenshot',str(row / 'vdd-host-exit.png')], env=env)
+        run([str(ROOT / 'scripts/screenshot.sh'),udid,str(row / 'vdd-host-exit.png')], env=env)
         run([str(ROOT / 'scripts/pixels.sh'),str(row / 'vdd-host-exit.png'),'--assert-pattern'],
             output=row / 'vdd-host-exit-pixels.json')
     finally:
@@ -255,7 +255,7 @@ def main():
                                 state = json.loads(remote('vdd-state'))
                                 save(row / 'vdd-connected.json', state)
                                 check_vdd_mode(state, milestones)
-                                remote('shot', scenario + '-connected', output=row / 'vdd-connected-shot.log')
+                                remote('shot', scenario + '-connected', env=env, output=row / 'vdd-connected-shot.log')
                                 vdd_checked = True
                             if scenario == 'R-audio' and tone is None and 'E2E_FIRST_FRAME' in milestones:
                                 tone_log = (row / 'tone.log').open('w')
@@ -338,8 +338,7 @@ def main():
             if family == 'amf':
                 remote('diagnostic', env['EM_CODEC'], scenario, output=row / 'bitstream-validation.log')
             if scenario == 'R-vdd':
-                # Assert the virtual display while it exists. After the teardown
-                # check, the pattern has returned to a different physical output.
+                # Use the virtual display alone, captured before teardown.
                 screenshot = evidence / 'windows' / (scenario + '-connected.png')
             else:
                 remote('shot', scenario, output=row / 'desktop-shot.log')

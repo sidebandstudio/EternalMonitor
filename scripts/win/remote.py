@@ -169,7 +169,10 @@ def main(args):
         if not re.fullmatch(r"[A-Za-z0-9_-]+", args[0]):
             raise ValueError("Screenshot names use letters, digits, underscores and dashes")
         remote = ROOT + "\\shots\\" + args[0] + ".png"
-        session(script("Take-Screenshot", "-Path " + quote(remote)))
+        options = "-Path " + quote(remote)
+        if os.environ.get("EM_CAPTURE_DISPLAY") == "virtual":
+            options += " -VirtualDisplay"
+        session(script("Take-Screenshot", options))
         pull(remote, EVIDENCE / "windows" / (args[0] + ".png"))
     elif action == "log" and (not args or (len(args) == 2 and args[0] == "-n" and args[1].isdigit())):
         ps("Get-Content " + quote(ROOT + r"\host.log") + " -Encoding UTF8" + (" -Tail " + args[1] if args else ""))

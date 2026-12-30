@@ -99,13 +99,25 @@ PY
         sleep 1; waited=$((waited + 1))
         [ "$waited" -lt 60 ] || { echo "FAIL [$mode]: no first frame"; exit 1; }
     done
-    # Let the first frame's keyframe settle, then count over the window.
+    # The decoder posts the first frame before the app's UI has necessarily
+    # published counters. A missing baseline otherwise exits silently under
+    # pipefail. Keep the same measurement window and rate checks.
     sleep 2
+    waited=0
+    until grep -q '^E2E_POINTER ' "$sim_log"; do
+        if (( waited >= 10 )); then
+            cp "$sim_log" "$dir/app.log"
+            echo "FAIL [$mode]: no pointer counters after the first frame"
+            exit 1
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
     local start end
     start=$(grep E2E_POINTER "$sim_log" | tail -1)
     sleep "$WINDOW"
     end=$(grep E2E_POINTER "$sim_log" | tail -1)
-    xcrun simctl io "$UDID" screenshot "$dir/screen.png" >/dev/null 2>&1 || true
+    "$ROOT/scripts/screenshot.sh" "$UDID" "$dir/screen.png" >/dev/null 2>&1 || true
     cp "$sim_log" "$dir/app.log"
     xcrun simctl terminate "$UDID" com.eternal.monitor 2>/dev/null || true
     kill "$HOST_PID" 2>/dev/null || true

@@ -287,6 +287,9 @@ class RealRunnerSimulatorTests(unittest.TestCase):
                     used.append((command[2], command[3]))
                     if command[2] == 'launch':
                         milestones.write_text('E2E_FIRST_FRAME w=2420 h=1668')
+                elif Path(command[0]).name == 'screenshot.sh':
+                    self.assertEqual(Path(command[2]).name, 'vdd-host-exit.png')
+                    used.append(('screenshot', command[1]))
                 elif Path(command[-1]).name in ('e2e_pairing.sh', 'e2e_lifecycle.sh', 'e2e_input.py'):
                     complete(env)
                 return str(container)
@@ -353,7 +356,7 @@ class RealRunnerSimulatorTests(unittest.TestCase):
                 # Five rows, the logs of three and the virtual display's host exit.
                 self.assertEqual([step for step, _ in used], [
                     'test', 'test', 'get_app_container', 'test', 'get_app_container',
-                    'test', 'get_app_container', 'launch', 'io', 'terminate', 'test', 'get_app_container'])
+                    'test', 'get_app_container', 'launch', 'screenshot', 'terminate', 'test', 'get_app_container'])
 
     def test_no_simulator_leaves_the_pc_alone(self):
         def with_id(udid):

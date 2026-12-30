@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Path)
+param([Parameter(Mandatory=$true)][string]$Path, [switch]$VirtualDisplay)
 $ErrorActionPreference = 'Stop'
 if (![Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) {
     throw 'Screenshot must run inside the interactive console session'
@@ -19,6 +19,13 @@ if ([EMScreenshotDpi]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::
     throw 'Could not make the screenshot thread per-monitor DPI aware'
 }
 $rect = [Windows.Forms.SystemInformation]::VirtualScreen
+if ($VirtualDisplay) {
+    $marker = Join-Path (Split-Path -Parent $PSScriptRoot) 'pattern.display'
+    $name = (Get-Content -LiteralPath $marker -Raw).Trim()
+    $target = @([Windows.Forms.Screen]::AllScreens | Where-Object { !$_.Primary -and $_.DeviceName -eq $name })
+    if ($target.Count -ne 1) { throw 'The test pattern has no active virtual screen' }
+    $rect = $target[0].Bounds
+}
 $bitmap = New-Object Drawing.Bitmap $rect.Width,$rect.Height
 $graphics = [Drawing.Graphics]::FromImage($bitmap)
 try {

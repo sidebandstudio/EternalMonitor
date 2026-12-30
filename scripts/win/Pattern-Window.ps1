@@ -19,6 +19,9 @@ public class EMTestPattern : Form {
     readonly Stopwatch clock = Stopwatch.StartNew();
     readonly int seconds;
     readonly bool virtualDisplay;
+    const string targetFile = @"__ROOT__\pattern.display";
+    string targetDevice;
+    protected override bool ShowWithoutActivation { get { return virtualDisplay; } }
     // The virtual display is the screen that appears after the pattern starts;
     // its size follows the connected iPad or simulator.
     readonly System.Collections.Generic.HashSet<string> initialScreens =
@@ -27,6 +30,13 @@ public class EMTestPattern : Form {
     public EMTestPattern(int seconds, bool virtualDisplay, string displayName) {
         this.seconds = seconds;
         this.virtualDisplay = virtualDisplay;
+        if (virtualDisplay) {
+            // A virtual-only test must never put its pattern on the user's
+            // primary monitor while the iPad is absent or reconnecting.
+            ShowInTaskbar = false;
+            Opacity = 0;
+            File.Delete(targetFile);
+        }
         foreach (var screen in Screen.AllScreens) initialScreens.Add(screen.DeviceName);
         Text = "EternalMonitor test pattern";
         FormBorderStyle = FormBorderStyle.None;
@@ -54,14 +64,27 @@ public class EMTestPattern : Form {
         timer.Tick += delegate {
             if (clock.Elapsed.TotalSeconds >= seconds || File.Exists(@"__ROOT__\pattern.stop")) { Close(); return; }
             if (this.virtualDisplay) {
-                Rectangle target = Screen.PrimaryScreen.Bounds;
+                Screen target = null;
                 foreach (var screen in Screen.AllScreens) {
                     if (!screen.Primary && !initialScreens.Contains(screen.DeviceName)) {
-                        target = screen.Bounds;
+                        target = screen;
                         break;
                     }
                 }
-                if (Bounds != target) Bounds = target;
+                if (target == null) {
+                    if (targetDevice != null) {
+                        Opacity = 0;
+                        targetDevice = null;
+                        File.Delete(targetFile);
+                    }
+                    return;
+                }
+                if (Bounds != target.Bounds) Bounds = target.Bounds;
+                if (targetDevice != target.DeviceName) {
+                    targetDevice = target.DeviceName;
+                    Opacity = 1;
+                    File.WriteAllText(targetFile, targetDevice);
+                }
             }
             long next = (long)(clock.Elapsed.TotalSeconds * 60);
             if (next != frame) { frame = next; Invalidate(); }
@@ -85,6 +108,7 @@ public class EMTestPattern : Form {
     }
     protected override void OnFormClosed(FormClosedEventArgs e) {
         timer.Stop(); timer.Dispose(); timeEndPeriod(1);
+        if (virtualDisplay) File.Delete(targetFile);
         SetThreadExecutionState(0x80000000);
         base.OnFormClosed(e);
     }
