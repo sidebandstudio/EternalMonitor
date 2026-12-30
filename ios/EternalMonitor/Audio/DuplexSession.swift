@@ -84,18 +84,20 @@ final class DuplexSession: @unchecked Sendable {
     }
 
     /// Tries `path` and then what it falls back to, each once.
-    func record(_ path: MicPath, send: @escaping (Data) -> Void) throws -> MicPath {
+    func record(_ path: MicPath, current: () -> Bool = { true }, send: @escaping (Data) -> Void) throws -> MicPath {
         let (result, interrupted) = state.withLockUnchecked { s -> (Result<MicPath, Error>, Bool) in
+            guard current() else { return (.failure(CancellationError()), false) }
             s.close()
             var next = path
             while true {
                 do {
                     try configure(.duplex(voice: next.enhanced))
+                    guard current() else { throw CancellationError() }
                     s.unit = try open((next, send), speaker)
                     s.recording = true
                     return (.success(next), false)
                 } catch {
-                    guard let fallback = next.fallback else {
+                    guard current(), let fallback = next.fallback else {
                         s.recording = false
                         return (.failure(error), returnToPlayback(&s))
                     }
@@ -110,8 +112,8 @@ final class DuplexSession: @unchecked Sendable {
     var isRecording: Bool { state.withLockUnchecked { $0.recording && $0.unit?.isRunning == true } }
 
     /// After a change of configuration. Another unit could cause the same again.
-    func restartRecording() -> Bool {
-        state.withLockUnchecked { $0.recording && $0.unit?.restart() == true }
+    func restartRecording(current: () -> Bool = { true }) -> Bool {
+        state.withLockUnchecked { current() && $0.recording && $0.unit?.restart() == true }
     }
 
     func stopRecording() {

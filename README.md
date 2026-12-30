@@ -110,7 +110,7 @@ disconnect and reconnect to that PC. To revoke that choice, open
 - **Pause microphone** in **Settings → Advanced → Performance** blocks sharing
   until you choose **Continue**. Start sharing again on the iPad.
 - The iPad uses voice processing to reduce echo and noise when available.
-  To turn it off, choose **Use original audio** while sharing is off.
+  For original audio, turn off **Use voice processing** before you share.
   If voice processing is unavailable, the iPad can use original audio.
 
 If a call is silent, check the app's selected input, its mute switch and

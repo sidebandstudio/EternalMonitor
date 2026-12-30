@@ -46,7 +46,7 @@ final class MicrophoneTests: XCTestCase {
         // It falls by 60 dB in a second, whoever reads it.
         XCTAssertGreaterThan(mic.level.db, -30)
         XCTAssertGreaterThan(mic.level.db, -30)
-        mic.checkInput(at: ProcessInfo.processInfo.systemUptime + 2.1)
+        await mic.checkInput(at: ProcessInfo.processInfo.systemUptime + 2.1)
         XCTAssertEqual(spy.writes.count, 2)
         spy.writes[0](pcm)
         XCTAssertEqual(mic.level, MicLevel())
@@ -300,9 +300,9 @@ final class MicrophoneTests: XCTestCase {
         mic.setEnhancement(true)
         XCTAssertFalse(mic.enhancement, "the choice is for the next share")
         let t = ProcessInfo.processInfo.systemUptime
-        mic.checkInput(at: t + 2.1)
+        await mic.checkInput(at: t + 2.1)
         XCTAssertFalse(mic.enhanced)
-        mic.checkInput(at: t + 4.2)
+        await mic.checkInput(at: t + 4.2)
         XCTAssertEqual(spy.paths, [.raw, .rawTap])
         XCTAssertEqual(mic.phase, .off)
         XCTAssertNotNil(mic.error)
@@ -315,22 +315,22 @@ final class MicrophoneTests: XCTestCase {
         let mic = try await spy.start()
         defer { mic.stop() }
         let t = ProcessInfo.processInfo.systemUptime
-        mic.checkInput(at: t + 1.9)
+        await mic.checkInput(at: t + 1.9)
         XCTAssertEqual(spy.paths, [.voice])
-        mic.checkInput(at: t + 2.1)
+        await mic.checkInput(at: t + 2.1)
         XCTAssertEqual(spy.paths, [.voice, .voiceTap])
         XCTAssertTrue(mic.enhanced)
         let silent = Data(repeating: 0, count: 882)
         spy.writes.first?(silent)
         XCTAssertTrue(spy.sent.isEmpty)
         spy.writes.last?(silent)
-        mic.checkInput(at: ProcessInfo.processInfo.systemUptime)
+        await mic.checkInput(at: ProcessInfo.processInfo.systemUptime)
         XCTAssertFalse(mic.preparing)
         XCTAssertEqual(spy.sent, [DisplayMic.pcm])
         XCTAssertNil(mic.error)
         mic.stop()
         spy.writes.last?(silent)
-        mic.checkInput(at: t + 12)
+        await mic.checkInput(at: t + 12)
         XCTAssertEqual(spy.sent, [DisplayMic.pcm, DisplayMic.ended])
         XCTAssertEqual(spy.paths.count, 2)
         XCTAssertEqual(spy.stops, 1)
@@ -343,15 +343,36 @@ final class MicrophoneTests: XCTestCase {
         defer { mic.stop() }
         spy.running = false
         spy.canResume = true
-        mic.checkInput(at: ProcessInfo.processInfo.systemUptime + 0.6)
+        await mic.checkInput(at: ProcessInfo.processInfo.systemUptime + 0.6)
         XCTAssertTrue(spy.running)
         spy.writes.first?(Data(repeating: 0, count: 882))
-        mic.checkInput(at: ProcessInfo.processInfo.systemUptime)
+        await mic.checkInput(at: ProcessInfo.processInfo.systemUptime)
         XCTAssertFalse(mic.preparing)
         XCTAssertEqual(spy.paths, [.voice])
         XCTAssertTrue(mic.enhanced)
         XCTAssertEqual(spy.sent, [DisplayMic.pcm])
         XCTAssertNil(mic.error)
+    }
+
+    @MainActor
+    func testASecondInterruptionAfterHealthyAudioCanResumeAgain() async throws {
+        let spy = DriverSpy()
+        let t = ProcessInfo.processInfo.systemUptime
+        spy.time = t - 12
+        let mic = try await spy.start()
+        defer { mic.stop() }
+        spy.running = false
+        spy.canResume = true
+        await mic.checkInput(at: t - 11)
+        XCTAssertTrue(spy.running)
+        spy.time = t
+        spy.writes.first?(Data(repeating: 0, count: 882))
+        await mic.checkInput(at: ProcessInfo.processInfo.systemUptime)
+        spy.running = false
+        await mic.checkInput(at: ProcessInfo.processInfo.systemUptime + 0.6)
+        XCTAssertTrue(spy.running)
+        XCTAssertEqual(spy.paths, [.voice])
+        XCTAssertEqual(mic.phase, .live)
     }
 
     @MainActor
@@ -362,18 +383,18 @@ final class MicrophoneTests: XCTestCase {
         spy.running = false
         let t = ProcessInfo.processInfo.systemUptime
         spy.writes.first?(Data(repeating: 0, count: 882))
-        mic.checkInput(at: t + 0.2)
+        await mic.checkInput(at: t + 0.2)
         XCTAssertEqual(spy.paths.count, 1)
-        mic.checkInput(at: t + 0.6)
+        await mic.checkInput(at: t + 0.6)
         XCTAssertEqual(spy.paths, [.voice, .voice])
-        mic.checkInput(at: t + 1.2)
+        await mic.checkInput(at: t + 1.2)
         XCTAssertEqual(spy.paths.last, .voiceTap)
-        mic.checkInput(at: t + 1.8)
+        await mic.checkInput(at: t + 1.8)
         XCTAssertEqual(spy.paths.last, .rawTap)
         XCTAssertFalse(mic.enhanced)
         XCTAssertTrue(mic.enhancement)
         XCTAssertNil(mic.error)
-        mic.checkInput(at: t + 2.4)
+        await mic.checkInput(at: t + 2.4)
         XCTAssertEqual(mic.phase, .off)
         XCTAssertNotNil(mic.error)
         XCTAssertEqual(spy.paths.count, 4)
@@ -386,7 +407,7 @@ final class MicrophoneTests: XCTestCase {
             let spy = DriverSpy()
             let mic = try await spy.start()
             if background { spy.active = false } else { mic.invalidate() }
-            mic.checkInput(at: ProcessInfo.processInfo.systemUptime + 3)
+            await mic.checkInput(at: ProcessInfo.processInfo.systemUptime + 3)
             XCTAssertEqual(mic.phase, .off)
             XCTAssertEqual(spy.paths, [.voice])
             XCTAssertEqual(spy.stops, 1)

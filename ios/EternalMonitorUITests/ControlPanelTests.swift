@@ -44,8 +44,11 @@ final class ControlPanelTests: UITestCase {
         XCTAssertFalse(stop.exists)
         capture("microphone-consent", app: app)
         // The choice of sound alone starts nothing.
-        app.buttons["Use original audio"].tap()
-        XCTAssertTrue(app.buttons["Use voice processing"].waitForExistence(timeout: 8))
+        let voice = app.switches["mic.voice"].firstMatch
+        XCTAssertTrue(voice.waitForExistence(timeout: 8))
+        XCTAssertEqual(voice.value as? String, "1")
+        voice.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        wait(voice, "value == %@", "0")
         XCTAssertFalse(stop.exists)
         XCTAssertTrue(once.isHittable)
         once.tap()

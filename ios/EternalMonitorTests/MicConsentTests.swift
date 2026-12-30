@@ -7,14 +7,18 @@ final class MicConsentTests: XCTestCase {
     private final class Input {
         var send: ((Data) -> Void)?
         var starts = 0
+        var opening: (@MainActor () async throws -> Void)?
+        var restarting: (@MainActor () async -> Bool)?
+        var running = true
         var broken = false
         var driver: MicDriver {
             MicDriver(record: { path, send in
                 self.starts += 1
                 if self.broken { throw MicDriver.Failure.noInput }
                 self.send = send
+                try await self.opening?()
                 return path
-            }, running: { true }, restart: { true }, stop: { self.send = nil })
+            }, running: { self.running }, restart: { await self.restarting?() ?? true }, stop: { self.send = nil })
         }
     }
 
@@ -112,6 +116,68 @@ final class MicConsentTests: XCTestCase {
             XCTAssertTrue(records.isEmpty)
             mic.disconnect()
         }
+    }
+
+    func testCancelledOpenCannotAuthorizeOrStopItsReplacement() async throws {
+        for failsLate in [false, true] {
+            var pending: CheckedContinuation<Void, Error>?
+            var finished = false
+            input.opening = {
+                defer { finished = true }
+                try await withCheckedThrowingContinuation { pending = $0 }
+            }
+            connect(first)
+            ready()
+            mic.setAutomatic(true)
+            try await until { pending != nil }
+            let old = try XCTUnwrap(input.send)
+            XCTAssertTrue(mic.preparing)
+            old(packet)
+            XCTAssertTrue(records.isEmpty)
+            mic.stop()
+            XCTAssertFalse(mic.preparing)
+            input.opening = nil
+            connect(other)
+            ready()
+            mic.startDisplay()
+            try await until { mic.phase == .live }
+            if failsLate { pending?.resume(throwing: MicDriver.Failure.noInput) }
+            else { pending?.resume() }
+            try await until { finished }
+            old(packet)
+            input.send?(packet)
+            XCTAssertEqual(records, [DisplayMic.pcm])
+            XCTAssertNil(mic.error)
+            XCTAssertEqual(mic.phase, .live)
+            XCTAssertFalse(mic.automatic)
+            mic.disconnect()
+            connect(first)
+            XCTAssertFalse(mic.automatic)
+            mic.disconnect()
+            records.removeAll()
+        }
+    }
+
+    func testLateRestartCannotRebuildOrStopANewShare() async throws {
+        var pending: CheckedContinuation<Bool, Never>?
+        input.restarting = { await withCheckedContinuation { pending = $0 } }
+        connect(first)
+        ready()
+        mic.startDisplay()
+        try await until { mic.phase == .live }
+        input.running = false
+        let check = Task { await mic.checkInput(at: ProcessInfo.processInfo.systemUptime + 0.6) }
+        try await until { pending != nil }
+        mic.stop()
+        input.running = true
+        mic.startDisplay()
+        try await until { mic.phase == .live }
+        pending?.resume(returning: false)
+        await check.value
+        XCTAssertEqual(input.starts, 2)
+        XCTAssertEqual(mic.phase, .live)
+        input.send?(packet)
+        XCTAssertEqual(records, [DisplayMic.ended, DisplayMic.pcm])
     }
 
     func testDenialAndFailedStartLeaveNoAutomaticGrant() async throws {
@@ -319,6 +385,38 @@ final class DuplexSessionTests: XCTestCase {
     }
 
     private let pcm = AudioPCMBuffer()
+
+    @MainActor
+    func testSlowRouteSetupDoesNotBlockStopOrOpenACancelledInput() async throws {
+        let hardware = Hardware()
+        let opening = expectation(description: "Opening voice input off the main thread")
+        let finish = DispatchSemaphore(value: 0)
+        hardware.refuses = { route in
+            XCTAssertFalse(Thread.isMainThread)
+            if route == .duplex(voice: true) {
+                opening.fulfill()
+                XCTAssertEqual(finish.wait(timeout: .now() + 5), .success)
+            }
+            return false
+        }
+        let driver = MicDriver.hardware(hardware.session)
+        let first = Task { try await driver.record(.voice) { _ in } }
+        await fulfillment(of: [opening], timeout: 3)
+        driver.stop()
+        finish.signal()
+        do {
+            _ = try await first.value
+            XCTFail("An input cancelled during setup must not open")
+        } catch is CancellationError {}
+        let opened = try await driver.record(.raw) { _ in }
+        XCTAssertEqual(opened, .raw)
+        XCTAssertEqual(hardware.opened, [.raw])
+        driver.stop()
+        let running = await driver.running()
+        XCTAssertFalse(running)
+        XCTAssertEqual(hardware.open, 0)
+        XCTAssertEqual(hardware.routes.last, .inactive)
+    }
 
     func testDisconnectAfterRouteChangeBeforeTheNextPacket() throws {
         for recording in [false, true] {

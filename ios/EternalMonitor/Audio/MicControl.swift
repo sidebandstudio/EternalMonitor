@@ -51,8 +51,8 @@ struct MicControl: View {
     }
 
     private var detail: String {
+        if mic.preparing { return L("Starting microphone…") }
         if mic.phase == .live {
-            if mic.preparing { return L("Starting microphone…") }
             if mic.enhanced { return L("Microphone on · Voice processing") }
             return mic.enhancement ? L("Microphone on · Voice processing unavailable") : L("Microphone on · Original audio")
         }
@@ -100,22 +100,22 @@ private struct MicChoice: View {
                     .lineSpacing(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if mic.phase == .off, mic.available {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Button {
-                            guard choice == offer, mic.offer == offer else { return }
-                            mic.setEnhancement(!mic.enhancement)
-                        } label: {
-                            Label(mic.enhancement ? L("Use original audio") : L("Use voice processing"),
-                                  systemImage: "waveform")
+                    Toggle(isOn: Binding(get: { mic.enhancement }, set: { enabled in
+                        guard choice == offer, mic.offer == offer else { return }
+                        mic.setEnhancement(enabled)
+                    })) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(L("Use voice processing"))
                                 .font(.app(16, .medium, relativeTo: .body))
-                                .foregroundStyle(Theme.accent)
-                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                .contentShape(Rectangle())
+                            Text(L("Voice processing reduces echo and noise."))
+                                .font(.app(14, relativeTo: .footnote))
+                                .foregroundStyle(Theme.textMuted)
                         }
-                        Text(L("Voice processing reduces echo and noise."))
-                            .font(.app(14, relativeTo: .footnote))
-                            .foregroundStyle(Theme.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
+                    .tint(Theme.accent)
+                    .accessibilityIdentifier("mic.voice")
+                    .frame(minHeight: 44)
                 }
                 VStack(spacing: 10) {
                     if mic.phase != .off {
@@ -223,7 +223,7 @@ struct MicLifetime: ViewModifier {
                 Button(L("OK")) { mic.error = nil }
             } message: { Text(mic.error ?? "") }
             .onChange(of: scene) { _, phase in
-                if phase == .background || (phase == .inactive && mic.phase == .live) { mic.stop() }
+                if phase == .background || (phase == .inactive && (mic.phase == .live || mic.preparing)) { mic.stop() }
             }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
                 if note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
@@ -232,7 +232,7 @@ struct MicLifetime: ViewModifier {
             }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { note in
                 // Don't silently switch a live recording to a different input.
-                guard mic.phase == .live,
+                guard mic.phase == .live || mic.preparing,
                       let code = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                       let reason = AVAudioSession.RouteChangeReason(rawValue: code),
                       reason == .oldDeviceUnavailable || reason == .newDeviceAvailable else { return }

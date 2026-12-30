@@ -422,9 +422,12 @@ connection takes a new tap on the iPad. **Pause microphone** blocks offers
 until **Continue**.
 
 Playback and recording share an AVAudioEngine so voice processing can use
-PC sound as an echo reference. The iPad tries to resume a stalled input,
-rebuild it and fall back to original audio before ending the share. Each
-attempt checks the current permission to send. The input meter stays local
+PC sound as an echo reference. Microphone setup and teardown run in order on
+a serial queue. Stop closes the packet gate immediately. A late open or
+restart cannot start a new share or interrupt its replacement. The iPad
+tries to resume a stalled input, rebuild it and fall back to original audio
+before ending the share. Each attempt checks the current permission to send.
+Ten seconds of healthy audio restores the retry budget. The input meter stays local
 to the iPad. Windows measures output separately, after filtering low
 frequencies, adjusting speech gain and limiting peaks. The camera and
 microphone have independent presentation clocks.

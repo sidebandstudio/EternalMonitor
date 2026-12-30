@@ -275,11 +275,11 @@ final class MicCapture: ObservableObject {
                     try? await Task.sleep(for: .milliseconds(50))
                 }
             }
-            self?.permissionResult(allowed, generation: current, remember: remember)
+            await self?.permissionResult(allowed, generation: current, remember: remember)
         }
     }
 
-    private func permissionResult(_ allowed: Bool, generation current: UUID, remember requested: Bool) {
+    private func permissionResult(_ allowed: Bool, generation current: UUID, remember requested: Bool) async {
         guard current == generation, phase == .permission else { return }
         guard allowed else {
             if automatic { remember(false) }
@@ -288,39 +288,44 @@ final class MicCapture: ObservableObject {
         }
         resumed = false
         rebuilt = false
-        guard startInput(enhancement ? .voice : .raw) else { return }
+        guard await startInput(enhancement ? .voice : .raw) else { return }
         pausedHost = nil
         if requested { remember(true) }
         watch = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
                 guard !Task.isCancelled, let self, self.generation == current else { return }
-                self.checkInput(at: self.now)
+                await self.checkInput(at: self.now)
             }
         }
     }
 
     /// Opens the input, or replaces the one that runs. It ends in `live` or
     /// `off`, never with an input that nobody asked for.
-    private func startInput(_ requested: MicPath) -> Bool {
+    private func startInput(_ requested: MicPath) async -> Bool {
         guard let display, available, now < expires, active() else { stop(); return false }
         packets?.close()
         let token = UUID(), current = MicPackets()
         packets = current
         preparing = true
         do {
-            path = try driver.record(requested) { [weak display] packet in
+            let opened = try await driver.record(requested) { [weak display] packet in
                 current.accept(packet) { display?.send($0, generation: token) }
             }
-        } catch MicDriver.Failure.noInput {
-            stop(L("No audio input is available."))
-            return false
+            // Stop and a new share may both have happened during the open.
+            guard packets === current else { return false }
+            path = opened
         } catch {
-            stop(L("Could not start the microphone. Check your audio input."))
+            guard packets === current else { return false }
+            if case MicDriver.Failure.noInput = error {
+                stop(L("No audio input is available."))
+            } else {
+                stop(L("Could not start the microphone. Check your audio input."))
+            }
             return false
         }
         // Opening the audio device can take longer than the receiver lease.
-        guard now < expires, active() else { stop(); return false }
+        guard available, now < expires, active() else { stop(); return false }
         display.start(token)
         enhanced = path.enhanced
         started = now
@@ -331,7 +336,7 @@ final class MicCapture: ObservableObject {
     /// An engine can report that it runs after its route has stopped
     /// delivering, so this looks for packets. Silence is one too. It resumes
     /// each way to read once, rebuilds one, falls back, and then ends sharing.
-    func checkInput(at time: TimeInterval) {
+    func checkInput(at time: TimeInterval) async {
         guard phase == .live, let packets else { return }
         guard available, now < expires, active() else { stop(); return }
         let last = packets.last
@@ -339,23 +344,33 @@ final class MicCapture: ObservableObject {
         // A change of configuration can stop the engine for a moment while
         // audio still arrives.
         let gap = time - max(started, last ?? started)
-        guard gap >= 0.5 else { return }
-        let running = driver.running()
-        guard !running || gap >= 2 else { return }
+        if gap < 0.5 {
+            // A later interruption after sustained good audio deserves its
+            // own recovery attempts. A silent or flapping route stays bounded.
+            if time - started >= 10 { resumed = false; rebuilt = false }
+            return
+        }
+        let running = await driver.running()
+        guard self.packets === packets else { return }
+        guard available, now < expires, active() else { stop(); return }
+        guard packets.last == last, !running || gap >= 2 else { return }
         if !running, !resumed {
             resumed = true
-            if driver.restart() {
+            let restarted = await driver.restart()
+            guard self.packets === packets else { return }
+            guard available, now < expires, active() else { stop(); return }
+            if restarted || packets.last != last {
                 started = now
                 return
             }
         }
         if !running, !rebuilt {
             rebuilt = true
-            _ = startInput(path)
+            _ = await startInput(path)
         } else if let fallback = path.fallback {
             // Another way to read may need the same nudge when it opens.
             resumed = false
-            _ = startInput(fallback)
+            _ = await startInput(fallback)
         } else {
             stop(L("Microphone capture was interrupted."))
         }
