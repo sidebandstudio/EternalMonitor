@@ -124,6 +124,9 @@ jobs:
       - name: Lint workspace
         if: matrix.lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Check EM Dev identity and storage
+        if: matrix.lint
+        run: cargo test --locked -p eternal-host --features developer --lib build_identity
 
       - name: Test workspace
         if: ${{ !cancelled() }}
@@ -205,6 +208,9 @@ jobs:
       - name: Lint workspace
         if: matrix.lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Check EM Dev identity and storage
+        if: matrix.lint
+        run: cargo test --locked -p eternal-host --features developer --lib build_identity
       - name: Test workspace
         if: ${{ !cancelled() }}
         # Goes on after a failure, so one run draws every picture that changed.
@@ -309,6 +315,8 @@ jobs:
         run: |
           EM_BUILD_ONLY=1 scripts/test_ios.sh
           tar -cf build/ios-app.tar -C /tmp/eternalmonitor-ios-tests Build/Products
+      - name: Verify the separate EM Dev simulator build
+        run: scripts/dev-ios.sh --build-only
       - name: Check the ios-app artifact for secret values
         id: app-scan
         env:

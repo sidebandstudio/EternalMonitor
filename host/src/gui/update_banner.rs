@@ -797,6 +797,16 @@ impl AnalyzerApp {
     /// The rows in Settings > Advanced. The Mac app doesn't update itself yet:
     /// its row says where new versions are.
     pub(super) fn update_rows(&mut self, ui: &mut Ui) {
+        if crate::build_identity::DEVELOPER {
+            let version = crate::build_identity::version();
+            widgets::setting_row(ui, crate::build_identity::NAME, &version, 44.0, |ui| {
+                if widgets::tool_button(ui, Icon::Copy, &version).clicked() {
+                    ui.ctx()
+                        .copy_text(format!("{} {version}", crate::build_identity::NAME));
+                }
+            });
+            return;
+        }
         if self.platform == Platform::Mac {
             let (download, page) = (tr("Download"), self.build.website());
             widgets::setting_row(

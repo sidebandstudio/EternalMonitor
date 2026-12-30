@@ -26,7 +26,9 @@ impl AnalyzerApp {
         widgets::group(ui, tr("Everyday"), |ui| self.everyday_rows(ui));
         let devices = tr("Your iPads");
         widgets::group(ui, devices, |ui| self.ipad_rows(ui));
-        widgets::group(ui, tr("Try the Beta"), |ui| self.beta_rows(ui));
+        if !crate::build_identity::DEVELOPER {
+            widgets::group(ui, tr("Try the Beta"), |ui| self.beta_rows(ui));
+        }
         widgets::group(ui, tr("Help"), |ui| self.help_rows(ui));
         ui.add_space(GAP);
         self.advanced(ui, snap, client);
@@ -75,8 +77,8 @@ impl AnalyzerApp {
             }
             widgets::rule(ui);
         }
-        // The Mac host has no updates yet.
-        if self.platform == Platform::Windows {
+        // Only show this if the updater is running.
+        if !crate::build_identity::DEVELOPER && self.platform == Platform::Windows {
             let mut automatic = self.settings_check_updates;
             widgets::setting_row(
                 ui,
