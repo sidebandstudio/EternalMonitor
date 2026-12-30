@@ -3,7 +3,9 @@ import SwiftUI
 
 /// Debug builds only: a Pencil for the quick menu, because no simulator has
 /// one. `EM_UI_PENCIL` says what it does, step by step, and it goes into the
-/// same code as a real one's. Places are fractions of the pad.
+/// same code as a real one's. Places are fractions of the pad. For the menu,
+/// which has a fixed size in points, `go-by` and `tap-by` take offsets in
+/// points from the last position of the tip.
 ///
 /// `over 0.5,0.5` the tip is there, `go 0.6,0.4,200` it moves there in 200 ms,
 /// `squeeze`, `let-go` and `cancel` are the squeeze, `double` the double-tap, `tap 0.5,0.5` touches the
@@ -38,15 +40,21 @@ enum PencilPlayer {
                     guard let pad, let name = step.first else { return }
                     let numbers = step.dropFirst().compactMap(Double.init)
                     func point(_ first: Int) -> CGPoint { CGPoint(x: numbers[first], y: numbers[first + 1]) }
+                    @MainActor func destination() -> CGPoint {
+                        guard name.hasSuffix("-by") else { return point(0) }
+                        let size = pad.place.size
+                        return CGPoint(x: at.x + numbers[0] / max(1, size.width),
+                                       y: at.y + numbers[1] / max(1, size.height))
+                    }
                     switch name {
                     case "over": at = point(0); pad.play(.over, at)
-                    case "go": at = await go(pad, .over, from: at, to: point(0), ms: numbers[2])
+                    case "go", "go-by": at = await go(pad, .over, from: at, to: destination(), ms: numbers[2])
                     case "squeeze": shown.isSqueezed = true; pad.menu?.squeeze(.began, at: inWindow(at, pad))
                     case "let-go": shown.isSqueezed = false; pad.menu?.squeeze(.ended, at: inWindow(at, pad))
                     case "cancel": shown.isSqueezed = false; pad.menu?.squeeze(.cancelled, at: nil)
                     case "double": pad.menu?.doubleTap(at: inWindow(at, pad))
-                    case "tap", "line":
-                        at = point(0)
+                    case "tap", "tap-by", "line":
+                        at = destination()
                         shown.isDown = true
                         pad.play(.down, at)
                         if name == "line" { at = await go(pad, .drawn, from: at, to: point(2), ms: numbers[4]) }

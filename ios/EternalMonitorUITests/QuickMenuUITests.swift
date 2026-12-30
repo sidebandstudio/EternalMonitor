@@ -58,7 +58,7 @@ final class QuickMenuUITests: UITestCase {
     /// Squeeze, flick, let go. Then a stroke during a squeeze, which draws
     /// nothing, and one after it, which does.
     func testAFlickChoosesAndAStrokeDuringASqueezeDrawsNothing() throws {
-        let app = launch("over 0.5 0.5; squeeze; go 0.5 0.62 100; let-go; wait 500; "
+        let app = launch("over 0.5 0.5; squeeze; go-by 0 72 100; let-go; wait 500; "
                          + "squeeze; line 0.5 0.5 0.6 0.5 200; let-go; wait 300; squeeze; cancel; line 0.3 0.7 0.4 0.7 200")
         says(app, "menu=eraser")
         says(app, "tabletPresses=1 ")
@@ -84,7 +84,7 @@ final class QuickMenuUITests: UITestCase {
 
     /// The double-tap opens it, and one action needs no menu.
     func testADoubleTapAndOneAction() {
-        let app = launch("over 0.5 0.5; double; wait 300; tap 0.5 0.36; wait 300; squeeze; let-go",
+        let app = launch("over 0.5 0.5; double; wait 300; tap-by 0 -96; wait 300; squeeze; let-go",
                          ["-pencil.doubleTap", "menu", "-pencil.squeeze", "undo"])
         says(app, "menu=brush,one:undo")
         says(app, "tabletPresses=0 ")
@@ -206,7 +206,9 @@ final class QuickMenuUITests: UITestCase {
         app.terminate()
         app = launch("over 0.5 0.5", ["-pencil.doubleTap", "menu"], ["EM_UI_PENCIL_SYSTEM": "off"])
         openPencilSettings(app)
-        let off = "Off in iPadOS. Change it in the iPad's Settings > Apple Pencil."
+        let off = UIDevice.current.userInterfaceIdiom == .phone
+            ? "Off in iOS. Change it in the iPhone's Settings > Apple Pencil."
+            : "Off in iPadOS. Change it in the iPad's Settings > Apple Pencil."
         XCTAssertTrue(app.staticTexts[off].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
     }
 }

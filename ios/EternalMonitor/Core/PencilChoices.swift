@@ -23,14 +23,7 @@ enum PencilGesture: String, CaseIterable {
     /// Those a Pencil that fits this device can have, with this version of
     /// its system.
     static let here: Set<PencilGesture> = {
-        #if DEBUG && targetEnvironment(simulator)
-        // The UI fixture scripts the Pencil and its paired iPad together.
-        let environment = ProcessInfo.processInfo.environment
-        let paired = environment["EM_UI_PENCIL"] == nil ? nil : environment["EM_UI_PENCIL_MODEL"]
-        var all = fitting(model: paired ?? Feedback.Context.modelIdentifier())
-        #else
-        var all = fitting(model: Feedback.Context.modelIdentifier())
-        #endif
+        var all = fitting(model: DeviceNoun.pencilModel)
         if #unavailable(iOS 17.5) { all.remove(.squeeze) }
         return all
     }()
