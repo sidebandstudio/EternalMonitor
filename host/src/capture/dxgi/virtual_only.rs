@@ -38,6 +38,8 @@ pub(super) struct Path {
     pub target: (u64, u32),
     /// The source's GDI name, empty when Windows did not say.
     pub gdi_name: String,
+    /// The target's complete device interface path, unique to the monitor.
+    pub interface: String,
     /// The source mode's place, `None` when Windows did not say.
     pub rect: Option<Rect>,
     /// The target's monitor is the virtual display's (MTT1337).
@@ -47,7 +49,11 @@ pub(super) struct Path {
 /// A DXGI output as the capture factory lists it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Output<'a> {
+    /// The GPU rendering this DXGI output. The display driver can have
+    /// a separate adapter of its own in DisplayConfig.
     pub adapter: u64,
+    /// GDI device interface obtained through the output's live HMONITOR.
+    pub interface: Option<&'a str>,
     pub name: &'a str,
     pub rect: Rect,
 }
@@ -107,14 +113,24 @@ pub(super) fn sole_virtual(paths: Option<&[Path]>) -> Result<Path, Refusal> {
         (Some(_), more) => return Err(Refusal::SeveralVirtual(more + 1)),
     };
     let rect = match display.rect {
-        Some(rect) if !display.gdi_name.is_empty() && rect.width > 0 && rect.height > 0 => rect,
+        Some(rect)
+            if !display.gdi_name.is_empty()
+                && !display.interface.is_empty()
+                && rect.width > 0
+                && rect.height > 0 =>
+        {
+            rect
+        }
         _ => return Err(Refusal::Incomplete),
     };
     if (rect.left, rect.top) == (0, 0) {
         return Err(Refusal::Primary);
     }
     for other in paths.iter().filter(|path| !std::ptr::eq(*path, display)) {
-        if other.source == display.source || other.gdi_name.eq_ignore_ascii_case(&display.gdi_name)
+        if other.source == display.source
+            || other.target == display.target
+            || other.interface.eq_ignore_ascii_case(&display.interface)
+            || other.gdi_name.eq_ignore_ascii_case(&display.gdi_name)
         {
             return Err(Refusal::Cloned);
         }
@@ -137,7 +153,9 @@ pub(super) fn reconciled(target: Option<&str>, display: &Path) -> Result<(), Ref
 }
 
 /// Which of `outputs` is `display`'s source: the only one with its name,
-/// on its source adapter and at its place, and no other output over it.
+/// on the exact monitor interface at its place, and no other output over it.
+/// An indirect display appears on its render GPU in DXGI and its own
+/// adapter in DisplayConfig. A render adapter alone never identifies it.
 pub(super) fn bind(display: &Path, outputs: &[Output]) -> Result<usize, Refusal> {
     let rect = display.rect.ok_or(Refusal::Incomplete)?;
     let mut named = outputs
@@ -149,7 +167,12 @@ pub(super) fn bind(display: &Path, outputs: &[Output]) -> Result<usize, Refusal>
         (None, _) => return Err(Refusal::NotListed),
         (Some(_), Some(_)) => return Err(Refusal::ListedTwice),
     };
-    if output.adapter != display.source.0 || output.rect != rect {
+    if output.adapter == 0
+        || output.rect != rect
+        || !output
+            .interface
+            .is_some_and(|id| !id.is_empty() && id.eq_ignore_ascii_case(&display.interface))
+    {
         return Err(Refusal::Mismatched);
     }
     let over = outputs
@@ -168,6 +191,7 @@ pub(super) fn bind(display: &Path, outputs: &[Output]) -> Result<usize, Refusal>
 /// the desktop or unreadable) is still its source.
 pub(super) fn still_bound(
     bound: &Path,
+    render_adapter: u64,
     factory_current: bool,
     paths: Option<&[Path]>,
     output: Option<Output>,
@@ -181,7 +205,9 @@ pub(super) fn still_bound(
         Err(refusal) => return Err(refusal),
     }
     match output {
-        Some(output) if bind(bound, &[output]).is_ok() => Ok(()),
+        Some(output) if output.adapter == render_adapter && bind(bound, &[output]).is_ok() => {
+            Ok(())
+        }
         _ => Err(Refusal::Changed),
     }
 }
@@ -248,6 +274,7 @@ mod tests {
             target: (PHYSICAL_GPU, 0x1100 + id),
             gdi_name: name.into(),
             rect: Some(place),
+            interface: format!("DISPLAY#panel#{id}"),
             virtual_display: false,
         }
     }
@@ -258,6 +285,7 @@ mod tests {
             target: (VDD_ADAPTER, 256),
             gdi_name: name.into(),
             rect: Some(place),
+            interface: "DISPLAY#MTT1337#device1".into(),
             virtual_display: true,
         }
     }
@@ -272,6 +300,7 @@ mod tests {
     fn output<'a>(path: &'a Path) -> Output<'a> {
         Output {
             adapter: path.source.0,
+            interface: Some(&path.interface),
             name: &path.gdi_name,
             rect: path.rect.unwrap(),
         }
@@ -286,7 +315,7 @@ mod tests {
         let outputs = [output(&paths[0]), output(&paths[1])];
         assert_eq!(bind(&display, &outputs), Ok(1));
         assert_eq!(
-            still_bound(&display, true, Some(&paths), Some(outputs[1])),
+            still_bound(&display, VDD_ADAPTER, true, Some(&paths), Some(outputs[1])),
             Ok(())
         );
     }
@@ -306,10 +335,11 @@ mod tests {
         );
         // The mirror, or no second screen at all, is never the target.
         assert_eq!(reconciled(None, &display), Err(Refusal::NotReconciled));
-        // An output with the virtual display's name on the physical card,
-        // or elsewhere, is not its source.
+        // The physical monitor took over the name. Even matching coordinates
+        // must not let a different monitor through.
         let mut moved = output(&paths[1]);
         moved.adapter = PHYSICAL_GPU;
+        moved.interface = Some(&paths[0].interface);
         assert_eq!(bind(&display, &[moved]), Err(Refusal::Mismatched));
         let mut shifted = output(&paths[1]);
         shifted.rect.left += 1;
@@ -318,6 +348,39 @@ mod tests {
             bind(&display, &[output(&paths[0])]),
             Err(Refusal::NotListed)
         );
+    }
+
+    #[test]
+    fn an_indirect_display_can_render_on_the_gpu_that_also_drives_the_pc_panel() {
+        let paths = layout();
+        let display = sole_virtual(Some(&paths)).unwrap();
+        let mut gpu = output(&paths[1]);
+        gpu.adapter = PHYSICAL_GPU;
+        gpu.interface = Some("display#MTT1337#DEVICE1");
+        assert_eq!(bind(&display, &[output(&paths[0]), gpu]), Ok(1));
+        assert_eq!(
+            still_bound(&display, PHYSICAL_GPU, true, Some(&paths), Some(gpu)),
+            Ok(())
+        );
+        assert_eq!(
+            still_bound(&display, VDD_ADAPTER, true, Some(&paths), Some(gpu)),
+            Err(Refusal::Changed)
+        );
+        for interface in [
+            None,
+            Some(""),
+            Some("DISPLAY#MTT1337#device2"),
+            Some(paths[0].interface.as_str()),
+        ] {
+            let other = Output { interface, ..gpu };
+            assert_eq!(bind(&display, &[other]), Err(Refusal::Mismatched));
+            assert_eq!(
+                still_bound(&display, PHYSICAL_GPU, true, Some(&paths), Some(other)),
+                Err(Refusal::Changed)
+            );
+        }
+        gpu.adapter = 0;
+        assert_eq!(bind(&display, &[gpu]), Err(Refusal::Mismatched));
     }
 
     #[test]
@@ -404,41 +467,41 @@ mod tests {
         let bound = sole_virtual(Some(&paths)).unwrap();
         let opened = output(&paths[1]);
         assert_eq!(
-            still_bound(&bound, false, Some(&paths), Some(opened)),
+            still_bound(&bound, VDD_ADAPTER, false, Some(&paths), Some(opened)),
             Err(Refusal::StaleFactory)
         );
         assert_eq!(
-            still_bound(&bound, true, None, Some(opened)),
+            still_bound(&bound, VDD_ADAPTER, true, None, Some(opened)),
             Err(Refusal::Unreadable)
         );
         assert_eq!(
-            still_bound(&bound, true, Some(&paths), None),
+            still_bound(&bound, VDD_ADAPTER, true, Some(&paths), None),
             Err(Refusal::Changed)
         );
         // Moved, renumbered, on another target, or the output renamed.
         let mut moved = paths.clone();
         moved[1].rect = Some(rect(-2420, 0, 2420, 1668));
         assert_eq!(
-            still_bound(&bound, true, Some(&moved), Some(opened)),
+            still_bound(&bound, VDD_ADAPTER, true, Some(&moved), Some(opened)),
             Err(Refusal::Changed)
         );
         let mut renumbered = paths.clone();
         renumbered[1].gdi_name = r"\\.\DISPLAY1".into();
         renumbered[0].gdi_name = r"\\.\DISPLAY2".into();
         assert_eq!(
-            still_bound(&bound, true, Some(&renumbered), Some(opened)),
+            still_bound(&bound, VDD_ADAPTER, true, Some(&renumbered), Some(opened)),
             Err(Refusal::Changed)
         );
         let mut retargeted = paths.clone();
         retargeted[1].target.1 = 257;
         assert_eq!(
-            still_bound(&bound, true, Some(&retargeted), Some(opened)),
+            still_bound(&bound, VDD_ADAPTER, true, Some(&retargeted), Some(opened)),
             Err(Refusal::Changed)
         );
         let mut renamed = opened;
         renamed.name = r"\\.\DISPLAY1";
         assert_eq!(
-            still_bound(&bound, true, Some(&paths), Some(renamed)),
+            still_bound(&bound, VDD_ADAPTER, true, Some(&paths), Some(renamed)),
             Err(Refusal::Changed)
         );
         // Cloned since it was opened.
@@ -447,7 +510,7 @@ mod tests {
         clone.source = bound.source;
         cloned.push(clone);
         assert_eq!(
-            still_bound(&bound, true, Some(&cloned), Some(opened)),
+            still_bound(&bound, VDD_ADAPTER, true, Some(&cloned), Some(opened)),
             Err(Refusal::Cloned)
         );
     }

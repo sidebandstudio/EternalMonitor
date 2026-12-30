@@ -287,7 +287,25 @@ fn run_active_capture_loop(
     }
     let index = if let Some(display) = &display {
         // Never the primary or another output in its place.
-        let candidates: Vec<virtual_only::Output> = outputs.iter().map(listed_output).collect();
+        let interfaces: Vec<_> = listed
+            .iter()
+            .map(|entry| {
+                if !entry
+                    .info
+                    .device_name
+                    .eq_ignore_ascii_case(&display.gdi_name)
+                {
+                    return None;
+                }
+                let desc = unsafe { entry.output.GetDesc() }.ok()?;
+                monitor_interface(&desc, &entry.info.device_name)
+            })
+            .collect();
+        let candidates: Vec<_> = outputs
+            .iter()
+            .zip(&interfaces)
+            .map(|(info, interface)| listed_output(info, interface.as_deref()))
+            .collect();
         virtual_only::bind(display, &candidates)
             .map_err(|refusal| refused(&display.gdi_name, refusal))?
     } else {
@@ -1417,15 +1435,30 @@ impl VirtualGate {
             .ok()
             .filter(|desc| desc.AttachedToDesktop.as_bool());
         let name = desc.as_ref().map(|desc| utf16_to_string(&desc.DeviceName));
-        let output = desc
+        let interface = desc
             .as_ref()
             .zip(name.as_deref())
-            .map(|(desc, name)| virtual_only::Output {
-                adapter: self.adapter,
-                name,
-                rect: rect_of(desc.DesktopCoordinates),
-            });
-        virtual_only::still_bound(&self.display, current, paths.as_deref(), output)
+            .and_then(|(desc, name)| monitor_interface(desc, name));
+        let adapter = unsafe { self.output.GetParent::<IDXGIAdapter1>() }
+            .and_then(|adapter| unsafe { adapter.GetDesc1() })
+            .ok();
+        let output =
+            desc.as_ref()
+                .zip(name.as_deref())
+                .zip(adapter)
+                .map(|((desc, name), adapter)| virtual_only::Output {
+                    adapter: luid(adapter_id(adapter)),
+                    interface: interface.as_deref(),
+                    name,
+                    rect: rect_of(desc.DesktopCoordinates),
+                });
+        virtual_only::still_bound(
+            &self.display,
+            self.adapter,
+            current,
+            paths.as_deref(),
+            output,
+        )
     }
 }
 
@@ -1473,9 +1506,66 @@ fn rect_of(r: RECT) -> virtual_only::Rect {
     }
 }
 
-fn listed_output(output: &OutputInfo) -> virtual_only::Output<'_> {
+/// The monitor interface belongs to the display target even when the
+/// indirect driver and the DXGI render adapter have different LUIDs.
+/// Only follow a live, nonprimary monitor whose GDI and DXGI descriptions
+/// agree. A second device under that name is ambiguous.
+fn monitor_interface(
+    desc: &windows::Win32::Graphics::Dxgi::DXGI_OUTPUT_DESC,
+    name: &str,
+) -> Option<String> {
+    use windows::Win32::Graphics::Gdi::{
+        EnumDisplayDevicesW, GetMonitorInfoW, DISPLAY_DEVICEW, DISPLAY_DEVICE_ACTIVE,
+        MONITORINFOEXW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EDD_GET_DEVICE_INTERFACE_NAME, MONITORINFOF_PRIMARY,
+    };
+    if !desc.AttachedToDesktop.as_bool() || desc.Monitor.0.is_null() {
+        return None;
+    }
+    let mut monitor = MONITORINFOEXW::default();
+    monitor.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    // SAFETY: MONITORINFOEXW starts with MONITORINFO. cbSize covers the
+    // whole structure including the device name that Windows fills in.
+    if !unsafe { GetMonitorInfoW(desc.Monitor, std::ptr::addr_of_mut!(monitor).cast()) }.as_bool()
+        || monitor.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0
+        || rect_of(monitor.monitorInfo.rcMonitor) != rect_of(desc.DesktopCoordinates)
+        || !utf16_to_string(&monitor.szDevice).eq_ignore_ascii_case(name)
+        || !utf16_to_string(&desc.DeviceName).eq_ignore_ascii_case(name)
+        || !monitor.szDevice.contains(&0)
+    {
+        return None;
+    }
+    let device = windows::core::PCWSTR(monitor.szDevice.as_ptr());
+    let read = |index| {
+        let mut entry = DISPLAY_DEVICEW {
+            cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: device points to the terminated name above. The writable
+        // record is valid for the duration of this synchronous call.
+        unsafe { EnumDisplayDevicesW(device, index, &mut entry, EDD_GET_DEVICE_INTERFACE_NAME) }
+            .as_bool()
+            .then_some(entry)
+    };
+    let entry = read(0)?;
+    if entry.StateFlags & DISPLAY_DEVICE_ACTIVE == 0
+        || read(1).is_some()
+        || !entry.DeviceID.contains(&0)
+    {
+        return None;
+    }
+    Some(utf16_to_string(&entry.DeviceID))
+}
+
+fn listed_output<'a>(
+    output: &'a OutputInfo,
+    interface: Option<&'a str>,
+) -> virtual_only::Output<'a> {
     virtual_only::Output {
         adapter: luid(output.adapter_id),
+        interface,
         name: &output.device_name,
         rect: virtual_only::Rect {
             left: output.left,
@@ -1524,14 +1614,14 @@ fn display_paths() -> Option<Vec<virtual_only::Path>> {
                             height: source.height,
                         }
                     });
+                let interface = crate::vdd_snapshot::monitor_path(path);
                 virtual_only::Path {
                     source: (value(path.sourceInfo.adapterId), path.sourceInfo.id),
                     target: (value(path.targetInfo.adapterId), path.targetInfo.id),
                     gdi_name: crate::gpu_preference::source_name(path).unwrap_or_default(),
                     rect,
-                    virtual_display: crate::vdd_snapshot::is_vdd_monitor(
-                        &crate::vdd_snapshot::monitor_path(path),
-                    ),
+                    virtual_display: crate::vdd_snapshot::is_vdd_monitor(&interface),
+                    interface,
                 }
             })
             .collect(),
@@ -2129,7 +2219,7 @@ mod tests {
             adapter_name: String::new(),
             adapter_id: (2, 0x1234),
         };
-        let listed = listed_output(&output);
+        let listed = listed_output(&output, Some("DISPLAY#MTT1337#1"));
         assert_eq!(listed.adapter, 0x2_0000_1234);
         assert_eq!(listed.name, r"\\.\DISPLAY2");
         assert_eq!(
