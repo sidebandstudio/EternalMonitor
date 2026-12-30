@@ -7,6 +7,8 @@ use crate::{
     microphone::{follow, Device, Status},
     pipewire_loop::tests::nodes,
 };
+use eframe::egui::{self, accesskit::Role};
+use egui_kittest::{kittest::Queryable, Harness};
 use eternal_wire::microphone as wire;
 use gstreamer_app::{gst, prelude::*, AppSink};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -105,6 +107,41 @@ impl Drop for Reader {
     }
 }
 
+type Window = Harness<'static, crate::gui::AnalyzerApp>;
+
+/// Exercise the same window a person uses, in the media script's private home.
+/// The session, microphone source and recording client are all live.
+fn window(pc: &Pc) -> Window {
+    use crate::gui::{AnalyzerApp, Platform};
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    let work = home.join("mic-window");
+    assert_eq!(std::env::var_os("APPDATA").unwrap(), work.as_os_str());
+    std::fs::create_dir(&work).unwrap();
+    crate::settings::SettingsFile {
+        language: Some("en".into()),
+        check_for_updates: false,
+        linux_access: Some(Default::default()),
+        ..Default::default()
+    }
+    .save()
+    .unwrap();
+    let control = crate::control::GuiControl {
+        shared: pc.shared.clone(),
+        supervisor_tx: std::sync::mpsc::channel().0,
+    };
+    let mut app = Harness::builder()
+        .with_size(egui::vec2(760., 3600.))
+        .build_eframe(|cc| AnalyzerApp::for_platform(cc, control, Platform::Linux));
+    app.run_steps(6);
+    app
+}
+
+fn press(app: &mut Window, label: &str) {
+    app.run_steps(3);
+    app.get_by_role_and_label(Role::Button, label).click();
+    app.run_steps(6);
+}
+
 fn published() -> Option<String> {
     pulse(&["list", "short", "sources"])
         .lines()
@@ -127,6 +164,7 @@ fn pipewire_microphone_needs_fresh_audio_and_stays_silent_after_stop() {
     let mut pad = pc.connect(5, 50_000, 77, &key).unwrap();
     let peer = PeerId::udp(pad.addr);
     let receiver = &pc.shared.microphone;
+    let mut app = window(&pc);
     follow(&pc.shared);
     assert!(receiver.status().is_none());
     assert!(published().is_none());
@@ -179,10 +217,23 @@ fn pipewire_microphone_needs_fresh_audio_and_stays_silent_after_stop() {
         until("the microphone still looks muted", || {
             receiver.view().device == Some(Device::Ready)
         });
-        receiver.toggle_mute();
-        reader.hears(false, "muted");
-        receiver.toggle_mute();
-        reader.hears(true, "unmuted");
+        press(&mut app, "Mute on PC");
+        reader.hears(false, "muted from Home");
+        press(&mut app, "Unmute on PC");
+        reader.hears(true, "unmuted from Home");
+        for muted in [true, false] {
+            app.key_press_modifiers(
+                egui::Modifiers {
+                    ctrl: true,
+                    shift: true,
+                    ..Default::default()
+                },
+                egui::Key::M,
+            );
+            app.run_steps(4);
+            assert_eq!(receiver.status() == Some(Status::Muted), muted);
+            reader.hears(!muted, "Ctrl+Shift+M");
+        }
         // The call app can leave or choose the input only after the
         // share starts. This must not trip the output watchdog.
         drop(reader);
@@ -190,7 +241,7 @@ fn pipewire_microphone_needs_fresh_audio_and_stays_silent_after_stop() {
         assert_eq!(receiver.status(), Some(Status::Live));
         let reader = Reader::new();
         reader.hears(true, "call app reopened");
-        receiver.stop_sharing();
+        press(&mut app, "Stop");
         reader.hears(false, "packets arriving after Stop");
         assert_eq!(published().as_ref(), Some(&node));
         sending.store(false, Ordering::Relaxed);
@@ -207,13 +258,23 @@ fn pipewire_microphone_needs_fresh_audio_and_stays_silent_after_stop() {
     assert!(nodes(NAME, Some(before[0])).is_empty());
     until("removed microphone still listed", || published().is_none());
     until("playback worker did not stop", || receiver.view().can_check);
-    receiver.check_now();
+    press(&mut app, "Settings");
+    press(&mut app, "Advanced");
+    press(&mut app, "Performance");
+    press(&mut app, "Check microphone");
     until("microphone was not offered again", || {
         receiver.status() == Some(Status::Ready) && published().is_some()
     });
     let reader = Reader::new();
     reader.hears(false, "recreated after Stop");
+    press(&mut app, "Pause microphone");
+    assert_eq!(receiver.status(), Some(Status::Paused));
+    press(&mut app, "Continue");
+    assert_eq!(receiver.status(), Some(Status::Ready));
+    reader.hears(false, "Continue does not start a share");
     assert_eq!(pulse(&["get-default-source"]), original);
+    assert_eq!(pc.shared.session.lock().peer(), Some(peer));
+    drop(app);
     drop(reader);
     drop(pc);
     until("microphone survived its host", || published().is_none());

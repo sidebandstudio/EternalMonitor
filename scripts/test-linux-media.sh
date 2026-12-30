@@ -68,7 +68,7 @@ dbus-run-session -- bash -euc '
         sleep .1
     done
     [[ $(pactl get-default-source) == test_input ]]
-    ETERNAL_TEST_AUDIO=mic scripts/linux-cargo.sh test --locked -p eternal-host --lib -- \
+    APPDATA="$HOME/mic-window" ETERNAL_TEST_AUDIO=mic scripts/linux-cargo.sh test --locked -p eternal-host --lib -- \
         --ignored pipewire_microphone_needs_fresh_audio_and_stays_silent_after_stop --test-threads=1
     pactl unload-module "$input"
 
