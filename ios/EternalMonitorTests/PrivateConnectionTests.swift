@@ -1531,7 +1531,7 @@ final class PrivateConnectionTests: XCTestCase {
             try offer([2, 1])
             write?(DisplayMic.pcm, pcm)
             XCTAssertTrue(sent().isEmpty)
-            try offer([1, 1])
+            try offer([2, 1, 0, 0, 0, 0])
             write?(DisplayMic.pcm, pcm)
             let out = try sent().map(pc.opener.open)
             let carries = rights == [.screen, .camera]
@@ -1539,11 +1539,11 @@ final class PrivateConnectionTests: XCTestCase {
                 XCTAssertEqual(out.map { $0.innerType }, [DisplayMic.pcm])
                 XCTAssertEqual(out.first?.body, Array(pcm))
             } else { XCTAssertTrue(out.isEmpty) }
-            try offer([1, 0])
+            try offer([2, 0, 0, 0, 0, 0])
             write?(DisplayMic.pcm, pcm)
             write?(DisplayMic.ended, Data([1]))
             XCTAssertEqual(try sent().map { try pc.opener.open($0).innerType }, rights.contains(.camera) ? [DisplayMic.ended] : [])
-            XCTAssertEqual(offers, carries ? [Data([1, 1]), Data([1, 0])] : [])
+            XCTAssertEqual(offers, carries ? [Data([2, 1, 0, 0, 0, 0]), Data([2, 0, 0, 0, 0, 0])] : [])
             XCTAssertTrue(try heard().isEmpty)
         }
     }
@@ -1556,7 +1556,7 @@ final class PrivateConnectionTests: XCTestCase {
             queue.sync { connection.sendFromApp(hello()) }
             let pc = try take(key, id: 41, rights: [.screen, .camera])
             try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), pc.sealer)
-            let offer = try pc.sealer.seal(innerType: DisplayMic.capability, body: [1, 1])
+            let offer = try pc.sealer.seal(innerType: DisplayMic.capability, body: [2, 1, 0, 0, 0, 0])
             queue.sync { connection.receive(Data(offer)) }
             _ = sent()
             let write = try XCTUnwrap(queue.sync { connection.cameraWay })
@@ -1587,13 +1587,13 @@ final class PrivateConnectionTests: XCTestCase {
         connection.onCamera = { offers.append($1) }
         queue.sync { connection.sendFromApp(hello()) }
         let pc = try take(key, id: 41, rights: [.screen, .camera])
-        let early = try pc.sealer.seal(innerType: DisplayMic.capability, body: [1, 1])
-        let late = try pc.sealer.seal(innerType: DisplayMic.capability, body: [1, 0])
+        let early = try pc.sealer.seal(innerType: DisplayMic.capability, body: [2, 1, 0, 0, 0, 0])
+        let late = try pc.sealer.seal(innerType: DisplayMic.capability, body: [2, 0, 0, 0, 0, 0])
         queue.sync {
             connection.receive(Data(late))
             connection.receive(Data(early))
         }
-        XCTAssertEqual(offers, [Data([1, 0])])
+        XCTAssertEqual(offers, [Data([2, 0, 0, 0, 0, 0])])
         _ = sent()
         let write = queue.sync { connection.cameraWay }
         write?(DisplayMic.pcm, DisplayMic.payload(Data(repeating: 0, count: 882), sequence: 0))
@@ -1611,14 +1611,14 @@ final class PrivateConnectionTests: XCTestCase {
             try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), pc.sealer)
             func announcements(for seconds: TimeInterval) throws -> Int {
                 Thread.sleep(forTimeInterval: seconds)
-                return try sent().map(pc.opener.open).filter { $0.innerType == DisplayMic.capable && $0.body == [1] }.count
+                return try sent().map(pc.opener.open).filter { $0.innerType == DisplayMic.capable && $0.body == [2] }.count
             }
             guard rights == [.screen, .camera] else {
                 XCTAssertEqual(try announcements(for: 0.5), 0)
                 continue
             }
             XCTAssertGreaterThanOrEqual(try announcements(for: 1.6), 1)
-            let offer = try pc.sealer.seal(innerType: DisplayMic.capability, body: [1, 0])
+            let offer = try pc.sealer.seal(innerType: DisplayMic.capability, body: [2, 0, 0, 0, 0, 0])
             queue.sync { connection.receive(Data(offer)) }
             _ = sent()
             XCTAssertEqual(try announcements(for: 1.3), 0)
@@ -1674,9 +1674,9 @@ final class PrivateConnectionTests: XCTestCase {
         let first = try take(key, id: 41, rights: [.screen, .camera])
         try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), first.sealer)
         let send = try XCTUnwrap(queue.sync { connection.cameraWay })
-        let offer = try first.sealer.seal(innerType: DisplayMic.capability, body: [1, 1])
+        let offer = try first.sealer.seal(innerType: DisplayMic.capability, body: [2, 1, 0, 0, 0, 0])
         queue.sync { connection.receive(Data(offer)) }
-        XCTAssertEqual(offers, [Data([1, 1])])
+        XCTAssertEqual(offers, [Data([2, 1, 0, 0, 0, 0])])
         _ = sent()
         let deadline = Date().addingTimeInterval(30)
         while queue.sync(execute: { toPC.isEmpty }), Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
@@ -1685,7 +1685,7 @@ final class PrivateConnectionTests: XCTestCase {
         let (sealer, opener) = try XCTUnwrap(session).responder(sessionId: 77)
         queue.sync { connection.receive(Data(msg2)) }
         try give(.pong(WirePong(t1Us: 2, t2Us: 2, t3Us: 2)), sealer)
-        XCTAssertEqual(offers, [Data([1, 1]), Data([1, 0])])
+        XCTAssertEqual(offers, [Data([2, 1, 0, 0, 0, 0]), Data([2, 0, 0, 0, 0, 0])])
         _ = sent()
         send(DisplayMic.pcm, DisplayMic.payload(Data(repeating: 42, count: 882), sequence: 1))
         XCTAssertFalse(try sent().map(opener.open).contains { $0.innerType == DisplayMic.pcm })

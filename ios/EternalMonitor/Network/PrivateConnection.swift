@@ -547,7 +547,7 @@ final class PrivateConnection {
     private func announceMicrophone() {
         guard announcesMicrophone, carriesMicrophone, hasSession, micOffer == nil, micAnnouncements < 10,
               micAnnouncedAt.map({ now - $0 >= .seconds(1) }) ?? true,
-              let record = client?.seal(now: now, innerType: DisplayMic.capable, body: [1]) else { return }
+              let record = client?.seal(now: now, innerType: DisplayMic.capable, body: [DisplayMic.offerVersion]) else { return }
         micAnnouncements += 1
         micAnnouncedAt = now
         send(Data(record))
@@ -864,9 +864,9 @@ final class PrivateConnection {
                 guard isMedia || !draining else { break }
                 if innerType == DisplayMic.capability {
                     guard carriesMicrophone, micOffer.map({ counter > $0 }) ?? true,
-                          let on = DisplayMic.availability(Data(body)) else { break }
+                          let status = DisplayMic.availability(Data(body)) else { break }
                     micOffer = counter
-                    micAvailableUntil = on ? ProcessInfo.processInfo.systemUptime + DisplayMic.lease : 0
+                    micAvailableUntil = status.enabled ? ProcessInfo.processInfo.systemUptime + DisplayMic.lease : 0
                     onCamera?(innerType, Data(body))
                     break
                 }
@@ -926,7 +926,7 @@ final class PrivateConnection {
         guard sessionId == 0 else {
             // A renewal can change the rights without replacing the UI's
             // connection. A lost right ends recording immediately.
-            if hadMic && !carriesMicrophone { onCamera?(DisplayMic.capability, Data([1, 0])) }
+            if hadMic && !carriesMicrophone { onCamera?(DisplayMic.capability, DisplayMic.withdrawn) }
             onDiagnostic?("Session \(id) goes on from session \(sessionId)")
             onRenewed?()
             return

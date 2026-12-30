@@ -61,6 +61,9 @@ struct State {
     /// or when the device was last heard sending since. Only the device can
     /// start again.
     stopping: Option<Instant>,
+    /// Stop and Pause belong to the user's connection, even if it changes
+    /// transport before its next offer. Include this count in every offer.
+    pc_stops: u32,
     /// Silences this PC alone, also in later sessions. The device keeps
     /// sending, and nothing of it is kept.
     muted: bool,
@@ -106,6 +109,7 @@ impl State {
 
     /// Ends what the device sends, and not only the output.
     fn stop_sharing(&mut self, now: Instant) {
+        self.pc_stops = self.pc_stops.wrapping_add(1);
         if self.last_audio.is_some() {
             self.stopping = Some(now);
         }
@@ -165,7 +169,7 @@ impl State {
         }
     }
 
-    fn follow(&mut self, session: Option<u32>, now: Instant) -> Option<[u8; 2]> {
+    fn follow(&mut self, session: Option<u32>, now: Instant) -> Option<bool> {
         if self.session != session {
             self.stop();
             self.session = session;
@@ -207,7 +211,7 @@ impl State {
             return None;
         }
         self.last_offer = Some(now);
-        Some(wire::offer(self.takes_audio()))
+        Some(self.takes_audio())
     }
 
     fn takes_audio(&self) -> bool {
@@ -331,7 +335,9 @@ pub(crate) fn follow(shared: &SharedControl) {
     let now = Instant::now();
     let (offer, check) = {
         let mut state = shared.microphone.state.lock();
-        let offer = state.follow(route.as_ref().map(|r| r.0), now);
+        let offer = state
+            .follow(route.as_ref().map(|r| r.0), now)
+            .map(|available| wire::offer(available, state.pc_stops));
         (offer, state.starts_check(now))
     };
     if check {
@@ -467,7 +473,10 @@ impl Receiver {
     /// Ends what is shared now, and lets no device share until this is undone.
     pub(crate) fn set_paused(&self, paused: bool) {
         let mut s = self.state.lock();
-        s.stop_sharing(Instant::now());
+        if paused && !s.paused {
+            s.stop_sharing(Instant::now());
+        }
+        s.last_offer = None;
         s.paused = paused;
         s.try_again();
         self.wake.notify_one();
@@ -617,7 +626,7 @@ mod tests {
     fn ready(session: u32, now: Instant) -> State {
         let mut s = State::default();
         s.found(Ok(Found::Ready), now);
-        assert_eq!(s.follow(Some(session), now), Some([1, 1]));
+        assert_eq!(s.follow(Some(session), now), Some(true));
         s
     }
 
@@ -644,13 +653,13 @@ mod tests {
         assert!(!rx.view().on_home);
         let mut s = rx.state.lock();
         assert!(s.frames.is_empty() && s.meter.is_none());
-        assert_eq!(s.follow(Some(7), now), Some([1, 0]));
+        assert_eq!(s.follow(Some(7), now), Some(false));
         // What was on its way, then its answer, then what that overtook.
         assert!(!s.accept(7, 2, PCM, now));
         assert!(!s.accept(7, 5, Message::Stop, now));
         assert!(!s.accept(7, 4, PCM, now));
         assert!(!s.accept(7, 5, Message::Stop, now), "its repeat");
-        assert_eq!(s.follow(Some(7), now), Some([1, 1]), "offered at once");
+        assert_eq!(s.follow(Some(7), now), Some(true), "offered at once");
         assert!(s.last_audio.is_none() && s.frames.is_empty());
         assert!(s.accept(7, 6, PCM, now), "shared again");
     }
@@ -661,12 +670,12 @@ mod tests {
         let rx = sharing(now);
         rx.stop_sharing();
         let mut s = rx.state.lock();
-        assert_eq!(s.follow(Some(7), now), Some([1, 0]));
+        assert_eq!(s.follow(Some(7), now), Some(false));
         let heard = now + Duration::from_secs(2);
         assert!(!s.accept(8, 90, Message::Stop, heard), "another session");
         assert!(!s.accept(7, 2, PCM, heard), "it didn't hear of it yet");
-        assert_eq!(s.follow(Some(7), heard + LEASE / 2), Some([1, 0]));
-        assert_eq!(s.follow(Some(7), heard + LEASE), Some([1, 1]));
+        assert_eq!(s.follow(Some(7), heard + LEASE / 2), Some(false));
+        assert_eq!(s.follow(Some(7), heard + LEASE), Some(true));
     }
 
     /// A short hold can end before the device has heard of the Stop.
@@ -677,16 +686,19 @@ mod tests {
         rx.stop_sharing();
         let mut s = rx.state.lock();
         s.follow(None, now);
-        assert_eq!(s.follow(Some(7), now + LATER), Some([1, 0]));
+        assert_eq!(s.follow(Some(7), now + LATER), Some(false));
         assert!(!s.accept(7, 2, PCM, now + LATER));
         // Its answer comes during the next hold.
         s.follow(None, now + LATER);
         assert!(!s.accept(7, 3, Message::Stop, now + LATER));
-        assert_eq!(s.follow(Some(7), now + LATER), Some([1, 1]));
-        // A stop of one session says nothing about the next.
+        assert_eq!(s.follow(Some(7), now + LATER), Some(true));
+        // A cable takeover overtakes the next Stop. It is available for
+        // manual use, but the new offer still reports the missed Stop.
+        assert_eq!(s.pc_stops, 1);
         assert!(s.accept(7, 4, PCM, now + LATER));
         s.stop_sharing(now + LATER);
-        assert_eq!(s.follow(Some(8), now + LATER), Some([1, 1]));
+        assert_eq!(s.follow(Some(8), now + LATER), Some(true));
+        assert_eq!(s.pc_stops, 2);
     }
 
     #[test]
@@ -704,16 +716,17 @@ mod tests {
             assert_eq!(rx.state.lock().muted, muted, "nothing to mute");
             {
                 let mut s = rx.state.lock();
-                assert_eq!(s.follow(Some(7), now), Some([1, 0]));
+                assert_eq!(s.follow(Some(7), now), Some(false));
                 assert!(!s.accept(7, 2, PCM, now));
             }
             // Continue at once: what the device sends still ends first.
             rx.set_paused(false);
             let mut s = rx.state.lock();
-            assert_eq!(s.follow(Some(7), now), Some([1, 0]));
+            assert_eq!(s.pc_stops, 1, "Continue is not a second Stop");
+            assert_eq!(s.follow(Some(7), now), Some(false));
             assert!(!s.accept(7, 3, PCM, now));
             assert!(!s.accept(7, 4, Message::Stop, now));
-            assert_eq!(s.follow(Some(7), now), Some([1, 1]));
+            assert_eq!(s.follow(Some(7), now), Some(true));
             let status = if muted { Status::Muted } else { Status::Ready };
             assert_eq!(s.status(), Some(status));
             // A pause without sharing has nothing to wait for.
@@ -740,7 +753,7 @@ mod tests {
             assert!(!s.accept(7, 3, PCM, now));
             assert!(s.frames.is_empty() && s.playback.is_none());
             let next = now + Duration::from_millis(900);
-            assert_eq!(s.follow(Some(7), next), Some([1, 1]));
+            assert_eq!(s.follow(Some(7), next), Some(true));
         }
         rx.toggle_mute();
         {
@@ -753,7 +766,7 @@ mod tests {
         // It outlasts the session, and alone it is no sharing.
         rx.toggle_mute();
         let mut s = rx.state.lock();
-        assert_eq!(s.follow(Some(8), now), Some([1, 1]));
+        assert_eq!(s.follow(Some(8), now), Some(true));
         assert_eq!(s.status(), Some(Status::Muted));
         assert!(!s.view(now).on_home);
         assert!(!s.accept(8, 1, PCM, now));
@@ -861,7 +874,7 @@ mod tests {
         assert!(s.starts_check(now));
         s.found(Ok(Found::Ready), now);
         assert_eq!(s.status(), Some(Status::Paused));
-        assert_eq!(s.follow(Some(7), now), Some([1, 0]));
+        assert_eq!(s.follow(Some(7), now), Some(false));
     }
 
     #[test]
@@ -890,7 +903,7 @@ mod tests {
         {
             let mut s = rx.state.lock();
             s.found(Ok(Found::Ready), now);
-            assert_eq!(s.follow(Some(7), now), Some([1, 1]));
+            assert_eq!(s.follow(Some(7), now), Some(true));
             assert_eq!(s.follow(Some(7), now), None);
             for n in 10..35 {
                 assert!(s.accept(7, n, PCM, now));
@@ -899,7 +912,7 @@ mod tests {
             assert!(!s.accept(7, 13, PCM, now));
             assert!(!s.accept(8, 90, Message::Stop, now));
             assert_eq!(s.frames.len(), 16);
-            assert_eq!(s.follow(Some(8), now), Some([1, 1]));
+            assert_eq!(s.follow(Some(8), now), Some(true));
             assert!(s.frames.is_empty());
             assert!(!s.accept(7, 35, PCM, now));
             // Each session counts its records from the start.
@@ -908,7 +921,7 @@ mod tests {
         rx.set_paused(true);
         let mut s = rx.state.lock();
         assert!(s.frames.is_empty());
-        assert_eq!(s.follow(Some(8), now), Some([1, 0]));
+        assert_eq!(s.follow(Some(8), now), Some(false));
         assert!(!s.accept(8, 1, PCM, now));
         assert_eq!(s.follow(None, now), None);
     }
@@ -960,7 +973,7 @@ mod tests {
         // Sent and heard while on hold.
         assert!(!s.accept(1, 12, PCM, now));
         assert!(!s.accept(1, 14, Message::Stop, now));
-        assert_eq!(s.follow(Some(1), now), Some([1, 1]), "offered at once");
+        assert_eq!(s.follow(Some(1), now), Some(true), "offered at once");
         for late in [9, 11, 13] {
             assert!(!s.accept(1, late, PCM, now));
         }
@@ -968,8 +981,8 @@ mod tests {
         // A new session of the same iPad begins afresh.
         s.failed = true;
         s.follow(None, now);
-        assert_eq!(s.follow(Some(1), now), Some([1, 0]), "still failed");
-        assert_eq!(s.follow(Some(2), now), Some([1, 1]));
+        assert_eq!(s.follow(Some(1), now), Some(false), "still failed");
+        assert_eq!(s.follow(Some(2), now), Some(true));
         assert!(s.accept(2, 0, PCM, now));
     }
 
@@ -992,7 +1005,7 @@ mod tests {
         // The wrong DLL, or no such device.
         let mut s = rx.state.lock();
         s.found(Err((Problem::Driver, "missing".into())), t);
-        assert_eq!(s.follow(Some(1), t), Some([1, 0]));
+        assert_eq!(s.follow(Some(1), t), Some(false));
         assert!(!s.accept(1, 2, PCM, t));
         assert!(!s.starts_check(t));
         drop(s);
@@ -1002,10 +1015,10 @@ mod tests {
         let mut s = rx.state.lock();
         assert!(s.starts_check(t), "asked to try again");
         s.found(Ok(Found::Ready), t);
-        assert_eq!(s.follow(Some(1), t), Some([1, 1]), "offered at once");
+        assert_eq!(s.follow(Some(1), t), Some(true), "offered at once");
         assert!(!s.starts_check(t + CHECK_AGAIN));
         // A later session looks again, and one right after doesn't.
-        assert_eq!(s.follow(Some(2), t + CHECK_LASTS / 2), Some([1, 1]));
+        assert_eq!(s.follow(Some(2), t + CHECK_LASTS / 2), Some(true));
         assert_eq!(s.follow(Some(3), t + CHECK_LASTS), None);
         assert!(s.starts_check(t + CHECK_LASTS));
     }
@@ -1020,7 +1033,7 @@ mod tests {
             let later = t + CHECK_LASTS;
             assert!(s.starts_check(later));
             s.found(Err((problem, "disabled".into())), later);
-            assert_eq!(s.follow(Some(7), later), Some([1, 0]));
+            assert_eq!(s.follow(Some(7), later), Some(false));
             assert!(!s.accept(7, 12, PCM, later));
             drop(s);
             assert!(matches!(rx.status(), Some(Status::Failed(which)) if which == problem));
@@ -1029,7 +1042,7 @@ mod tests {
             let mut s = rx.state.lock();
             assert!(s.starts_check(later));
             s.found(Ok(Found::Ready), later);
-            assert_eq!(s.follow(Some(7), later), Some([1, 1]));
+            assert_eq!(s.follow(Some(7), later), Some(true));
         }
     }
 
@@ -1040,7 +1053,7 @@ mod tests {
         assert!(s.accept(1, 1, PCM, now));
         let later = now + OUTPUT_LIMIT + Duration::from_millis(10);
         assert!(s.accept(1, 2, PCM, later));
-        assert_eq!(s.follow(Some(1), later), Some([1, 0]));
+        assert_eq!(s.follow(Some(1), later), Some(false));
         assert!(s.failed && !s.live && s.playback.is_none());
         assert!(s.frames.is_empty());
     }
@@ -1053,14 +1066,14 @@ mod tests {
         s.worker = true;
         s.in_driver = Some(now);
         let later = now + OUTPUT_LIMIT + Duration::from_millis(10);
-        assert_eq!(s.follow(Some(1), later), Some([1, 0]));
-        assert_eq!(s.follow(Some(2), later), Some([1, 0]));
+        assert_eq!(s.follow(Some(1), later), Some(false));
+        assert_eq!(s.follow(Some(2), later), Some(false));
         assert!(!s.accept(2, 1, PCM, later));
         assert!(!s.starts_check(later + CHECK_AGAIN));
         assert!(s.failed && !s.live);
         s.in_driver = None;
         s.worker = false;
-        assert_eq!(s.follow(Some(3), later), Some([1, 1]));
+        assert_eq!(s.follow(Some(3), later), Some(true));
     }
 
     #[test]
@@ -1071,9 +1084,9 @@ mod tests {
         assert!(s.starts_check(t));
         let later = t + CHECK_LIMIT + Duration::from_secs(1);
         assert!(!s.starts_check(later));
-        assert_eq!(s.follow(Some(1), later), Some([1, 0]));
+        assert_eq!(s.follow(Some(1), later), Some(false));
         assert!(!s.starts_check(later + CHECK_AGAIN));
         s.found(Ok(Found::Ready), later);
-        assert_eq!(s.follow(Some(1), later), Some([1, 1]));
+        assert_eq!(s.follow(Some(1), later), Some(true));
     }
 }

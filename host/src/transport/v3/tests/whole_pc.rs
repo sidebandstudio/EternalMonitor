@@ -2138,23 +2138,37 @@ fn microphone_only_offered_on_negotiated_private_screen() {
     follow(&pc.shared);
     assert!(pc.shared.microphone.status().is_none());
     assert_eq!(pc.camera_says(&mut pad), None);
-    let can = from_mic(&mut pad, CAPABLE, &[1]);
+    // A prototype without the Stop count cannot follow a handover safely.
+    let old = from_mic(&mut pad, CAPABLE, &[1]);
+    pc.say(PeerId::udp(pad.addr), &old);
+    follow(&pc.shared);
+    assert_eq!(pc.camera_says(&mut pad), None);
+    let can = from_mic(&mut pad, CAPABLE, &[2]);
     pc.say(PeerId::udp(pad.addr), &can);
     follow(&pc.shared);
     assert!(matches!(pc.shared.microphone.status(), Some(Status::Ready)));
-    assert_eq!(pc.camera_says(&mut pad), Some((OFFER, vec![1, 1])));
+    assert_eq!(
+        pc.camera_says(&mut pad),
+        Some((OFFER, vec![2, 1, 0, 0, 0, 0]))
+    );
     pc.shared.microphone.set_paused(true);
     follow(&pc.shared);
-    assert_eq!(pc.camera_says(&mut pad), Some((OFFER, vec![1, 0])));
+    assert_eq!(
+        pc.camera_says(&mut pad),
+        Some((OFFER, vec![2, 0, 1, 0, 0, 0]))
+    );
     // The next session says it for itself.
     let mut again = pc.connect(5, 50_001, 77, &key).unwrap();
     follow(&pc.shared);
     assert!(pc.shared.microphone.status().is_none());
     assert_eq!(pc.camera_says(&mut again), None);
-    let can = from_mic(&mut again, CAPABLE, &[1]);
+    let can = from_mic(&mut again, CAPABLE, &[2]);
     pc.say(PeerId::udp(again.addr), &can);
     follow(&pc.shared);
-    assert_eq!(pc.camera_says(&mut again), Some((OFFER, vec![1, 0])));
+    assert_eq!(
+        pc.camera_says(&mut again),
+        Some((OFFER, vec![2, 0, 1, 0, 0, 0]))
+    );
     pc.remove(Some(id(2)));
     follow(&pc.shared);
     assert!(pc.shared.microphone.status().is_none());
