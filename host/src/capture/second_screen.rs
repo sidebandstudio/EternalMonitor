@@ -293,6 +293,8 @@ pub(crate) struct State {
     switch_pending: bool,
     /// When the attached display was last seen without a viewer.
     viewer_left_at: Option<Instant>,
+    /// An Enable can still finish after we stop looking for its output.
+    pending_enable: bool,
     /// The grace period ended; the next capture generation turns it off.
     release_requested: bool,
     /// When the host last turned the display on or off.
@@ -809,8 +811,8 @@ impl State {
 
     #[cfg(any(windows, test, debug_assertions))]
     fn toggle_delay(&self, now: Instant, retry_task: bool) -> Duration {
-        // The task gate refuses both directions after a Disable timeout.
-        // A new Start may arrive partway through the cooldown.
+        // Keep the worker's existing backoff on a task retry. Connect
+        // can still wait for an earlier Disable once this gap has passed.
         let gap = if retry_task && self.task_health() == crate::vdd::VddTaskHealth::NotResponding {
             crate::vdd::STUCK_COOLDOWN
         } else {
@@ -837,10 +839,20 @@ pub(crate) fn next_step(shared: &SharedControl, now: Instant) -> Step {
         *shared.capture_block.lock() == Some(crate::capture::recovery::CaptureBlock::SecureDesktop);
     let step = {
         let mut status = shared.vdd_status.lock();
-        shared
-            .second_screen
-            .lock()
-            .step(selected, &mut status, connected, now, blocked, secure)
+        let mut state = shared.second_screen.lock();
+        let step = state.step(selected, &mut status, connected, now, blocked, secure);
+        if state.pending_enable && selected && !state.attaching {
+            if connected {
+                state.viewer_left_at = None;
+            } else if now.duration_since(*state.viewer_left_at.get_or_insert(now)) >= RELEASE_GRACE
+            {
+                state.pending_enable = false;
+                state.viewer_left_at = None;
+                drop((state, status));
+                send(shared, Command::ReleasePending);
+            }
+        }
+        step
     };
     // The same iPad with nothing to change: nothing, as before resolutions
     // could be chosen. The worker decides again when it runs.
@@ -1761,6 +1773,8 @@ pub(crate) enum Command {
     /// Turn off the display this host turned on, unless a start claimed it
     /// again since.
     Release,
+    /// A viewer left after a timed-out Enable. Check the owner before acting.
+    ReleasePending,
     /// The display showed no picture, for this reason: log how Windows sees
     /// it while it is still on, then release it.
     Fallback(&'static str),
@@ -1804,6 +1818,18 @@ struct Queue {
     /// An Enable may finish late or a Disable failed. This outlives the
     /// capture mode and may be the only record when no output attached.
     cleanup: Option<TaskFailure>,
+    #[cfg(any(windows, test, debug_assertions))]
+    late: Option<LateEnable>,
+    #[cfg(any(windows, test, debug_assertions))]
+    started_session: Option<u32>,
+}
+
+#[cfg(any(windows, test, debug_assertions))]
+struct LateEnable {
+    session: u32,
+    confirmed: bool,
+    next: Instant,
+    until: Instant,
 }
 
 pub(super) fn needs_release(shared: &SharedControl) -> bool {
@@ -1910,7 +1936,7 @@ fn without_driver(shared: &SharedControl, command: Command) {
             fail_start(shared, "no_driver");
         }
         Command::Release | Command::Fallback(_) => *shared.vdd_output.lock() = None,
-        Command::Settle | Command::Arrange | Command::CheckKept => {}
+        Command::Settle | Command::Arrange | Command::CheckKept | Command::ReleasePending => {}
     }
 }
 
@@ -1936,6 +1962,7 @@ fn spawn_worker(shared: &SharedControl) -> std::io::Result<()> {
                         &WindowsDriver {
                             shared: &worker,
                             request: Default::default(),
+                            previous: Default::default(),
                             windows_10: Default::default(),
                         },
                         super::vdd_attach_timeout(),
@@ -2050,7 +2077,8 @@ pub(crate) fn run(
         let start_saving = start_saving(shared, driver.now());
         let look = shared.sharp_text.is_on() && shared.vdd_output.lock().is_some();
         let look = look.then(|| driver.now() + scale::LOOK_EVERY);
-        let next = start_saving.into_iter().chain(look).min();
+        let late = shared.vdd_worker.queue.lock().late.as_ref().map(|l| l.next);
+        let next = start_saving.into_iter().chain(look).chain(late).min();
         let command = {
             let mut queue = shared.vdd_worker.queue.lock();
             loop {
@@ -2061,6 +2089,9 @@ pub(crate) fn run(
                 }
                 if let Some(command) = queue.commands.pop_front() {
                     break Some(command);
+                }
+                if late.is_some_and(|at| driver.now() >= at) {
+                    break None;
                 }
                 if !wait {
                     return;
@@ -2081,7 +2112,11 @@ pub(crate) fn run(
             }
         };
         let Some(command) = command else {
-            scale::watch(shared, driver);
+            if late.is_some_and(|at| driver.now() >= at) {
+                check_late(shared, driver);
+            } else {
+                scale::watch(shared, driver);
+            }
             continue;
         };
         shared.second_screen.lock().working = true;
@@ -2091,6 +2126,7 @@ pub(crate) fn run(
             Command::Arrange => arrange(shared, driver),
             Command::CheckKept => check_kept(shared, driver, attach_timeout),
             Command::Release => release(shared, driver),
+            Command::ReleasePending => release_pending(shared, driver),
             Command::Fallback(reason) => {
                 driver.report(Failure::Unproven(reason));
                 release(shared, driver);
@@ -2158,6 +2194,17 @@ pub(crate) trait Driver {
     fn uptime(&self) -> Option<Duration> {
         None
     }
+    fn extension(&self, _pc: &Monitor, _current: &[Monitor]) -> Option<Extension<'_>> {
+        None
+    }
+    /// None when this host could not claim the display.
+    fn disable_pending(&self) -> Option<bool> {
+        Some(self.disable().is_ok())
+    }
+    fn confirm_enable(&self) -> bool {
+        true
+    }
+    fn note_late_start(&self) {}
     fn set_enabled(&self, enabled: bool) -> bool;
     fn disable(&self) -> Result<(), TaskFailure> {
         if self.set_enabled(false) {
@@ -2345,6 +2392,84 @@ fn identified_output(
     chosen.cloned()
 }
 
+// A validated request is applied at most once, while the same viewer
+// still wants the screen. Windows keeps the supplied layout temporary.
+#[cfg(any(windows, test, debug_assertions))]
+pub(crate) type Extension<'a> = Box<dyn FnOnce(&dyn Fn() -> bool) -> bool + 'a>;
+
+// Even a single layout query can delay a screen that's waking up. Give
+// Windows the first ten seconds, and keep polling throughout the check.
+#[cfg(any(windows, test, debug_assertions))]
+const EXTEND_AFTER: Duration = Duration::from_secs(10);
+
+#[cfg(any(windows, test, debug_assertions))]
+fn extend_if_stuck(
+    shared: &SharedControl,
+    driver: &impl Driver,
+    session: u32,
+    pc: &Monitor,
+    mut still_waiting: impl FnMut() -> bool,
+) -> Option<OutputInfo> {
+    let selected = || {
+        let viewer = shared.session.lock().session_id();
+        let secure = *shared.capture_block.lock()
+            == Some(crate::capture::recovery::CaptureBlock::SecureDesktop);
+        viewer == Some(session)
+            && shared.client_heard()
+            && shared.second_screen_chosen()
+            && !quitting(shared)
+            && !ending_queued(shared)
+            && !secure
+            && !shared.second_screen.lock().desktop_away()
+    };
+    let current = loop {
+        if !selected() {
+            return None;
+        }
+        let current = driver.monitors()?;
+        if current.as_slice() != std::slice::from_ref(pc) {
+            break current;
+        }
+        // The monitor itself can arrive late.
+        if !still_waiting() {
+            return None;
+        }
+    };
+    let alone = matches!(current.as_slice(), [m] if m.ipad && m.place == (0, 0));
+    let pair = current.len() == 2
+        && current.iter().any(|m| m.ipad && m.place == (0, 0))
+        && current.iter().any(|m| {
+            !m.ipad && m.id.eq_ignore_ascii_case(&pc.id) && m.size == pc.size && m.hz == pc.hz
+        });
+    if !(pair || alone) {
+        return None;
+    }
+    let apply = driver.extension(pc, &current)?;
+    // Give Windows time to finish restoring the desktop. A change during
+    // this check ends the attempt, even if the copy comes back.
+    let stable = driver.now() + Duration::from_secs(3);
+    while driver.now() < stable {
+        if !still_waiting() || !selected() || driver.monitors()? != current {
+            return None;
+        }
+    }
+    if !selected() || !apply(&selected) {
+        return None;
+    }
+    // A new desktop can reuse the PC's old name. Take it immediately
+    // only if the paths identify it. If DXGI lags, the ordinary poll
+    // still has the rest of the original wait.
+    let output = driver
+        .active_paths()
+        .and_then(|paths| identified_output(&driver.outputs(), &paths));
+    if output.is_none() {
+        // Don't immediately reuse the same, possibly retiring, DXGI name.
+        // Resume the ordinary wait on the next poll.
+        driver.sleep(super::VDD_POLL_INTERVAL);
+    }
+    output.filter(|_| selected())
+}
+
 /// Turn the display on, wait for it to attach, and record the result. A
 /// viewer leaving does not cancel it. Stop, a mode change or quitting does.
 /// Capture keeps mirroring throughout.
@@ -2358,6 +2483,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     let outputs = listed(shared, driver);
     let cleanup = shared.vdd_worker.queue.lock().cleanup;
     let owned = shared.vdd_output.lock().clone();
+    let fresh = owned.is_none() && cleanup.is_none();
     let retained = owned.and_then(|name| match cleanup {
         None => outputs
             .iter()
@@ -2383,7 +2509,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         }) {
             return;
         }
-        shared.vdd_worker.queue.lock().cleanup = None;
+        shared.vdd_worker.queue.lock().clear_cleanup();
         match reuse {
             Reuse::Keep => {
                 info!(device = %output.device_name, "Virtual display still attached — capturing it");
@@ -2484,6 +2610,11 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     };
     // On already, it has changed them.
     let monitors = (!was_on).then(|| driver.monitors()).flatten();
+    let session = shared.session.lock().session_id();
+    let first = session.filter(|&id| {
+        let previous = shared.vdd_worker.queue.lock().started_session.replace(id);
+        fresh && previous != Some(id)
+    });
     let Some(enabled) = enable(shared, driver) else {
         info!("Quitting before the virtual display was turned on — leaving it off");
         return;
@@ -2520,6 +2651,14 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         if on_windows_10 {
             windows_10_start_done(shared, driver, "enable_failed", Duration::ZERO);
         }
+        if let Some(session) = session.filter(|_| crate::vdd::enable_may_finish(report)) {
+            shared.vdd_worker.queue.lock().late = Some(LateEnable {
+                session,
+                confirmed: false,
+                next: now + DEVICE_READ_EVERY,
+                until: now + Duration::from_secs(120),
+            });
+        }
         return;
     }
     let waiting_since = driver.now();
@@ -2541,20 +2680,80 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             output.map(AttachResult::Attached)
         }
     };
+    let candidate = match (first, monitors.as_deref()) {
+        (Some(id), Some([pc])) if !pc.ipad && !pc.id.is_empty() && pc.place == (0, 0) => {
+            Some((id, pc))
+        }
+        _ => None,
+    };
+    let mut preserve_layout = false;
+    // The guard has already tried Extend and the saved layout. A second
+    // synchronous change can outlast the pause before Disable.
     let result = if turned_on != TurnedOn::Beside {
         AttachResult::TimedOut
     } else if let Some(result) = confirm() {
         result
     } else {
         let mut watch = NoMonitorWatch::default();
-        wait_for_virtual_output(
-            &before,
-            timeout,
-            || selected().then(|| listed(shared, driver)),
-            || driver.now(),
-            |duration| driver.sleep(duration),
-            || watch.gave_up(driver.now(), || driver.device()),
-        )
+        let deadline = driver.now() + timeout;
+        let mut poll = |until: Instant, checking: bool| {
+            let result = wait_for_virtual_output(
+                &before,
+                until.min(deadline).saturating_duration_since(driver.now()),
+                || {
+                    let outputs = selected().then(|| listed(shared, driver))?;
+                    // A dock can arrive during a layout query. With more
+                    // than one extra output, a new name cannot identify it.
+                    if checking
+                        && outputs.len() > 2
+                        && super::pick_new_virtual_output(&before, &outputs).is_some()
+                    {
+                        return Some(identify(&outputs).into_iter().collect());
+                    }
+                    Some(outputs)
+                },
+                || driver.now(),
+                |duration| driver.sleep(duration),
+                || watch.gave_up(driver.now(), || driver.device()),
+            );
+            // A slow read can exhaust every short poll before it checks the device.
+            if matches!(result, AttachResult::TimedOut)
+                && driver.now() < deadline
+                && watch.gave_up(driver.now(), || driver.device())
+            {
+                AttachResult::NoMonitor
+            } else {
+                result
+            }
+        };
+        let check_at = candidate.map_or(deadline, |_| waiting_since + EXTEND_AFTER);
+        let mut result = poll(check_at, false);
+        if let Some((id, pc)) = candidate
+            .filter(|_| matches!(result, AttachResult::TimedOut) && driver.now() < deadline)
+        {
+            // A slow layout read can use up the whole interval. Poll
+            // immediately then, so Windows can finish the start itself.
+            let mut last_poll = driver.now();
+            let still_waiting = || {
+                let next = last_poll + super::VDD_POLL_INTERVAL;
+                if let Some(wait) = next.checked_duration_since(driver.now()) {
+                    driver.sleep(wait);
+                }
+                result = poll(next + 2 * super::VDD_POLL_INTERVAL, true);
+                last_poll = driver.now();
+                matches!(result, AttachResult::TimedOut) && driver.now() < deadline
+            };
+            if let Some(extended) = extend_if_stuck(shared, driver, id, pc, still_waiting) {
+                preserve_layout = true;
+                result = AttachResult::Attached(extended);
+            } else if matches!(result, AttachResult::TimedOut) && driver.now() < deadline {
+                // The layout may have changed during the check, or Windows
+                // declined Extend. Keep waiting on the original deadline.
+                preserve_layout = true;
+                result = poll(deadline, true);
+            }
+        }
+        result
     };
     #[cfg(windows)]
     let result = match result {
@@ -2588,17 +2787,12 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             disable(shared, driver);
         }
         AttachResult::Attached(chosen) => {
-            // Setting the mode can take seconds, and the user may choose
-            // another mode meanwhile. A size picked while the display came
-            // up counts too.
-            // This settle reads the saved choice: a pick before it is in.
-            shared.second_screen.lock().settle_asked = false;
-            let settled = settle_display(shared, driver, chosen);
-            note_settled(shared, driver, &settled);
-            let chosen = settled.output;
-            stand_as_before(shared, driver);
-            if let Some(monitors) = monitors.filter(|_| selected()) {
-                driver.keep_refresh_rates(&monitors);
+            let chosen = size_attached(shared, driver, chosen);
+            if !preserve_layout {
+                stand_as_before(shared, driver);
+                if let Some(monitors) = monitors.filter(|_| selected()) {
+                    driver.keep_refresh_rates(&monitors);
+                }
             }
             let (device, width, height) = (chosen.device_name.clone(), chosen.width, chosen.height);
             live_since(shared, &chosen);
@@ -2687,6 +2881,100 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     if let Some((outcome, waited)) = windows_10 {
         windows_10_start_done(shared, driver, outcome, waited);
     }
+}
+
+// Only the failed Enable can still add this screen. Leave the mirror alone
+// until both Windows and DXGI identify it for the original viewer.
+#[cfg(any(windows, test, debug_assertions))]
+fn check_late(shared: &SharedControl, driver: &impl Driver) {
+    let Some(mut late) = shared.vdd_worker.queue.lock().late.take() else {
+        return;
+    };
+    let selected = || {
+        let session = shared.session.lock().session_id();
+        session == Some(late.session)
+            && shared.second_screen_chosen()
+            && !quitting(shared)
+            && !ending_queued(shared)
+    };
+    let waiting = || {
+        selected()
+            && *shared.vdd_status.lock() == VddStatus::TaskFailed
+            && driver.now() < late.until
+    };
+    if !waiting() {
+        return;
+    }
+    let available = || {
+        let secure = *shared.capture_block.lock()
+            == Some(crate::capture::recovery::CaptureBlock::SecureDesktop);
+        // A brief hold pauses adoption without losing the original deadline.
+        shared.client_heard() && !secure && !shared.second_screen.lock().desktop_away()
+    };
+    // The task and the monitor can arrive in either order. Remember the
+    // gate's one confirmation while waiting for DXGI to see the monitor.
+    late.confirmed = late.confirmed || driver.confirm_enable();
+    let found = (late.confirmed && waiting() && available())
+        .then(|| driver.active_paths())
+        .flatten()
+        .and_then(|paths| identified_output(&driver.outputs(), &paths));
+    let Some(output) = found.filter(|_| available()) else {
+        late.next = driver.now() + DEVICE_READ_EVERY;
+        shared.vdd_worker.queue.lock().late = Some(late);
+        return;
+    };
+    if !waiting() {
+        return;
+    }
+    {
+        let mut status = shared.vdd_status.lock();
+        if *status != VddStatus::TaskFailed {
+            return;
+        }
+        let mut state = shared.second_screen.lock();
+        *status = VddStatus::Attaching;
+        state.attaching = true;
+        state.failure = None;
+        if matches!(state.windows, Windows::Failed(_)) {
+            state.windows = Windows::Tried;
+        }
+        state.pending_enable = false;
+        state.note_toggle(driver.now());
+    }
+    let _exit = AttachExit(shared);
+    *shared.vdd_output.lock() = None;
+    shared.vdd_worker.queue.lock().clear_cleanup();
+    driver.note_late_start();
+    // During the fallback the viewer may have changed the PC layout or rates.
+    let chosen = size_attached(shared, driver, output);
+    if selected()
+        && shared.client_heard()
+        && note_attached_if_selected(shared, chosen.device_name.clone())
+    {
+        live_since(shared, &chosen);
+    } else if !quitting(shared) {
+        // Losing this viewer during sizing must not start a new Enable.
+        {
+            let mut status = shared.vdd_status.lock();
+            if *status == VddStatus::Attaching {
+                *status = VddStatus::TaskFailed;
+                shared.second_screen.lock().failure = Some("enable_failed");
+            }
+        }
+        shared.vdd_worker.queue.lock().cleanup = Some(TaskFailure::Unknown);
+        if !ending_queued(shared) {
+            send(shared, Command::ReleasePending);
+        }
+    }
+}
+
+#[cfg(any(windows, test, debug_assertions))]
+fn size_attached(shared: &SharedControl, driver: &impl Driver, chosen: OutputInfo) -> OutputInfo {
+    // This settle reads the saved choice, including a pick while the display came up.
+    shared.second_screen.lock().settle_asked = false;
+    let settled = settle_display(shared, driver, chosen);
+    note_settled(shared, driver, &settled);
+    settled.output
 }
 
 /// A second screen start on Windows 10 is done, its result out as on
@@ -3230,14 +3518,16 @@ fn enable(shared: &SharedControl, driver: &impl Driver) -> Option<Result<(), Ena
     shared.second_screen.lock().note_toggle(driver.now());
     match enabled {
         Err(report) if crate::vdd::enable_may_finish(report) => {
+            shared.second_screen.lock().pending_enable = true;
             shared.vdd_worker.queue.lock().cleanup = Some(TaskFailure::Unknown);
         }
         // The current attach now owns the outcome, including the case
         // where the virtual display must stay on as the only screen.
         Ok(()) => {
+            shared.second_screen.lock().pending_enable = false;
             // An old output name may now refer to another Windows display.
             *shared.vdd_output.lock() = None;
-            shared.vdd_worker.queue.lock().cleanup = None;
+            shared.vdd_worker.queue.lock().clear_cleanup();
         }
         Err(_) => {}
     }
@@ -3249,12 +3539,12 @@ fn enable(shared: &SharedControl, driver: &impl Driver) -> Option<Result<(), Ena
 #[cfg(any(windows, test, debug_assertions))]
 fn try_disable(shared: &SharedControl, driver: &impl Driver) -> bool {
     scale::put_back(shared, driver);
-    let previous = shared
-        .vdd_worker
-        .queue
-        .lock()
-        .cleanup
-        .replace(TaskFailure::Unknown);
+    let previous = {
+        let mut queue = shared.vdd_worker.queue.lock();
+        queue.late = None;
+        queue.cleanup.replace(TaskFailure::Unknown)
+    };
+    shared.second_screen.lock().pending_enable = false;
     let result = driver.disable();
     shared.second_screen.lock().note_toggle(driver.now());
     if let Err(failure) = result {
@@ -3266,8 +3556,16 @@ fn try_disable(shared: &SharedControl, driver: &impl Driver) -> bool {
         return false;
     }
     *shared.vdd_output.lock() = None;
-    shared.vdd_worker.queue.lock().cleanup = None;
+    shared.vdd_worker.queue.lock().clear_cleanup();
     true
+}
+
+#[cfg(any(windows, test, debug_assertions))]
+impl Queue {
+    fn clear_cleanup(&mut self) {
+        self.cleanup = None;
+        self.late = None;
+    }
 }
 
 /// Turn the display off after the gap. Quitting skips it: the quit turns it
@@ -3276,6 +3574,29 @@ fn try_disable(shared: &SharedControl, driver: &impl Driver) -> bool {
 fn disable(shared: &SharedControl, driver: &impl Driver) {
     if wait_for_toggle_gap(shared, driver, &|| !quitting(shared), false) {
         try_disable(shared, driver);
+    }
+}
+
+// Only the automatic release checks the owner. Leave an unconfirmed
+// Disable to the existing Stop and Quit paths, without scheduling a retry.
+#[cfg(any(windows, test, debug_assertions))]
+fn release_pending(shared: &SharedControl, driver: &impl Driver) {
+    let unclaimed =
+        || !quitting(shared) && !ending_queued(shared) && !shared.second_screen.lock().attaching;
+    let pending = shared.vdd_worker.queue.lock().cleanup;
+    if pending != Some(TaskFailure::Unknown)
+        || !wait_for_toggle_gap(shared, driver, &unclaimed, false)
+    {
+        return;
+    }
+    shared.vdd_worker.queue.lock().late = None;
+    if let Some(done) = driver.disable_pending() {
+        shared.second_screen.lock().note_toggle(driver.now());
+        if done {
+            *shared.vdd_output.lock() = None;
+            shared.vdd_worker.queue.lock().clear_cleanup();
+            shared.sharp_text.forget();
+        }
     }
 }
 
@@ -3350,6 +3671,9 @@ fn wait_for_toggle_gap(
 #[cfg(windows)]
 struct WindowsDriver<'a> {
     shared: &'a SharedControl,
+    // Keep the modes from the identification read before Enable in case
+    // Windows takes the PC screen off the desktop.
+    previous: std::cell::RefCell<Option<crate::vdd::extend::Config>>,
     /// What the last `prepare` asked of the driver, for the snapshots.
     request: std::cell::RefCell<Option<super::VddRequest>>,
     /// Windows 10: the mark sent before the Enable, or why nothing will be
@@ -3464,8 +3788,31 @@ impl Driver for WindowsDriver<'_> {
         crate::vdd::disable_for_stream()
     }
 
+    fn disable_pending(&self) -> Option<bool> {
+        crate::vdd::disable_pending()
+    }
+
     fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
-        crate::vdd_snapshot::active_paths()
+        crate::vdd_snapshot::active_paths(&mut self.previous.borrow_mut())
+    }
+
+    fn extension(&self, pc: &Monitor, current: &[Monitor]) -> Option<Extension<'_>> {
+        let request = self.request.borrow();
+        if !matches!(
+            request.as_ref()?.instance,
+            crate::vdd_settings::DriverRun::Off
+        ) {
+            return None;
+        }
+        crate::vdd::extend::plan(pc, current, self.previous.borrow().as_ref())
+    }
+
+    fn confirm_enable(&self) -> bool {
+        crate::vdd::enabled_late()
+    }
+
+    fn note_late_start(&self) {
+        self.note_start();
     }
 
     fn enable(&self) -> Result<(), EnableReport> {
@@ -3709,6 +4056,7 @@ mod tests {
         toggles: RefCell<Vec<(Duration, bool)>>,
         on_sleep: &'a dyn Fn(Duration),
         enable_fails: Option<EnableReport>,
+        confirm_at: Option<Duration>,
         disable_failures: Cell<u32>,
         disable_rejected: Cell<bool>,
         turned_on: TurnedOn,
@@ -3782,6 +4130,7 @@ mod tests {
                 paths: None,
                 enable_already_done: false,
                 enable_fails: None,
+                confirm_at: None,
                 disable_failures: Cell::new(0),
                 disable_rejected: Cell::new(false),
                 turned_on: TurnedOn::Beside,
@@ -3817,6 +4166,10 @@ mod tests {
     }
 
     impl Driver for FakeDriver<'_> {
+        fn confirm_enable(&self) -> bool {
+            self.confirm_at.is_none_or(|at| self.elapsed.get() == at)
+        }
+
         fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
             self.paths.and_then(|read| read(self.elapsed.get()))
         }
@@ -4648,6 +5001,43 @@ mod tests {
         assert!(!shared.second_screen.lock().kept_met);
     }
 
+    struct HoldConfig;
+
+    impl crate::transport::session::ConfigSource for HoldConfig {
+        fn stream_config(&self) -> eternal_wire::v2::control::StreamConfig {
+            eternal_wire::v2::control::StreamConfig {
+                stream_epoch: 1,
+                width: 640,
+                height: 360,
+                fps: 60,
+                codec: 0,
+                flags: 0,
+                bitrate_bps: 15_000_000,
+            }
+        }
+        fn host_name(&self) -> String {
+            "TEST".into()
+        }
+    }
+
+    fn viewer_reports(shared: &SharedControl) -> impl Fn(Instant) + '_ {
+        use eternal_wire::v2::control::{ControlMessage, ReceiverReport};
+        let (id, peer) = {
+            let session = shared.session.lock();
+            (session.session_id().unwrap(), session.peer().unwrap())
+        };
+        move |at| {
+            let report = ControlMessage::ReceiverReport(ReceiverReport {
+                frames_complete: 30,
+                ..ReceiverReport::default()
+            });
+            shared
+                .session
+                .lock()
+                .handle_control(peer, id, report, &HoldConfig, at);
+        }
+    }
+
     /// An iPad that had a picture and goes silent keeps its session, on
     /// hold, for longer than the liveness timeout, but the display it
     /// watched still goes one grace period after the hold starts: 13 s
@@ -4655,44 +5045,13 @@ mod tests {
     /// packet during the hold starts the count again.
     #[test]
     fn a_held_session_releases_the_display_13_s_after_its_last_packet() {
-        use crate::transport::session::{ConfigSource, LIVENESS_TIMEOUT};
-        use eternal_wire::v2::control::{ControlMessage, ReceiverReport, StreamConfig};
-        struct Config;
-        impl ConfigSource for Config {
-            fn stream_config(&self) -> StreamConfig {
-                StreamConfig {
-                    stream_epoch: 1,
-                    width: 640,
-                    height: 360,
-                    fps: 60,
-                    codec: 0,
-                    flags: 0,
-                    bitrate_bps: 15_000_000,
-                }
-            }
-            fn host_name(&self) -> String {
-                "TEST".into()
-            }
-        }
-        let report = ControlMessage::ReceiverReport(ReceiverReport {
-            frames_complete: 30,
-            ..ReceiverReport::default()
-        });
+        use crate::transport::session::LIVENESS_TIMEOUT;
         for heard_at in [None, Some(secs(7.0))] {
             let shared = second_screen_selected();
             *shared.vdd_status.lock() = VddStatus::Active;
             connect_viewer(&shared);
-            let (id, peer) = {
-                let session = shared.session.lock();
-                (session.session_id().unwrap(), session.peer().unwrap())
-            };
             let start = Instant::now();
-            let hear = |at| {
-                shared
-                    .session
-                    .lock()
-                    .handle_control(peer, id, report.clone(), &Config, at);
-            };
+            let hear = viewer_reports(&shared);
             hear(start);
             let mut released = Vec::new();
             let mut elapsed = Duration::ZERO;
@@ -4701,7 +5060,7 @@ mod tests {
                 if heard_at == Some(elapsed) {
                     hear(now);
                 }
-                shared.session.lock().tick(&Config, false, now);
+                shared.session.lock().tick(&HoldConfig, false, now);
                 if next_step(&shared, now) == Step::Release {
                     released.push(elapsed);
                 }
@@ -9342,5 +9701,412 @@ mod tests {
             cancel_after(6.0),
             [Call::Prepare, Call::Enable, Call::Disable]
         );
+    }
+
+    #[test]
+    fn a_late_enable_survives_a_gap_in_the_same_session() {
+        use crate::transport::session::LIVENESS_TIMEOUT;
+        // The monitor may appear while the iPad is silent or after it returns.
+        for during_gap in [true, false] {
+            let arrives = if during_gap { secs(18.0) } else { secs(23.0) };
+            let shared = second_screen_selected();
+            let screens = |at| {
+                if at >= arrives {
+                    extended(at)
+                } else {
+                    vec![output("panel", true)]
+                }
+            };
+            let driver = FakeDriver {
+                screens: Some(&screens),
+                paths: Some(&|at| Some(paths(&screens(at)))),
+                enable_fails: Some(Err("display task timed out")),
+                ..FakeDriver::new(secs(16.0), None, &|_| {})
+            };
+            connect_and_attach(&shared, &driver);
+            let id = shared.session.lock().session_id().unwrap();
+            let hear = viewer_reports(&shared);
+            hear(driver.now());
+            driver.sleep(LIVENESS_TIMEOUT);
+            shared.session.lock().tick(&HoldConfig, false, driver.now());
+            assert!(shared.session.lock().on_hold());
+            tick(&shared, &driver);
+            assert!(shared.vdd_output.lock().is_none());
+            driver.sleep(secs(2.6));
+            hear(driver.now());
+            assert!(shared.client_heard());
+            assert_eq!(shared.session.lock().session_id(), Some(id));
+            tick(&shared, &driver);
+            assert_eq!(shared.vdd_output.lock().is_some(), during_gap);
+            if !during_gap {
+                driver.sleep(secs(1.4));
+                tick(&shared, &driver);
+            }
+            assert_streams(&shared, &driver, "virtual");
+            assert_eq!(
+                driver
+                    .calls()
+                    .iter()
+                    .filter(|&&c| c == Call::Enable)
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn a_late_enable_only_moves_the_viewer_who_requested_it() {
+        for report in [Err("display task timed out"), Err("display task queued")] {
+            for end in [
+                "watch",
+                "task busy",
+                "disconnect",
+                "replace",
+                "mirror",
+                "stop",
+                "expire",
+            ] {
+                let shared = second_screen_selected();
+                let screens = |at| {
+                    let mut out = vec![output("panel", true)];
+                    if at >= secs(20.0) {
+                        let mut dock = output("dock", false);
+                        dock.left = 1920;
+                        out.push(dock);
+                    }
+                    if at >= secs(65.0) {
+                        out.push(output("virtual", false));
+                    }
+                    out
+                };
+                let driver = FakeDriver {
+                    screens: Some(&screens),
+                    paths: Some(&|at| Some(paths(&screens(at)))),
+                    enable_fails: Some(report),
+                    // The gate confirms exactly once, before or after the monitor appears.
+                    confirm_at: Some(secs(if end == "task busy" { 71.0 } else { 61.0 })),
+                    ..FakeDriver::new(secs(16.0), None, &|_| {})
+                };
+                connect_ipad(&shared, 88, (2420, 1668));
+                shared.desk.ask(Side::Above);
+                shared.desk.done(Some(88), Side::Above, &Ok(Vec::new()));
+                note_connected(&shared, driver.now());
+                assert_eq!(tick(&shared, &driver), Step::Attach);
+                assert_eq!(*shared.vdd_status.lock(), VddStatus::TaskFailed);
+                driver.sleep(secs(45.0));
+                tick(&shared, &driver);
+                assert!(shared.vdd_output.lock().is_none());
+                match end {
+                    "disconnect" => disconnect(&shared),
+                    "replace" => {
+                        disconnect(&shared);
+                        connect_viewer(&shared);
+                        note_connected(&shared, driver.now());
+                    }
+                    "mirror" => *shared.capture_target.lock() = CaptureTarget::PrimaryAuto,
+                    "stop" => stream_stopped(&shared),
+                    "expire" => driver.sleep(secs(130.0)),
+                    _ => {}
+                }
+                driver.sleep(secs(5.0));
+                tick(&shared, &driver);
+                if end == "task busy" {
+                    assert!(
+                        shared.vdd_output.lock().is_none(),
+                        "Enable is still running"
+                    );
+                    driver.sleep(secs(5.0));
+                    tick(&shared, &driver);
+                }
+                if matches!(end, "watch" | "task busy") {
+                    assert_streams(&shared, &driver, "virtual");
+                    assert_eq!(reusable_output(&shared).as_deref(), Some("virtual"));
+                    assert_eq!(
+                        driver
+                            .calls()
+                            .iter()
+                            .filter(|&&c| c == Call::Enable)
+                            .count(),
+                        1
+                    );
+                    assert!(!driver.calls().contains(&Call::Disable));
+                    assert!(!driver.calls().contains(&Call::MoveTo(Side::Above)));
+                    assert!(driver.rates_kept.borrow().is_empty());
+                } else {
+                    assert!(!driver.calls().contains(&Call::Settle), "{end}");
+                    assert!(shared.vdd_output.lock().is_none(), "{end}");
+                    if end == "expire" || end == "replace" {
+                        retry(&shared);
+                        disconnect(&shared);
+                        tick(&shared, &driver);
+                    }
+                    if matches!(end, "disconnect" | "expire" | "replace") {
+                        driver.sleep(RELEASE_GRACE);
+                        tick(&shared, &driver);
+                        assert!(!needs_release(&shared));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_viewer_leaving_a_failed_start_gets_only_one_automatic_disable() {
+        let s = second_screen_selected();
+        let d = FakeDriver {
+            enable_fails: Some(Err("display task queued")),
+            disable_failures: Cell::new(1),
+            ..FakeDriver::new(secs(1.0), None, &|_| {})
+        };
+        connect_and_attach(&s, &d);
+        disconnect(&s);
+        tick(&s, &d);
+        for _ in 0..32 {
+            d.sleep(secs(60.0));
+            tick(&s, &d);
+        }
+        assert_eq!(d.toggles.borrow().len(), 1);
+        assert!(needs_release(&s));
+        stream_stopped(&s);
+        run(&s, &d, ATTACH_TIMEOUT, false);
+        assert_eq!(d.toggles.borrow().len(), 2);
+        assert!(!needs_release(&s));
+    }
+
+    /// A real screen before Enable, then no new capturable output until
+    /// Windows separates the desktops.
+    struct Startup<'a> {
+        clock: FakeDriver<'a>,
+        layout: &'a str,
+        resolves: Option<Duration>,
+        writes: RefCell<Vec<Duration>>,
+    }
+
+    impl Startup<'_> {
+        fn fixed(&self) -> bool {
+            self.resolves.is_some_and(|t| self.clock.elapsed.get() >= t)
+                || (!self.layout.contains("declined") && !self.writes.borrow().is_empty())
+        }
+    }
+
+    impl Driver for Startup<'_> {
+        fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
+            if self.layout == "renaming" && self.fixed() {
+                return None;
+            }
+            Some(paths(&self.outputs()))
+        }
+        fn outputs(&self) -> Vec<OutputInfo> {
+            if self.layout == "renaming"
+                && self
+                    .writes
+                    .borrow()
+                    .first()
+                    .is_some_and(|at| self.clock.elapsed.get() < *at + secs(0.1))
+            {
+                return vec![output("panel", true), output("old", false)];
+            }
+            if self.layout == "dock wakes" && self.fixed() {
+                let mut dock = output("dock", false);
+                dock.left = 5000;
+                vec![output("panel", true), dock, output("virtual", false)]
+            } else if self.fixed() {
+                extended(self.clock.elapsed.get())
+            } else {
+                vec![output("panel", true)]
+            }
+        }
+        fn turned_on(&self) -> TurnedOn {
+            match self.layout {
+                "alone" | "alone declined" => TurnedOn::Alone,
+                "panel lost" => TurnedOn::PanelLost,
+                _ => TurnedOn::Beside,
+            }
+        }
+        fn prepare(&self, _: &[OutputInfo]) {}
+        fn set_enabled(&self, on: bool) -> bool {
+            self.clock.set_enabled(on)
+        }
+        fn sleep(&self, d: Duration) {
+            self.clock.sleep(d);
+        }
+        fn now(&self) -> Instant {
+            self.clock.now()
+        }
+        fn monitors(&self) -> Option<Vec<Monitor>> {
+            let pc = Monitor {
+                id: "panel".into(),
+                device: "panel".into(),
+                ipad: false,
+                size: (1920, 1080),
+                hz: 120,
+                place: (0, 0),
+                saved: None,
+            };
+            let t = self.clock.elapsed.get();
+            if t != Duration::ZERO && !self.layout.starts_with("alone") {
+                assert!(
+                    t >= self.clock.enable_takes + secs(10.0),
+                    "layout read at {t:?}"
+                );
+            }
+            if t < secs(3.0) {
+                return Some(vec![pc]);
+            }
+            let mut vdd = Monitor {
+                id: "MTT1337".into(),
+                ipad: true,
+                ..pc.clone()
+            };
+            if self.layout == "two sources" {
+                vdd.device = "second".into();
+            }
+            let mut all = vec![pc.clone(), vdd];
+            match self.layout {
+                "primary" => all[0].place = (1920, 0),
+                "alone" | "alone declined" | "panel lost" => {
+                    all.remove(0);
+                }
+                "third" => all.push(pc),
+                "changed during check" if t >= secs(12.0) => all[0].hz = 60,
+                "moved" if t >= secs(4.0) => all[1].place = (1920, 0),
+                "different" => all[0].id = "dock".into(),
+                "rate" => all[0].hz = 60,
+                "size" => all[0].size = (800, 600),
+                "missing" => return None,
+                _ => {}
+            }
+            Some(all)
+        }
+        fn extension(&self, _: &Monitor, _: &[Monitor]) -> Option<Extension<'_>> {
+            Some(Box::new(|selected| {
+                assert!(selected());
+                self.writes.borrow_mut().push(self.clock.elapsed.get());
+                self.fixed()
+            }))
+        }
+    }
+
+    #[test]
+    fn only_a_stable_copy_in_the_first_start_can_be_extended() {
+        for layout in [
+            "one source",
+            "two sources",
+            "declined",
+            "brief",
+            "slow rename",
+            "wakes near timeout",
+            "restored during check",
+            "dock wakes",
+            "renaming",
+            "changed during check",
+            "third",
+            "moved",
+            "different",
+            "rate",
+            "size",
+            "missing",
+            "left",
+            "lock",
+            "stop",
+            "previous",
+        ] {
+            let s = second_screen_selected();
+            let cancel = Once::at(secs(4.0));
+            let on_sleep = |t| {
+                cancel.run(t, || match layout {
+                    "left" => disconnect(&s),
+                    "stop" => stream_stopped(&s),
+                    "lock" => {
+                        *s.capture_block.lock() =
+                            Some(crate::capture::recovery::CaptureBlock::SecureDesktop)
+                    }
+                    _ => {}
+                })
+            };
+            let d = Startup {
+                clock: FakeDriver::new(secs(1.0), None, &on_sleep),
+                layout,
+                resolves: match layout {
+                    "brief" => Some(secs(4.4)),
+                    "slow rename" => Some(secs(6.0)),
+                    "restored during check" | "dock wakes" => Some(secs(12.0)),
+                    "wakes near timeout" => Some(ATTACH_TIMEOUT),
+                    _ => None,
+                },
+                writes: RefCell::default(),
+            };
+            connect_viewer(&s);
+            if layout == "previous" {
+                note_attached(&s, "virtual".into());
+                assert_eq!(next_step(&s, d.now()), Step::Switch);
+                *s.vdd_status.lock() = VddStatus::WaitingForClient;
+            }
+            assert_eq!(next_step(&s, d.now()), Step::Attach);
+            attach(&s, &d, ATTACH_TIMEOUT);
+            if matches!(
+                layout,
+                "one source"
+                    | "two sources"
+                    | "brief"
+                    | "slow rename"
+                    | "wakes near timeout"
+                    | "restored during check"
+                    | "dock wakes"
+                    | "renaming"
+            ) {
+                assert_eq!(next_step(&s, d.now()), Step::Switch, "{layout}");
+                assert_eq!(s.vdd_output.lock().as_deref(), Some("virtual"), "{layout}");
+            }
+            if matches!(
+                layout,
+                "one source" | "two sources" | "declined" | "wakes near timeout" | "renaming"
+            ) {
+                assert_eq!(d.writes.borrow().len(), 1, "{layout}");
+                assert!((secs(13.0)..secs(14.0))
+                    .contains(&(d.writes.borrow()[0] - d.clock.enable_takes)));
+            } else {
+                assert!(d.writes.borrow().is_empty(), "{layout}");
+            }
+            if layout == "declined" {
+                assert!(d.clock.elapsed.get() >= d.clock.enable_takes + ATTACH_TIMEOUT);
+                retry(&s);
+                assert_eq!(next_step(&s, d.now()), Step::Attach);
+                attach(&s, &d, ATTACH_TIMEOUT);
+                assert_eq!(d.writes.borrow().len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_virtual_primary_beside_the_pc_gets_another_extend() {
+        for layout in ["primary", "alone", "alone declined", "panel lost"] {
+            let s = second_screen_selected();
+            let d = Startup {
+                clock: FakeDriver::new(secs(3.0), None, &|_| {}),
+                layout,
+                resolves: None,
+                writes: RefCell::default(),
+            };
+            connect_viewer(&s);
+            assert_eq!(next_step(&s, d.now()), Step::Attach);
+            attach(&s, &d, ATTACH_TIMEOUT);
+            if layout == "panel lost" {
+                assert!(d.writes.borrow().is_empty());
+                assert!(!d.clock.calls().contains(&Call::Disable));
+            } else if layout == "primary" {
+                assert_eq!(d.writes.borrow().len(), 1, "{layout}");
+                assert!((secs(13.0)..secs(14.0))
+                    .contains(&(d.writes.borrow()[0] - d.clock.enable_takes)));
+                assert_eq!(next_step(&s, d.now()), Step::Switch, "{layout}");
+            } else {
+                assert!(d.writes.borrow().is_empty());
+                let toggles = d.clock.toggles.borrow();
+                let [(on_at, true), (off_at, false)] = toggles[..] else {
+                    panic!("{toggles:?}");
+                };
+                assert_eq!(off_at - on_at, MIN_TOGGLE_GAP);
+            }
+        }
     }
 }

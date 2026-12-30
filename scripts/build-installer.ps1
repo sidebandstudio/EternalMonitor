@@ -15,7 +15,7 @@ param(
     # signed driver build and want the signature enforced.
     [switch]$StrictSignature,
 
-    # Authenticode-sign Setup, its uninstaller and our two exes. Inno Setup runs
+    # Authenticode-sign Setup, its uninstaller and our own programs. Inno Setup runs
     # this command once per file, replacing $f with the quoted file path and $q
     # with a quote. release.yml passes the Artifact Signing command; see
     # docs/windows-signing.md. Empty builds an unsigned installer.
@@ -37,7 +37,7 @@ Write-Host "[setup] ISCC: $iscc"
 
 # --- Build the release binary ----------------------------------------------------
 Write-Host "[1/5] Building release binary..."
-cargo build --release --locked -p eternal-host -p eternal-updater -p eternal-camera
+cargo build --release --locked -p eternal-host -p eternal-updater -p eternal-camera -p eternal-vdd
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
 # --- Stage the payload -----------------------------------------------------------
@@ -118,6 +118,7 @@ if ($driverSetup) {
         }
         Write-Warning "Driver setup signature is '$($sig.Status)', expected 'Valid'. Bundling anyway. Verify the source."
     }
+    Copy-Item "target\release\eternal-vdd.exe" (Join-Path $staging "EternalMonitor-vdd.exe")
     $driverStage = Join-Path $staging "driver"
     New-Item -ItemType Directory -Path $driverStage | Out-Null
     Copy-Item $driverSetup.FullName (Join-Path $driverStage "vdd-setup-x64.exe")

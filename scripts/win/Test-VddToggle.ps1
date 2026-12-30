@@ -74,7 +74,8 @@ try {
     Reset-State
     # The Disable task leaves the device at code 22; Enable turns it back on.
     $global:LASTEXITCODE = 0
-    & $toggle -Action enable | Out-Null
+    $timed = & $toggle -Action enable
+    if ($timed -notmatch 'lookup_ms=\d+ change_ms=\d+ check_ms=\d+') { throw 'Missing display task timings' }
     if ($LASTEXITCODE -ne 0) { throw "A disabled device was not re-enabled: exit $LASTEXITCODE" }
     & $toggle -Action disable | Out-Null
     if ((($global:EMVddTestState.Calls | Where-Object { $_ -like '*:*' }) -join ',') -ne 'enable:ROOT\DISPLAY\0007,disable:ROOT\DISPLAY\0007') {

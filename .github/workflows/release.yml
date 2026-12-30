@@ -230,12 +230,13 @@ jobs:
         if: vars.ARTIFACT_SIGNING_ACCOUNT != ''
         shell: pwsh
         run: |
-          # Setup, and the two exes and the DLL it installs. The uninstaller is signed
+          # Setup, and our own exes and the DLL it installs. The uninstaller is signed
           # inside Setup and has no file of its own here.
           $files = @(
               "build\out\EternalMonitor-Setup.exe",
               "build\installer-staging\EternalMonitor-host.exe",
               "build\installer-staging\EternalMonitor-updater.exe",
+              "build\installer-staging\EternalMonitor-vdd.exe",
               "build\installer-staging\camera\EternalMonitor-camera.dll")
           foreach ($file in $files) {
               $sig = Get-AuthenticodeSignature $file

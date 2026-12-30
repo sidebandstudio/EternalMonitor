@@ -1250,7 +1250,7 @@ fn a_queued_update_never_becomes_another_one() {
 fn try_again_waits_for_the_launch_check_of_a_saved_release() {
     let now = 100_000;
     let failed = || {
-        let (mut saved, dir) = pending_saved("0.3.1", "0.3.2", Some("setup_exit=5\n"));
+        let (mut saved, dir) = pending_saved("0.3.1", "0.3.2", Some("setup_exit=5\ncancelled=1\n"));
         saved.checked_at = Some(now - RECHECK_OFFER);
         let mut s = state(saved);
         std::fs::remove_dir_all(dir).unwrap();
@@ -2091,8 +2091,8 @@ fn a_setup_that_failed_after_installing_the_new_version_is_reported() {
         "{log}"
     );
     assert_eq!(notice, Some(Notice::Incomplete(LeftOut::Other)));
-    // 5 and still the old version: did not finish, as before.
-    let (log, notice) = case("0.3.4", Some("setup_exit=5\n"));
+    // A confirmed cancellation and the old version still running.
+    let (log, notice) = case("0.3.4", Some("setup_exit=5\ncancelled=1\n"));
     assert!(
         log.contains("WARN")
             && log.contains("Update did not finish from=0.3.4 to=0.3.5 setup_exit=5"),
@@ -2155,9 +2155,15 @@ fn a_failed_update_is_logged_and_explained_from_the_helper_s_result() {
             "setup_exit=2 files_in_use=false",
             Failure::Refused,
         ),
-        // Cancel while installing.
+        // An older helper could also get 5 from a suppressed error.
         (
             "setup_exit=5\n",
+            "setup_exit=5 files_in_use=false",
+            Failure::Setup,
+        ),
+        // Cancel while installing.
+        (
+            "setup_exit=5\ncancelled=1\n",
             "setup_exit=5 files_in_use=false",
             Failure::Stopped,
         ),
@@ -2165,7 +2171,16 @@ fn a_failed_update_is_logged_and_explained_from_the_helper_s_result() {
         (
             "setup_exit=5\nfiles_in_use=1\n",
             "setup_exit=5 files_in_use=true",
-            Failure::FilesInUse,
+            Failure::FilesInUse {
+                agent_possible: true,
+            },
+        ),
+        (
+            "setup_exit=7\nfiles_in_use=1\nfile_busy=avcodec-61.dll 32 service\n",
+            "file=\"avcodec-61.dll\" win_error=32 holder=\"service\"",
+            Failure::FilesInUse {
+                agent_possible: false,
+            },
         ),
         // Another copy did not close, so Setup never ran.
         (
@@ -2193,7 +2208,7 @@ fn a_failed_update_is_logged_and_explained_from_the_helper_s_result() {
 
 #[test]
 fn the_launch_reports_a_previous_update_once_before_the_window() {
-    let (mut saved, dir) = pending_saved("0.3.4", "0.3.5", Some("setup_exit=5\n"));
+    let (mut saved, dir) = pending_saved("0.3.4", "0.3.5", Some("setup_exit=5\ncancelled=1\n"));
     let previous = take_pending("0.3.4", &mut saved);
     assert_eq!(
         previous,
