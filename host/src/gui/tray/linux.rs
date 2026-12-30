@@ -294,6 +294,12 @@ async fn serve(
     }
 }
 
+struct CameraRequest {
+    reader: String,
+    message: &'static str,
+    click: tokio::sync::oneshot::Receiver<String>,
+}
+
 #[derive(Default)]
 pub(in crate::gui) struct Tray {
     ctx: Option<egui::Context>,
@@ -312,6 +318,7 @@ pub(in crate::gui) struct Tray {
     // Keep a finished offer until the next user action too. A desktop
     // without a notification service must not get a request every frame.
     offer: Cell<Option<tokio::sync::oneshot::Receiver<String>>>,
+    camera_request: Option<CameraRequest>,
     quitting: bool,
 }
 
@@ -353,6 +360,32 @@ impl Tray {
     /// the desktop answers, which takes moments.
     pub(in crate::gui) fn missing(&self) -> bool {
         self.answered.load(Ordering::Acquire) && !self.available.load(Ordering::Acquire)
+    }
+
+    /// One notification per camera question while the window is away.
+    /// Opening it can only bring the window back. Consent stays on the device.
+    fn camera_prompt(
+        &mut self,
+        ctx: &egui::Context,
+        question: Option<(&str, &'static str)>,
+    ) -> Option<String> {
+        let Some((reader, message)) = question else {
+            self.camera_request = None;
+            return None;
+        };
+        if self
+            .camera_request
+            .as_ref()
+            .is_none_or(|prior| prior.reader != reader || prior.message != message)
+        {
+            self.camera_request = Some(CameraRequest {
+                reader: reader.to_owned(),
+                message,
+                click: activation::action(ctx, tr("A program wants the camera"), message),
+            });
+        }
+        // Keep a dismissed or expired request until the question changes.
+        self.camera_request.as_mut()?.click.try_recv().ok()
     }
 
     fn open(&self, ctx: &egui::Context) {
@@ -577,6 +610,24 @@ impl AnalyzerApp {
             if let Some(token) = raised.and_then(|bytes| std::str::from_utf8(bytes).ok()) {
                 activation::activate(frame, token);
             }
+        }
+        let away = ctx.input(|i| {
+            let view = i.viewport();
+            view.focused != Some(true) && (self.tray.hidden.get() || view.minimized == Some(true))
+        });
+        let camera = self
+            .control
+            .shared
+            .camera
+            .get()
+            .filter(|_| self.settings_camera && away && !self.tray.quitting)
+            .map(crate::camera::Camera::shown);
+        let question = camera
+            .as_ref()
+            .and_then(crate::gui::camera_card::camera_request);
+        if let Some(token) = self.tray.camera_prompt(ctx, question) {
+            self.tray.open(ctx);
+            activation::activate(frame, &token);
         }
         while let Some(action) = self
             .tray

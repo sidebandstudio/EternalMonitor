@@ -292,6 +292,14 @@ impl Notifier {
 
     /// The id of the next offer, once it is shown as the window offers it.
     fn next(&self, context: &MainContext) -> u32 {
+        self.next_message(
+            context,
+            crate::build_identity::NAME,
+            &text_in(Lang::En, "Still running", &[]),
+        )
+    }
+
+    fn next_message(&self, context: &MainContext, title: &str, message: &str) -> u32 {
         let (id, args) = until(context, Duration::from_secs(5), || {
             self.notified.borrow_mut().pop_front()
         })
@@ -310,14 +318,9 @@ impl Notifier {
             .unwrap();
         assert_eq!(
             (app.as_str(), replaces, icon.as_str(), summary.as_str()),
-            (
-                crate::build_identity::NAME,
-                0,
-                "",
-                crate::build_identity::NAME
-            )
+            (crate::build_identity::NAME, 0, "", title)
         );
-        assert_eq!(body, text_in(Lang::En, "Still running", &[]));
+        assert_eq!(body, message);
         assert_eq!(actions, ["default", "Open"]);
         assert!(hints.is_empty(), "{hints:?}");
         assert_eq!(timeout, 30_000);
@@ -926,6 +929,40 @@ fn notifications(context: &MainContext, address: &str) {
         notifier.notified.borrow().is_empty(),
         "one notification each"
     );
+    // The camera reminder can open the window, never grant camera access.
+    // Changing readers replaces it. Dismissal, a click or an answer must
+    // never produce an invitation on every frame.
+    let mut tray = super::Tray::default();
+    let title = "A program wants the camera";
+    let message = "Choose a camera on your iPad. It stays off until then.";
+    let question = Some(("reader-one", message));
+    let next = Some(("reader-two", message));
+    assert_eq!(tray.camera_prompt(&ctx, question), None);
+    let first = notifier.next_message(context, title, message);
+    assert_eq!(tray.camera_prompt(&ctx, question), None);
+    assert_eq!(tray.camera_prompt(&ctx, next), None);
+    let second = notifier.next_message(context, title, message);
+    assert!(until(context, wait, || notifier.was_closed(first).then_some(())).is_some());
+    notifier.emit("ActivationToken", (first, "expired"));
+    notifier.emit("ActionInvoked", (first, "default"));
+    notifier.emit("ActivationToken", (second, "open-camera-window"));
+    notifier.emit("ActionInvoked", (second, "default"));
+    let token = until(context, wait, || tray.camera_prompt(&ctx, next));
+    assert_eq!(token.as_deref(), Some("open-camera-window"));
+    assert!(until(context, wait, || notifier.was_closed(second).then_some(())).is_some());
+    assert_eq!(tray.camera_prompt(&ctx, next), None);
+    assert_eq!(tray.camera_prompt(&ctx, None), None);
+    assert_eq!(tray.camera_prompt(&ctx, question), None);
+    let third = notifier.next_message(context, title, message);
+    notifier.emit("NotificationClosed", (third, 2u32));
+    settle(context, QUIET);
+    assert_eq!(tray.camera_prompt(&ctx, question), None);
+    assert_eq!(tray.camera_prompt(&ctx, next), None);
+    let last = notifier.next_message(context, title, message);
+    assert_eq!(tray.camera_prompt(&ctx, None), None);
+    assert!(until(context, wait, || notifier.was_closed(last).then_some(())).is_some());
+    settle(context, QUIET);
+    assert!(notifier.notified.borrow().is_empty());
     // The next server can reuse an ID for a different application.
     // No action or close from this offer belongs to the new server.
     let mut orphan = activation::offer(&ctx);

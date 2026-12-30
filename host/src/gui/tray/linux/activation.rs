@@ -28,14 +28,28 @@ wayland_client::delegate_noop!(Registry: XdgActivationV1);
 /// The notification supplies a fresh activation token when the tray has
 /// disappeared or the desktop did not provide one for the tray click.
 pub(super) fn offer(ctx: &eframe::egui::Context) -> oneshot::Receiver<String> {
-    use crate::i18n::tr;
+    action(
+        ctx,
+        crate::build_identity::NAME,
+        crate::i18n::tr("Still running"),
+    )
+}
+
+/// The desktop draws logical text itself. Use only static, translated
+/// messages here, never a viewer-provided name or a window title.
+pub(super) fn action(
+    ctx: &eframe::egui::Context,
+    summary: &'static str,
+    body: &'static str,
+) -> oneshot::Receiver<String> {
+    use crate::gui::tray::menu::label;
     let (send, receive) = oneshot::channel();
     if let Ok(runtime) = crate::capture::linux::portal::runtime() {
         let ctx = ctx.clone();
-        let title = tr("Still running");
-        let open = tr("Open");
+        let open = label(crate::i18n::tr("Open"));
+        let (summary, body) = (label(summary), label(body));
         runtime.spawn(async move {
-            if let Err(error) = notify(send, ctx, title, open).await {
+            if let Err(error) = notify(send, ctx, summary, body, open).await {
                 tracing::debug!(%error, "Could not offer a window activation");
             }
         });
@@ -46,7 +60,8 @@ pub(super) fn offer(ctx: &eframe::egui::Context) -> oneshot::Receiver<String> {
 async fn notify(
     mut send: oneshot::Sender<String>,
     ctx: eframe::egui::Context,
-    title: &str,
+    summary: &str,
+    body: &str,
     open: &str,
 ) -> ashpd::zbus::Result<()> {
     use ashpd::zbus::{zvariant::Value, Connection, Proxy};
@@ -69,8 +84,8 @@ async fn notify(
                 crate::build_identity::NAME,
                 0u32,
                 "",
-                crate::build_identity::NAME,
-                title,
+                summary,
+                body,
                 vec!["default", open],
                 hints,
                 30_000i32,
