@@ -2754,7 +2754,8 @@ final class ConnectionManager: ObservableObject {
         connection.announcesMicrophone = true
         connection.onCamera = { [weak self, weak connection] kind, body in
             let received = ProcessInfo.processInfo.systemUptime
-            Task { @MainActor in
+            // Preserve the private queue's order when a withdrawal follows an offer.
+            DispatchQueue.main.async { [weak self, weak connection] in
                 guard let self, let connection, self.privateConnection === connection else { return }
                 if kind == DisplayMic.capability {
                     guard self.state == .connected, !self.pcLocked, !self.signalLost,

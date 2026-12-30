@@ -44,6 +44,42 @@ final class MicrophoneTests: XCTestCase {
         XCTAssertEqual(sent.map { $0.1 }, [Data([0, 0, 0, 0]) + f, Data([1]), Data([1, 0, 0, 0]) + f])
     }
 
+    func testMinutesOfUnevenInputTapsStayOnThePacketClock() throws {
+        // Exercise the real converter at headset, built-in and external
+        // interface rates. No audio device or recording permission is used.
+        for (rate, channels, interleaved) in [(16_000, 1, false), (48_000, 2, true), (96_000, 2, false)] {
+            let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(rate),
+                channels: AVAudioChannelCount(channels), interleaved: interleaved))
+            var packets = 0, wrongSize = false
+            let frames = try XCTUnwrap(MicFrames(format: format) { packet in
+                packets += 1
+                if packet.count != 882 { wrongSize = true }
+            })
+            let bursts = [97, 512, 1023, 4096, 4799]
+            let source = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800))
+            source.frameLength = source.frameCapacity
+            for buffer in UnsafeMutableAudioBufferListPointer(source.mutableAudioBufferList) {
+                memset(buffer.mData!, 0, Int(buffer.mDataByteSize))
+            }
+            var samples = 0, turn = 0
+            let seconds = 120
+            while samples < seconds * rate {
+                let count = min(bursts[turn % bursts.count], seconds * rate - samples)
+                source.frameLength = AVAudioFrameCount(count)
+                guard frames.take(source) else { return XCTFail("Input failed at \(rate) Hz, tap \(turn)") }
+                samples += count
+                turn += 1
+            }
+            XCTAssertFalse(wrongSize)
+            // A partial packet and resampler priming may still be buffered.
+            XCTAssertTrue((seconds * 100 - 2 ... seconds * 100).contains(packets), "\(rate) Hz produced \(packets) packets")
+            let changed = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+            let mismatch = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: changed, frameCapacity: 256))
+            mismatch.frameLength = 256
+            XCTAssertFalse(frames.take(mismatch))
+        }
+    }
+
     func testResamplingAndPacketization() throws {
         // Real devices may call the tap every 100 ms rather than every 10 ms.
         for (rate, channels, burst) in [(48_000, 1, 4_800), (44_100, 1, 441), (48_000, 2, 512)] {

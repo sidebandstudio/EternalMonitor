@@ -1603,6 +1603,35 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertEqual(try sent().map { try opener.open($0).body }, [[7]])
     }
 
+    /// The same app connection can be renewed under a narrower set of rights.
+    /// Neither the tap nor a queued packet can rely on the previous grant.
+    func testLosingMicrophoneRightsOnRenewalWithdrawsTheOfferImmediately() throws {
+        let key = clientKey(1, 2)
+        try hold(key)
+        open()
+        var offers = [Data]()
+        connection.onCamera = { kind, body in if kind == DisplayMic.capability { offers.append(body) } }
+        queue.sync { connection.sendFromApp(hello()) }
+        let first = try take(key, id: 41, rights: [.screen, .camera])
+        try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), first.sealer)
+        let send = try XCTUnwrap(queue.sync { connection.cameraWay })
+        let offer = try first.sealer.seal(innerType: DisplayMic.capability, body: [1, 1])
+        queue.sync { connection.receive(Data(offer)) }
+        XCTAssertEqual(offers, [Data([1, 1])])
+        _ = sent()
+        let deadline = Date().addingTimeInterval(30)
+        while queue.sync(execute: { toPC.isEmpty }), Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+        let second = try queue.sync { try TestResponder(msg1: XCTUnwrap(toPC.last), kDev: key.kDev, hostId: host) }
+        let (msg2, session) = second.writeMsg2(.accept(accept(77, rights: [.screen])))
+        let (sealer, opener) = try XCTUnwrap(session).responder(sessionId: 77)
+        queue.sync { connection.receive(Data(msg2)) }
+        try give(.pong(WirePong(t1Us: 2, t2Us: 2, t3Us: 2)), sealer)
+        XCTAssertEqual(offers, [Data([1, 1]), Data([1, 0])])
+        _ = sent()
+        send(DisplayMic.pcm, DisplayMic.payload(Data(repeating: 42, count: 882), sequence: 1))
+        XCTAssertFalse(try sent().map(opener.open).contains { $0.innerType == DisplayMic.pcm })
+    }
+
     /// The PC's new session hears nothing that was left over from the old one,
     /// and its first words about the buttons count from the start again.
     func testTheTalkAboutTheButtonsStartsOver() throws {

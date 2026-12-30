@@ -891,6 +891,7 @@ final class PrivateConnection {
     }
 
     private func goLive(_ id: UInt32, _ accept: Accept) {
+        let hadMic = carriesMicrophone
         micAvailableUntil = 0
         (micOffer, micAnnouncements, micAnnouncedAt) = (nil, 0, nil)
         firstSeq = lastSeq &+ 1
@@ -898,6 +899,9 @@ final class PrivateConnection {
         carriesMicrophone = accept.rights.isSuperset(of: [.screen, .camera])
             && (hello?.featureCaps ?? 0) & Hello2.featureOnlyDeck == 0
         guard sessionId == 0 else {
+            // A renewal can change the rights without replacing the UI's
+            // connection. A lost right ends recording immediately.
+            if hadMic && !carriesMicrophone { onCamera?(DisplayMic.capability, Data([1, 0])) }
             onDiagnostic?("Session \(id) goes on from session \(sessionId)")
             onRenewed?()
             return
