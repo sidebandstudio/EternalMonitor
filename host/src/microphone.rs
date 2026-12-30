@@ -30,6 +30,7 @@ struct State {
     worker: bool,
     epoch: u64,
     live: bool,
+    meter: Option<(Instant, crate::mic_output::Meter)>,
     frames: VecDeque<(Instant, Vec<u8>)>,
 }
 
@@ -39,6 +40,7 @@ impl State {
             tracing::info!("iPad microphone stopped");
         }
         self.live = false;
+        self.meter = None;
         self.last_audio = None;
         self.frames.clear();
         self.epoch = self.epoch.wrapping_add(1);
@@ -135,6 +137,14 @@ pub(crate) enum Status {
 }
 
 impl Receiver {
+    pub(crate) fn meter(&self) -> Option<crate::mic_output::Meter> {
+        self.state
+            .lock()
+            .meter
+            .filter(|(at, _)| at.elapsed() < Duration::from_millis(600))
+            .map(|(_, m)| m)
+    }
+
     pub(crate) fn status(&self) -> Option<Status> {
         let s = self.state.lock();
         s.session?;
@@ -246,6 +256,9 @@ impl Receiver {
                 Ok(sent) => {
                     if sent && !s.live {
                         tracing::info!("iPad microphone receiving on private screen");
+                    }
+                    if sent {
+                        s.meter = output.as_ref().map(|sink| (Instant::now(), sink.meter));
                     }
                     s.live |= sent;
                 }

@@ -71,7 +71,6 @@ impl Dynamics {
         self.endpoint = 10.0_f32.powf(db.clamp(0.0, MAX_STEAM_DB) / 20.0);
     }
 
-    #[cfg(test)]
     pub(super) fn levels(&self) -> (f32, f32, f32) {
         (self.endpoint, self.gain * self.expansion, self.limiter)
     }

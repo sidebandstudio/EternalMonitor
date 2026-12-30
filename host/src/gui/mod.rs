@@ -622,6 +622,8 @@ pub struct AnalyzerApp {
     quit_ask: quit_ask::QuitAsk,
     history: History,
     quality: QualityMeter,
+    #[cfg(windows)]
+    input_check: microphone_card::InputCheck,
     /// The logo for a scale and the window renderer's device it was made
     /// on: textures go with a lost device.
     logo: Option<(f32, u64, egui::TextureHandle)>,
@@ -895,6 +897,8 @@ impl AnalyzerApp {
             update_refused: false,
             history: History::new(),
             quality: QualityMeter::default(),
+            #[cfg(windows)]
+            input_check: Default::default(),
             logo: None,
             settings_language: persisted.language,
             settings_transport_v3: persisted.transport_v3,

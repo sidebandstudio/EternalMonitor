@@ -191,7 +191,7 @@ type Open = unsafe extern "C" fn(
 type Operation = unsafe extern "C" fn(Handle) -> i32;
 type Global = unsafe extern "C" fn() -> i32;
 
-struct PortAudio {
+pub(crate) struct PortAudio {
     _library: Library,
     terminate: Global,
     count: Global,
@@ -273,7 +273,7 @@ impl PortAudio {
         )
     }
 
-    fn is_steam_output(name: &str) -> bool {
+    pub(crate) fn is_steam_output(name: &str) -> bool {
         name.ends_with("(Steam Streaming Microphone Wave)")
             || name.ends_with("(Steam Streaming Microphone)")
             || name == "Steam Streaming Microphone Wave"
@@ -331,7 +331,16 @@ unsafe extern "C" fn output(
     0 // paContinue
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Meter {
+    pub peak: f32,
+    pub gain: f32,
+    pub limiter: f32,
+    pub endpoint_db: Option<f32>,
+}
+
 pub(crate) struct MicOutput {
+    pub meter: Meter,
     api: PortAudio,
     stream: Handle,
     ring: Arc<Mutex<Playout>>,
@@ -363,6 +372,7 @@ impl MicOutput {
             level: None,
             next_check: Instant::now(),
             dynamics: Dynamics::new(),
+            meter: Meter::default(),
             _exclusive: exclusive,
         };
         let mut params = StreamParameters {
@@ -429,6 +439,7 @@ impl MicOutput {
             }
             let db = self.level.as_ref().and_then(CaptureLevel::db);
             self.dynamics.set_endpoint(db);
+            self.meter.endpoint_db = db;
             self.next_check = now
                 + if db.is_some() {
                     Duration::from_millis(200)
@@ -438,6 +449,17 @@ impl MicOutput {
                 };
         }
         self.dynamics.process(&mut frame);
+        let (factor, gain, limiter) = self.dynamics.levels();
+        // Peak hold with a gradual fall, without retaining any audio for the UI.
+        let factor = self
+            .meter
+            .endpoint_db
+            .filter(|db| *db < 0.0)
+            .map_or(factor, |db| 10.0_f32.powf(db / 20.0));
+        let peak = frame.iter().map(|v| v.abs()).fold(0.0, f32::max) * factor;
+        self.meter.peak = peak.max(self.meter.peak * 0.982);
+        self.meter.gain = gain;
+        self.meter.limiter = limiter;
         self.ring
             .lock()
             .map_err(|_| "Mic buffer unavailable")?

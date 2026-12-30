@@ -107,6 +107,11 @@ to disable it. **Original (fallback)** means voice processing was unavailable.
 the local output. The iPad keeps sending audio. The mute survives reconnects
 until you unmute in the same app session. To end capture, stop on the iPad.
 
+Under **Settings → Advanced → Performance**, **Check now** checks the
+optional audio library and Steam recording endpoint without opening the
+microphone. During sharing, this page shows estimated output peaks, gain
+and peak reduction. The iPad meter measures the input earlier in the path.
+
 The Windows host adjusts speech gain automatically and uses about 2 ms of
 lookahead to limit sudden peaks. It reads the Steam microphone's recording
 level without changing it. If Windows cannot report that level, the host

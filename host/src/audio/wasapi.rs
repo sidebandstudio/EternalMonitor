@@ -120,6 +120,13 @@ impl CaptureLevel {
         None
     }
 
+    pub(crate) fn muted(&self) -> Option<bool> {
+        // SAFETY: this worker owns the endpoint and initialized COM.
+        unsafe { self.volume.GetMute() }
+            .ok()
+            .map(|mute| mute.as_bool())
+    }
+
     pub(crate) fn db(&self) -> Option<f32> {
         // SAFETY: the endpoint is owned by this worker's COM apartment.
         unsafe { self.volume.GetMasterVolumeLevel() }
