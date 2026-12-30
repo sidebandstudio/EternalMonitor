@@ -825,7 +825,7 @@ fn take_over_from(
         let text = there
             .as_deref()
             .and_then(|text| std::str::from_utf8(text).ok());
-        let Some(text) = text.filter(|text| is_ours(*text)) else {
+        let Some(text) = text.filter(|text| is_ours(text)) else {
             continue;
         };
         if let Err(why) = renamed_in(agent, text, from) {
