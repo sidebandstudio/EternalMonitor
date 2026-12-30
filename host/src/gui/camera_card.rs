@@ -133,7 +133,7 @@ fn card(shown: &Shown) -> Option<(String, String, Option<Button>)> {
             }
             (
                 title,
-                tr("Programs on this PC see it as EternalMonitor. No sound is sent."),
+                tr("Programs on this PC see it as EternalMonitor."),
                 Some(Button::Stop),
             )
         }

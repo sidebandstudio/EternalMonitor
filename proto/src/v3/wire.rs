@@ -271,8 +271,9 @@ pub fn valid_version(version: &str) -> bool {
 pub const RIGHT_SCREEN: u8 = 1 << 0;
 /// Touches, keys and changes to the screen.
 pub const RIGHT_CONTROLS: u8 = 1 << 1;
-/// Send pictures and sound of its own. Only its user starts that, with a tap
-/// on the device: no message from the host does.
+/// Send pictures and sound of its own. The device requires separate user
+/// consent for each. Only the microphone can remember consent for a paired
+/// host. This right alone never authorizes capture.
 pub const RIGHT_CAMERA: u8 = 1 << 2;
 
 /// The encrypted payload of pairing message 1.
@@ -745,7 +746,8 @@ impl Msg2Payload {
 /// doesn't know is dropped, and never counts as application data.
 pub const FIRST_PROTOCOL_INNER_TYPE: u8 = 0x40;
 
-/// Those of the camera's messages ([`crate::camera::wire`]).
+/// Those of the camera's messages ([`crate::camera::wire`]) and the
+/// microphone's ([`crate::microphone`]).
 pub const CAMERA_INNER_TYPES: std::ops::RangeInclusive<u8> = 0x60..=0x6F;
 
 /// Whether `inner_type` carries an application message: a v2 control message,

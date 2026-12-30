@@ -51,7 +51,7 @@ final class CameraPreviewTests: XCTestCase {
             model.connected(to: "STUDIO-PC") { _, _ in }
             let window = UIWindow(windowScene: scene)
             window.rootViewController = UIHostingController(
-                rootView: CameraOverlay(model: model, overPicture: overPicture, notice: .constant(nil)))
+                rootView: CameraOverlay(model: model, microphone: MicCapture(), overPicture: overPicture, notice: .constant(nil)))
             window.isHidden = false
             defer { window.isHidden = true }
 

@@ -67,6 +67,21 @@ final class TourTests: UITestCase {
         XCTAssertFalse(words(again).waitForExistence(timeout: 3))
     }
 
+    func testMicrophoneChoiceInterruptsTheTourAndStaysOpen() {
+        let app = launch("mirror", ["EM_UI_MIC": "ready"])
+        says(app, "Tap this small bar")
+        app.touch(app.controlsHandle)
+        says(app, "Black bars?")
+        let microphone = app.buttons["mic.setup"]
+        XCTAssertTrue(app.swipeUp(toReveal: microphone))
+        microphone.tap()
+        let once = app.buttons["Share this time"]
+        XCTAssertTrue(once.waitForExistence(timeout: 8))
+        ends(app, saying: false)
+        XCTAssertTrue(once.isHittable)
+        XCTAssertFalse(app.buttons["mic.stop"].exists)
+    }
+
     /// What the PC changed, with the button to take it back, comes first.
     func testItWaitsForWhatThePCChanged() {
         let app = launch("mirror", ["EM_UI_PC_DRAWING": "1"])

@@ -204,22 +204,37 @@ final class AudioPlayerTests: XCTestCase {
         XCTAssertFalse(player.stats.blocked, "it plays again")
     }
 
-    func testStopWaitsForPendingOutputToCloseBeforeReturning() throws {
-        let output = BlockingOutput(entered: expectation(description: "output startup entered"))
-        let player = AudioPlayer(output: output)
-        defer { output.release.signal(); player.stop() }
+    func testStopReturnsBeforeHardwareButNewOutputWaitsForOldOutput() throws {
+        let output = BlockingOutput(entered: expectation(description: "old output entered"))
+        var player: AudioPlayer? = AudioPlayer(output: output)
+        let next = CountingOutput()
+        let replacement = AudioPlayer(output: next)
+        defer { output.release.signal(); replacement.stop() }
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "tone_1khz_20ms",
             withExtension: "opus", subdirectory: "Fixtures"))
-        player.receive(header: AudioHeader(sessionId: 7, streamEpoch: 1, audioSeq: 1,
-            captureTimestampUs: 20_000, discontinuity: true), opus: try Data(contentsOf: url))
+        let opus = try Data(contentsOf: url)
+        let header = AudioHeader(sessionId: 7, streamEpoch: 1, audioSeq: 1,
+            captureTimestampUs: 20_000, discontinuity: true)
+        player?.receive(header: header, opus: opus)
         wait(for: [output.entered], timeout: 2)
-        let stopped = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async { player.stop(); stopped.signal() }
-        XCTAssertEqual(stopped.wait(timeout: .now() + 0.05), .timedOut)
+        // Bound the regression without sleeping in the passing case.
+        let bailout = DispatchWorkItem { output.release.signal() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3, execute: bailout)
+        player?.stop()
+        XCTAssertEqual(player?.stats, AudioStats())
+        player = nil
+        XCTAssertEqual(output.stopped.wait(timeout: .now()), .timedOut)
+        replacement.receive(header: header, opus: opus)
+        let end = Date() + 2
+        while replacement.stats.decoded == 0, Date() < end { Thread.sleep(forTimeInterval: 0.005) }
+        XCTAssertEqual(replacement.stats.decoded, 1)
+        XCTAssertEqual(next.counts.withLock { $0.starts }, 0)
+        bailout.cancel()
         output.release.signal()
-        XCTAssertEqual(stopped.wait(timeout: .now() + 2), .success)
-        XCTAssertEqual(output.stopped.wait(timeout: .now() + 1), .success)
-        XCTAssertEqual(player.stats, AudioStats())
+        XCTAssertEqual(output.stopped.wait(timeout: .now() + 2), .success)
+        let started = Date() + 2
+        while next.counts.withLock({ $0.starts }) == 0, Date() < started { Thread.sleep(forTimeInterval: 0.005) }
+        XCTAssertEqual(next.counts.withLock { $0.starts }, 1)
     }
 }
 

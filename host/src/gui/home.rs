@@ -421,6 +421,8 @@ impl AnalyzerApp {
                 self.feedback_ask_card(ui, client);
             }
             self.camera_card(ui);
+            #[cfg(windows)]
+            self.microphone_card(ui);
         }
         #[cfg(target_os = "linux")]
         self.linux_capture_notice(ui);

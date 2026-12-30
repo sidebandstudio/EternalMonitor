@@ -43,6 +43,10 @@ pub mod local_network;
 pub mod local_time;
 pub mod log_repeat;
 pub mod logging;
+#[cfg(any(windows, test))]
+mod mic_output;
+#[cfg(any(windows, test))]
+mod microphone;
 pub mod network;
 pub mod pairing;
 pub mod picture;

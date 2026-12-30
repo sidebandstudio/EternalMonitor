@@ -27,7 +27,10 @@ final class AudioPlayer {
     private let measurements = OSAllocatedUnfairLock(initialState: AudioStats())
     private let queue = DispatchQueue(label: "eternal.audio", qos: .userInteractive)
     private let queueKey = DispatchSpecificKey<Bool>()
-    private let outputQueue = DispatchQueue(label: "eternal.audio.output", qos: .userInteractive)
+    // All players use one audio session. Queue an old player's teardown
+    // before its replacement opens, without waiting for the audio service
+    // on the thread that disconnects (often the main thread).
+    private static let outputQueue = DispatchQueue(label: "eternal.audio.output", qos: .userInteractive)
     private let pcm = AudioPCMBuffer(meterEnabled: E2E.enabled)
     private var timeline: AudioTimeline?
     private let output: AudioOutputDevice
@@ -95,12 +98,17 @@ final class AudioPlayer {
             object: AVAudioSession.sharedInstance(), queue: nil, using: restart))
         observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange,
             object: nil, queue: nil, using: restart))
+        observers.append(center.addObserver(forName: DuplexSession.playbackInterrupted,
+            object: pcm, queue: nil, using: restart))
     }
 
     deinit {
         timer?.cancel()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
-        outputQueue.sync { output.stop(deactivate: true) }
+        if !incoming.withLock({ $0.stopped }) {
+            pcm.reset()
+            Self.outputQueue.async { [output] in output.stop(deactivate: true) }
+        }
     }
 
     var stats: AudioStats { measurements.withLock { $0 } }
@@ -137,12 +145,10 @@ final class AudioPlayer {
             self.timeline = nil
             self.measurements.withLock { $0 = AudioStats() }
         }
-        // Finish old-session output before a USB takeover activates its player.
+        // Drain only the packet queue, so it has submitted its last stop
+        // before a USB takeover can start the next player.
         if DispatchQueue.getSpecific(key: queueKey) == true { cleanup() }
         else { queue.sync(execute: cleanup) }
-        // A pending start must close before a replacement player's session is
-        // activated. The output worker never waits for the packet queue.
-        outputQueue.sync {}
     }
 
     private func process() {
@@ -184,7 +190,7 @@ final class AudioPlayer {
         outputRequested = true
         let generation = outputGeneration
         let queue = self.queue
-        outputQueue.async { [weak self, output, pcm] in
+        Self.outputQueue.async { [weak self, output, pcm] in
             let result = Result { try output.start(pcm: pcm) }
             queue.async { [weak self] in
                 guard let self, self.outputGeneration == generation else { return }
@@ -221,6 +227,6 @@ final class AudioPlayer {
         outputRequested = false
         outputRunning = false
         pcm.reset()
-        outputQueue.async { [output] in output.stop(deactivate: deactivate) }
+        Self.outputQueue.async { [output] in output.stop(deactivate: deactivate) }
     }
 }

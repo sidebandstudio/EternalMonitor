@@ -4,9 +4,11 @@ import SwiftUI
 /// CameraLayer keeps the consent prompt, preview, status and Stop above the app.
 struct CameraOverlay: View {
     @ObservedObject var model: CameraModel
+    @ObservedObject var microphone: MicCapture
     /// The PC's screen is on this device. Else the camera has it all.
     let overPicture: Bool
     @Binding var notice: CameraNotice?
+    var stopHeight: Binding<CGFloat> = .constant(0)
     @ObservedObject private var language = LanguageStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -25,6 +27,11 @@ struct CameraOverlay: View {
                 .padding(.bottom, 24)
                 .transition(.opacity)
             }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            MicStop(mic: microphone)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stopHeight.wrappedValue = $0 }
         }
         .animation(Motion.fade, value: model.phase)
         .animation(Motion.fade, value: model.asksAbout)
@@ -67,7 +74,7 @@ struct CameraOverlay: View {
             CameraQuestion(model: model, about: about)
         }
         .transition(.opacity)
-        .accessibilityAddTraits(.isModal)
+        // The window is modal so VoiceOver can still reach Microphone Stop.
     }
 }
 
@@ -124,7 +131,7 @@ private struct CameraQuestion: View {
 
     private var rest: String {
         switch about {
-        case .camera: L("It stays off until you choose. No sound is sent.")
+        case .camera: L("The camera stays off until you choose. Microphone sharing is separate.")
         case .refused: L("The camera is turned off for EternalMonitor in Settings.")
         case .other: L("No program sees the camera until you choose.")
         }

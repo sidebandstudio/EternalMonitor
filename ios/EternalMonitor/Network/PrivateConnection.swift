@@ -108,6 +108,9 @@ final class PrivateConnection {
     /// What the PC says about the camera, its type and body.
     var onCamera: CameraFeed.Send?
     var onDiagnostic: ((String) -> Void)?
+    /// Whether to tell the PC that this app can send its microphone. That
+    /// starts nothing: the PC offers to take it, and the person decides.
+    var announcesMicrophone = false
 
     private let queue: DispatchQueue
     private let isUSB: Bool
@@ -196,6 +199,13 @@ final class PrivateConnection {
     private var lastSeq: UInt32 = 0
     /// The PC gave this iPad the right to be its camera.
     private var carriesCamera = false
+    /// The microphone goes with the screen, never with buttons alone.
+    private var carriesMicrophone = false
+    private var micAvailableUntil: TimeInterval = 0
+    /// The newest offer's record: an older one that comes late says nothing.
+    private var micOffer: UInt64?
+    private var micAnnouncements = 0
+    private var micAnnouncedAt: Duration?
 
     /// `hostId`: the PC, if this iPad has a key for it or scanned its code.
     init(hostId: Id16?, scan: Invitation?, isUSB: Bool, pc: KnownPCs.PC = .init(), known: KnownPCs = .init(), decision: Decision = .none,
@@ -272,7 +282,15 @@ final class PrivateConnection {
     var cameraWay: CameraFeed.Send? {
         guard carriesCamera else { return nil }
         return { [weak self] kind, body in
-            self?.queue.async { [weak self] in self?.sendFromCamera(kind, body) }
+            let sampled = kind == DisplayMic.pcm ? ProcessInfo.processInfo.systemUptime : 0
+            self?.queue.async { [weak self] in
+                guard let self else { return }
+                if kind == DisplayMic.pcm {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    guard self.carriesMicrophone, now < self.micAvailableUntil, now - sampled < 0.15, self.hasRoom() else { return }
+                }
+                self.sendFromCamera(kind, body)
+            }
         }
     }
 
@@ -281,7 +299,19 @@ final class PrivateConnection {
         let mayGetLost = kind == CameraMessage.piece || kind == CameraMessage.spare
         guard !stopped, carriesCamera, !mayGetLost || hasRoom(),
               let record = client?.seal(now: now, innerType: kind, body: [UInt8](body)) else { return }
-        send(Data(record))
+        let datagram = Data(record)
+        send(datagram)
+        // A dropped Stop would leave Windows playing the rest of its queue.
+        // Repeat the exact sealed record on Wi-Fi. Giving a retry a fresh
+        // counter could stop a subsequent share.
+        guard kind == DisplayMic.ended, !isUSB, carriesMicrophone,
+              let session = client?.liveSession else { return }
+        for delay in [30, 90] {
+            queue.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
+                guard let self, !stopped, carriesMicrophone, client?.liveSession == session else { return }
+                send(datagram)
+            }
+        }
     }
 
     /// The app asks for a session, and asks again until it has an answer.
@@ -509,9 +539,21 @@ final class PrivateConnection {
             if let client = self.client { self.act(client.poll(now: self.now, clockUs: self.clockUs)) }
             self.askForProof()
             self.stopWaiting()
+            self.announceMicrophone()
         }
         self.timer = timer
         timer.resume()
+    }
+
+    /// Once a second until the PC offers to take it. A few times are enough
+    /// for one that knows the message, and one that doesn't drops it.
+    private func announceMicrophone() {
+        guard announcesMicrophone, carriesMicrophone, hasSession, micOffer == nil, micAnnouncements < 10,
+              micAnnouncedAt.map({ now - $0 >= .seconds(1) }) ?? true,
+              let record = client?.seal(now: now, innerType: DisplayMic.capable, body: [DisplayMic.offerVersion]) else { return }
+        micAnnouncements += 1
+        micAnnouncedAt = now
+        send(Data(record))
     }
 
     private func askForProof() {
@@ -824,6 +866,14 @@ final class PrivateConnection {
                 let isMedia = innerType == V2.mediaType || innerType == V2.audioType
                 // An older session's last messages would come out of order.
                 guard isMedia || !draining else { break }
+                if innerType == DisplayMic.capability {
+                    guard carriesMicrophone, micOffer.map({ counter > $0 }) ?? true,
+                          let status = DisplayMic.availability(Data(body)) else { break }
+                    micOffer = counter
+                    micAvailableUntil = status.enabled ? ProcessInfo.processInfo.systemUptime + DisplayMic.lease : 0
+                    onCamera?(innerType, Data(body))
+                    break
+                }
                 if innerType == WakeCard.packetType {
                     if hasSession, let hostId, let hello, hello.featureCaps & Hello2.featureWake != 0,
                        let card = WakeCard(Data(body)), lastWake?.host != hostId || lastWake?.card != card {
@@ -870,9 +920,17 @@ final class PrivateConnection {
     }
 
     private func goLive(_ id: UInt32, _ accept: Accept) {
+        let hadMic = carriesMicrophone
+        micAvailableUntil = 0
+        (micOffer, micAnnouncements, micAnnouncedAt) = (nil, 0, nil)
         firstSeq = lastSeq &+ 1
         carriesCamera = accept.rights.contains(.camera)
+        carriesMicrophone = accept.rights.isSuperset(of: [.screen, .camera])
+            && (hello?.featureCaps ?? 0) & Hello2.featureOnlyDeck == 0
         guard sessionId == 0 else {
+            // A renewal can change the rights without replacing the UI's
+            // connection. A lost right ends recording immediately.
+            if hadMic && !carriesMicrophone { onCamera?(DisplayMic.capability, DisplayMic.withdrawn) }
             onDiagnostic?("Session \(id) goes on from session \(sessionId)")
             onRenewed?()
             return

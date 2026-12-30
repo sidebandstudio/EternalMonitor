@@ -398,3 +398,81 @@ campaign proves DXGI, hardware encoders, WASAPI, SendInput and installer behavio
 The physical iPad runbook covers device decoding, cable trust, LAN discovery,
 latency/input feel and ProMotion. None of those hardware results are inferred
 from a compile or simulator pass.
+
+## Microphone return path (experimental, Windows)
+
+Only a streaming v3 session with screen and camera rights can carry microphone
+data. The camera right has always stood for pictures and sound of the device's
+own, so existing pairings need no new right. It only opens the way: the iPad
+independently requires microphone permission and consent for the paired host
+identity, and the host cannot turn capture on. A companion, deck-only, held or
+unsealed connection gets no offer.
+
+| Sealed type | Sender | Body |
+| --- | --- | --- |
+| 0x66 | Windows | Version 2 and availability bit, one byte each, then the little-endian u32 PC Stop count, refreshed about once a second |
+| 0x67 | iPad | Little-endian u32 frame count and 441 mono signed little-endian i16 samples at 44.1 kHz |
+| 0x68 | iPad | Version 1, one byte, ends the stream |
+| 0x69 | iPad | Version 2, one byte, says that the app can send a microphone and understands the Stop count |
+
+The iPad repeats 0x69 once a second until the first offer, at most ten times in
+a session. It takes no HELLO2 feature bit, as those are used up. Windows offers
+nothing to a session that has not said it. Both sides drop types they do not know,
+so with an older peer nothing further is sent.
+
+Stop and Pause advance the count even if the device has switched to a cable
+before Windows can withdraw the old offer. The device compares the count
+only for the same paired PC across an internal restart or handover. A change
+ends capture and requires a tap even when the new offer is already available.
+An explicit disconnect clears that comparison. The count never grants consent.
+Both apps must understand version 2 for the microphone to be available.
+
+UDP can deliver records out of order, so samples and stops are ordered by the
+counter of their sealed record, which also covers a hold. Whatever is older than
+the newest one heard is dropped. Late samples cannot restart a stopped stream,
+and a late stop cannot end one shared since. On Wi-Fi the iPad sends the same
+sealed Stop record again after 30 and 90 ms, so each copy has the original
+counter. The iPad orders offers the same way.
+
+The iPad stops sending after three seconds without a valid offer. A late
+renewal cannot revive an expired capture. Going into the background, ending the
+screen session or stopping locally ends capture. A new automatic choice is
+persisted only after permission and engine startup succeed. Stop survives a
+transport handover and settings renegotiation. A deliberate disconnect allows
+the next connection to use the saved preference. The live microphone control
+shares the camera's top window so neither consent dialog hides the other Stop.
+Windows bounds the queues and drops the output on inactivity even if the stop
+packet is lost. It offers to take audio only after a thread of its own has loaded
+the optional PortAudio runtime and found the Steam Streaming Microphone, as a
+WDM-KS output and as an active recording device. A failed check is repeated every
+30 seconds and at once with Try again. One that takes over ten seconds counts as
+failed. The worker opens only that WDM-KS output. Each share has its own stop
+flag, checked by the output callback independently of the worker. The receiver
+reports live only when callbacks pull audio and withdraws its offer if output
+stalls for three seconds. A blocked driver never causes a second output worker
+to start.
+
+The Windows output callback discards queued packets older than 160 ms, even
+after a partial read or a driver stall. It measures how much audio remains
+when each burst arrives. When the input and output clocks drift apart, it
+stretches or trims at most one sample per 1,024 on average. There is no
+speaker fallback, additional listener, pairing secret or audio file.
+
+Windows **Mute on PC** closes the output and discards incoming samples while
+still advancing the sealed counter. Capture continues on the iPad. Windows
+**Stop** immediately closes the output gate and withdraws the offer. The iPad
+ends capture and sends Stop. Windows offers again after that acknowledgment
+or three seconds without microphone packets. Starting again in the same
+connection takes a new tap on the iPad. **Pause microphone** blocks offers
+until **Continue**.
+
+Playback and recording share an AVAudioEngine so voice processing can use
+PC sound as an echo reference. Microphone setup and teardown run in order on
+a serial queue. Stop closes the packet gate immediately. A late open or
+restart cannot start a new share or interrupt its replacement. The iPad
+tries to resume a stalled input, rebuild it and fall back to original audio
+before ending the share. Each attempt checks the current permission to send.
+Ten seconds of healthy audio restores the retry budget. The input meter stays local
+to the iPad. Windows measures output separately, after filtering low
+frequencies, adjusting speech gain and limiting peaks. The camera and
+microphone have independent presentation clocks.

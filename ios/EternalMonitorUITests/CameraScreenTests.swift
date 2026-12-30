@@ -2,11 +2,12 @@ import XCTest
 
 /// The question about the camera, and Stop, with a test picture and no PC.
 final class CameraScreenTests: UITestCase {
-    private func open(_ preview: String, _ arguments: [String] = []) -> XCUIApplication {
+    private func open(_ preview: String, _ arguments: [String] = [], mic: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         // This suite checks the English labels, including the camera-off notice.
         app.launchArguments = ["-didSeeOnboarding", "YES", "-appLanguage", "en"] + arguments
         app.launchEnvironment["EM_UI_PREVIEW"] = preview
+        app.launchEnvironment["EM_UI_MIC"] = mic
         launchCleanly(app)
         return app
     }
@@ -16,6 +17,30 @@ final class CameraScreenTests: UITestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    /// Check the darker red of the microphone control itself, even with
+    /// a large red camera Stop elsewhere in the same picture.
+    private func assertLiveMicrophone(_ button: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        guard let image = button.screenshot().image.cgImage else {
+            return XCTFail("Missing microphone Stop", file: file, line: line)
+        }
+        let width = 64, height = 24
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+            else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        XCTAssertTrue(drawn, file: file, line: line)
+        let red = stride(from: 0, to: pixels.count, by: 4).filter { i in
+            (145...200).contains(pixels[i]) && pixels[i + 1] < 65 && pixels[i + 2] < 95
+        }
+        XCTAssertGreaterThan(red.count, width * height / 4, "Missing live microphone indicator", file: file, line: line)
     }
 
     private func says(_ app: XCUIApplication, _ words: String) -> XCUIElement {
@@ -36,6 +61,45 @@ final class CameraScreenTests: UITestCase {
             return pixel[0] > 180 && pixel[1] < 110 && pixel[2] < 110
         }
         XCTAssertFalse(red.contains(true), "\(what): left, right, top, bottom \(red)", file: file, line: line)
+    }
+
+    /// The camera's modal window intercepts all taps. Stop must be in it.
+    func testMicrophoneStopDuringCameraConsentDoesNotAnswerTheCamera() {
+        continueAfterFailure = false
+        let app = open("camera-over", ["-allowUSB", "NO", "-controlsFound", "YES"], mic: "on")
+        let stop = app.buttons["mic.stop"], front = app.buttons["camera.front"]
+        XCTAssertTrue(front.waitForExistence(timeout: 15))
+        XCTAssertTrue(stop.waitForExistence(timeout: 8))
+        XCTAssertTrue(stop.isHittable)
+        XCTAssertFalse(says(app, "No sound is sent").exists)
+        XCTAssertTrue(says(app, "Microphone sharing is separate").exists)
+        assertLiveMicrophone(stop)
+        capture("microphone-camera-question")
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(front.isHittable)
+        XCTAssertFalse(app.buttons["camera.stop"].exists)
+        front.tap()
+        XCTAssertTrue(app.buttons["camera.stop"].waitForExistence(timeout: 10))
+        XCTAssertFalse(stop.exists)
+    }
+
+    func testCameraStopLeavesTheMicrophoneAlone() {
+        continueAfterFailure = false
+        let app = open("camera-over-on", ["-allowUSB", "NO", "-controlsFound", "YES"], mic: "on")
+        let mic = app.buttons["mic.stop"], camera = app.buttons["camera.stop"]
+        XCTAssertTrue(mic.waitForExistence(timeout: 10))
+        XCTAssertTrue(camera.waitForExistence(timeout: 10))
+        XCTAssertTrue(mic.isHittable && camera.isHittable)
+        XCTAssertFalse(mic.frame.intersects(camera.frame))
+        assertLiveMicrophone(mic)
+        capture("microphone-camera-both")
+        capture("microphone-camera-both-stop", element: camera)
+        camera.tap()
+        XCTAssertTrue(camera.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(mic.isHittable)
+        mic.tap()
+        XCTAssertTrue(mic.waitForNonExistence(timeout: 5))
     }
 
     func testATapStartsTheCameraAndStopEndsIt() {
