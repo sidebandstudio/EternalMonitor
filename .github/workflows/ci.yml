@@ -492,6 +492,8 @@ jobs:
               EternalMonitorUITests/ControlPanelTests/testEveryChoiceIsMadeAndConfirmed
               EternalMonitorUITests/ControlPanelTests/testTheWordsAboutAChangeAreClearOfThePanel
               EternalMonitorUITests/DisplayStateTests/testALockedPCSaysSoOverTheHeldPicture
+              EternalMonitorUITests/DisplayStateTests/testAWeakWiFiIsNamedOverThePictureAndNotOverThePanel
+              EternalMonitorUITests/DisplayStateTests/testAPCWithNoDisplaySaysSoOverTheHeldPicture
               EternalMonitorUITests/DisplayStateTests/testTabletAreaBlankAndReturn
               EternalMonitorUITests/DeckScreenTests/testButtonsAreChangedOnTheDevice
               EternalMonitorUITests/DeckScreenTests/testThePanelHasBothTabs
