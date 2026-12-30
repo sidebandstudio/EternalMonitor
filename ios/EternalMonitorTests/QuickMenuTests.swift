@@ -429,6 +429,26 @@ final class QuickMenuModelTests: XCTestCase {
         XCTAssertFalse(menu.isOpen)
     }
 
+    func testOnlyAnOpenMenuTakesTouchesFromThePad() throws {
+        let menu = model()
+        let view = PencilGestureView(menu: menu)
+        view.frame = pad.place
+        let tip = CGPoint(x: 300, y: 300)
+        let pencil = try XCTUnwrap(view.interactions.compactMap { $0 as? UIPencilInteraction }.first)
+        XCTAssertFalse(view.point(inside: tip, with: nil))
+        XCTAssertNil(view.hitTest(tip, with: nil))
+        XCTAssertTrue(pencil.view === view)
+
+        menu.doubleTap(at: tip)
+        XCTAssertTrue(view.hitTest(tip, with: nil) === view)
+        XCTAssertTrue(view.hitTest(.zero, with: nil) === view, "A tap outside the ring closes it")
+        menu.close()
+        XCTAssertNotNil(menu.ring, "The ring is still fading")
+        XCTAssertFalse(view.point(inside: tip, with: nil))
+        XCTAssertNil(view.hitTest(tip, with: nil))
+        XCTAssertTrue(pencil.view === view)
+    }
+
     func testOffInTheSystemIsOffHere() {
         for says in [UIPencilPreferredAction.ignore, .switchEraser, .showColorPalette] {
             let view = PencilGestureView(menu: model(), system: { _ in says })

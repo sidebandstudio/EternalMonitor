@@ -41,8 +41,10 @@ final class PencilGestureView: UIView, UIPencilInteractionDelegate {
 
     required init?(coder: NSCoder) { nil }
 
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        menu.isOpen && bounds.contains(point) ? self : nil
+    // A representable's container can ask whether the point is inside before
+    // UIKit looks for the view that will take the touch.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        menu.isOpen && super.point(inside: point, with: event)
     }
 
     override func layoutSubviews() {

@@ -29,6 +29,9 @@ struct QuickMenuLayer: View {
             PencilPlayer.Tip()
             #endif
         }
+        // On iPadOS 17 the SwiftUI layer itself can intercept taps on the
+        // pad. Keep the Pencil interaction installed, even between gestures.
+        .allowsHitTesting(menu.isOpen)
         .animation(Motion.fade, value: menu.note)
         .ignoresSafeArea()
         .streamSurfaceDirection()
