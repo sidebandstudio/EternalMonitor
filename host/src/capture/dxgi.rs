@@ -318,7 +318,7 @@ fn run_active_capture_loop(
     let device_context: ID3D11DeviceContext = unsafe { device.GetImmediateContext()? };
 
     // --- Duplicate the output ---
-    let output1: IDXGIOutput1 = output.cast()?;
+    let mut output1: IDXGIOutput1 = output.cast()?;
     // Do not retry HDR on ACCESS_LOST after falling back to standard duplication.
     let try_hdr = allow_hdr && !second_screen;
     // `None` only between releasing a lost duplication and creating its
@@ -1046,7 +1046,11 @@ fn run_active_capture_loop(
                         );
                     };
                     let call = super::second_screen::driver_call(&shared, generation);
-                    let retried = duplicate_output(&output1, &device, try_hdr, poll);
+                    let retried = if try_hdr {
+                        reopen_mirror(publisher, &chosen, &device, &mut output1, poll)
+                    } else {
+                        duplicate_output(&output1, &device, false, poll)
+                    };
                     drop(call);
                     let retried = match retried {
                         Ok(retried) => {
@@ -1219,6 +1223,43 @@ fn duplicate_output(
         move || hdr::open(&output, &device, try_hdr),
         progress,
     )
+}
+
+/// A live HDR switch invalidates the duplication but can leave GetDesc1 on
+/// the old output reporting its previous color space. Refresh the mirror
+/// from a new factory on each retry, under the same driver deadline. Never
+/// substitute another display or use the old device on a different GPU.
+fn reopen_mirror(
+    publisher: Publisher,
+    chosen: &OutputInfo,
+    device: &ID3D11Device,
+    output: &mut IDXGIOutput1,
+    progress: impl FnMut(),
+) -> Result<windows::core::Result<hdr::Capture>, Stall> {
+    let (shared, generation) = (publisher.shared.clone(), publisher.generation);
+    let (name, adapter_id) = (chosen.device_name.clone(), chosen.adapter_id);
+    let device = device.clone();
+    let result = crate::stall::run(
+        Call::DuplicateOutput,
+        move || -> windows::core::Result<_> {
+            let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };
+            let publisher = Publisher::new(&shared, generation);
+            let (listed, _) = super::listing::listed(publisher, &factory);
+            let fresh: IDXGIOutput1 = listed
+                .into_iter()
+                .find(|o| o.info.device_name == name && o.info.adapter_id == adapter_id)
+                .ok_or(DXGI_ERROR_NOT_FOUND)?
+                .output
+                .cast()?;
+            let capture = hdr::open(&fresh, &device, true)?;
+            Ok((fresh, capture))
+        },
+        progress,
+    )?;
+    Ok(result.map(|(fresh, capture)| {
+        *output = fresh;
+        capture
+    }))
 }
 
 /// Hand the last captured image downstream again, so the encoder emits a
