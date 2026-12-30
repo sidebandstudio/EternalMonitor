@@ -290,6 +290,24 @@ final class NoPictureTimeoutTests: XCTestCase {
         XCTAssertEqual(asked, 0)
     }
 
+    func testFirstPictureTimingsStartOverOnTheNextAttempt() async throws {
+        let host = FakeUDPHost()
+        let manager = ConnectionManager(timing: fast)
+        defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let accepted = await Task.detached { host.acceptSession() }.value
+        XCTAssertTrue(accepted)
+        host.sendKeyframeMissingLastPiece(try FakeUDPHost.keyframe(), seq: 1)
+        try await until("incomplete picture timed out") { manager.state == .disconnected }
+        let first = try XCTUnwrap(manager.diagnostics.first { $0.category == "timeout" }?.message)
+        XCTAssertTrue(first.contains(" first_datagram_ms="))
+        XCTAssertFalse(first.contains(" first_datagram_ms=-"))
+        XCTAssertTrue(first.contains(" first_assembly_ms=- first_decode_ms=-"))
+        try await timedOutAttempt(manager, at: host)
+        let next = try XCTUnwrap(manager.diagnostics.first { $0.category == "timeout" }?.message)
+        XCTAssertTrue(next.contains(" first_datagram_ms=- first_assembly_ms=- first_decode_ms=-"), next)
+    }
+
     func testTheFirstFrameLineNamesTheSessionAndTheWait() async throws {
         let host = FakeUDPHost()
         let manager = try await streaming(host)

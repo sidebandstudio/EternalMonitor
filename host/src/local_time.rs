@@ -11,6 +11,12 @@ pub fn day_and_time(unix: u64) -> Option<(bool, String, String)> {
     Some((today, imp::time(&then)?, imp::date(&then)?))
 }
 
+/// Calendar date in this computer's time zone, as YYYYMMDD.
+#[cfg(feature = "browser-viewer")]
+pub(crate) fn calendar_day(unix: u64) -> Option<u32> {
+    imp::local(unix).map(|at| imp::day(&at))
+}
+
 /// The day it is here, as 20261224. 0 if this computer doesn't say.
 pub fn today() -> u32 {
     std::time::SystemTime::now()

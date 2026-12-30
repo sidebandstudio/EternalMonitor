@@ -2575,6 +2575,51 @@ fn an_ipad_that_moved_is_on_the_list_and_can_be_removed() {
     );
 }
 
+#[test]
+fn wake_information_only_reaches_a_device_that_asked_inside_its_private_session() {
+    use crate::power::wake::packet;
+    use eternal_wire::v2::control::{Wake, FEATURE_WAKE};
+    let facts = Wake {
+        armed: true,
+        sleep: true,
+        prefix: 24,
+        ipv4: [10, 0, 0, 2],
+        mac: [2, 17, 34, 51, 68, 85],
+    };
+    for features in [0, FEATURE_WAKE] {
+        let world = world(&[(0x21, 2, None, true, 0)]);
+        let (store, _, _live) = world.open();
+        let start = Instant::now();
+        let (writer, snapshot, _go, _thread) = panicking_writer(&world, 0);
+        drop(store);
+        let shared = runtime_with(writer, snapshot, start);
+        let mut pad = Pad::with_features(50_000, features);
+        connect_shared(&shared, &mut pad, start);
+        for cards in [&[facts][..], &[]] {
+            let queued = packet(
+                &mut shared.session.lock(),
+                cards.first().copied().unwrap_or_default(),
+            );
+            if features == 0 {
+                assert!(queued.is_none());
+                continue;
+            }
+            let (to, bytes) = queued.unwrap();
+            assert_eq!(to, pad.peer());
+            let Seal::Sealed(record) = seal(&shared.v3, &bytes, start) else {
+                panic!("private session")
+            };
+            let delivered = pad
+                .client
+                .handle_datagram(Duration::ZERO, &record, WALL_S * 1_000_000);
+            let expected = cards.first().copied().unwrap_or_default();
+            let clear = encode_control(0, 0, &ControlMessage::Wake(expected));
+            assert!(delivered.iter().any(|message| matches!(message,
+                ClientOutput::Deliver{inner_type,body,..} if *inner_type == PacketType::Wake as u8 && body[..] == clear[CONTROL_HEADER_SIZE..])));
+        }
+    }
+}
+
 /// Any other v2 message the host has for the iPad goes sealed, too, and
 /// nowhere once its session is over.
 #[test]

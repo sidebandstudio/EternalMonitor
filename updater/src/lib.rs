@@ -80,12 +80,84 @@ pub mod reason {
     pub const HELPER_FAILED: &str = "helper-failed";
 }
 
+/// Only these facts can leave the local Setup log. Check the same small
+/// vocabulary again when the app reads the result file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupDetail {
+    FileBusy {
+        file: &'static str,
+        error: u32,
+        holder: &'static str,
+    },
+    Cancelled,
+}
+
+impl SetupDetail {
+    fn file_busy(line: &str) -> Option<Self> {
+        let mut parts = line.split_ascii_whitespace();
+        let file = parts.next()?;
+        let error = parts.next()?.parse().ok()?;
+        let holder = parts.next()?;
+        if parts.next().is_some() || error == 0 {
+            return None;
+        }
+        // Never pass through a path, a display name or arbitrary log text.
+        const FILES: &[&str] = &[
+            "EternalMonitor-host.exe",
+            "EternalMonitor-updater.exe",
+            "EternalMonitor-vdd.exe",
+            "ffmpeg.exe",
+            "avcodec-61.dll",
+            "avdevice-61.dll",
+            "avfilter-10.dll",
+            "avformat-61.dll",
+            "avutil-59.dll",
+            "postproc-58.dll",
+            "swresample-5.dll",
+            "swscale-8.dll",
+            "vcruntime140.dll",
+            "Microsoft.Management.Deployment.winmd",
+            "LICENSE",
+            "Geist-OFL.txt",
+            "Noto-OFL.txt",
+            "winget-LICENSE.txt",
+            "FFmpeg-LICENSE.txt",
+            r"driver\vdd-setup-x64.exe",
+            r"driver\LICENSE-VirtualDisplayDriver.txt",
+            r"scripts\clean-up.ps1",
+            r"scripts\vdd-tasks-setup.ps1",
+            r"scripts\vdd-tasks-remove.ps1",
+            r"scripts\vdd-driver-remove.ps1",
+            r"scripts\vdd-driver-verify.ps1",
+            r"scripts\vdd-driver-repair.ps1",
+            r"scripts\vdd-toggle.ps1",
+            r"scripts\display-guard.ps1",
+        ];
+        let file = FILES
+            .iter()
+            .copied()
+            .find(|s| s.eq_ignore_ascii_case(file))?;
+        let holder = ["app", "program", "service", "system", "unknown"]
+            .into_iter()
+            .find(|s| *s == holder)?;
+        Some(Self::FileBusy {
+            file,
+            error,
+            holder,
+        })
+    }
+}
+
 /// How the helper's work ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateResult {
     /// Setup ran and exited with this code. `files_in_use`: its log says a
     /// file it had to replace was in use.
-    Setup { exit: i32, files_in_use: bool },
+    Setup {
+        exit: i32,
+        files_in_use: bool,
+        detail: Option<SetupDetail>,
+    },
     /// Setup did not run, for one of the [`reason`]s.
     Skipped(String),
 }
@@ -94,10 +166,24 @@ impl UpdateResult {
     /// One `key=value` per line.
     pub fn to_text(&self) -> String {
         match self {
-            Self::Setup { exit, files_in_use } => {
+            Self::Setup {
+                exit,
+                files_in_use,
+                detail,
+            } => {
                 let mut text = format!("setup_exit={exit}\n");
                 if *files_in_use {
                     text.push_str("files_in_use=1\n");
+                    if let Some(SetupDetail::FileBusy {
+                        file,
+                        error,
+                        holder,
+                    }) = detail
+                    {
+                        text.push_str(&format!("file_busy={file} {error} {holder}\n"));
+                    }
+                } else if matches!(detail, Some(SetupDetail::Cancelled)) {
+                    text.push_str("cancelled=1\n");
                 }
                 text
             }
@@ -111,10 +197,13 @@ impl UpdateResult {
         let mut exit = None;
         let mut files_in_use = false;
         let mut skipped = None;
+        let mut detail = None;
         for line in text.lines() {
             match line.trim().split_once('=') {
                 Some(("setup_exit", value)) => exit = Some(value.trim().parse().ok()?),
                 Some(("files_in_use", value)) => files_in_use = value.trim() == "1",
+                Some(("file_busy", value)) => detail = SetupDetail::file_busy(value),
+                Some(("cancelled", "1")) => detail = Some(SetupDetail::Cancelled),
                 Some(("reason", value)) => {
                     let value = value.trim();
                     let plain = !value.is_empty()
@@ -126,7 +215,14 @@ impl UpdateResult {
             }
         }
         match (exit, skipped) {
-            (Some(exit), None) => Some(Self::Setup { exit, files_in_use }),
+            (Some(exit), None) => Some(Self::Setup {
+                exit,
+                files_in_use,
+                detail: detail.filter(|reason| match reason {
+                    SetupDetail::Cancelled => exit == 5 && !files_in_use,
+                    SetupDetail::FileBusy { .. } => exit != 0 && files_in_use,
+                }),
+            }),
             (None, Some(reason)) => Some(Self::Skipped(reason)),
             _ => None,
         }
@@ -144,13 +240,47 @@ impl UpdateResult {
     }
 }
 
-/// Whether Setup's log says a file it had to replace was in use. Inno Setup
-/// logs this in English whatever the language, then, with its messages
-/// suppressed, aborts with exit code 5, the code a click on Cancel gives too.
-fn files_in_use(setup_log: &Path) -> bool {
-    std::fs::read(setup_log).is_ok_and(|log| {
-        String::from_utf8_lossy(&log).contains("The existing file appears to be in use")
-    })
+/// An Inno retry can succeed. Forget it when the file was installed.
+/// Neither its generic "User canceled" line nor exit 5 proves a click.
+fn setup_result(exit: i32, setup_log: &Path) -> UpdateResult {
+    let mut files_in_use = false;
+    let mut detail = None;
+    if exit != 0 {
+        if let Ok(bytes) = std::fs::read(setup_log) {
+            let mut dest = None;
+            for line in String::from_utf8_lossy(&bytes).lines() {
+                if let Some((_, path)) = line.split_once("Dest filename: ") {
+                    dest = path.rsplit('\\').next();
+                } else if let Some((_, reason)) =
+                    line.split_once("The existing file appears to be in use")
+                {
+                    files_in_use = true;
+                    detail = if let Some(info) = reason.strip_prefix(". EM file busy: ") {
+                        SetupDetail::file_busy(info)
+                    } else {
+                        // A lock acquired during copying, or an older Setup.
+                        // Inno knows the destination and error but not who held it.
+                        let code = reason.strip_prefix(" (").and_then(|s| s.split_once(')'));
+                        dest.zip(code).and_then(|(name, (error, _))| {
+                            SetupDetail::file_busy(&format!("{name} {error} unknown"))
+                        })
+                    };
+                } else if line.ends_with("Successfully installed the file.") {
+                    dest = None;
+                    files_in_use = false;
+                    detail = None;
+                } else if exit == 5 && line.ends_with("EM cancelled by user.") {
+                    files_in_use = false;
+                    detail = Some(SetupDetail::Cancelled);
+                }
+            }
+        }
+    }
+    UpdateResult::Setup {
+        exit,
+        files_in_use,
+        detail,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -348,10 +478,7 @@ fn run_with(args: HelperArgs, out: &mut dyn Write, host_exit_wait: Duration) -> 
     let result = match installed {
         Ok(Ok(code)) => {
             log.note(&format!("Setup exit code {code}"));
-            UpdateResult::Setup {
-                exit: code,
-                files_in_use: code != 0 && files_in_use(&args.log.with_file_name("setup.log")),
-            }
+            setup_result(code, &args.log.with_file_name("setup.log"))
         }
         Ok(Err((reason, error))) => {
             log.note(&format!("Setup did not run: {error}"));
@@ -1138,18 +1265,22 @@ touch '{d}/setup-ran'
             UpdateResult::Setup {
                 exit: 0,
                 files_in_use: false,
+                detail: None,
             },
             UpdateResult::Setup {
                 exit: 2,
                 files_in_use: false,
+                detail: None,
             },
             UpdateResult::Setup {
                 exit: 5,
                 files_in_use: true,
+                detail: None,
             },
             UpdateResult::Setup {
                 exit: -1,
                 files_in_use: false,
+                detail: None,
             },
             UpdateResult::Skipped(reason::OTHER_COPY.into()),
         ] {
@@ -1159,7 +1290,8 @@ touch '{d}/setup-ran'
             UpdateResult::parse("setup_exit=5\r\nfiles_in_use=1\r\n"),
             Some(UpdateResult::Setup {
                 exit: 5,
-                files_in_use: true
+                files_in_use: true,
+                detail: None,
             })
         );
         for broken in [
@@ -1190,7 +1322,67 @@ touch '{d}/setup-ran'
     }
 
     #[test]
+    fn new_details_are_optional_and_only_installation_files_can_be_named() {
+        let legacy = "setup_exit=7\nfiles_in_use=1\n";
+        let old = UpdateResult::parse(legacy).unwrap();
+        for extra in [
+            "Private.exe 32 app",
+            "avcodec-61.dll 32 Private",
+            "ffmpeg.exe 5 service pid",
+            "ffmpeg.exe text service",
+            "ffmpeg.exe 0 app",
+            r"C:\ffmpeg.exe 32 app",
+        ] {
+            assert_eq!(
+                UpdateResult::parse(&format!("{legacy}file_busy={extra}\n")),
+                Some(old.clone())
+            );
+        }
+        for kind in ["app", "program", "service", "system", "unknown"] {
+            let text = format!("{legacy}file_busy=EternalMonitor-host.exe 32 {kind}\n");
+            assert_eq!(UpdateResult::parse(&text).unwrap().to_text(), text);
+            // A reader knowing only the original keys still sees the lock.
+            let base = text
+                .split_inclusive('\n')
+                .filter(|line| {
+                    line.starts_with("setup_exit=")
+                        || line.starts_with("files_in_use=")
+                        || line.starts_with("reason=")
+                })
+                .collect::<String>();
+            assert_eq!(base, legacy);
+        }
+    }
+
+    #[test]
+    fn a_retry_that_worked_is_not_the_reason_for_a_later_failure() {
+        let dir = temp("recovered");
+        let log = dir.join("setup.log");
+        std::fs::write(&log, "DeleteFile: The existing file appears to be in use (32). Retrying.\nSuccessfully installed the file.\nUser canceled the installation process.\n").unwrap();
+        assert_eq!(setup_result(5, &log).to_text(), "setup_exit=5\n");
+        std::fs::write(
+            &log,
+            "EM cancelled by user.\nUser canceled the installation process.\n",
+        )
+        .unwrap();
+        let text = "setup_exit=5\ncancelled=1\n";
+        assert_eq!(setup_result(5, &log), UpdateResult::parse(text).unwrap());
+        assert_eq!(setup_result(5, &log).to_text(), text);
+        assert_eq!(setup_result(0, &log).to_text(), "setup_exit=0\n");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn setup_log_lines_about_a_file_in_use_are_found() {
+        let files_in_use = |path: &Path| {
+            matches!(
+                setup_result(5, path),
+                UpdateResult::Setup {
+                    files_in_use: true,
+                    ..
+                }
+            )
+        };
         let dir = temp("in-use");
         let log = dir.join("setup.log");
         assert!(!files_in_use(&log), "no log");
@@ -1203,6 +1395,16 @@ touch '{d}/setup-ran'
         )
         .unwrap();
         assert!(files_in_use(&log));
+        std::fs::write(
+            &log,
+            "Dest filename: C:\\Program Files\\EternalMonitor\\ffmpeg.exe\r\n\
+             DeleteFile: The existing file appears to be in use (32). Retrying.\r\n",
+        )
+        .unwrap();
+        assert_eq!(
+            setup_result(5, &log).to_text(),
+            "setup_exit=5\nfiles_in_use=1\nfile_busy=ffmpeg.exe 32 unknown\n"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

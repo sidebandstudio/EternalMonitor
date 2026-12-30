@@ -75,7 +75,7 @@ impl AnalyzerApp {
         self.microphone_performance(ui);
 
         if self.tablet_mode() {
-            let monitors = self.tablet_monitors();
+            let monitors = self.monitor_choices(self.screen_mode());
             let monitor = match monitors.chosen() {
                 Some(monitor) => monitor.name.as_str(),
                 None if monitors.gone => tr("Monitor not connected"),

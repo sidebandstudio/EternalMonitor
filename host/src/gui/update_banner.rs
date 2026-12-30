@@ -77,9 +77,9 @@ fn did_not_finish(failure: Failure, agents: bool) -> (&'static str, &'static str
             tr("Nothing was changed. Restart the PC, then try again."),
             again,
         ),
-        Failure::FilesInUse => (
+        Failure::FilesInUse { agent_possible } => (
             tr("Another program was using EternalMonitor's files"),
-            if agents {
+            if agents && agent_possible {
                 tr("Close your AI agent, then update again.")
             } else {
                 tr("Restart the PC, then update again.")
@@ -98,7 +98,7 @@ fn did_not_finish(failure: Failure, agents: bool) -> (&'static str, &'static str
         ),
         Failure::Unknown => (
             tr("The update was interrupted"),
-            tr("You still have the version from before. Click Yes when Windows asks."),
+            tr("Update again. If that doesn't help, get it from the website."),
             once_more,
         ),
     }
@@ -248,6 +248,22 @@ fn progress(ui: &Ui, frame: Rect, part: f32) {
     ui.painter().rect_filled(track, radius, BORDER);
     let filled = track.with_max_x(egui::lerp(track.x_range(), shown));
     ui.painter().rect_filled(filled, radius, ACCENT);
+}
+
+/// Settings and Try the Beta give the same answer. A saved offer is still
+/// usable when the latest check couldn't get through.
+pub(super) fn check_description(status: CheckStatus, available: Option<&str>) -> Option<String> {
+    if status == CheckStatus::Checking {
+        return Some(tr("Checking").to_string());
+    }
+    let ready =
+        available.map(|version| trf("Version {version} is ready.", &[("version", version)]));
+    match (status, ready) {
+        (CheckStatus::Failed(reason), Some(offer)) => Some(join(&[&offer, reason.advice()])),
+        (CheckStatus::Failed(reason), None) => Some(reason.advice().to_string()),
+        (CheckStatus::UpToDate, None) => Some(tr("You have the latest version.").to_string()),
+        (_, offer) => offer,
+    }
 }
 
 impl AnalyzerApp {
@@ -546,7 +562,10 @@ impl AnalyzerApp {
                     ..look
                 };
                 let website = |ui: &mut Ui| {
-                    if *failure == Failure::Setup {
+                    if matches!(
+                        failure,
+                        Failure::Setup | Failure::Unknown | Failure::FilesInUse { .. }
+                    ) {
                         ui.add_space(9.0);
                         widgets::link(ui, tr("Download from the website"), WEBSITE_DOWNLOAD);
                     }
@@ -763,10 +782,15 @@ impl AnalyzerApp {
                 } else {
                     tr("Check for updates")
                 };
+                let body = match self.updates.check_status() {
+                    CheckStatus::Failed(reason) if !available => reason.advice(),
+                    _ => body,
+                };
                 let website = tr("Download from the website");
                 let width = widgets::buttons_width(ui, &[website, label]);
                 widgets::banner(ui, WARNING, Icon::Warning, title, body, width, |ui| {
                     widgets::link(ui, website, WEBSITE_DOWNLOAD);
+                    ui.add_space(8.0);
                     update = widgets::button(ui, Tone::Primary, None, label).clicked();
                 });
             }
@@ -818,15 +842,7 @@ impl AnalyzerApp {
         let status = self.updates.check_status();
         let available = self.updates.available_version();
         let waits = self.updates.would_interrupt() && available.is_some();
-        let description = match (status, &available) {
-            (CheckStatus::Checking, _) => tr("Checking").to_string(),
-            (_, Some(version)) => trf("Version {version} is ready.", &[("version", version)]),
-            (CheckStatus::UpToDate, None) => tr("You have the latest version.").to_string(),
-            (CheckStatus::Failed, None) => {
-                tr("Can't check for updates. Is this PC online?").to_string()
-            }
-            _ => String::new(),
-        };
+        let description = check_description(status, available.as_deref()).unwrap_or_default();
         let label = if waits {
             tr("When I'm done")
         } else if available.is_some() {
@@ -962,6 +978,20 @@ mod tests {
     use crate::gui::ReceiverReport;
     use crate::updates::Failure;
 
+    #[test]
+    fn a_failed_check_explains_itself_even_with_a_saved_offer() {
+        use crate::updates::{CheckProblem, CheckStatus};
+        let problem = CheckProblem::Certificate;
+        let failed = CheckStatus::Failed(problem);
+        assert_eq!(
+            super::check_description(failed, None).as_deref(),
+            Some(problem.advice())
+        );
+        let with_offer = super::check_description(failed, Some("1.2.3")).unwrap();
+        assert!(with_offer.contains(problem.advice()));
+        assert!(with_offer.contains("1.2.3"));
+    }
+
     /// Setup replaces the app's files in place. Once it has begun, nobody is
     /// told that nothing was changed.
     #[test]
@@ -972,7 +1002,12 @@ mod tests {
             (Failure::Start, true),
             (Failure::Refused, true),
             (Failure::StillOpen, true),
-            (Failure::FilesInUse, false),
+            (
+                Failure::FilesInUse {
+                    agent_possible: true,
+                },
+                false,
+            ),
             (Failure::Stopped, false),
             (Failure::Setup, false),
             (Failure::Unknown, false),
@@ -992,7 +1027,22 @@ mod tests {
 
     #[test]
     fn an_agent_is_named_only_where_one_is_connected() {
-        let body = |agents| did_not_finish(Failure::FilesInUse, agents).1;
+        let body = |agents| {
+            did_not_finish(
+                Failure::FilesInUse {
+                    agent_possible: true,
+                },
+                agents,
+            )
+            .1
+        };
+        let service = did_not_finish(
+            Failure::FilesInUse {
+                agent_possible: false,
+            },
+            true,
+        );
+        assert_eq!(service.1, body(false));
         assert!(!body(false).contains("AI agent"));
         assert!(body(true).contains("AI agent"));
         // Restarting the PC would only start the agent again.

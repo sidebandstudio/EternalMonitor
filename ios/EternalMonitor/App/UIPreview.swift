@@ -9,7 +9,7 @@ import SwiftUI
 /// |went-to-sleep|other-network|cable-out|stopped-on-pc|stopped-on-pc-cable|looking-cable|found-cable|none-cable|help-back|feedback-back
 /// |error|error-visible|error-network|error-no-picture|error-no-picture-again|error-pairing-code|error-router|error-updating
 /// |error-wifi-off|not-streaming|mismatch|private-not-recognized|private-silent|private-older|private-new-cable
-/// |private-unreadable|old-pc|help|feedback`; for the rest: `display|quality|restoring|weak-wifi|reconnecting
+/// |private-unreadable|old-pc|help|feedback`; for the rest: `display|quality|restoring|weak-wifi|reconnecting|reconnecting-picture
 /// |locked|no-display|needs-windows-11|cable-notice|settings|settings-back`.
 /// `second|mirror|draw` show a PC in that mode which answers the panel;
 /// `display` is one that is too old for it. `EM_UI_PANEL=tiles|position|area`
@@ -127,6 +127,7 @@ enum UIPreview {
         case "names-alike":
             RecentConnectionStore.shared.connections = [
                 RecentConnection(host: "192.0.2.20", port: 9876, lastUsed: .now, isUSB: false, name: "DESKTOP-7Q2", found: true)]
+        case "reconnecting-picture": manager.preview(.connecting, holding: true)
         case "reconnecting": manager.preview(.connected, answered: true, signalLost: true)
         case "reconnecting-touched": manager.preview(.connected, answered: true)
         case "tablet", "tablet-missing":
@@ -195,6 +196,20 @@ enum UIPreview {
                 RecentConnection(host: "192.0.2.20", port: 9876, lastUsed: .now, isUSB: false, name: "STUDIO-PC", found: true)]
         case "error":
             manager.preview(pc: nil, problem: .noReply(usb: false))
+        case "error-unlisted": manager.previewTimeout(.unlisted)
+        case "error-unreachable": manager.preview(problem: .couldNotConnect)
+        case "error-path": manager.preview(problem: .noNetwork)
+        case "error-tablet-deck": manager.preview(problem: .tabletNeedsInput, deckOnly: true)
+        case "error-virtual": manager.previewTimeout(.virtualAddress)
+        case "error-wake": manager.preview(problem: .pcAsleep, wake: .ready)
+        case "error-waking": manager.preview(problem: .pcAsleep, wake: .waiting)
+        case "error-wake-timeout": manager.preview(problem: .pcAsleep, wake: .timedOut, isPrivate: true)
+        case "error-wake-failed": manager.preview(problem: .pcAsleep, wake: .failed, isPrivate: true)
+        case "error-tablet": manager.preview(problem: .tabletNeedsInput)
+        case "error-mobile": manager.previewTimeout(.mobileData)
+        case "error-visible-private":
+            manager.preview(problem: .noReply(usb: false), isPrivate: true)
+            manager.previewTimeout(.visible, wake: .ready)
         case "error-visible":
             manager.previewTimeout(.visible)
         case "error-network":
