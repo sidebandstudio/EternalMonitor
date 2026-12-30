@@ -54,7 +54,20 @@ impl AnalyzerApp {
                 if self.advanced_open {
                     self.refresh_gpu_facts();
                     self.listen_choices = crate::network::listen_choices();
+                    self.listen_listed_for.clone_from(&snap.listen_addr);
+                    // The selected adapter may have disappeared or changed
+                    // addresses while Advanced was closed. Keep the copy
+                    // action and the QR code in step with this list.
+                    let choice = self.control.shared.listen_on.lock().clone();
+                    if choice != ListenOn::All {
+                        self.refresh_listen_addr(&choice);
+                    }
                 }
+            } else if self.advanced_open && self.listen_listed_for != snap.listen_addr {
+                // Standby and the stream publish each new bind. Update the
+                // list once per change, not on every frame.
+                self.listen_choices = crate::network::listen_choices();
+                self.listen_listed_for.clone_from(&snap.listen_addr);
             }
             widgets::fold(ui, "advanced", self.advanced_open, |ui| {
                 widgets::rule(ui);
@@ -524,10 +537,14 @@ impl AnalyzerApp {
     /// This PC's address and code, and the cable.
     fn connection_rows(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
         let platform = self.platform;
-        let online = snap.online();
+        let choice = self.control.shared.listen_on.lock().clone();
+        let reachable = self.listen_choices.ip(&choice).is_some();
+        let online = reachable && snap.online();
         let copied = self.recently_copied(Copied::Address);
-        let address = if online {
-            let automatic = *self.control.shared.listen_on.lock() == crate::network::ListenOn::All;
+        let address = if !reachable {
+            tr("Not connected").to_string()
+        } else if online {
+            let automatic = choice == ListenOn::All;
             match automatic
                 .then(|| home_address(&self.address_hint, &snap.listen_addr))
                 .flatten()
