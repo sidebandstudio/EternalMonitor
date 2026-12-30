@@ -11,9 +11,10 @@ float4 fullscreen(uint id : SV_VertexID) : SV_Position {
 float4 tonemap(float4 position : SV_Position) : SV_Target {
     float3 rgb = max(0.0, desktop.Load(int3(position.xy, 0)).rgb * inverseWhite);
     float peak = max(rgb.r, max(rgb.g, rgb.b));
-    // Leave midtones untouched. Roll off the top 8% of linear light with
-    // continuous slope and one scale for all channels to preserve hue.
-    const float knee = 0.92;
+    // Keep sRGB 250 and darker UI detail linear. This shoulder maps desktop
+    // white to 0.98 linear (~253 sRGB), leaving 254 and 255 for HDR peaks.
+    // Scale all channels together to retain hue through the roll-off.
+    const float knee = 0.96;
     if (peak > knee) {
         float excess = peak - knee;
         float mapped = knee + (1.0 - knee) * excess / (1.0 - knee + excess);

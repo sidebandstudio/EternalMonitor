@@ -401,6 +401,31 @@ mod tests {
     }
 
     #[test]
+    fn hdr_keeps_light_dividers_visible_and_reserves_highlight_headroom() -> Result<()> {
+        // Two one-pixel dividers (sRGB 245 and 250) on a 180-nit white
+        // background, followed by 1.125x and 2x reference white in scRGB.
+        let row = [0x4080u16, 0x401c, 0x4080, 0x404d, 0x4080, 0x4110, 0x4480];
+        let bytes: Vec<_> = row
+            .into_iter()
+            .flat_map(|v| [v, v, v, 0x3c00])
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let result = render_row(DXGI_FORMAT_R16G16B16A16_FLOAT, &bytes, true)?;
+        let white = result[0][0];
+        assert_eq!(result[0], result[2]);
+        assert_eq!(result[0], result[4]);
+        for (divider, gray, min_gap) in [(result[1], 245, 8), (result[3], 250, 3)] {
+            assert!(divider[..3].iter().all(|c| c.abs_diff(gray) <= 1));
+            assert!(white.saturating_sub(divider[0]) >= min_gap, "{result:?}");
+        }
+        assert!(
+            white < result[5][0] && result[5][0] < result[6][0],
+            "{result:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn hdr_white_and_near_white_stay_distinct() -> Result<()> {
         // Linear half-floats for sRGB gray at Windows' 180-nit desktop white,
         // then a 360-nit highlight and a saturated red pixel.
