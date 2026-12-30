@@ -203,7 +203,6 @@ fn active<'a>(state: &'a State, spec: &Spec) -> Result<&'a Mode, Error> {
         .ok_or_else(|| "GNOME monitor has no current mode".into())
 }
 
-#[cfg(test)]
 pub(super) fn refresh_rate(name: &str) -> Result<f64, Error> {
     let state = state()?;
     let (spec, _, _) = state
@@ -278,6 +277,25 @@ fn layout(state: &State) -> Result<Layout, Error> {
 
 pub(super) fn read() -> Result<Layout, Error> {
     layout(&state()?)
+}
+
+pub(super) fn before_open(
+    previous: Option<&str>,
+    current: impl Fn() -> bool,
+) -> Result<Layout, Error> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let screens = read()?;
+        if previous.is_none_or(|name| screens.screen(name).is_none())
+            || Instant::now() >= deadline
+            || !current()
+        {
+            // Never assume that a surviving connector belongs to us. The
+            // normal new-panel check still excludes everything listed here.
+            return Ok(screens);
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
 }
 
 fn new_panel(before: &Layout, state: &State) -> Result<Display, Error> {

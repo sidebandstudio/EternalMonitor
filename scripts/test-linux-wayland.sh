@@ -5,7 +5,8 @@ set -euo pipefail
 case "${1:-}" in
     '') export EM_WAYLAND_TEST=wayland_moves_resizes_closes_and_reopens ;;
     --pencil) export EM_WAYLAND_TEST=pencil_reaches_the_shared_wayland_monitor_without_keyboard_access ;;
-    *) echo "Usage: $0 [--pencil]" >&2; exit 2 ;;
+    --refresh) export EM_WAYLAND_TEST=gnome_changes_only_the_rate_of_the_second_screen ;;
+    *) echo "Usage: $0 [--pencil | --refresh]" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)

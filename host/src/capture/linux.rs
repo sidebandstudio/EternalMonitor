@@ -6,10 +6,12 @@ mod gnome;
 mod kde;
 mod kwin;
 mod layout;
+mod mode;
 mod notice;
 mod options;
 mod pipewire;
 mod scale;
+use mode::{Mode, Pending, Settle};
 use notice::{Notice, Waiting};
 pub(crate) mod portal;
 mod x11;
@@ -173,6 +175,26 @@ pub(crate) fn gnome() -> bool {
     desktop_is("GNOME")
 }
 
+/// A GNOME Wayland session: Mutter makes the virtual monitor at the rate
+/// the stream asks for.
+fn mutter() -> bool {
+    wayland() && gnome() && !kde()
+}
+
+/// The rate Mutter makes the second screen at: the most the viewer may get,
+/// not the moment's delivery while Smoother rests for a slow connection.
+fn requested_hz(shared: &SharedControl) -> u32 {
+    shared.most_fps().clamp(1, 120)
+}
+
+/// The second screen `options` ask for, with its rate on Mutter only.
+fn mode_of(options: &Options, mutter: bool) -> Option<Mode> {
+    options.extend.map(|size| Mode {
+        size,
+        hz: mutter.then_some(options.fps),
+    })
+}
+
 pub fn wayland() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
         || std::env::var_os("WAYLAND_SOCKET").is_some_and(|v| !v.is_empty())
@@ -232,6 +254,7 @@ pub(crate) struct Host {
     pub notice: std::sync::atomic::AtomicU8,
     pub default_size: Mutex<Option<(u32, u32)>>,
     lease: Mutex<()>,
+    last_mutter_output: Mutex<Option<String>>,
     fresh: Mutex<Option<Reading>>,
     last_read: Mutex<Option<Instant>>,
     reading: std::sync::atomic::AtomicBool,
@@ -301,6 +324,7 @@ pub fn install(
         notice: Default::default(),
         default_size: Mutex::new(settings.linux_default_size.filter(|s| PRESETS.contains(s))),
         lease: Mutex::default(),
+        last_mutter_output: Mutex::default(),
         fresh: Mutex::default(),
         last_read: Mutex::default(),
         reading: Default::default(),
@@ -357,7 +381,12 @@ impl Host {
     fn selected(&self, shared: &SharedControl) -> Options {
         let mut options = self.permissions();
         if self.window {
-            options.fps = shared.effective_fps();
+            // KWin and X11 keep their earlier choice of the delivered rate.
+            options.fps = if mutter() {
+                requested_hz(shared)
+            } else {
+                shared.effective_fps()
+            };
             let target = shared.capture_target.lock().clone();
             match target {
                 CaptureTarget::VirtualExtended => {
@@ -527,7 +556,14 @@ impl Mirror {
         let mut wayland_display = None;
         let mut negotiated = None;
         let before = if wayland && !kde() && options.extend.is_some() {
-            gnome::read().ok()
+            // Closing a portal session and removing its output are two
+            // separate compositor events. Mutter can reuse the connector
+            // on the next open. Don't count the retiring screen as part of
+            // the user's desktop when identifying the replacement.
+            let previous = host.last_mutter_output.lock().take();
+            gnome::before_open(previous.as_deref(), &current)
+                .map_err(|error| tracing::warn!(%error, "GNOME display inventory unavailable"))
+                .ok()
         } else {
             None
         };
@@ -660,6 +696,7 @@ impl Mirror {
         if let Some(before) = before {
             match gnome::identify(&before) {
                 Ok(mut panel) => {
+                    *host.last_mutter_output.lock() = Some(panel.name.clone());
                     if let Some(side) = side {
                         if let Err(error) = panel.move_to(side) {
                             tracing::warn!(%error,"GNOME kept the previous position");
@@ -667,7 +704,9 @@ impl Mirror {
                     }
                     mirror.wayland_display = Some(panel);
                 }
-                Err(error) => tracing::warn!(%error, "GNOME display placement unavailable"),
+                Err(error) => {
+                    tracing::warn!(%error, ?before, "GNOME display placement unavailable")
+                }
             }
         }
         if let Some(portal) = &mirror.portal {
@@ -713,7 +752,12 @@ impl Mirror {
     fn resize(&mut self, size: Size, fps: u32, current: impl Fn() -> bool) -> Result<Size, Error> {
         if !kde() {
             if let Video::Wayland(reader) = &self.video {
-                if reader.size()? == Some((size.width.into(), size.height.into())) {
+                // Mutter can change only the rate, at the same size.
+                if reader.size()? == Some((size.width.into(), size.height.into()))
+                    && (!gnome()
+                        || (self.monitor_hz() == Some(fps)
+                            && reader.rate().is_none_or(|rate| rate == fps)))
+                {
                     return Ok(size);
                 }
                 let change = gnome()
@@ -760,6 +804,37 @@ impl Mirror {
             width,
             height,
         })
+    }
+
+    fn negotiated(&self) -> Option<u32> {
+        match &self.video {
+            Video::Wayland(reader) => reader.rate(),
+            Video::X11(..) => None,
+        }
+    }
+
+    fn monitor_hz(&self) -> Option<u32> {
+        let name = &self.wayland_display.as_ref()?.name;
+        gnome::refresh_rate(name)
+            .map_err(|error| tracing::warn!(%error, "Could not read the active GNOME refresh rate"))
+            .ok()
+            .map(|rate| rate.round() as u32)
+    }
+
+    fn settle_mode(&self, pending: Pending, live: (u32, u32)) -> Settle {
+        let now = Instant::now();
+        // A size that never comes must not wait for a MonitorsChanged
+        // signal that may never be emitted. Read DisplayConfig only once
+        // the mode-change notifications have settled or on timeout.
+        if now < pending.due && !self.resize_settled() {
+            return Settle::Wait;
+        }
+        let rate = pending.mode.hz.and_then(|_| self.monitor_hz());
+        let result = pending.settle(now, live, self.negotiated(), rate);
+        if result == Settle::Reopen {
+            tracing::info!(requested = ?pending.mode, active_hz = ?rate, ?live, "Reopening the second screen for the requested mode");
+        }
+        result
     }
 
     fn resize_settled(&self) -> bool {
@@ -1094,7 +1169,8 @@ pub(super) fn run(
             }
             *shared.capture_geometry.lock() = Some(area);
             shared.force_next_idr.store(true, Ordering::SeqCst);
-            tracing::info!(?area, "Linux screen ready");
+            let rate = sharing.display.negotiated();
+            tracing::info!(?area, ?rate, "Linux screen ready");
             stream(
                 &mut sharing,
                 slot,
@@ -1133,17 +1209,6 @@ pub(super) fn run(
     Ok(())
 }
 
-fn needs_resize(
-    requested: Option<Size>,
-    selected: Option<Size>,
-    live: (u32, u32),
-    retry: bool,
-) -> bool {
-    requested != selected
-        || (retry
-            && selected.is_some_and(|size| (u32::from(size.width), u32::from(size.height)) != live))
-}
-
 fn stream(
     sharing: &mut Sharing<'_>,
     slot: &FrameSlot,
@@ -1161,8 +1226,9 @@ fn stream(
     let owner = options
         .extend
         .and_then(|_| screen_owner(shared, viewer.get()));
-    let mut requested = options.extend;
-    let mut resize_due = None;
+    let mutter = mutter();
+    let mut requested = mode_of(options, mutter);
+    let mut resize_due: Option<(Pending, bool)> = None;
     let mut last = None;
     let mut sent = Instant::now();
     let mut checked = Instant::now();
@@ -1267,13 +1333,15 @@ fn stream(
                 if scaling {
                     text.watch(shared);
                 }
-                let selected = sharing.host.selected(shared).extend;
-                let Some(size) = selected else { break };
+                let selected = mode_of(&sharing.host.selected(shared), mutter);
+                let Some(Mode { size, hz }) = selected else {
+                    break;
+                };
                 // Leave the latest request queued until the previous layout
                 // has been restored. A quick second turn must not replace
                 // the subscription or remember a temporary position.
                 if resize_due.is_none()
-                    && needs_resize(
+                    && mode::needs_change(
                         requested,
                         selected,
                         (area.width, area.height),
@@ -1285,50 +1353,78 @@ fn stream(
                     }
                     crossing.take();
                     attempted = false;
+                    // Retrying an explicitly refused size also needs feedback.
+                    let resizing = requested.map(|m| m.size) != Some(size)
+                        || (area.width, area.height) != (size.width.into(), size.height.into());
                     requested = selected;
-                    let result = sharing
-                        .display
-                        .resize(size, shared.effective_fps(), current);
+                    let result = sharing.display.resize(
+                        size,
+                        hz.unwrap_or_else(|| shared.effective_fps()),
+                        current,
+                    );
                     text.changed();
                     match result {
                         Ok(actual) => {
                             *sharing.host.kde_kept_size.lock() = (kde() && size != actual)
                                 .then_some((u32::from(actual.width), u32::from(actual.height)));
-                            resize_due = Some((Instant::now() + Duration::from_secs(5), actual));
+                            let pending = Pending {
+                                due: Instant::now() + Duration::from_secs(5),
+                                mode: Mode { size: actual, hz },
+                            };
+                            resize_due = Some((pending, resizing));
                         }
                         Err(error) => {
-                            shared.desk.resized(false);
-                            tracing::warn!(%error, "The desktop kept the current size");
+                            if resizing {
+                                shared.desk.resized(false);
+                            }
+                            tracing::warn!(%error, ?hz, "The desktop kept the current mode");
                             *sharing.host.kde_kept_size.lock() =
                                 kde().then_some((area.width, area.height));
                         }
                     }
                 }
-                if let Some((due, actual)) = resize_due {
-                    if (u32::from(actual.width), u32::from(actual.height))
-                        == (area.width, area.height)
+                if let Some((pending, resizing)) = resize_due {
+                    match sharing
+                        .display
+                        .settle_mode(pending, (area.width, area.height))
                     {
-                        if sharing.display.resize_settled() {
-                            if let Err(error) = sharing.display.finish_resize() {
-                                tracing::warn!(%error, "Could not keep the second screen in place");
+                        Settle::Wait => {}
+                        Settle::Done => {
+                            if sharing.display.resize_settled() {
+                                if let Err(error) = sharing.display.finish_resize() {
+                                    tracing::warn!(%error, "Could not keep the second screen in place");
+                                }
+                                if let Some(panel) = &sharing.display.wayland_display {
+                                    let device =
+                                        shared.session.lock().client_info().map(|i| i.device_id);
+                                    panel
+                                        .layout
+                                        .publish(&shared.desk, Some(&panel.name), device);
+                                    text.changed();
+                                    edge = None;
+                                    sharing.display.retarget(&sharing.host.input, area);
+                                }
+                                resize_due = None;
+                                if pending.mode.hz.is_some() {
+                                    tracing::info!(
+                                        requested = ?pending.mode.hz,
+                                        negotiated = ?sharing.display.negotiated(),
+                                        width = area.width,
+                                        height = area.height,
+                                        "GNOME second screen mode"
+                                    );
+                                }
+                                if resizing {
+                                    shared.desk.resized(
+                                        requested.map(|m| m.size) == Some(pending.mode.size),
+                                    );
+                                }
                             }
-                            if let Some(panel) = &sharing.display.wayland_display {
-                                let device =
-                                    shared.session.lock().client_info().map(|i| i.device_id);
-                                panel
-                                    .layout
-                                    .publish(&shared.desk, Some(&panel.name), device);
-                                text.changed();
-                                edge = None;
-                                sharing.display.retarget(&sharing.host.input, area);
-                            }
-                            resize_due = None;
-                            shared.desk.resized(requested == Some(actual));
                         }
-                    } else if Instant::now() > due {
-                        // Some older portal backends only negotiate at open.
-                        // This retry happens once for an explicit user change.
-                        break;
+                        // Some older portal backends only negotiate at open,
+                        // and Mutter may take a new rate only then. This
+                        // retry happens once for an explicit change.
+                        Settle::Reopen => break,
                     }
                 }
                 if scaling && resize_due.is_none() {
@@ -1512,22 +1608,188 @@ fn marked(
 mod tests {
     use super::*;
 
+    /// Smoother rests for a connection that falls behind: a moment at 60.
+    fn rest(shared: &SharedControl) {
+        let mut picture = shared.picture.lock();
+        picture.choose(Some(crate::picture::Picture::Smoother));
+        picture.stream_started(1_000_000);
+        picture.ipad_connected(Instant::now());
+    }
+
     #[test]
-    fn a_refused_turn_is_retried_only_on_an_explicit_request() {
-        let portrait = Some(Size {
-            width: 1640,
-            height: 2360,
+    fn a_slow_moment_never_becomes_the_rate_of_the_virtual_monitor() {
+        let shared = SharedControl::new(0, 5_000_000);
+        shared.target_fps.store(120, Ordering::SeqCst);
+        assert_eq!(requested_hz(&shared), 120);
+        rest(&shared);
+        assert_eq!(shared.effective_fps(), 60, "Smoother rests");
+        assert_eq!(requested_hz(&shared), 120);
+        let options = |fps| Options {
+            extend: Some("2360x1640".parse().unwrap()),
+            fps,
+            ..Default::default()
+        };
+        let asked = mode_of(&options(requested_hz(&shared)), true);
+        assert_eq!(asked.unwrap().hz, Some(120));
+        // The rest, and its end, change nothing on the open screen.
+        let live = (2360, 1640);
+        assert!(!mode::needs_change(asked, asked, live, false));
+        // A rate the viewer chose does, at the same size.
+        shared.client_preferred_fps.store(60, Ordering::SeqCst);
+        let chosen = mode_of(&options(requested_hz(&shared)), true);
+        assert_eq!(chosen.unwrap().hz, Some(60));
+        assert!(mode::needs_change(asked, chosen, live, false));
+        // KWin and X11 keep asking only for a size, at the rate delivered.
+        let kwin = mode_of(&options(shared.effective_fps()), false);
+        assert_eq!(kwin.unwrap().hz, None);
+        assert!(!mode::needs_change(
+            kwin,
+            mode_of(&options(120), false),
+            live,
+            false
+        ));
+        assert_eq!(mode_of(&Options::default(), true), None);
+    }
+
+    /// The Duo's size follows its fold as on Windows (the reported panel's
+    /// own modes), while the rate stays the one asked for.
+    #[test]
+    fn a_folded_duo_changes_only_the_size_at_the_rate_asked_for() {
+        use crate::vdd_settings::{modes_for_client, requested_mode};
+        let own = |(w, h): (u16, u16)| {
+            let mode = requested_mode(&modes_for_client(w, h, 120), None).unwrap();
+            assert_eq!(mode.refresh_hz, 120);
+            Size {
+                width: mode.width as u16,
+                height: mode.height as u16,
+            }
+        };
+        let open = own((2670, 1878));
+        let folded = own((1398, 2034));
+        assert_eq!((open.width, open.height), (2670, 1878));
+        assert_eq!((folded.width, folded.height), (2034, 1398));
+        let shared = SharedControl::new(0, 5_000_000);
+        shared.target_fps.store(120, Ordering::SeqCst);
+        let at = |size| {
+            mode_of(
+                &Options {
+                    extend: Some(size),
+                    fps: requested_hz(&shared),
+                    ..Default::default()
+                },
+                true,
+            )
+        };
+        let unfolded = at(open);
+        // Folding while Smoother rests keeps 120, at the outer size.
+        rest(&shared);
+        let outer = at(folded);
+        assert_eq!(outer.unwrap().hz, Some(120));
+        assert!(mode::needs_change(unfolded, outer, (2670, 1878), false));
+        assert!(!mode::needs_change(outer, at(folded), (2034, 1398), false));
+        let pending = Pending {
+            due: Instant::now() + Duration::from_secs(5),
+            mode: outer.unwrap(),
+        };
+        assert_eq!(
+            pending.settle(Instant::now(), (2034, 1398), Some(120), Some(120)),
+            Settle::Done
+        );
+    }
+
+    /// Exercise the running capture loop, including its one permitted reopen.
+    /// A PipeWire rate by itself is not evidence of the monitor's mode.
+    #[test]
+    #[ignore = "scripts/test-linux-wayland.sh --refresh starts a private compositor and portal"]
+    fn gnome_changes_only_the_rate_of_the_second_screen() {
+        assert_eq!(
+            std::env::var("ETERNAL_TEST_DESKTOP").as_deref(),
+            Ok("gnome-headless")
+        );
+        assert!(mutter());
+        let mut shared = SharedControl::new(0, 5_000_000);
+        install(&mut shared, None, &Default::default()).unwrap();
+        let host = shared.linux.as_ref().unwrap();
+        *host.access.lock() = Some(Access {
+            input: true,
+            ..Default::default()
         });
-        let landscape = Some(Size {
-            width: 2360,
-            height: 1640,
+        let original = desktop_layout().unwrap();
+        *shared.capture_target.lock() = CaptureTarget::VirtualExtended;
+        shared.target_fps.store(120, Ordering::SeqCst);
+        shared.client_preferred_fps.store(60, Ordering::SeqCst);
+        let publisher = Publisher::live(&shared);
+        let (slot, _frames) = super::super::frame_slot();
+        std::thread::scope(|scope| {
+            struct Stop<'a>(&'a SharedControl);
+            impl Drop for Stop<'_> {
+                fn drop(&mut self) {
+                    self.0.running.store(false, Ordering::SeqCst);
+                }
+            }
+            let _stop = Stop(&shared);
+            let running = scope.spawn(|| {
+                let mut number = 0;
+                run(host, &slot, publisher, &mut number).unwrap();
+            });
+            let size = (2360, 1240);
+            std::thread::sleep(Duration::from_millis(350));
+            assert_eq!(
+                desktop_layout().unwrap(),
+                original,
+                "no monitor without a viewer"
+            );
+            super::super::tests::connect_ipad_at(&shared, 488, size, 120);
+            let desired = (u32::from(size.0), u32::from(size.1));
+            let wait = |hz| {
+                let end = Instant::now() + Duration::from_secs(70);
+                let mut seen = None;
+                loop {
+                    assert!(
+                        !running.is_finished(),
+                        "capture stopped before reaching {hz} Hz"
+                    );
+                    if let Some(problem) = host.problem.lock().clone() {
+                        panic!("capture error: {problem}");
+                    }
+                    let name = shared.vdd_output.lock().clone();
+                    let geometry = *shared.capture_geometry.lock();
+                    if let (Some(name), Some(area)) = (name, geometry) {
+                        let active = gnome::refresh_rate(&name).ok().map(|r| r.round() as u32);
+                        let mode = (area.width, area.height, active);
+                        if seen != Some(mode) {
+                            eprintln!("GNOME requested {hz} Hz, active {name} {mode:?}");
+                            seen = Some(mode);
+                        }
+                        if (area.width, area.height) == desired
+                            && active == Some(hz)
+                            && *shared.vdd_status.lock() == VddStatus::Active
+                        {
+                            break;
+                        }
+                    }
+                    assert!(
+                        Instant::now() < end,
+                        "GNOME never reached {desired:?} at {hz} Hz, last {seen:?}"
+                    );
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            };
+            wait(60);
+            shared.client_preferred_fps.store(120, Ordering::SeqCst);
+            wait(120);
+            rest(&shared);
+            assert_eq!(shared.effective_fps(), 60);
+            std::thread::sleep(Duration::from_secs(1));
+            wait(120);
+            shared.client_preferred_fps.store(60, Ordering::SeqCst);
+            wait(60);
+            shared.disconnect_ipad();
+            wait_for_original(&original);
+            drop(_stop);
+            running.join().unwrap();
         });
-        let live = (1920, 1080);
-        assert!(needs_resize(landscape, portrait, live, false));
-        assert!(!needs_resize(portrait, portrait, live, false));
-        assert!(needs_resize(portrait, portrait, live, true));
-        assert!(!needs_resize(portrait, portrait, (1640, 2360), true));
-        assert!(!needs_resize(None, None, live, true));
+        wait_for_original(&original);
     }
 
     #[test]
@@ -1859,7 +2121,9 @@ mod tests {
         // Only a local mouse (here simulated through the test desktop's
         // own EIS connection) should be helped over the missing edge.
         eis.relative(50, 0).unwrap();
-        let until = Instant::now() + Duration::from_secs(4);
+        // Four separate cursor updates: approach, edge, leave and return.
+        // Under software rendering a single update can take over a second.
+        let until = Instant::now() + Duration::from_secs(12);
         let mut stage = 0;
         loop {
             reader.next().unwrap();

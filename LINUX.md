@@ -243,7 +243,10 @@ Use disposable test sessions for desktop integration tests. The
   In a disposable VM with access to `/dev/uinput`, run it again with
   `--pencil` to check hover and drawing on the second screen. The test
   reads back both the ring position and the compositor's cursor with
-  general mouse, touch and keyboard control turned off.
+  general mouse, touch and keyboard control turned off. Run it with
+  `--refresh` to change only the second screen's refresh rate, 60 to
+  120 Hz and back. The test checks the active rate in Mutter, including
+  during a temporary slowdown, and verifies teardown after disconnect.
 - `scripts/test-linux-power.sh` tests sleep, wake, shutdown and cancellation
   on a private D-Bus with a simulated logind. The computer stays awake.
 - `scripts/test-linux-media.sh` uses a separate PipeWire graph. Run it in

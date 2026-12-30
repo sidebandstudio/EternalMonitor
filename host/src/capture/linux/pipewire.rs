@@ -408,6 +408,14 @@ impl Reader {
         state.cursor.publish(publisher, size, marking)
     }
 
+    /// Maximum frames per second in the stream format, if advertised.
+    /// The compositor can still drive the actual monitor at a lower rate.
+    pub fn rate(&self) -> Option<u32> {
+        let max = self.state.borrow().format.max_framerate();
+        (max.num > 0 && max.denom > 0)
+            .then(|| (f64::from(max.num) / f64::from(max.denom)).round() as u32)
+    }
+
     pub fn resize(&self, size: Size, fps: u32) -> Result<(), Error> {
         let params = offer(Some(size), super::gnome().then_some(fps))?;
         self.stream.update_params(&mut [pod(&params)?])?;
