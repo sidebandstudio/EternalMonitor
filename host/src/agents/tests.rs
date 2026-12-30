@@ -1389,6 +1389,109 @@ fn uninstalled(
     connect::remove_ours(Agent::Cursor, folders, written, (program, &place), ours).is_ok()
 }
 
+/// A second profile can contain a copy of the config. It is only a
+/// relocation once the recorded file is gone and the entry still matches.
+#[test]
+fn a_moved_codex_profile_and_program_can_still_be_uninstalled() {
+    let dir = folder("agents-moved-codex");
+    let old = dir.join("old-host");
+    let new = dir.join("new-host");
+    let a = dir.join("profile-a");
+    let b = dir.join("profile-b");
+    let mut folders = connect::Folders {
+        home: dir.clone(),
+        codex: Some(a.clone()),
+        ..Default::default()
+    };
+    let agent = Agent::Codex;
+    let place = channel::place_for(&old, &dir).unwrap();
+    let helper = connect::Helper {
+        program: old.clone(),
+        place: place.clone(),
+        key: "17".repeat(32),
+    };
+    let original = "# personal settings\n[tools]\nkeep = true\n";
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::write(a.join("config.toml"), original).unwrap();
+    let agents = Agents::default();
+    agents.open(&dir, place);
+    agents.connected(agent, &helper.key);
+    connect::add(agent, &folders, &helper).unwrap();
+    agents.wrote(
+        agent,
+        &helper.key,
+        connect::Written::of(agent, &folders, &helper.place),
+    );
+    drop(agents);
+    let saved = std::fs::read(dir.join(RECORD)).unwrap();
+    let file = b.join("config.toml");
+    std::fs::create_dir_all(&b).unwrap();
+    let before = std::fs::read_to_string(a.join("config.toml")).unwrap();
+    std::fs::write(&file, &before).unwrap();
+    folders.codex = Some(b);
+    let recorded = |agents: Agents| agents.connection(agent).unwrap().written.unwrap().files;
+    assert_eq!(
+        recorded(started(&dir, &folders, &new)),
+        [a.join("config.toml")]
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        before,
+        "a copy stays untouched"
+    );
+    std::fs::remove_dir_all(&a).unwrap();
+    for edited in [
+        before.replace(&helper.key, &"28".repeat(32)),
+        format!("{before}\nenabled = false\n"),
+    ] {
+        std::fs::write(&file, &edited).unwrap();
+        assert_eq!(
+            recorded(started(&dir, &folders, &new)),
+            [a.join("config.toml")]
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+    }
+    std::fs::write(&file, &before).unwrap();
+    std::fs::write(&old, "").unwrap();
+    assert_eq!(
+        recorded(started(&dir, &folders, &new)),
+        [a.join("config.toml")]
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    std::fs::remove_file(&old).unwrap();
+    let check = || {
+        let files = recorded(started(&dir, &folders, &new));
+        assert_eq!(files, std::slice::from_ref(&file));
+        let config = std::fs::read_to_string(&file).unwrap();
+        let document = toml_edit::Document::parse(&config).unwrap();
+        let entry = &document["mcp_servers"][connect::NAME];
+        assert_eq!(entry["command"].as_str(), new.to_str());
+        let place = channel::place_for(&new, &dir).unwrap();
+        assert_eq!(entry["args"][1].as_str(), Some(place.as_str()));
+    };
+    check();
+    // The edit landed, but saving the new record was interrupted.
+    std::fs::write(dir.join(RECORD), saved).unwrap();
+    check();
+
+    // Uninstall with yet another CODEX_HOME.
+    folders.codex = Some(dir.join("uninstaller"));
+    let again = Agents::default();
+    again.open(&dir, String::new());
+    let connection = again.connection(agent).unwrap();
+    let place = channel::place_for(&new, &dir).unwrap();
+    connect::remove_ours(
+        agent,
+        &folders,
+        connection.written.as_ref(),
+        (&new, &place),
+        |key| connection.has(key),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The app was moved and gave the agent its new place, but the record of
 /// that couldn't be saved. At the next start the record notes it, so that the
 /// uninstaller still takes the entry out.

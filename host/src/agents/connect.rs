@@ -570,7 +570,7 @@ fn found_named(
     ours: impl Fn(&str) -> bool,
     made: Option<&Value>,
 ) -> Found {
-    if changed(agent, text, None).is_err() {
+    if removed_named(agent, text, name).is_err() {
         return Found::Unclear;
     }
     let Some(entry) = whole_named(agent, text, name) else {
@@ -584,7 +584,7 @@ fn found_named(
         None => as_made(agent, &entry, place),
     };
     match (key, command) {
-        (true, true) if as_left && removed_named(agent, text, name).is_ok() => Found::Ours,
+        (true, true) if as_left => Found::Ours,
         (false, false) => Found::Theirs,
         _ => Found::Unclear,
     }
@@ -762,7 +762,7 @@ pub(super) fn mend(
         ) else {
             return Ok(None);
         };
-        if Path::new(command) == program || Path::new(command).exists() || !ours(key) {
+        if same(Path::new(command), program) || !certainly_gone(Path::new(command)) || !ours(key) {
             return Ok(None);
         }
         let helper = Helper {
@@ -773,6 +773,11 @@ pub(super) fn mend(
         changed(agent, text, Some(&helper))
     };
     for path in folders.files(agent) {
+        // A copy in another profile may have the same key. Only repair
+        // a recorded connection where we can also update its record.
+        if written.is_some() && !noted.as_ref().is_some_and(|n| n.files.contains(&path)) {
+            continue;
+        }
         let file = Settings::at(agent, path.clone(), &folders.home);
         match file.and_then(|file| file.change(mended)) {
             Ok(None) => {}
@@ -862,6 +867,56 @@ fn of_this_profile(agent: Agent, folders: &Folders, written: &Written) -> Vec<Pa
     }
 }
 
+/// Follow a single profile file when it moved with its registration.
+/// The first location must be gone, and the new file must hold the exact
+/// recorded entry and key, or the verified result of a prior repair.
+/// A copy, an edited command or an ambiguous choice stays where it is.
+fn moved_profile(
+    agent: Agent,
+    written: &Written,
+    now: &[PathBuf],
+    (program, place): (&Path, &str),
+    was_at: &dyn Fn(&Path) -> Option<String>,
+    ours: &dyn Fn(&str) -> bool,
+) -> Option<Written> {
+    let ([before], [after], [made]) = (&written.files[..], now, &written.entries[..]) else {
+        return None;
+    };
+    if before == after || made.is_null() || !certainly_gone(before) {
+        return None;
+    }
+    let mut moved = written.clone();
+    moved.files[0] = after.clone();
+    if !moved.are_its(agent) || !std::fs::symlink_metadata(after).ok()?.is_file() {
+        return None;
+    }
+    let bytes = file::look(after).ok()??;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    let gone = of_a_program_gone(agent, made, program, was_at);
+    for name in std::iter::once(NAME).chain(LEGACY) {
+        removed_named(agent, text, name).ok()?;
+        let Some(entry) = whole_named(agent, text, name) else {
+            continue;
+        };
+        if !entry["env"][bridge::KEY].as_str().is_some_and(ours) {
+            continue;
+        }
+        let here = entry["command"]
+            .as_str()
+            .is_some_and(|s| same(Path::new(s), program))
+            && as_made(agent, &entry, place);
+        let left = unkeyed(&entry);
+        if (here || gone) && left == *made {
+            return Some(moved);
+        }
+        if name == NAME && here && gone && left == moved_to(made, (program, place)) {
+            moved.entries[0] = left;
+            return Some(moved);
+        }
+    }
+    None
+}
+
 /// The app gave an entry its new place ([`mend`], [`take_over`]), and the
 /// record of that couldn't be saved. The entry is then just as the app made
 /// it, of this program, and the record still notes it as it was. What it gives
@@ -881,6 +936,9 @@ pub(super) fn reconcile(
     let written =
         written.filter(|written| written.are_its(agent) && !written.entries.is_empty())?;
     let now = of_this_profile(agent, folders, written);
+    if let Some(moved) = moved_profile(agent, written, &now, (program, place), was_at, &ours) {
+        return Some(moved);
+    }
     let mut noted = written.clone();
     let mut renewed = false;
     for (file, made) in noted.files.iter().zip(&mut noted.entries) {
@@ -3132,7 +3190,12 @@ mod tests {
                 let mended = super::mend(agent, &folders, noted, (&new, "cd34"), ours);
                 assert_eq!(mended, None, "{agent:?} {noted:?}");
                 let entry = written(agent, &file).unwrap();
-                assert_eq!(entry["command"], *new.to_string_lossy(), "{agent:?}");
+                let expected = if noted == Some(&another) {
+                    &gone.program
+                } else {
+                    &new
+                };
+                assert_eq!(entry["command"], *expected.to_string_lossy(), "{agent:?}");
             }
             std::fs::remove_dir_all(&dir).unwrap();
         }
@@ -3253,6 +3316,19 @@ mod tests {
             let other = (&*other_program, installed.1);
             let theirs = out(legacy, Some(written), other, &|_: &str| false);
             assert_eq!(theirs, Ok(()), "{agent:?}: the installed app's");
+
+            if agent != Agent::Codex {
+                for name in [NAME, OTHER] {
+                    let text = if name == NAME { &older.named } else { legacy };
+                    let key = format!("\"{name}\"");
+                    let first = format!(r#"{key}: {{"command":"another program"}}, {key}"#);
+                    let hidden = text.replacen(&key, &first, 1);
+                    assert_ne!(&hidden, text);
+                    assert!(out(&hidden, Some(written), installed, &ours).is_err());
+                    // A duplicate cannot be classified as someone else's either.
+                    assert!(out(&hidden, Some(written), other, &|_| false).is_err());
+                }
+            }
 
             let changed = if agent == Agent::Codex {
                 format!("{legacy}enabled = false\n")

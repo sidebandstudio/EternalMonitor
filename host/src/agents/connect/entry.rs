@@ -57,12 +57,13 @@ pub fn removed(text: &str, name: &str, comments: bool) -> Result<Option<String>,
 fn without(settings: &str, name: &str, comments: bool) -> Result<Option<String>, String> {
     let plain = plain(settings, comments);
     let root = Object::read(&plain)?;
-    let Some(member) = root.member(SERVERS) else {
+    let Some(member) = root.unique(SERVERS)? else {
         return Ok(None);
     };
     let all = member.value.clone();
     let servers = Object::read(&plain[all.clone()]).map_err(|_| no_object())?;
     let here = (&plain[all.clone()], &settings[all.clone()]);
+    servers.unique(name)?;
     let gone = servers.without(here, name);
     Ok(gone.map(|(gone, rest)| put(settings, moved(gone, all.start), &rest)))
 }
@@ -77,7 +78,7 @@ fn with(settings: &str, path: &[&str], value: &Value, comments: bool) -> Result<
     let mut path = path;
     while let [name, rest @ ..] = path {
         let here = (&plain[all.clone()], &settings[all.clone()]);
-        let member = object.member(name).map(|member| member.value.clone());
+        let member = object.unique(name)?.map(|member| member.value.clone());
         let inner = member
             .as_ref()
             .map(|value| Object::read(&here.0[value.clone()]));
@@ -137,26 +138,18 @@ pub fn renamed(text: &str, from: &str, comments: bool) -> Result<Option<String>,
     }
     let plain = plain(settings, comments);
     let root = Object::read(&plain)?;
-    let count = |object: &Object, name: &str| {
-        let members = object.members.iter();
-        members.filter(|member| member.name == name).count()
-    };
-    let Some(member) = root.member(SERVERS) else {
+    let Some(member) = root.unique(SERVERS)? else {
         return Ok(None);
     };
     let all = member.value.clone();
     let servers = Object::read(&plain[all.clone()]).map_err(|_| no_object())?;
-    match (
-        count(&root, SERVERS),
-        count(&servers, from),
-        count(&servers, NAME),
-    ) {
-        (_, 0, _) => return Ok(None),
-        (1, 1, 0) => {}
-        (_, _, 0) => return Err("two of the same name".into()),
-        _ => return Err("this program has an entry already".into()),
+    let Some(previous) = servers.unique(from)? else {
+        return Ok(None);
+    };
+    if servers.unique(NAME)?.is_some() {
+        return Err("this program has an entry already".into());
     }
-    let name = servers.member(from).ok_or("no entry")?.start + all.start;
+    let name = previous.start + all.start;
     let end = string_end(&plain, name).ok_or("no name")?;
     let new = put(settings, name..end, &Value::from(NAME).to_string());
     // What it means is the same, but for the name.
@@ -295,7 +288,17 @@ impl Object {
         Ok(Self { inside, members })
     }
 
-    /// Of two with the same name the last counts.
+    /// Removing the last definition could silently activate an earlier
+    /// command. Compare decoded keys, including JSON escape sequences.
+    fn unique(&self, name: &str) -> Result<Option<&Member>, String> {
+        let mut matching = self.members.iter().filter(|member| member.name == name);
+        let found = matching.next();
+        if matching.next().is_some() {
+            return Err("two of the same name".into());
+        }
+        Ok(found)
+    }
+
     fn member(&self, name: &str) -> Option<&Member> {
         self.members.iter().rfind(|member| member.name == name)
     }
@@ -519,6 +522,23 @@ mod tests {
         ] {
             let text = |servers: &str| format!(r#"{{"mcpServers":{servers},"x":1}}"#);
             assert_eq!(changed(&text(&before), None), Ok(Some(text(after))));
+        }
+    }
+
+    #[test]
+    fn duplicate_server_names_are_never_edited() {
+        for text in [
+            r#"{"mcpServers":{"eternalmonitor":{"command":"elsewhere"},"eternalmonitor":{}}}"#,
+            r#"{"mcpServers":{"eternalmonitor":{},"\u0065ternalmonitor":{}}}"#,
+            r#"{"mcpServers":{},"mcp\u0053ervers":{"eternalmonitor":{}}}"#,
+        ] {
+            // Keep the escape on the second key in both build variants.
+            let text =
+                named(text).replace(r"\u0065ternalmonitor", &format!(r"\u0065{}", &NAME[1..]));
+            assert!(changed(&text, None).is_err(), "{text}");
+            assert!(changed(&text, Some(&entry())).is_err(), "{text}");
+            let commented = format!("// name\n{text}");
+            assert!(super::removed(&commented, NAME, true).is_err());
         }
     }
 
