@@ -108,6 +108,15 @@ final class QuickMenuUITests: UITestCase {
         capture("pencil-hold-settings", app)
     }
 
+    func testTurningOffTouchDoesNotSuggestUpdatingTheComputer() throws {
+        if #unavailable(iOS 17.5) { throw XCTSkip("A Pencil squeeze needs iPadOS 17.5.") }
+        let app = launch("over 0.5 0.5", ["-pencil.squeeze", "hold_middle", "-controlPC", "NO"],
+                         ["EM_UI_PENCIL_HOLD": "1", "EM_UI_PREVIEW": "mirror", "EM_UI_PC_SETTINGS": "1"])
+        openPencilSettings(app)
+        XCTAssertTrue(app.staticTexts["Touch is off. You can only look"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["EternalMonitor on this PC needs an update"].firstMatch.exists)
+    }
+
     func testQuickMenuAloneDoesNotAdvertisePencilHold() throws {
         if #unavailable(iOS 17.5) { throw XCTSkip("A Pencil squeeze needs iPadOS 17.5.") }
         let app = launch("over 0.5 0.5; squeeze; let-go", ["-pencil.squeeze", "hold_middle"],

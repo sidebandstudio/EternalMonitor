@@ -73,8 +73,11 @@ struct PencilGestureSettings: View {
             if system[gesture] == .ignore { return L("Off in iPadOS. Change it in the iPad's Settings > Apple Pencil.") }
             if system[gesture]?.runsShortcut == true { return L("iPadOS runs a shortcut for it. Change it in the iPad's Settings > Apple Pencil.") }
             if case .hold(let hold) = does {
-                if connection.hostInfo != nil && !connection.sessionHasPencilHold {
-                    return L("EternalMonitor on this PC needs an update", on: connection.sessionKind)
+                if connection.hostInfo != nil && !connection.sessionOnlyDeck {
+                    if !connection.hostSupportsPencilHold {
+                        return L("EternalMonitor on this PC needs an update", on: connection.sessionKind)
+                    }
+                    if !connection.sessionWantsInput { return L("Touch is off. You can only look") }
                 }
                 return hold == .middle
                     ? L("Pans in many drawing apps for as long as you squeeze, hovering or touching. A tip that touches meanwhile doesn't draw until you lift it.")

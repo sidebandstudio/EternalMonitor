@@ -140,6 +140,20 @@ final class DeckTests: XCTestCase {
     /// A computer of an earlier version says nothing about it.
     /// Its own list, and a move that shows at once and comes back when the
     /// computer won't.
+    func testThePencilEditorKeepsTheMenuCurrentWhenThePanelCloses() {
+        let deck = model()
+        said = []
+        deck.look(true, for: .settings)
+        deck.look(false, for: .deck)
+        deck.look(true, for: .menu)
+        deck.look(false, for: .menu)
+        XCTAssertTrue(said.isEmpty)
+        deck.look(false, for: .settings)
+        deck.look(true, for: .settings)
+        deck.look(false, for: .settings)
+        XCTAssertEqual(said, [false, true, false].map { String(decoding: DeckSaid.look($0).data, as: UTF8.self) })
+    }
+
     func testThePencilsMenuIsChangedHere() {
         let model = model()
         model.hear(Data(#"{"pages":{"computer":"PC","pages":[],"undo":false,"pencil":{"places":[{"id":7,"name":"A"},{"id":8,"name":"B"},{"id":9,"name":"C"}]}}}"#.utf8))

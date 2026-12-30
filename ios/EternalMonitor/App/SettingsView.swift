@@ -90,6 +90,12 @@ struct SettingsView: View {
         }
         .presentationBackground(Color(hex: 0x0F0F11))
         .presentationCornerRadius(28)
+        // Keep the computer sending menu changes while a choice or the
+        // shortcut editor covers the ring. They share this navigation stack.
+        .onAppear {
+            if !PencilGesture.here.isEmpty { connectionManager.deck.look(true, for: .settings) }
+        }
+        .onDisappear { connectionManager.deck.look(false, for: .settings) }
         .onChange(of: connectionManager.hostInfo == nil, initial: true) { _, alone in if alone { offersTouch = true } }
         .onChange(of: settings.drawingMode, initial: true) { _, on in if on { offersDrawingMode = true } }
     }

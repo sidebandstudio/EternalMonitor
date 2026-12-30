@@ -182,6 +182,20 @@ impl Default for Deck {
     fn default() -> Self {
         #[cfg(windows)]
         return Self::with(windows::computer).turning_off(windows::microphones);
+        // The simulator's computer shares a test pattern. Give it the real
+        // Pencil menu and choices without a way to type on the Mac running it.
+        #[cfg(all(target_os = "macos", debug_assertions, feature = "test-hooks"))]
+        if std::env::var_os("ETERNAL_E2E_DIR").is_some() {
+            struct NoKeyboard;
+            impl keys::Keyboard for NoKeyboard {
+                fn press(&mut self, _: &keys::Keys) -> bool {
+                    false
+                }
+            }
+            return Self::with(|| {
+                Computer::new(Ready::default).with(pencil::BY, || pencil::Pencil(NoKeyboard))
+            });
+        }
         #[cfg(target_os = "macos")]
         return Self::with(|| Computer::new(mac::ready));
         #[cfg(not(any(windows, target_os = "macos")))]

@@ -1149,9 +1149,8 @@ final class ConnectionManager: ObservableObject {
         !sessionHostIsMac || (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapAudio != 0
     }
     /// Quick menu places alone don't mean the computer can release a hold safely.
-    var sessionHasPencilHold: Bool {
-        sessionWantsInput && (hostInfo?.more ?? 0) & HelloAck.morePencilHold != 0
-    }
+    var hostSupportsPencilHold: Bool { (hostInfo?.more ?? 0) & HelloAck.morePencilHold != 0 }
+    var sessionHasPencilHold: Bool { sessionWantsInput && hostSupportsPencilHold }
     var sessionHasPen: Bool {
         sessionWantsInput && (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapPen != 0
     }

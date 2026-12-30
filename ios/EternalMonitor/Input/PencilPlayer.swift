@@ -112,6 +112,7 @@ enum PencilPlayer {
 final class PencilsComputer {
     private typealias Button = [String: Any]
     private var places: [Button]?
+    private var looking = true
     private var last = 0
     private var actions: [(id: String, name: String, symbol: String)] {
         DrawingAction.allCases.map { ($0.rawValue, $0.name, $0.rawValue) }
@@ -150,7 +151,12 @@ final class PencilsComputer {
             ["done": ["n": said["n"] ?? 0, "ok": says == nil, "says": says as Any? ?? NSNull()]]
         }
         switch name {
-        case "hello": return [pages, ["pc": ["ready": true]]]
+        case "hello":
+            looking = true
+            return [pages, ["pc": ["ready": true]]]
+        case "look":
+            looking = said["on"] as? Bool == true
+            return looking ? [pages] : []
         case "press":
             guard let place = places?.first(where: { $0["id"] as? Int == said["button"] as? Int }) else { return [done("Gone")] }
             UITestProbe.shared.ran(place["symbol"] as? String ?? "")
@@ -159,6 +165,7 @@ final class PencilsComputer {
             UITestProbe.shared.ran("one:\(said["what"] ?? "")")
             return [done()]
         case "find":
+            guard looking else { return [] }
             func group(_ id: String, _ name: String, _ of: some Sequence<(id: String, name: String, symbol: String)>) -> [String: Any] {
                 ["id": id, "name": name, "searching": false, "offers": of.map { ["id": $0.id, "name": $0.name, "symbol": $0.symbol] }]
             }
@@ -177,7 +184,7 @@ final class PencilsComputer {
             default: places = Self.first.prefix(6).map { button($0) }
             }
             self.places = places
-            return [pages, done()]
+            return looking ? [pages, done()] : [done()]
         default: return []
         }
     }

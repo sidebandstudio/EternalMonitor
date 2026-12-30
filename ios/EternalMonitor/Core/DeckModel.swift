@@ -47,7 +47,7 @@ final class DeckModel: ObservableObject {
     /// again.
     var onShow: ((_ full: Bool) -> Void)?
     /// Who shows the buttons, or needs to know how they are.
-    enum Looker { case deck, menu }
+    enum Looker { case deck, menu, settings }
     private var lookers: Set<Looker> = []
     private var isSeen: Bool { !lookers.isEmpty }
     /// What the Pencil asked for that has no answer yet.
