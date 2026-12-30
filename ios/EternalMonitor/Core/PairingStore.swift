@@ -15,7 +15,15 @@ protocol PairingStorage {
 }
 
 struct KeychainPairingStorage: PairingStorage {
-    static let service = "com.eternal.monitor.pairing"
+    static let service: String = {
+        let name = "com.eternal.monitor.pairing"
+        #if DEBUG && targetEnvironment(simulator)
+        // The pairing tests need the Keychain across launches. Starting one
+        // over must never clear a developer's saved PCs.
+        if ProcessInfo.processInfo.environment["EM_UI_PAIRING"] == "1" { return name + ".ui-test" }
+        #endif
+        return name
+    }()
     struct Failure: Error { let status: OSStatus }
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service]

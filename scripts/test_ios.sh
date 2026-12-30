@@ -151,7 +151,7 @@ products=pathlib.Path(sys.argv[1])
 runfile=max(products.glob('*.xctestrun'),key=lambda p:p.stat().st_mtime)
 data=plistlib.loads(runfile.read_bytes())
 env=data['EternalMonitorUITests'].setdefault('EnvironmentVariables',{})
-for key in ['EM_PAIRING_CODE','EM_PAIRING_HOST','EM_PRIVATE','EM_INPUT_HOST_LOG','EM_INPUT_HOST','EM_LIFECYCLE_DIR','EM_INPUT_WIDTH','EM_INPUT_HEIGHT']:
+for key in ['EM_PAIRING_CODE','EM_PAIRING_HOST_LOG','EM_PAIRING_HOST','EM_PRIVATE','EM_INPUT_HOST_LOG','EM_INPUT_HOST','EM_LIFECYCLE_DIR','EM_INPUT_WIDTH','EM_INPUT_HEIGHT']:
     env.pop(key,None)
 for key in ['EM_INPUT_WIDTH','EM_INPUT_HEIGHT']:
     if os.environ.get(key): env[key]=os.environ[key]
@@ -170,7 +170,12 @@ if sys.argv[5]=='1':
         if match: code=match[1]
         else: time.sleep(.1)
     if not code: sys.exit('No pairing code in the host log')
-    env.update(EM_PAIRING_CODE=code, EM_PAIRING_HOST=os.environ.get('EM_PAIRING_HOST','127.0.0.1:19878'),
+    if os.environ.get('EM_PAIRING_CODE'):
+        env['EM_PAIRING_CODE']=code
+    else:
+        # Our own PC rotates its code. Reread it in the test on a retry.
+        env['EM_PAIRING_HOST_LOG']=sys.argv[2]
+    env.update(EM_PAIRING_HOST=os.environ.get('EM_PAIRING_HOST','127.0.0.1:19878'),
                EM_PRIVATE=os.environ.get('EM_PRIVATE','0'))
 if os.environ.get('GITHUB_ACTIONS')=='true':
     # Otherwise Xcode films every test and throws the film away if it passes.

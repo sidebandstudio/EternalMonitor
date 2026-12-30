@@ -52,7 +52,7 @@ final class DuoFoldTests: UITestCase {
 
     func testConnectAndPairOnBothScreens() throws {
         let environment = ProcessInfo.processInfo.environment
-        let code = try XCTUnwrap(environment["EM_PAIRING_CODE"], "Harness must read the real host's startup code")
+        let code = try pairingCode()
         let host = try XCTUnwrap(environment["EM_PAIRING_HOST"]).split(separator: ":").map(String.init)
         XCTAssertEqual(host.count, 2)
         fold(to: 0)
@@ -61,7 +61,7 @@ final class DuoFoldTests: UITestCase {
                                "-playPCaudio", "NO", "-pictureFit", "fit"]
         app.launchEnvironment["EM_UI_PREVIEW"] = "address"
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
-        launchCleanly(app)
+        launchForPairing(app)
         let hostField = app.textFields["connect.host"]
         let connect = app.buttons["connect.button"]
         XCTAssertTrue(hostField.waitForExistence(timeout: 15))
@@ -114,11 +114,8 @@ final class DuoFoldTests: UITestCase {
         if screen.waitForExistence(timeout: 5) { screen.tap() }
         XCTAssertTrue(screen.waitForNonExistence(timeout: 5))
 
-        // Leave no pairing behind for PairingFlowTests.
-        app.tapControl("display.settings", until: app.buttons["settings.done"])
-        app.forgetPairedPCs()
-        app.buttons["settings.done"].tap()
-        // The preview opens the address screen again.
+        // PairingFlowTests covers forgetting and pairing again. This test
+        // disconnects on the outer screen and returns to the address page.
         app.tapControl("display.disconnect", until: app.buttons["connect.addressBack"])
     }
 

@@ -90,6 +90,32 @@ extension XCTestCase {
     /// XCTest still misses an exit, that one failure is expected and the app
     /// is launched once more. A crash of the app reports a different issue,
     /// so it, any other launch failure and a second miss fail the test.
+    /// Forget only the simulator's test pairings on the first launch.
+    /// Relaunches in the same test must still use the saved token.
+    func launchForPairing(_ app: XCUIApplication) {
+        #if targetEnvironment(simulator)
+        app.launchEnvironment["EM_UI_PAIRING"] = "1"
+        app.launchEnvironment["EM_NO_PAIRINGS"] = "1"
+        #endif
+        launchCleanly(app)
+        app.launchEnvironment.removeValue(forKey: "EM_NO_PAIRINGS")
+    }
+
+    /// After a successful pairing the PC replaces its code. XCTest retries
+    /// run against the same PC, so ask for the latest code on each attempt.
+    func pairingCode() throws -> String {
+        let environment = ProcessInfo.processInfo.environment
+        guard let log = environment["EM_PAIRING_HOST_LOG"] else {
+            return try XCTUnwrap(environment["EM_PAIRING_CODE"], "No code for the external PC")
+        }
+        let text = String(decoding: try Data(contentsOf: URL(fileURLWithPath: log)), as: UTF8.self)
+            .replacingOccurrences(of: #"\x1b\[[0-9;]*m"#, with: "", options: .regularExpression)
+        let mark = try XCTUnwrap(text.range(of: "pairing_code=", options: .backwards), "No code from the test PC")
+        let code = text[mark.upperBound...].prefix { $0.isNumber }
+        XCTAssertEqual(code.count, 6, "Incomplete code from the test PC")
+        return String(code)
+    }
+
     /// The app follows the device's language unless the test chooses one:
     /// a test that failed after choosing one in the app leaves it saved.
     /// Nor does it go back to the PC an earlier test left, unless `returning`.
