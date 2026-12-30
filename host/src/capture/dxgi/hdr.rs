@@ -263,8 +263,10 @@ mod tests {
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 
-    // Use software D3D and the real shader and staging format without a display.
-    fn render_row(format: DXGI_FORMAT, bytes: &[u8], level: Option<u32>) -> Result<Vec<[u8; 4]>> {
+    use super::super::{copy_staging, Rotation};
+
+    // Use software D3D and the real shader, staging texture and readback.
+    fn warp_device() -> Result<ID3D11Device> {
         let mut device = None;
         unsafe {
             D3D11CreateDevice(
@@ -279,20 +281,47 @@ mod tests {
                 None,
             )?;
         }
-        let device = device.unwrap();
+        Ok(device.unwrap())
+    }
+
+    fn mapping(device: &ID3D11Device, level: u32) -> Result<Mapper> {
+        Mapper::new(
+            device,
+            DISPLAYCONFIG_SDR_WHITE_LEVEL {
+                SDRWhiteLevel: level,
+                ..Default::default()
+            },
+        )
+    }
+
+    fn render_row(format: DXGI_FORMAT, bytes: &[u8], level: Option<u32>) -> Result<Vec<[u8; 4]>> {
+        let device = warp_device()?;
+        let mut mapper = level.map(|v| mapping(&device, v)).transpose()?;
+        render(&device, &mut mapper, format, bytes, 1, Rotation::Identity)
+    }
+
+    fn render(
+        device: &ID3D11Device,
+        mapper: &mut Option<Mapper>,
+        format: DXGI_FORMAT,
+        bytes: &[u8],
+        height: u32,
+        rotation: Rotation,
+    ) -> Result<Vec<[u8; 4]>> {
         let ctx = unsafe { device.GetImmediateContext()? };
         let stride = if format == DXGI_FORMAT_R16G16B16A16_FLOAT {
             8
         } else {
             4
         };
-        let width = (bytes.len() / stride) as u32;
-        assert_eq!(bytes.len(), width as usize * stride);
+        let width = (bytes.len() / stride) as u32 / height;
+        let pitch = width * stride as u32;
+        assert_eq!(bytes.len(), (pitch * height) as usize);
         let mut src = None;
         let mut dst = None;
         let desc = D3D11_TEXTURE2D_DESC {
             Width: width,
-            Height: 1,
+            Height: height,
             ArraySize: 1,
             MipLevels: 1,
             Format: format,
@@ -306,37 +335,70 @@ mod tests {
         unsafe {
             device.CreateTexture2D(&desc, None, Some(&mut src))?;
             device.CreateTexture2D(
-                &super::super::make_staging_desc(width, 1),
+                &super::super::make_staging_desc(width, height),
                 None,
                 Some(&mut dst),
             )?;
         }
         let (src, dst) = (src.unwrap(), dst.unwrap());
-        let mut mapper = level
-            .map(|level| {
-                Mapper::new(
-                    &device,
-                    DISPLAYCONFIG_SDR_WHITE_LEVEL {
-                        SDRWhiteLevel: level,
-                        ..Default::default()
-                    },
-                )
-            })
-            .transpose()?;
-        unsafe {
-            ctx.UpdateSubresource(&src, 0, None, bytes.as_ptr().cast(), bytes.len() as u32, 0);
-        }
-        stage(&mut mapper, &device, &ctx, &src, &dst)?;
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        // SAFETY: only inspect the initialized row, and copy it before Unmap.
-        let pixels = unsafe {
-            ctx.Map(&dst, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
-            let row =
-                std::slice::from_raw_parts(mapped.pData.cast::<[u8; 4]>(), width as usize).to_vec();
-            ctx.Unmap(&dst, 0);
-            row
-        };
+        // SAFETY: the input has exactly height rows at this pitch.
+        unsafe { ctx.UpdateSubresource(&src, 0, None, bytes.as_ptr().cast(), pitch, 0) };
+        stage(mapper, device, &ctx, &src, &dst)?;
+        let size = (width, height);
+        let row = rotation.upright(size).0 as usize * 4;
+        let mut pixels = vec![[0; 4]; (width * height) as usize];
+        copy_staging(&ctx, &dst, size, rotation, row, pixels.as_flattened_mut())?;
         Ok(pixels)
+    }
+
+    #[test]
+    fn one_mapper_survives_resize_rotation_and_a_temporary_bgra_frame() -> Result<()> {
+        let device = warp_device()?;
+        let mut mapper = Some(mapping(&device, 1000)?);
+        // Six different colors make a transposition or a stale row visible.
+        let rgba = [
+            [0x3c00u16, 0, 0, 0],
+            [0, 0x3c00, 0, 0],
+            [0, 0, 0x3c00, 0],
+            [0x3800, 0x3800, 0x3800, 0],
+            [0, 0, 0, 0],
+            [0x3c00, 0x3c00, 0x3c00, 0],
+        ];
+        let bytes: Vec<_> = rgba
+            .into_iter()
+            .flatten()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let hdr = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        let first = render(&device, &mut mapper, hdr, &bytes, 2, Rotation::Identity)?;
+        assert!(first[0][2] > 245 && first[1][1] > 245 && first[2][0] > 245);
+        assert!(first[3][0].abs_diff(188) <= 1 && first[4][0] == 0 && first[5][0] > 245);
+        let bgra = [[23u8, 52, 90, 255], [14, 8, 78, 255]];
+        assert_eq!(
+            render(
+                &device,
+                &mut mapper,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+                bgra.as_flattened(),
+                1,
+                Rotation::Identity
+            )?,
+            bgra
+        );
+        for (height, rotation, order) in [
+            (2, Rotation::Rotate90, [3, 0, 4, 1, 5, 2]),
+            (3, Rotation::Rotate270, [1, 3, 5, 0, 2, 4]),
+            (1, Rotation::Rotate180, [5, 4, 3, 2, 1, 0]),
+            (2, Rotation::Identity, [0, 1, 2, 3, 4, 5]),
+        ] {
+            let pixels = render(&device, &mut mapper, hdr, &bytes, height, rotation)?;
+            assert_eq!(
+                pixels,
+                order.map(|i| first[i]),
+                "{height} rows, {rotation:?}"
+            );
+        }
+        Ok(())
     }
 
     #[test]
