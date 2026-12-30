@@ -393,10 +393,10 @@ final class DuoFoldTests: UITestCase {
             for (degrees, screen) in [(0.0, Screen.outer), (180, .inner), (110, .inner), (0, .outer)] {
                 fold(to: degrees, app: app, expecting: screen)
                 XCTAssertTrue(stays.exists, "\(page) at \(Int(degrees))°")
-                let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == YES"), object: app.buttons["settings.done"])
-                let answered = XCTWaiter().wait(for: [done], timeout: 10)
+                let done = app.buttons["settings.done"]
+                let answered = done.wait(for: \.isHittable, toEqual: true, timeout: 10)
                 capture("settings-\(page)-\(Int(degrees))", on: screen, app: app)
-                XCTAssertEqual(answered, .completed, "\(page): Done at \(Int(degrees))°")
+                XCTAssertTrue(answered, "\(page): Done at \(Int(degrees))°")
             }
         }
         XCTAssertTrue(app.switches["settings.connectByItself"].waitForExistence(timeout: 15))

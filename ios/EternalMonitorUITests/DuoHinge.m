@@ -111,21 +111,32 @@ BOOL EMSetHingeAngle(double degrees, NSTimeInterval timeout, NSString **error) {
     NSLock *lock = [NSLock new];
     __block double reported = NAN;
     // CoreMotion reports the current angle at once, then every change.
-    [manager startAngleUpdatesToQueue:[NSOperationQueue new] handler:^(id angle) {
+    NSOperationQueue *updates = [NSOperationQueue new];
+    updates.maxConcurrentOperationCount = 1;
+    [manager startAngleUpdatesToQueue:updates handler:^(id angle) {
         [lock lock];
         reported = [angle angleDegrees];
         [lock unlock];
     }];
     BOOL sent = SendDeviceState(@"hinge-slider-control", @"range", @(degrees), error), done = NO;
     double last = NAN;
-    CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + timeout;
+    NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
+    NSTimeInterval deadline = start + timeout;
+    BOOL repeated = NO;
     // Run this thread's loop meanwhile, as CoreMotion may deliver through it.
-    while (sent && !done && CFAbsoluteTimeGetCurrent() < deadline) {
+    while (sent && !done && NSProcessInfo.processInfo.systemUptime < deadline) {
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
         [lock lock];
         last = reported;
         [lock unlock];
         done = fabs(last - degrees) <= 0.5;
+        // Device Hub can miss a slider change. Send the same absolute angle
+        // once more within the original timeout. Only CoreMotion confirms it.
+        NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+        if (!done && !repeated && now >= start + timeout / 2 && now < deadline) {
+            repeated = YES;
+            sent = SendDeviceState(@"hinge-slider-control", @"range", @(degrees), error);
+        }
     }
     [manager stopAngleUpdates];
     if (sent && !done && error) {
