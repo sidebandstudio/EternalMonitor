@@ -1445,6 +1445,8 @@ impl App {
         let mut process = std::process::Command::new(env!("CARGO_BIN_EXE_eternal-host"))
             .arg(stream.to_string())
             .env("APPDATA", &dir)
+            .env("LOCALAPPDATA", dir.join("local"))
+            .env("ETERNAL_KEYRING_IN_MEMORY", "1")
             .env("RUST_LOG", log)
             .env("ETERNAL_HEADLESS", "1")
             .env("ETERNAL_TRANSPORT_V3", "0")

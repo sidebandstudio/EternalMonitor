@@ -2635,6 +2635,8 @@ pub const KEYRING_VALUE: &str = "keyring";
 
 #[cfg(windows)]
 fn keyring() -> eternal_credstore::keyring::DpapiRegistry {
+    #[cfg(test)]
+    assert!(!temporary_pairings(), "a fixture reached the OS keyring");
     eternal_credstore::keyring::DpapiRegistry::new(KEYRING_SUBKEY, KEYRING_VALUE)
 }
 
@@ -2642,6 +2644,8 @@ fn keyring() -> eternal_credstore::keyring::DpapiRegistry {
 /// signed app can open it.
 #[cfg(target_os = "macos")]
 fn keyring() -> eternal_credstore::keyring::MacKeychain {
+    #[cfg(test)]
+    assert!(!temporary_pairings(), "a fixture reached the OS keyring");
     eternal_credstore::keyring::MacKeychain::new(
         "com.sidebandstudio.eternalmonitor.machost.transport-v3",
         "keyring",

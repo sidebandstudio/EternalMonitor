@@ -3842,6 +3842,8 @@ fn a_temporary_keyring_never_opens_the_installed_database() {
         let settings = crate::settings::app_data_dir().unwrap();
         assert!(settings.starts_with(&root));
         let list = settings.join(crate::ipads::RECORD);
+        #[cfg(feature = "browser-viewer")]
+        let browsers = settings.join("browser-pairings");
         fs::create_dir_all(&settings).unwrap();
         fs::write(&list, b"saved devices").unwrap();
         let local = if cfg!(windows) {
@@ -3862,6 +3864,17 @@ fn a_temporary_keyring_never_opens_the_installed_database() {
         let shared = crate::control::SharedControl::new(0, 10_000_000);
         shared.pairing.lock().ipads = crate::ipads::Ipads::open(list.clone(), true, 1, 2);
         enable(&shared);
+        assert!(paired(&shared).unwrap().unwrap().is_empty());
+        #[cfg(feature = "browser-viewer")]
+        {
+            fs::write(&browsers, b"saved browsers").unwrap();
+            let door = shared.pairing.lock().browser_door();
+            door.open_book();
+            assert!(door.saved().is_empty());
+            assert!(door.remove(None));
+            assert_eq!(fs::read(browsers).unwrap(), b"saved browsers");
+        }
+        start_over(&shared).unwrap();
         assert!(paired(&shared).unwrap().unwrap().is_empty());
         for saver in shared.pairing.lock().ipads.savers() {
             assert!(saver.flush(Duration::from_secs(5)));

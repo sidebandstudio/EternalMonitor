@@ -72,6 +72,8 @@ struct Storage {
 }
 
 fn keyring() -> Option<Box<dyn Keyring + Send>> {
+    #[cfg(test)]
+    assert!(!crate::transport::v3::temporary_pairings());
     #[cfg(windows)]
     let keys = eternal_credstore::keyring::DpapiRegistry::new(
         crate::transport::v3::KEYRING_SUBKEY,

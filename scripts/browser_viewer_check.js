@@ -57,6 +57,8 @@ async function startHost() {
     env: {
       ...process.env,
       APPDATA: dir,
+      LOCALAPPDATA: path.join(dir, 'local'),
+      ETERNAL_KEYRING_IN_MEMORY: '1',
       ETERNAL_HEADLESS: '1',
       ETERNAL_TRANSPORT_V3: '0',
       ETERNAL_CAPTURE: 'synthetic',
