@@ -6,11 +6,15 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 remove_work() {
     # The portal may still be dropping its FUSE mount as the bus stops.
-    for i in {1..60}; do
+    for _ in {1..60}; do
         mountpoint -q "$work/runtime/doc" || break
         sleep .1
     done
-    ! mountpoint -q "$work/runtime/doc" && rm -rf -- "$work"
+    if mountpoint -q "$work/runtime/doc"; then
+        echo "The document portal is still mounted. Keeping $work." >&2
+        return 1
+    fi
+    rm -rf --one-file-system -- "$work"
 }
 trap remove_work EXIT
 export HOME="$work" XDG_RUNTIME_DIR="$work/runtime" XDG_CONFIG_HOME="$work/config"
@@ -19,7 +23,7 @@ export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true
 export LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=wayland NO_AT_BRIDGE=1
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS AT_SPI_BUS_ADDRESS
 unset PIPEWIRE_REMOTE PULSE_SERVER XAUTHORITY KDE_SESSION_UID
-mkdir -pm 700 "$XDG_RUNTIME_DIR"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
 dbus-run-session -- bash -euo pipefail <<'TEST'
 kwin_wayland --virtual --width 1024 --height 600 --no-global-shortcuts \
     --socket wayland-0 >"$HOME/shell.log" 2>&1 &

@@ -21,11 +21,15 @@ work=$(mktemp -d)
 remove_work() {
     # The document portal may still be dropping its FUSE mount when
     # dbus-run-session returns. Wait before removing the disposable home.
-    for i in {1..60}; do
+    for _ in {1..60}; do
         mountpoint -q "$work/run/doc" || break
         sleep .1
     done
-    rm -rf -- "$work"
+    if mountpoint -q "$work/run/doc"; then
+        echo "The document portal is still mounted. Keeping $work." >&2
+        return 1
+    fi
+    rm -rf --one-file-system -- "$work"
 }
 trap remove_work EXIT
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
@@ -35,7 +39,7 @@ export XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_DESKTOP=gnome ETERNAL_TEST_DESKTOP=
 export LANG=C.UTF-8 LC_ALL=C.UTF-8 LANGUAGE=C LIBGL_ALWAYS_SOFTWARE=1
 unset DISPLAY XAUTHORITY WAYLAND_SOCKET WAYLAND_DISPLAY APPDATA PULSE_SERVER AT_SPI_BUS_ADDRESS
 unset GNOME_KEYRING_CONTROL DBUS_SESSION_BUS_ADDRESS PIPEWIRE_REMOTE ETERNAL_CAPTURE
-mkdir -pm 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/xdg-desktop-portal"
+mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_CONFIG_HOME/xdg-desktop-portal"
 printf '[preferred]\ndefault=gnome\n' >"$XDG_CONFIG_HOME/xdg-desktop-portal/portals.conf"
 dbus-run-session -- bash -euo pipefail <<'TEST'
 shell=
