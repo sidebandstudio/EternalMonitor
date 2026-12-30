@@ -3,12 +3,12 @@
 use std::ffi::{c_char, c_void, CStr};
 use std::os::windows::ffi::OsStrExt;
 use std::ptr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::{
-    dynamics::Dynamics, is_steam_output, CheckResult, OutputBuffer, OutputGate, Playout, Problem,
-    MAX_AGE, RATE, SAMPLES,
+    dynamics::Dynamics, is_steam_output, CheckResult, OutputBuffer, OutputGate, Problem, MAX_AGE,
+    RATE, SAMPLES,
 };
 use crate::audio::wasapi::CaptureLevel;
 
@@ -260,10 +260,7 @@ impl MicOutput {
         let mut output = Self {
             api: PortAudio::load()?,
             stream: ptr::null_mut(),
-            buffer: Arc::new(OutputBuffer {
-                ring: Mutex::new(Playout::new()),
-                gate,
-            }),
+            buffer: Arc::new(OutputBuffer::new(gate)),
             level: None,
             next_check: Instant::now(),
             dynamics: Dynamics::new(),
@@ -346,12 +343,7 @@ impl MicOutput {
             return Ok(());
         }
         self.dynamics.process_at(&mut frame, received);
-        self.buffer
-            .ring
-            .lock()
-            .map_err(|_| "Mic buffer unavailable")?
-            .push(&frame, received);
-        Ok(())
+        self.buffer.push(frame, received)
     }
 }
 

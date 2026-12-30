@@ -1,5 +1,6 @@
 //! Bounded playout for the optional Windows virtual microphone. Keep the
 //! queue, speech processing and Stop independent of the platform driver.
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -220,16 +221,43 @@ impl OutputGate {
 }
 
 struct OutputBuffer {
+    // Only the callback touches playout. A producer preempted midway through
+    // submitting a packet must not silence the speech already buffered.
+    pending: Mutex<VecDeque<(Instant, [f32; SAMPLES])>>,
     ring: Mutex<Playout>,
     gate: Arc<OutputGate>,
 }
 
 impl OutputBuffer {
+    fn new(gate: Arc<OutputGate>) -> Self {
+        Self {
+            pending: Mutex::new(VecDeque::with_capacity(PACKETS)),
+            ring: Mutex::new(Playout::new()),
+            gate,
+        }
+    }
+
+    fn push(&self, frame: [f32; SAMPLES], received: Instant) -> Result<(), String> {
+        let mut pending = self.pending.lock().map_err(|_| "Mic buffer unavailable")?;
+        if pending.len() == PACKETS {
+            pending.pop_front();
+        }
+        pending.push_back((received, frame));
+        Ok(())
+    }
+
     fn render(&self, samples: &mut [f32], now: Instant) {
         // The callback never waits on the producer or a driver. Check the
         // gate after copying too, so a concurrent Stop discards this buffer.
         if !self.gate.stopped.load(Ordering::Acquire) {
             if let Ok(mut queue) = self.ring.try_lock() {
+                // Bounded and preallocated. If the writer is busy, leave
+                // these packets for next time and play what we already have.
+                if let Ok(mut pending) = self.pending.try_lock() {
+                    for (received, frame) in pending.drain(..) {
+                        queue.push(&frame, received);
+                    }
+                }
                 let played = queue.render(samples, now);
                 if !self.gate.stopped.load(Ordering::Acquire) {
                     if played {
@@ -267,13 +295,10 @@ mod tests {
     #[test]
     fn stop_silences_even_a_callback_whose_worker_cannot_close_the_driver() {
         let gate = Arc::new(OutputGate::default());
-        let buffer = OutputBuffer {
-            ring: Mutex::new(Playout::new()),
-            gate: gate.clone(),
-        };
+        let buffer = OutputBuffer::new(gate.clone());
         let now = Instant::now();
         for _ in 0..10 {
-            buffer.ring.lock().unwrap().push(&[0.3; SAMPLES], now);
+            buffer.push([0.3; SAMPLES], now).unwrap();
         }
         let mut out = [0.; SAMPLES];
         let later = now + Duration::from_millis(40);
@@ -289,6 +314,47 @@ mod tests {
             0,
             "the worker has not cleaned up yet"
         );
+    }
+
+    #[test]
+    fn a_busy_packet_writer_cannot_silence_the_next_buffered_callback() {
+        let gate = Arc::new(OutputGate::default());
+        let buffer = OutputBuffer::new(gate.clone());
+        let now = Instant::now();
+        for _ in 0..10 {
+            buffer.push([0.25; SAMPLES], now).unwrap();
+        }
+        let mut out = [0.; 3 * SAMPLES];
+        buffer.render(&mut out, now + Duration::from_millis(40));
+        assert_eq!(out, [0.25; 3 * SAMPLES]);
+        assert!(gate.progressed());
+        let _writer = buffer.pending.lock().unwrap();
+        buffer.render(&mut out, now + Duration::from_millis(70));
+        assert_eq!(out, [0.25; 3 * SAMPLES]);
+        assert!(gate.progressed());
+        gate.stop();
+        buffer.render(&mut out, now + Duration::from_millis(100));
+        assert_eq!(out, [0.; 3 * SAMPLES]);
+        assert!(!gate.progressed());
+    }
+
+    #[test]
+    fn pending_audio_is_bounded_and_keeps_its_original_age() {
+        let gate = Arc::new(OutputGate::default());
+        let buffer = OutputBuffer::new(gate.clone());
+        let now = Instant::now();
+        for n in 1..=PACKETS + 3 {
+            buffer.push([n as f32; SAMPLES], now).unwrap();
+        }
+        {
+            let pending = buffer.pending.lock().unwrap();
+            assert_eq!(pending.len(), PACKETS);
+            assert_eq!(pending.front().unwrap().1[0], 4.);
+        }
+        let mut out = [1.; SAMPLES];
+        buffer.render(&mut out, now + MAX_AGE + Duration::from_millis(1));
+        assert_eq!(out, [0.; SAMPLES]);
+        assert!(!gate.progressed());
     }
 
     #[test]
@@ -345,29 +411,30 @@ mod tests {
     fn steady_speech_stays_continuous_when_audio_clocks_run_apart() {
         // Three minutes in virtual time, enough for a 72 ms mismatch in
         // either direction. Ten packets arrive together every 100 ms.
-        for period_us in [9_996, 10_004] {
-            let mut q = Playout::new();
+        // Also exercise the three-packet callback of the Steam device.
+        for (period_us, packets) in [(9_996, 1), (10_004, 1), (29_988, 3), (30_012, 3)] {
+            let buffer = OutputBuffer::new(Arc::new(OutputGate::default()));
             let start = Instant::now();
             let mut packet_us = 0;
-            let mut out = [0.; SAMPLES];
-            for tick in 0..18_000 {
+            let mut out = vec![0.; SAMPLES * packets];
+            for tick in 0..18_000 / packets as u64 {
                 let us = tick * period_us;
                 if us >= packet_us {
                     let at = start + Duration::from_micros(packet_us);
                     for _ in 0..10 {
-                        q.push(&[0.125; SAMPLES], at);
+                        buffer.push([0.125; SAMPLES], at).unwrap();
                     }
                     packet_us += 100_000;
                 }
-                q.render(&mut out, start + Duration::from_micros(us));
-                if tick >= 5 {
+                buffer.render(&mut out, start + Duration::from_micros(us));
+                if us >= 40_000 {
                     assert!(
                         out.iter().all(|&x| x == 0.125),
                         "{period_us} us at tick {tick}"
                     );
                 }
             }
-            assert!(q.len < 15 * SAMPLES);
+            assert!(buffer.ring.lock().unwrap().len < 15 * SAMPLES);
         }
     }
 
