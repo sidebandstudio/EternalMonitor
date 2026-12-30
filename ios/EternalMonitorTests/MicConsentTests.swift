@@ -1,9 +1,16 @@
+import AVFoundation
 import XCTest
 import os
 @testable import EternalMonitor
 
 @MainActor
 final class MicConsentTests: XCTestCase {
+    func testOriginalSoundKeepsBluetoothHeadphonesAvailableWithoutSelectingTheirMicrophone() {
+        let original = DuplexSession.recordingOptions(voice: false)
+        XCTAssertEqual(original, [.defaultToSpeaker, .allowBluetoothA2DP])
+        XCTAssertEqual(DuplexSession.recordingOptions(voice: true), [.defaultToSpeaker])
+    }
+
     private final class Input {
         var send: ((Data) -> Void)?
         var starts = 0

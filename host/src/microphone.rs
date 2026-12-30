@@ -306,7 +306,10 @@ impl State {
         };
         self.last_audio = Some(now);
         self.cut_off = false;
-        if self.muted {
+        // An idle recheck and playback both need exclusive access to
+        // PortAudio. Keep tracking this share (including Stop), but start
+        // the output and its watchdog only with fresh PCM after the check.
+        if self.muted || self.checking.is_some() {
             return false;
         }
         self.playback
@@ -1023,6 +1026,46 @@ mod tests {
         assert_eq!(s.follow(Some(2), t + CHECK_LASTS / 2), Some(true));
         assert_eq!(s.follow(Some(3), t + CHECK_LASTS), None);
         assert!(s.starts_check(t + CHECK_LASTS));
+    }
+
+    #[test]
+    fn sharing_during_a_device_check_waits_for_fresh_audio_without_an_output_timeout() {
+        for manual in [false, true] {
+            let now = Instant::now();
+            let mut s = ready(7, now);
+            let start = now + CHECK_LASTS;
+            assert!(if manual {
+                s.starts_check_now(start)
+            } else {
+                s.starts_check(start)
+            });
+            assert!(!s.accept(7, 1, PCM, start));
+            assert_eq!(s.status(), Some(Status::Starting));
+            let later = start + OUTPUT_LIMIT + Duration::from_millis(50);
+            assert!(!s.accept(7, 2, PCM, later));
+            assert_eq!(s.follow(Some(7), later), Some(true));
+            assert!(s.playback.is_none() && s.frames.is_empty());
+            s.found(Ok(Found::Ready), later);
+            assert!(!s.accept(7, 2, PCM, later), "already seen during the check");
+            assert!(s.accept(7, 3, PCM, later));
+            assert_eq!(s.frames.len(), 1);
+        }
+    }
+
+    #[test]
+    fn stop_during_a_device_check_discards_audio_until_a_new_share() {
+        let now = Instant::now();
+        let mut s = ready(7, now);
+        assert!(s.starts_check_now(now));
+        assert!(!s.accept(7, 1, PCM, now));
+        s.stop_sharing(now);
+        s.found(Ok(Found::Ready), now);
+        assert!(!s.accept(7, 2, PCM, now));
+        assert_eq!(s.follow(Some(7), now), Some(false));
+        assert!(!s.accept(7, 4, Message::Stop, now));
+        assert!(!s.accept(7, 3, PCM, now));
+        assert!(s.playback.is_none() && s.frames.is_empty());
+        assert!(s.accept(7, 5, PCM, now));
     }
 
     #[test]
