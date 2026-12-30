@@ -48,7 +48,11 @@ final class MicConsentTests: XCTestCase {
         mic.connect(host: id, name: "Same display name", session: session) { [weak self] kind, _ in self?.records.append(kind) }
     }
 
-    private func ready() { mic.hear(Data([1, 1]), received: ProcessInfo.processInfo.systemUptime) }
+    private func ready(stops: UInt32 = 0) {
+        var body = Data([2, 1])
+        withUnsafeBytes(of: stops.littleEndian) { body.append(contentsOf: $0) }
+        mic.hear(body, received: ProcessInfo.processInfo.systemUptime)
+    }
 
     private func until(_ condition: () -> Bool, line: UInt = #line) async throws {
         let limit = ContinuousClock.now + .seconds(4)
@@ -100,7 +104,7 @@ final class MicConsentTests: XCTestCase {
             switch action {
             case "cancel": mic.stop()
             case "disconnect": mic.disconnect()
-            case "lease": mic.hear(Data([1, 0]), received: ProcessInfo.processInfo.systemUptime)
+            case "lease": mic.hear(DisplayMic.withdrawn, received: ProcessInfo.processInfo.systemUptime)
             case "another PC": connect(other)
             default: mic.forgetHosts()
             }
@@ -225,6 +229,52 @@ final class MicConsentTests: XCTestCase {
         XCTAssertFalse(mic.automatic)
         XCTAssertEqual(mic.phase, .off)
         XCTAssertEqual(records, [DisplayMic.pcm, DisplayMic.ended, DisplayMic.pcm, DisplayMic.ended])
+    }
+
+    /// The PC pressed Stop, but switching to USB overtook the old
+    /// connection's unavailable offer. Only the next offer reaches us.
+    func testPCStopCannotBeLostWhenTheCableTakesOver() async throws {
+        connect(first)
+        ready(stops: 42)
+        mic.setAutomatic(true)
+        try await until { mic.phase == .live }
+        mic.disconnect(reconnecting: true)
+        connect(first)
+        ready(stops: 43)
+        ready(stops: 43)
+        XCTAssertTrue(mic.available)
+        XCTAssertTrue(mic.automatic)
+        XCTAssertEqual(mic.phase, .off)
+        XCTAssertEqual(input.starts, 1)
+        mic.startDisplay()
+        try await until { mic.phase == .live }
+        ready(stops: 43)
+        XCTAssertEqual(mic.phase, .live)
+        XCTAssertEqual(input.starts, 2)
+        // A real disconnect ends the pause. This PC can have stopped a
+        // different device while we were away.
+        mic.disconnect()
+        connect(first)
+        ready(stops: 44)
+        try await until { mic.phase == .live }
+    }
+
+    func testReadyAfterAnUnheardPCStopRetiresTheOldInputAndChoice() async throws {
+        connect(first)
+        ready(stops: .max)
+        mic.setAutomatic(true)
+        try await until { mic.phase == .live }
+        let old = try XCTUnwrap(input.send)
+        let oldChoice = mic.offer
+        ready(stops: 0)
+        old(packet)
+        XCTAssertEqual(records, [DisplayMic.ended])
+        XCTAssertNotEqual(mic.offer, oldChoice)
+        XCTAssertEqual(mic.phase, .off)
+        XCTAssertTrue(mic.available)
+        XCTAssertTrue(mic.automatic)
+        ready(stops: 0)
+        XCTAssertEqual(mic.phase, .off)
     }
 
     func testCableTakesOverTheTransportButNeverOverridesStop() async throws {
@@ -358,7 +408,7 @@ final class MicConsentTests: XCTestCase {
         XCTAssertNotEqual(offered, mic.offer)
         mic.setAutomatic(true)
         try await until { mic.phase == .live }
-        mic.hear(Data([1, 1]), received: ProcessInfo.processInfo.systemUptime - DisplayMic.lease + 0.1)
+        mic.hear(Data([2, 1, 0, 0, 0, 0]), received: ProcessInfo.processInfo.systemUptime - DisplayMic.lease + 0.1)
         try await until { mic.phase == .off }
         XCTAssertFalse(mic.available)
         XCTAssertNil(input.send)
@@ -376,12 +426,12 @@ final class MicConsentTests: XCTestCase {
         mic = MicCapture(defaults: UserDefaults(suiteName: suite)!, driver: input.driver, active: { true },
                          permission: { true }, uptime: { now })
         connect(first)
-        mic.hear(Data([1, 1]), received: now)
+        mic.hear(Data([2, 1, 0, 0, 0, 0]), received: now)
         mic.setAutomatic(true)
         try await until { mic.phase == .live }
         // No actor turn for the timer between the missed deadline and renewal.
         now += DisplayMic.lease + 0.1
-        mic.hear(Data([1, 1]), received: now)
+        mic.hear(Data([2, 1, 0, 0, 0, 0]), received: now)
         XCTAssertTrue(mic.available)
         XCTAssertEqual(mic.phase, .off)
         XCTAssertEqual(records, [DisplayMic.ended])

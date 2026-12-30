@@ -14,8 +14,14 @@ pub const STOP: u8 = 0x68;
 pub const CAPABLE: u8 = 0x69;
 pub const SAMPLES: usize = 441;
 
-pub fn offer(available: bool) -> [u8; 2] {
-    [1, u8::from(available)]
+/// Version 2 offers carry the PC's stop count. A cable takeover can lose
+/// the unavailable offer from the old session, but a saved preference must
+/// still wait for a tap when the count changes. The count grants no rights.
+pub const OFFER_VERSION: u8 = 2;
+
+pub fn offer(available: bool, stops: u32) -> [u8; 6] {
+    let [a, b, c, d] = stops.to_le_bytes();
+    [OFFER_VERSION, u8::from(available), a, b, c, d]
 }
 
 #[derive(Debug, PartialEq)]
@@ -33,7 +39,7 @@ pub fn parse(kind: u8, data: &[u8]) -> Option<Message<'_>> {
             Some(Message::Samples(seq, &data[4..]))
         }
         STOP if data == [1] => Some(Message::Stop),
-        CAPABLE if data == [1] => Some(Message::Capable),
+        CAPABLE if data == [OFFER_VERSION] => Some(Message::Capable),
         _ => None,
     }
 }
@@ -56,8 +62,8 @@ mod tests {
             })
             .collect();
         assert_eq!(rows.len(), 5);
-        assert_eq!(rows[0], (OFFER, offer(true).to_vec()));
-        assert_eq!(rows[1], (OFFER, offer(false).to_vec()));
+        assert_eq!(rows[0], (OFFER, offer(true, 0x12345678).to_vec()));
+        assert_eq!(rows[1], (OFFER, offer(false, 0x12345679).to_vec()));
         assert_eq!(parse(rows[2].0, &rows[2].1), Some(Message::Stop));
         let (kind, frame) = &rows[3];
         let pcm: Vec<u8> = (0..SAMPLES as i16)
@@ -70,11 +76,13 @@ mod tests {
         assert_eq!(parse(rows[4].0, &rows[4].1), Some(Message::Capable));
         assert_eq!(parse(*kind, &frame[1..]), None);
         for kind in [STOP, CAPABLE] {
-            for bad in [&[][..], &[0], &[2], &[1, 1]] {
+            for bad in [&[][..], &[0], &[3], &[1, 1], &[2, 0]] {
                 assert_eq!(parse(kind, bad), None);
             }
         }
-        assert_eq!(parse(OFFER, &offer(true)), None);
+        assert_eq!(parse(STOP, &[2]), None);
+        assert_eq!(parse(CAPABLE, &[1]), None);
+        assert_eq!(parse(OFFER, &offer(true, 0)), None);
     }
     /// Every type goes to a device with the right to it, and no older peer
     /// takes one for a message it knows.

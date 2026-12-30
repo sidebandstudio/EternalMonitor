@@ -11,6 +11,8 @@ final class DisplayMic: @unchecked Sendable {
     static let ended: UInt8 = 0x68
     /// Says that this app can send a microphone. Older PCs drop it.
     static let capable: UInt8 = 0x69
+    static let offerVersion: UInt8 = 2
+    static let withdrawn = Data([offerVersion, 0, 0, 0, 0, 0])
     static let lease: TimeInterval = 3
     private struct State {
         var generation: UUID?
@@ -21,9 +23,12 @@ final class DisplayMic: @unchecked Sendable {
     private let enqueue: CameraFeed.Send
     init(send: @escaping CameraFeed.Send) { enqueue = send }
 
-    static func availability(_ body: Data) -> Bool? {
-        guard body.count == 2, body.first == 1, let value = body.last, value <= 1 else { return nil }
-        return value == 1
+    static func availability(_ body: Data) -> (enabled: Bool, stops: UInt32)? {
+        guard body.count == 6, body.first == offerVersion else { return nil }
+        let enabled = body[body.startIndex + 1]
+        guard enabled <= 1 else { return nil }
+        let stops = body.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 2, as: UInt32.self) }
+        return (enabled == 1, UInt32(littleEndian: stops))
     }
 
     static func payload(_ packet: Data, sequence: UInt32) -> Data {
@@ -145,6 +150,9 @@ final class MicCapture: ObservableObject {
     private var computer = ""
     /// A transport change (including a cable taking over) must respect Stop.
     private var pausedHost: String?
+    /// A Stop can miss the old transport entirely. Remember the last
+    /// count across an internal handover, never across a user disconnect.
+    private var lastPCStop: (host: String, count: UInt32)?
     private let defaults: UserDefaults
     private let active: @MainActor () -> Bool
     private let permission: @MainActor () async -> Bool
@@ -179,6 +187,7 @@ final class MicCapture: ObservableObject {
         guard connection != session || hostKey != key else { return }
         disconnect(reconnecting: true)
         if key != pausedHost { pausedHost = nil }
+        if key != lastPCStop?.host { lastPCStop = nil }
         hostKey = key
         computer = name
         connection = session
@@ -196,6 +205,7 @@ final class MicCapture: ObservableObject {
         let keepPause = reconnecting && (awaitingPermission || pausedHost != nil)
         invalidate()
         if !keepPause { pausedHost = nil }
+        if !reconnecting { lastPCStop = nil }
         display = nil
         connection = nil
         hostKey = nil
@@ -242,11 +252,18 @@ final class MicCapture: ObservableObject {
     }
 
     func hear(_ body: Data, received: TimeInterval) {
-        guard let display, let enabled = DisplayMic.availability(body) else { return }
+        guard let display, let hostKey, let status = DisplayMic.availability(body) else { return }
+        if let previous = lastPCStop, previous.host == hostKey, previous.count != status.stops {
+            // The new session may already be ready for a manual start.
+            // Cancel pending consent and never use a saved grant for it.
+            invalidate()
+            pausedHost = hostKey
+        }
+        lastPCStop = (hostKey, status.stops)
         // A blocked main actor can receive a fresh offer before its previous
         // timer runs. A lapse still ends capture and cancels pending consent.
         if available && now >= expires { invalidate() }
-        guard enabled, received + DisplayMic.lease > now else { invalidate(); return }
+        guard status.enabled, received + DisplayMic.lease > now else { invalidate(); return }
         expires = received + DisplayMic.lease
         display.refresh(until: expires)
         if !available { available = true; refreshOffer() }
@@ -415,7 +432,7 @@ extension MicCapture {
         forgetHosts()
         setEnhancement(true)
         connect(host: Data([3]) + Data(repeating: 1, count: 16), name: "STUDIO-PC") { _, _ in }
-        hear(Data([1, 1]), received: now + 3600)
+        hear(Data([DisplayMic.offerVersion, 1, 0, 0, 0, 0]), received: now + 3600)
         if live { startDisplay() }
     }
     #endif

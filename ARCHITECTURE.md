@@ -401,15 +401,22 @@ unsealed connection gets no offer.
 
 | Sealed type | Sender | Body |
 | --- | --- | --- |
-| 0x66 | Windows | Version 1 and availability bit, one byte each, refreshed about once a second |
+| 0x66 | Windows | Version 2 and availability bit, one byte each, then the little-endian u32 PC Stop count, refreshed about once a second |
 | 0x67 | iPad | Little-endian u32 frame count and 441 mono signed little-endian i16 samples at 44.1 kHz |
 | 0x68 | iPad | Version 1, one byte, ends the stream |
-| 0x69 | iPad | Version 1, one byte, says that the app can send a microphone |
+| 0x69 | iPad | Version 2, one byte, says that the app can send a microphone and understands the Stop count |
 
 The iPad repeats 0x69 once a second until the first offer, at most ten times in
 a session. It takes no HELLO2 feature bit, as those are used up. Windows offers
 nothing to a session that has not said it. Both sides drop types they do not know,
 so with an older peer nothing further is sent.
+
+Stop and Pause advance the count even if the device has switched to a cable
+before Windows can withdraw the old offer. The device compares the count
+only for the same paired PC across an internal restart or handover. A change
+ends capture and requires a tap even when the new offer is already available.
+An explicit disconnect clears that comparison. The count never grants consent.
+Both apps must understand version 2 for the microphone to be available.
 
 UDP can deliver records out of order, so samples and stops are ordered by the
 counter of their sealed record, which also covers a hold. Whatever is older than

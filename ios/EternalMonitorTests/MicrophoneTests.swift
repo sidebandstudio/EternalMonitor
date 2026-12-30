@@ -67,12 +67,17 @@ final class MicrophoneTests: XCTestCase {
             withUnsafeBytes(of: Int16((i - 220) * 148).littleEndian) { data.append(contentsOf: $0) }
         }
         let payload = DisplayMic.payload(pcm, sequence: 0x12345678)
-        XCTAssertEqual(lines, [line(DisplayMic.capability, Data([1, 1])), line(DisplayMic.capability, Data([1, 0])),
+        let ready = Data([2, 1, 0x78, 0x56, 0x34, 0x12])
+        let stopped = Data([2, 0, 0x79, 0x56, 0x34, 0x12])
+        XCTAssertEqual(lines, [line(DisplayMic.capability, ready), line(DisplayMic.capability, stopped),
                                line(DisplayMic.ended, Data([1])), line(DisplayMic.pcm, payload),
-                               line(DisplayMic.capable, Data([1]))])
-        XCTAssertEqual(DisplayMic.availability(Data([1, 1])), true)
-        XCTAssertEqual(DisplayMic.availability(Data([1, 0])), false)
-        for bad in [Data(), Data([1]), Data([1, 1, 0]), Data([2, 1]), Data([1, 2])] {
+                               line(DisplayMic.capable, Data([DisplayMic.offerVersion]))])
+        XCTAssertEqual(DisplayMic.availability(ready)?.enabled, true)
+        XCTAssertEqual(DisplayMic.availability(ready)?.stops, 0x12345678)
+        XCTAssertEqual(DisplayMic.availability(stopped)?.enabled, false)
+        XCTAssertEqual(DisplayMic.availability(stopped)?.stops, 0x12345679)
+        for bad in [Data(), Data([1, 1]), Data([2, 1]), Data([1, 1, 0, 0, 0, 0]), Data([2, 2, 0, 0, 0, 0]),
+                    Data(ready.dropLast()), ready + Data([1])] {
             XCTAssertNil(DisplayMic.availability(bad))
         }
     }
@@ -234,7 +239,7 @@ final class MicrophoneTests: XCTestCase {
             mic.connect(host: Data([3]) + Data(repeating: 1, count: 16), name: "Private") { tag, _ in
                 self.sent.append(tag)
             }
-            mic.hear(Data([1, 1]), received: ProcessInfo.processInfo.systemUptime)
+            mic.hear(Data([2, 1, 0, 0, 0, 0]), received: ProcessInfo.processInfo.systemUptime)
             if automatic { mic.setAutomatic(true) } else { mic.startDisplay() }
             try await settle(mic)
             XCTAssertEqual(mic.phase, phase)
@@ -255,7 +260,7 @@ final class MicrophoneTests: XCTestCase {
         let silent = Data(repeating: 0, count: 882)
         let offered = mic.offer
         func hear(_ on: UInt8, ago: TimeInterval = 0) {
-            mic.hear(Data([1, on]), received: ProcessInfo.processInfo.systemUptime - ago)
+            mic.hear(Data([2, on, 0, 0, 0, 0]), received: ProcessInfo.processInfo.systemUptime - ago)
         }
         spy.writes.first?(silent)
         hear(0)
