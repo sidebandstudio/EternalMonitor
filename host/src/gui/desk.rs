@@ -28,7 +28,7 @@ pub(super) const CANVAS: Vec2 = vec2(702.0, 252.0);
 /// The scale above other content, where the names are left out.
 pub(super) const SMALL_DESK: f32 = 0.62;
 /// The edge of the QR code's white tile.
-const CODE: f32 = 172.0;
+pub(super) const CODE: f32 = 172.0;
 /// How long the screens take to get where they go.
 const MOVE: f32 = 0.24;
 const FADE: f32 = 0.14;
@@ -43,7 +43,7 @@ const DASHES: Color32 = Color32::from_rgb(74, 75, 82);
 #[derive(Clone, Copy)]
 pub(super) enum Shows<'a> {
     /// The QR code an iPad scans.
-    Code(Option<&'a QrCode>),
+    Code(Option<&'a PairingCode>),
     /// A dashed outline: an iPad this PC knows, not connected.
     Outline,
     /// The iPad, without a picture yet.
@@ -79,19 +79,19 @@ pub(super) struct Desk<'a> {
     /// A warning mark: between the two when the iPad can't connect, on the
     /// iPad when it doesn't show what it should.
     pub mark: Option<Mark>,
-    /// The monitors a graphics tablet can draw on. Empty where there is
+    /// The monitors available to Mirror or Graphics tablet. Empty where there is
     /// nothing to choose.
     pub monitors: &'a [Monitor],
 }
 
-/// A monitor the user can click to draw on it.
+/// A monitor the user can select.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Monitor {
     /// As [`Screen::id`].
     pub id: (u64, u32),
     pub name: String,
     pub size: (i32, i32),
-    /// The iPad draws on it.
+    /// The selected monitor.
     pub chosen: bool,
 }
 
@@ -487,7 +487,7 @@ pub(super) struct Shown {
     pub put: Option<Side>,
     /// The user wants to rename the PC: what they clicked.
     pub rename: Option<Id>,
-    /// The monitor the user wants to draw on.
+    /// The monitor the user picked.
     pub picked: Option<(u64, u32)>,
 }
 
@@ -572,14 +572,12 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Shown {
             .iter()
             .any(|other| other.to.top() >= monitor.to.bottom() - 1.0);
         paint_monitor(&painter, rect, scale, lowest);
-        if !matches!(desk.shows, Shows::Drawing) {
-            continue;
-        }
+        let drawing = matches!(desk.shows, Shows::Drawing);
         if let Some(choice) = choice(n) {
-            if choose_monitor(ui, &painter, id, choice, rect, scale) {
+            if choose_monitor(ui, &painter, id, choice, rect, scale, drawing) {
                 picked = Some(choice.id);
             }
-        } else {
+        } else if drawing {
             paint_pen(&painter, rect.shrink(4.0 * scale), scale, 1.0);
         }
     }
@@ -667,8 +665,7 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Shown {
     }
 }
 
-/// A monitor the iPad can draw on: the chosen one has the pen's line and
-/// the iPad's ring. Whether it was clicked.
+/// The same radio button for both modes. Only a graphics tablet draws on it.
 fn choose_monitor(
     ui: &Ui,
     painter: &Painter,
@@ -676,6 +673,7 @@ fn choose_monitor(
     monitor: &Monitor,
     rect: Rect,
     scale: f32,
+    drawing: bool,
 ) -> bool {
     let response = ui.interact(rect, id.with(("monitor", monitor.id)), Sense::click());
     let animate = |name: &str, on| {
@@ -689,9 +687,11 @@ fn choose_monitor(
     let shade = 0.5 * (1.0 - chosen) * (1.0 - 0.6 * hover);
     let screen = rect.shrink(4.0 * scale);
     painter.rect_filled(screen, 3.0 * scale, Color32::BLACK.gamma_multiply(shade));
-    // Over the name.
-    let drawn = Rect::from_min_max(screen.min, screen.max - vec2(0.0, 22.0 * scale));
-    paint_pen(painter, drawn, scale, chosen);
+    if drawing {
+        // Over the name.
+        let drawn = Rect::from_min_max(screen.min, screen.max - vec2(0.0, 22.0 * scale));
+        paint_pen(painter, drawn, scale, chosen);
+    }
     let ring = BORDER_STRONG
         .lerp_to_gamma(TEXT_MUTED, hover)
         .lerp_to_gamma(ACCENT, chosen);
@@ -1144,9 +1144,13 @@ fn paint_ipad(
                     paint_second(painter, screen, zoom);
                 }
                 Shows::Mirror => {
-                    let main = around(&monitors(desk.screens));
                     let inner = rect.shrink(5.0 * scale);
-                    let shape = main.width() / main.height();
+                    let shape = if let Some(selected) = desk.monitors.iter().find(|m| m.chosen) {
+                        selected.size.0 as f32 / selected.size.1 as f32
+                    } else {
+                        let main = around(&monitors(desk.screens));
+                        main.width() / main.height()
+                    };
                     let size = if shape > inner.width() / inner.height() {
                         vec2(inner.width(), inner.width() / shape)
                     } else {
@@ -1180,6 +1184,7 @@ fn paint_ipad(
     if code > 0.0 {
         painter.rect_filled(rect, 6.0 * scale, Color32::WHITE.gamma_multiply(code));
         if let Shows::Code(Some(qr)) = desk.shows {
+            let qr = qr.for_tile(rect.width(), ui.ctx().pixels_per_point());
             paint_code(ui, painter, rect, qr, code);
         } else if matches!(desk.shows, Shows::Code(None)) {
             icons::paint(
@@ -1217,16 +1222,55 @@ pub(super) fn portrait(ui: &Ui, rect: Rect, screens: &[Screen], shows: Shows<'_>
     paint_ipad(ui, ui.painter(), id, &desk, rect, 0.7, live, false);
 }
 
+/// Cache both links so resizing the desk doesn't encode a QR every frame.
+pub(super) struct PairingCode {
+    primary: QrCode,
+    alternatives: Option<QrCode>,
+    compact: Option<QrCode>,
+}
+
+impl PairingCode {
+    pub(super) fn new(link: &str, primary_len: usize) -> qrcode::QrResult<Self> {
+        let base = &link.as_bytes()[..primary_len];
+        let primary = QrCode::new(base)?;
+        let alternatives = (link.len() > primary_len)
+            .then(|| QrCode::new(link.as_bytes()).ok())
+            .flatten();
+        // Even a single long invitation can be dense on the shortest desk.
+        // Keep the usual correction level whenever the original matrix fits.
+        let compact = (module_pixels(CODE * 0.8, 1.0, primary.width()) < 2.0)
+            .then(|| QrCode::with_error_correction_level(base, qrcode::EcLevel::L).ok())
+            .flatten();
+        Ok(Self {
+            primary,
+            alternatives,
+            compact,
+        })
+    }
+
+    pub(super) fn for_tile(&self, width: f32, pixels: f32) -> &QrCode {
+        self.alternatives
+            .iter()
+            .chain([&self.primary])
+            .chain(&self.compact)
+            .find(|qr| module_pixels(width, pixels, qr.width()) >= 2.0)
+            .unwrap_or(&self.primary)
+    }
+}
+
+pub(super) fn module_pixels(tile: f32, pixels: f32, width: usize) -> f32 {
+    let quiet = tile * 11.0 / CODE;
+    ((tile - 2.0 * quiet) * pixels / width as f32)
+        .floor()
+        .max(1.0)
+}
+
 /// The code's squares on whole pixels, so a camera sees sharp edges.
 /// How wide one of them is.
 pub(super) fn paint_code(ui: &Ui, painter: &Painter, tile: Rect, qr: &QrCode, shown: f32) -> f32 {
     let pixels = ui.ctx().pixels_per_point();
     let width = qr.width();
-    let quiet = tile.width() * 11.0 / CODE;
-    let square = ((tile.width() - 2.0 * quiet) * pixels / width as f32)
-        .floor()
-        .max(1.0)
-        / pixels;
+    let square = module_pixels(tile.width(), pixels, width) / pixels;
     let corner = tile.center() - Vec2::splat(square * width as f32 / 2.0);
     let corner = pos2(
         (corner.x * pixels).round() / pixels,

@@ -1,25 +1,18 @@
-//! The browser viewer: view and control this PC from a browser on the same
-//! network, over WebRTC. Built only with the `browser-viewer` feature.
-//!
-//! ```text
-//! browser ── HTTP ──▶ server ── offer ──▶ peer (WebRTC, one a browser)
-//!                                           │  login, then
-//!                                           ▼
-//!                       session ◀──▶ transport::browser ◀──▶ the host's session
-//! ```
-//!
-//! [`server`] gives out the page and answers its offers. [`peer`] is one
-//! browser's connection. [`session`] logs it in and carries pictures, audio,
-//! input and reports between it and the transport, where it is a client like
-//! any iPad, but always a paired one. The rest are the parts of that which
-//! can be tested alone.
+//! View this PC over WebRTC. The hosted page and PC exchange their session
+//! descriptions through the relay. The test harness can also serve local files.
 
+mod door;
+mod relay;
+mod saved;
+pub use door::{Door, Invitation};
+pub use saved::SavedBrowser;
 mod audio;
 mod input;
 mod limits;
 mod login;
 mod peer;
 mod report;
+#[cfg(feature = "test-hooks")]
 mod server;
 mod session;
 mod video;
@@ -29,6 +22,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(feature = "test-hooks")]
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
 use tokio::sync::{mpsc, watch};
@@ -46,7 +40,7 @@ pub const SETUP_THREAD: &str = "browser-setup";
 pub const VIEW_THREAD: &str = "browser-view";
 
 /// The libraries whose log lines can quote what a browser sent.
-const QUOTING: [&str; 7] = [
+const QUOTING: [&str; 10] = [
     "str0m",
     "str0m_proto",
     "is",
@@ -54,6 +48,9 @@ const QUOTING: [&str; 7] = [
     "sctp_proto",
     "hyper",
     "hyper_util",
+    "ureq",
+    "ureq_proto",
+    "rustls",
 ];
 
 /// Whether a log line may be kept. Those libraries' never are, at any level
@@ -76,11 +73,24 @@ pub struct BrowserViewer {
 }
 
 impl BrowserViewer {
-    /// Starts serving the page on `port` of the network the stream uses.
+    /// The local test harness.
+    #[cfg(feature = "test-hooks")]
     pub fn start(port: u16, shared: SharedControl) -> io::Result<Self> {
+        Self::launch(port, shared, None)
+    }
+
+    /// A local relay for the integration test, with a fresh in-memory book.
+    #[cfg(feature = "test-hooks")]
+    pub fn test_relay(port: u16, shared: SharedControl) -> io::Result<Self> {
+        Self::launch(0, shared, Some(format!("http://127.0.0.1:{port}")))
+    }
+
+    fn launch(port: u16, shared: SharedControl, origin: Option<String>) -> io::Result<Self> {
         let setup = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
-            .max_blocking_threads(1)
+            // Two listeners and a short request to release a long poll
+            // when the list of remembered browsers changes.
+            .max_blocking_threads(3)
             .thread_name(SETUP_THREAD)
             .on_thread_start(step_back)
             .enable_all()
@@ -96,8 +106,7 @@ impl BrowserViewer {
         let views = views.build()?;
 
         let ip = crate::network::listen_ip_now(&shared.listen_on.lock());
-        let listener = setup.block_on(TcpListener::bind((IpAddr::V4(ip), port)))?;
-        let address = listener.local_addr()?;
+        let address = SocketAddr::from((IpAddr::V4(ip), port));
         let (serving, following) = watch::channel(Some(ip));
         let serving = Arc::new(serving);
         let (held, running) = mpsc::channel(1);
@@ -107,9 +116,23 @@ impl BrowserViewer {
             views: views.handle().clone(),
             _running: held,
         };
-        let server = server::Server::new(context, Arc::clone(&serving));
-        setup.spawn(server.run(listener));
-        info!(%address, "Browser viewer ready");
+        let address = match origin {
+            Some(origin) => {
+                setup.spawn(relay::run(origin, context, Arc::clone(&serving)));
+                address
+            }
+            #[cfg(feature = "test-hooks")]
+            None => {
+                let listener = setup.block_on(TcpListener::bind(address))?;
+                let address = listener.local_addr()?;
+                let server = server::Server::new(context, Arc::clone(&serving));
+                setup.spawn(server.run(listener));
+                address
+            }
+            #[cfg(not(feature = "test-hooks"))]
+            None => return Err(io::ErrorKind::InvalidInput.into()),
+        };
+        info!("Browser viewer ready");
         Ok(Self {
             setup,
             views,
@@ -122,27 +145,20 @@ impl BrowserViewer {
     /// Starts the viewer for the app. It is an extra: whatever keeps it from
     /// starting is logged, and the app runs without it.
     pub fn start_for_app(shared: SharedControl) -> Option<Self> {
-        let port = match std::env::var("ETERNAL_BROWSER_PORT") {
-            Ok(port) => port.trim().parse(),
-            Err(_) => Ok(DEFAULT_PORT),
-        };
-        let started = match port {
-            Ok(port) => Self::start(port, shared).map_err(|error| (port, error)),
-            Err(error) => Err((0, io::Error::new(io::ErrorKind::InvalidInput, error))),
-        };
-        match started {
-            Ok(viewer) => Some(viewer),
-            Err((port, error)) => {
-                let in_use = error.kind() == io::ErrorKind::AddrInUse;
-                warn!(
-                    port,
-                    %error,
-                    in_use,
-                    "The browser viewer is off until EternalMonitor starts again; everything else works"
-                );
-                None
-            }
+        #[cfg(feature = "test-hooks")]
+        if let Ok(port) = std::env::var("ETERNAL_BROWSER_PORT") {
+            return match Self::start(port.trim().parse().ok()?, shared) {
+                Ok(viewer) => Some(viewer),
+                Err(error) => {
+                    let in_use = error.kind() == io::ErrorKind::AddrInUse;
+                    warn!(%error, in_use, "The browser viewer is off until EternalMonitor starts again; everything else works");
+                    None
+                }
+            };
         }
+        let door = shared.pairing.lock().browser_door();
+        door.open_book();
+        Self::launch(0, shared, Some(relay::origin()?)).ok()
     }
 
     /// Where the page is served.

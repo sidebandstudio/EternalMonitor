@@ -24,6 +24,9 @@ struct ConnectView: View {
     @AppStorage("didSeeOnboarding") private var didSeeOnboarding = false
     /// The user opened the screen for an address.
     @State private var typesAddress = false
+    /// Keep a new listing through this wait only, even if the next try uses the same address.
+    @State private var appearedDuringAttempt: UUID?
+    @State private var listingRetry: UUID?
     /// The user has no app on the computer yet.
     @State private var getsApp = false
     /// The PCs shown when "It isn't here" was tapped. A new one brings
@@ -154,14 +157,35 @@ struct ConnectView: View {
             offerOldPC()
         }
         .onDisappear {
+            connectionManager.stopCardSearch()
             scanner.stopScan()
             oldPC.close()
         }
         .onChange(of: didSeeOnboarding) { _, _ in search(); offerOldPC() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { search() } else if phase == .background { scanner.stopScan() }
+            if phase == .active { search() } else if phase == .background {
+                appearedDuringAttempt = nil
+                scanner.stopScan()
+            }
         }
-        .onChange(of: scanner.hosts) { _, _ in offerOldPC() }
+        .onChange(of: scanner.hosts) { before, hosts in
+            offerOldPC()
+            // A newly opened app at the exact address the person entered.
+            // A different PC always needs a tap, even when it is the only one.
+            guard Self.justAppeared(connectionManager.debugState, before: before, now: hosts,
+                                    expectedName: connectionManager.attemptPCName) else { return }
+            if connectionManager.state == .connecting {
+                appearedDuringAttempt = connectionManager.debugState.attemptID
+            } else {
+                retryNewListing()
+            }
+        }
+        .onChange(of: connectionManager.problem) { _, problem in
+            guard let attempt = appearedDuringAttempt, problem == .noReply(usb: false) else { return }
+            appearedDuringAttempt = nil
+            guard attempt == connectionManager.debugState.attemptID else { return }
+            retryNewListing()
+        }
         .task(id: scanner.searchProblem) {
             // Bonjour stops when it fails. Local Network off waits for a
             // visit to Settings instead.
@@ -178,6 +202,28 @@ struct ConnectView: View {
             didSeeOnboarding = true
         }
         .onChange(of: connectionManager.hostInfo == nil) { _, waiting in if !waiting { typesAddress = false } }
+    }
+
+    private func retryNewListing() {
+        let manager = connectionManager
+        guard scenePhase == .active, !showSettings, !showQRScanner, help == nil, feedback == nil,
+              manager.state == .disconnected, manager.problem == .noReply(usb: false),
+              manager.firstContact, settings.autoReconnect, !typesAddress, manager.cableWait == nil,
+              manager.debugState.attemptID != listingRetry,
+              Self.justAppeared(manager.debugState, before: [], now: scanner.hosts,
+                                expectedName: manager.attemptPCName) else { return }
+        manager.retry()
+        listingRetry = manager.debugState.attemptID
+    }
+
+    static func justAppeared(_ tried: ConnectionDebugState, before: [DiscoveredHost], now: [DiscoveredHost],
+                             expectedName: String? = nil) -> Bool {
+        func matches(_ pc: DiscoveredHost) -> Bool {
+            pc.port == tried.port && pc.endpoints.contains { $0.address == tried.host }
+        }
+        let matching = now.filter(matches)
+        guard !before.contains(where: matches), matching.count == 1 else { return false }
+        return expectedName == nil || matching[0].pcName == expectedName
     }
 
     // MARK: - Which screen
@@ -230,8 +276,13 @@ struct ConnectView: View {
         let manager = connectionManager
         switch facts.obstacle {
         case .problem(let problem)?:
+            if problem == .noReply(usb: false), scanner.searchProblem == .localNetworkOff {
+                return Trouble(.localNetworkBlocked)
+            }
+            let first = manager.firstContact && scanner.hosts.isEmpty
             return Trouble(problem, help: manager.connectionHelp, pc: manager.attemptComputer,
-                           known: manager.attemptPCKnown || manager.lostPC != nil, comesBack: manager.comesBack(after: problem),
+                           known: manager.attemptPCKnown || manager.lostPC != nil, firstTry: first, wake: manager.wakeState,
+                           onlyDeck: manager.sessionWantsOnlyDeck, comesBack: manager.comesBack(after: problem),
                            tryAgain: manager.needsTryAgain,
                            cable: manager.transportMode == "USB", again: manager.noPictureAgain,
                            isPrivate: !manager.attemptPrivatePCs.isEmpty)
@@ -299,7 +350,8 @@ struct ConnectView: View {
         }
         address.host = host
         address.port = String(pc.port)
-        connectionManager.connect(host: host, port: pc.port, found: pc.service != nil, name: pc.name)
+        connectionManager.connect(host: host, port: pc.port, found: pc.service != nil, name: pc.name,
+                                  alternatives: scanner.hosts.first { $0.id == pc.id }?.alternatives ?? [])
     }
 
     private func connect(to host: String, port: UInt16) {
@@ -315,7 +367,7 @@ struct ConnectView: View {
         case .success(let target):
             address.host = target.host
             address.port = String(target.port)
-            connectionManager.connect(host: target.host, port: target.port, token: target.token, scan: target.scan)
+            connectionManager.connect(host: target.host, port: target.port, token: target.token, scan: target.scan, alternatives: target.alternatives)
         case .failure(let error):
             connectionManager.reportQRFailure(error)
         }
@@ -344,23 +396,35 @@ struct ConnectView: View {
     // MARK: - Trouble
 
     private func troubleScreen(_ trouble: Trouble) -> some View {
-        TroubleScreen(trouble: trouble, other: otherPC, connect: { pc in
+        TroubleScreen(trouble: trouble, failedAddress: connectionManager.failedAddress, other: otherPC, connect: { pc in
             goHome()
             connect(to: pc)
         }, act: act, useCable: useCable, help: getHelp)
+        .simultaneousGesture(TapGesture().onEnded { connectionManager.stopCardSearch() })
     }
 
     /// A PC on this Wi-Fi that is ready, other than the one in trouble.
     private var otherPC: HomePC? {
-        pcs.first { $0.service != nil && $0.host != nil && $0.name != connectionManager.attemptPCName }
+        let manager = connectionManager
+        let tried = manager.debugState
+        let nearby = pcs.filter { $0.service != nil && $0.host != nil && $0.name != manager.attemptPCName
+            && ($0.host != tried.host || $0.port != tried.port) }
+        if manager.attemptPCName != nil, manager.attemptPCKnown { return nearby.first }
+        guard manager.problem == .noReply(usb: false), scanner.claims.count == 1,
+              manager.connectionHelp != .visible, scanner.searchProblem == nil else { return nil }
+        return nearby.first
     }
 
     private func getHelp() {
+        connectionManager.stopCardSearch()
         help = HelpRequest(problem: trouble?.title.english, context: connectionManager.feedbackContext)
     }
 
     private func act(_ action: Trouble.Action) {
+        connectionManager.stopCardSearch()
         switch action {
+        case .wake: connectionManager.wake()
+        case .enableInput: connectionManager.enableTabletInput(settings)
         case .retry: connectionManager.retry()
         case .useCable: useCable()
         // The search shows the computer, if this Wi-Fi has it.
@@ -402,7 +466,10 @@ struct ConnectView: View {
             }
             Spacer()
             if [.looking, .pcs, .none, .blocked, .trouble].contains(screen) {
-                CornerButton(symbol: "gearshape", label: L("Settings"), id: "settings.button") { showSettings = true }
+                CornerButton(symbol: "gearshape", label: L("Settings"), id: "settings.button") {
+                    connectionManager.stopCardSearch()
+                    showSettings = true
+                }
             }
         }
         .padding(.horizontal, 20)

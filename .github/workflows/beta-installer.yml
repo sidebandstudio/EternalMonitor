@@ -227,7 +227,9 @@ jobs:
               "build\out\EternalMonitor-Setup.exe",
               "build\installer-staging\EternalMonitor-host.exe",
               "build\installer-staging\EternalMonitor-updater.exe")
-          # A source branch from before the camera has no DLL.
+          # An older source branch has no display helper or camera.
+          $files += Get-ChildItem "build\installer-staging\EternalMonitor-vdd.exe" -ErrorAction SilentlyContinue |
+              ForEach-Object FullName
           $files += Get-ChildItem "build\installer-staging\camera" -Filter *.dll -ErrorAction SilentlyContinue |
               ForEach-Object FullName
           foreach ($file in $files) {

@@ -453,8 +453,82 @@ final class ChangingTheScreenTests: XCTestCase {
         try await assertNothingCoversTheEnd("update") { _, host in host.sendBye(.hostShuttingDown) }
     }
 
+    func testARestartDuringAModeChangeKeepsOnlyTheModeCover() async throws {
+        enum Result: CaseIterable { case picture, timeout, goodbye, quiet, cancel }
+        for result in Result.allCases {
+            let host = FakeUDPHost()
+            let manager = try await streamWhileTheModeChanges(host, chosenHere: true)
+            let session = try XCTUnwrap(manager.hostInfo?.sessionId)
+            let pulses = Task.detached {
+                while !Task.isCancelled {
+                    host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
+                    try? await Task.sleep(for: .milliseconds(350))
+                }
+            }
+            defer { pulses.cancel(); manager.cancel() }
+            let start = ProcessInfo.processInfo.systemUptime
+            host.sendFrame(Data([0, 0, 0, 1, 0x65, 0x80]), seq: 100, isKeyframe: true)
+            try await until("held through the decoder deadline", seconds: 8) {
+                (manager.videoDecoder?.keyframeWaitUs ?? 0) > 5_500_000 || manager.state != .connected
+            }
+            XCTAssertEqual(manager.state, .connected)
+            XCTAssertEqual(manager.modeOnItsWay, .secondScreen)
+            XCTAssertFalse(manager.holdsPicture)
+            if result != .timeout { pulses.cancel(); await pulses.value }
+            switch result {
+            case .picture:
+                host.sendScreen(Self.state(.secondScreen, handled: 1), seq: 12)
+                host.sendHeartbeat()
+                host.sendFrame(try FakeUDPHost.keyframe(), seq: 101, isKeyframe: true)
+                try await until("new mode and picture") {
+                    manager.modeOnItsWay == nil && manager.videoDecoder?.keyframeWaitUs == nil && !manager.pcRestarting
+                }
+                let replies = Task.detached {
+                    while !Task.isCancelled {
+                        host.sendHeartbeat()
+                        try? await Task.sleep(for: .milliseconds(350))
+                    }
+                }
+                defer { replies.cancel() }
+                try await until("past the original deadline") { ProcessInfo.processInfo.systemUptime - start > 11 }
+                XCTAssertEqual(manager.state, .connected)
+                XCTAssertEqual(manager.hostInfo?.sessionId, session)
+            case .goodbye, .quiet:
+                if result == .goodbye { host.sendBye(.error) }
+                try await until("mode handshake", seconds: 6) { manager.state != .connected }
+                XCTAssertEqual(manager.modeOnItsWay, .secondScreen)
+                try await answer(manager, host)
+                host.sendScreen(Self.state(.secondScreen, handled: 1), seq: 13)
+                try await until("finished mode") { manager.modeOnItsWay == nil }
+                XCTAssertEqual(manager.state, .connected)
+            case .cancel:
+                manager.cancel()
+                XCTAssertNil(manager.modeOnItsWay)
+                XCTAssertEqual(manager.state, .disconnected)
+            case .timeout:
+                try await until("restart timeout", seconds: 7) { manager.state != .connected }
+                XCTAssertGreaterThan(ProcessInfo.processInfo.systemUptime - start, 9.5)
+                XCTAssertNil(manager.modeOnItsWay)
+                XCTAssertFalse(manager.holdsPicture)
+            }
+        }
+    }
+
+    /// The PC goes on answering, but no picture of its can be shown.
     func testAPictureThatStallsIsNotCovered() async throws {
-        try await assertNothingCoversTheEnd("stall") { manager, _ in manager.videoDecoder?.onStalled?() }
+        try await assertNothingCoversTheEnd("stall") { manager, host in
+            let answers = Task.detached {
+                while !Task.isCancelled {
+                    host.sendHeartbeat()
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+            defer { answers.cancel() }
+            let broken = Date()
+            host.sendFrame(Data([0, 0, 0, 1, 0x65, 0x80]), seq: 100, isKeyframe: true)
+            try await self.until("the picture is given up") { manager.state != .connected }
+            XCTAssertGreaterThan(Date().timeIntervalSince(broken), 4.5, "it ended for another reason")
+        }
     }
 
     /// The iPad is locked and opened again, with resuming on and off.

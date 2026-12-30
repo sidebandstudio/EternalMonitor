@@ -11,7 +11,6 @@ use eframe::egui::{
 };
 use eternal_wire::v2::control::{FEATURE_DECK, FEATURE_SCREEN_CONTROLS};
 use eternal_wire::v3::Zeroizing;
-use qrcode::QrCode;
 use tracing::warn;
 
 use super::connection_check::{Action, InTheWay};
@@ -90,7 +89,7 @@ pub(super) struct Home {
     pub(super) naming: Option<Naming>,
     /// When the name was last changed there.
     pub(super) renamed: Option<f64>,
-    qr: Option<(Zeroizing<String>, QrCode)>,
+    qr: Option<(Zeroizing<String>, desk::PairingCode)>,
     room: Option<Room>,
     /// The height from the desk to the end of the row with "Disconnect", as
     /// last drawn.
@@ -308,6 +307,36 @@ fn link(address: &str, shared: &SharedControl) -> Result<Zeroizing<String>, getr
     Ok(link)
 }
 
+/// Earlier readers stop after the pairing fields. Keep those bytes in
+/// zeroizing storage even when the link grows.
+fn with_alternates(
+    link: Zeroizing<String>,
+    address: &str,
+    cards: &[std::net::Ipv4Addr],
+) -> Zeroizing<String> {
+    let Ok(shown) = address.parse::<std::net::SocketAddrV4>() else {
+        return link;
+    };
+    if !cards.contains(shown.ip()) {
+        return link;
+    }
+    let extra = cards
+        .iter()
+        .filter(|ip| *ip != shown.ip() && ip.is_private())
+        .take(3)
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    if extra.is_empty() {
+        return link;
+    }
+    let mut result = Zeroizing::new(String::with_capacity(link.len() + 5 + extra.len()));
+    result.push_str(&link);
+    result.push_str(if link.contains('?') { "&alt=" } else { "?alt=" });
+    result.push_str(&extra);
+    result
+}
+
 /// Why Mirror leaves bars, or what Fill trims, from the shapes of both
 /// screens.
 fn mirror_text(platform: Platform, pc: (u32, u32), ipad: (u16, u16), fills: bool) -> &'static str {
@@ -364,14 +393,20 @@ impl AnalyzerApp {
         let top = ui.cursor().top();
         if !first {
             self.notices(ui, snap);
-            self.ipad_update_notice(ui, client);
-            self.feedback_ask_card(ui, client);
+            if !client.on_browser() {
+                self.ipad_update_notice(ui, client);
+                self.feedback_ask_card(ui, client);
+            }
             self.camera_card(ui);
         }
         // Without it a first start can stand still here.
         self.older_ipad_card(ui, &stage);
         if !first {
-            self.another_card(ui, &stage);
+            if client.on_browser() {
+                i18n::about_device(Device::Either, || self.another_card(ui, &stage));
+            } else {
+                self.another_card(ui, &stage);
+            }
         }
         let cards = ui.cursor().top() - top;
         self.star.notice |= cards > 0.0;
@@ -402,7 +437,9 @@ impl AnalyzerApp {
                 }
                 Stage::Starting(pace, late) => {
                     self.starting(ui, *pace, *late);
-                    self.ipad_settings_foot(ui);
+                    if !client.on_browser() {
+                        self.ipad_settings_foot(ui);
+                    }
                 }
                 Stage::Live => {
                     if let Some(info) = &client.info {
@@ -462,7 +499,7 @@ impl AnalyzerApp {
             asking.as_deref(),
             now,
         );
-        if let Some(info) = &client.info {
+        if let Some(info) = client.info.as_ref().filter(|_| !client.on_browser()) {
             self.remember_ipad(info);
         }
         stage
@@ -527,15 +564,19 @@ impl AnalyzerApp {
     /// network that may still be coming up, or an iPad that is locked.
     pub(super) fn home_warns(&self, snap: &StatsSnapshot, client: &ClientSnapshot) -> bool {
         self.in_the_way(snap, client).is_some_and(|way| {
-            !matches!(
-                way.action,
-                Action::Start | Action::Network | Action::Cable { fix: false }
-            )
+            // A possible firewall issue or a missing announcement must
+            // not open the window at sign-in while Windows starts up.
+            match way.action {
+                Action::Start | Action::Network | Action::Cable { fix: false } | Action::Scan => {
+                    false
+                }
+                Action::Firewall(_) | Action::Security => !way.still_connects,
+                _ => true,
+            }
         }) || client.viewer().is_some()
             && match self.screen_mode() {
                 ScreenMode::Second => self.second_screen_problem().is_some(),
-                ScreenMode::Tablet => self.tablet_monitors().gone,
-                ScreenMode::Mirror => false,
+                mode => self.monitor_choices(mode).gone,
             }
     }
 
@@ -602,7 +643,7 @@ impl AnalyzerApp {
     /// Whether the device in use is an iPhone, or the one waited for. `None`
     /// while it can't be known.
     pub(super) fn awaits_iphone(&self, client: &ClientSnapshot) -> Option<bool> {
-        if let Some(info) = &client.info {
+        if let Some(info) = client.info.as_ref().filter(|_| !client.on_browser()) {
             return Some(info.is_iphone());
         }
         let session = self.control.shared.session.lock();
@@ -699,7 +740,13 @@ impl AnalyzerApp {
         let disconnected = *stage == Stage::Waiting && self.disconnected(snap);
         let small = scale == desk::SMALL_DESK;
         // Too small a code to scan.
-        let outline = expected.is_some() || disconnected || small;
+        let needs_code = way.is_some_and(|w| {
+            matches!(
+                w.action,
+                Action::Scan | Action::Firewall(_) | Action::Security
+            )
+        });
+        let outline = (expected.is_some() && !needs_code) || disconnected || small;
         let blocked = way.filter(|way| !way.still_connects);
         if *stage == Stage::Waiting && blocked.is_none() && !outline {
             self.encode_qr(snap);
@@ -751,7 +798,11 @@ impl AnalyzerApp {
         });
 
         let state = StreamState::of(snap, client);
-        let monitor_gone = mode == ScreenMode::Tablet && !only_deck && self.tablet_monitors().gone;
+        let monitors = if matches!(shows, Shows::Drawing | Shows::Mirror) {
+            self.monitor_choices(mode)
+        } else {
+            Default::default()
+        };
         // "Fix it" can do something about it on a PC.
         let freezing = platform == Platform::Windows && self.fix.freezes().is_some();
         let (status, status_color, status_dot) = match stage {
@@ -761,9 +812,10 @@ impl AnalyzerApp {
             Stage::Live if only_deck => (tr("Connected over Wi-Fi"), ACCENT, Dot::Live),
             Stage::Live if denied.is_some() => (tr("Screen Recording is off"), WARNING, Dot::Idle),
             Stage::Live if failed => (tr("Mirroring for now"), WARNING, Dot::Idle),
-            Stage::Live if monitor_gone => (tr("Monitor not connected"), WARNING, Dot::Idle),
+            Stage::Live if monitors.gone => (tr("Monitor not connected"), WARNING, Dot::Idle),
             Stage::Live if state == StreamState::Paused => (tr("Paused"), WARNING, Dot::Idle),
             Stage::Live if freezing => (tr("Picture keeps freezing"), WARNING, Dot::Idle),
+            Stage::Live if client.on_browser() => (tr("Connected"), ACCENT, Dot::Live),
             Stage::Live if client.on_usb() => (tr("Connected by cable"), ACCENT, Dot::Live),
             Stage::Live if arriving => (tr("Moving to the cable"), ACCENT, Dot::Live),
             Stage::Live => (tr("Connected over Wi-Fi"), ACCENT, Dot::Live),
@@ -777,11 +829,6 @@ impl AnalyzerApp {
             },
         };
         let screens = shared.desk.screens();
-        let monitors = if matches!(shows, Shows::Drawing) && !small {
-            self.tablet_monitors()
-        } else {
-            Default::default()
-        };
         let pc = shared.computer.shown();
         let mut names = vec![pc.as_str(), &ipad];
         names.extend(monitors.choices.iter().map(|choice| choice.name.as_str()));
@@ -814,7 +861,7 @@ impl AnalyzerApp {
                     Stage::Live if failed || denied.is_some() || freezing => Some(Mark::OnIpad),
                     _ => None,
                 },
-                monitors: &monitors.choices,
+                monitors: if small { &[] } else { &monitors.choices },
             },
             scale,
         );
@@ -828,7 +875,7 @@ impl AnalyzerApp {
             self.tour.put(now);
         }
         if let Some(monitor) = shown.picked {
-            self.draw_on(monitor);
+            self.pick_monitor(mode, monitor, snap.pipeline_running);
         }
         if let Some(pencil) = shown.rename {
             self.open_name_box(pencil);
@@ -838,7 +885,7 @@ impl AnalyzerApp {
 
     /// A cable went in moments ago, and the iPad still uses Wi-Fi.
     fn cable_arriving(&mut self, snap: &StatsSnapshot, client: &ClientSnapshot, now: f64) -> bool {
-        if client.on_usb() || snap.usb_ipads == 0 {
+        if client.on_browser() || client.on_usb() || snap.usb_ipads == 0 {
             self.home.cable_since = None;
             return false;
         }
@@ -853,6 +900,20 @@ impl AnalyzerApp {
         } else {
             snap.listen_addr.clone()
         };
+        let automatic = *self.control.shared.listen_on.lock() == crate::network::ListenOn::All;
+        let mut cards = if automatic {
+            crate::network::qr_addresses()
+        } else {
+            Vec::new()
+        };
+        let address = if automatic && self.platform == Platform::Windows {
+            match (address.parse(), crate::firewall::latest()) {
+                (Ok(shown), Some(report)) => report.pairing_address(shown, &mut cards).to_string(),
+                _ => address,
+            }
+        } else {
+            address
+        };
         let url = match link(&address, &self.control.shared) {
             Ok(url) => url,
             Err(error) => {
@@ -861,6 +922,8 @@ impl AnalyzerApp {
                 return;
             }
         };
+        let primary_len = url.len();
+        let url = with_alternates(url, &address, &cards);
         if self
             .home
             .qr
@@ -869,7 +932,7 @@ impl AnalyzerApp {
         {
             return;
         }
-        self.home.qr = match QrCode::new(url.as_bytes()) {
+        self.home.qr = match desk::PairingCode::new(&url, primary_len) {
             Ok(code) => Some((url, code)),
             Err(error) => {
                 warn!(%error, "Failed to encode QR code");
@@ -1230,6 +1293,7 @@ impl AnalyzerApp {
             return self.live_deck(ui, info, snap.pipeline_running, now);
         }
         let mode = self.screen_mode();
+        let monitors = self.monitor_choices(mode);
         let arrives = self
             .welcome
             .as_ref()
@@ -1245,13 +1309,20 @@ impl AnalyzerApp {
             ui.add_space(8.0);
         } else if mode == ScreenMode::Second && self.second_screen_problem().is_some() {
             self.second_screen_card(ui);
-            self.ipad_settings_below(ui);
-        } else if mode == ScreenMode::Tablet && self.tablet_monitors().gone {
+            if !client.on_browser() {
+                self.ipad_settings_below(ui);
+            }
+        } else if monitors.gone {
             ui.add_space(8.0);
             let mut main = false;
+            let title = if mode == ScreenMode::Tablet {
+                tr("The monitor you draw on isn't connected")
+            } else {
+                tr("The monitor you chose isn't connected")
+            };
             problem_card(
                 ui,
-                tr("The monitor you draw on isn't connected"),
+                title,
                 tr("Connect it again, or click another monitor above."),
                 |ui| {
                     let label = tr("Use the main monitor");
@@ -1260,9 +1331,11 @@ impl AnalyzerApp {
             );
             ui.add_space(12.0);
             if main {
-                self.set_tablet_display(String::new());
+                self.use_monitor(mode, String::new(), snap.pipeline_running);
             }
-            self.ipad_settings_below(ui);
+            if !client.on_browser() {
+                self.ipad_settings_below(ui);
+            }
         } else {
             if let Some(stops) = self
                 .fix
@@ -1305,12 +1378,19 @@ impl AnalyzerApp {
                         |device| trf("{device} shows this screen", device),
                         || tr("Your iPad shows this screen"),
                     ),
-                    mirror_text(
-                        self.platform,
-                        snap.capture_resolution,
-                        info.screen_px,
-                        self.fills(info.device_id) == Some(true),
-                    ),
+                    if client.on_browser() {
+                        self.platform.says(
+                            tr("Same picture as your PC"),
+                            tr("Same picture as your Mac"),
+                        )
+                    } else {
+                        mirror_text(
+                            self.platform,
+                            snap.capture_resolution,
+                            info.screen_px,
+                            self.fills(info.device_id) == Some(true),
+                        )
+                    },
                 ),
                 ScreenMode::Tablet => (
                     about(
@@ -1318,20 +1398,30 @@ impl AnalyzerApp {
                         |device| trf("{device} is your drawing tablet", device),
                         || tr("Your iPad is your drawing tablet"),
                     ),
-                    tr("Draw on the iPad and watch this screen."),
+                    if client.on_browser() {
+                        tr("Graphics tablet")
+                    } else {
+                        tr("Draw on the iPad and watch this screen.")
+                    },
                 ),
             };
-            let monitors = self.tablet_monitors();
-            let monitor = monitors.chosen().filter(|_| mode == ScreenMode::Tablet);
             if self.home.no_tablet(info) {
                 let body = tr("The app on this iPad can't be a graphics tablet yet.");
                 self.headline(ui, &title, body);
-            } else if let Some(monitor) = monitor {
-                let name = [("monitor", i18n::name_in_text(&monitor.name))];
-                let body = trf(
-                    "You draw on {monitor}. To draw on another monitor, click it above.",
-                    &name.each_ref().map(|(key, name)| (*key, name.as_str())),
-                );
+            } else if let Some(monitor) = monitors.chosen() {
+                let name = i18n::name_in_text(&monitor.name);
+                let body = if mode == ScreenMode::Tablet {
+                    trf(
+                        "You draw on {monitor}. To draw on another monitor, click it above.",
+                        &[("monitor", &name)],
+                    )
+                } else {
+                    let hint = trf(
+                        "Mirroring {monitor}. Click another monitor above to switch.",
+                        &[("monitor", &name)],
+                    );
+                    i18n::join(&[&hint, body])
+                };
                 self.headline(ui, &title, &body);
             } else {
                 self.headline(ui, &title, body);
@@ -1348,13 +1438,20 @@ impl AnalyzerApp {
             }
             ui.add_space(12.0);
             // Without a picture it stands where the headline would.
-            if permission == Permission::ScreenRecording {
+            if permission == Permission::ScreenRecording && !client.on_browser() {
                 self.ipad_settings_below(ui);
             }
         }
         self.mode_cards(ui, mode, snap.pipeline_running);
         ui.add_space(12.0);
         if arrives {
+            return ui.cursor().top();
+        }
+
+        if client.on_browser() {
+            self.beside_disconnect(ui, |_, ui| {
+                widgets::wrapped(ui, tr("Browser"), muted);
+            });
             return ui.cursor().top();
         }
 
@@ -2289,6 +2386,69 @@ mod tests {
             assert_eq!(id, "Your iPad shows this screen");
         }
         i18n::set_device(Device::Ipad);
+    }
+
+    #[test]
+    fn a_short_desk_omits_alternatives_that_would_shrink_the_squares() {
+        let address = "192.168.254.253:65535";
+        let cards = [
+            [192, 168, 254, 253],
+            [192, 168, 252, 251],
+            [192, 168, 250, 249],
+            [192, 168, 248, 247],
+        ]
+        .map(std::net::Ipv4Addr::from);
+        let h = "b6f8d130c712ea40920c1f41683dbda8";
+        for version in ["0.4.1", "0.4.1-beta.20261226.999"] {
+            let base =
+                format!("eternaldisplay://{address}?t={h}&v=3&h={h}&n={h}&s={h}{h}&hv={version}");
+            let primary = qrcode::QrCode::new(base.as_bytes()).unwrap();
+            let compact =
+                qrcode::QrCode::with_error_correction_level(base.as_bytes(), qrcode::EcLevel::L)
+                    .unwrap();
+            for count in [1, 4] {
+                let link = with_alternates(Zeroizing::new(base.clone()), address, &cards[..count]);
+                let all = qrcode::QrCode::new(link.as_bytes()).unwrap();
+                let code = desk::PairingCode::new(&link, base.len()).unwrap();
+                for scale in [0.8, 1.0, 1.25] {
+                    let tile = desk::CODE * scale;
+                    for dpi in [1.0, 1.25, 1.5] {
+                        let shown = code.for_tile(tile, dpi);
+                        let fits =
+                            |qr: &qrcode::QrCode| desk::module_pixels(tile, dpi, qr.width()) >= 2.0;
+                        assert!(
+                            fits(shown),
+                            "{version}, {count} addresses, {scale} at {dpi}"
+                        );
+                        let expected = if fits(&all) {
+                            &all
+                        } else if fits(&primary) {
+                            &primary
+                        } else {
+                            &compact
+                        };
+                        assert_eq!(shown.to_colors(), expected.to_colors());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn qr_keeps_the_primary_address_and_pairing_fields_first() {
+        let cards =
+            [[192, 168, 1, 2], [169, 254, 1, 2], [10, 0, 0, 2]].map(std::net::Ipv4Addr::from);
+        let address = "192.168.1.2:2345";
+        for query in ["", "?t=00112233445566778899aabbccddeeff"] {
+            let base = format!("eternaldisplay://{address}{query}");
+            let original = || Zeroizing::new(base.clone());
+            let separator = if query.is_empty() { '?' } else { '&' };
+            assert_eq!(
+                *with_alternates(original(), address, &cards),
+                format!("{base}{separator}alt=10.0.0.2")
+            );
+            assert_eq!(*with_alternates(original(), address, &cards[1..]), base);
+        }
     }
 
     /// The code in the window carries a key that runs out, never the one

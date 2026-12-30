@@ -1,16 +1,16 @@
-//! Which of the PC's monitors a graphics tablet draws on, for the home page.
+//! The home page's monitor picker for Mirror and Graphics tablet.
 
 use super::desk::{own_screens, Monitor};
-use super::AnalyzerApp;
+use super::{AnalyzerApp, Platform, ScreenMode};
 use crate::arrangement::{MonitorName, Screen};
 use crate::i18n::tr;
 
 /// The monitors to choose from, and what came of the saved choice.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Monitors {
-    /// Empty with a single one that the iPad draws on: nothing to choose.
+    /// Hidden when the only monitor is already chosen.
     pub choices: Vec<Monitor>,
-    /// The chosen monitor isn't connected, so the iPad draws nowhere.
+    /// The saved monitor isn't connected.
     pub gone: bool,
 }
 
@@ -80,27 +80,43 @@ fn tell_apart(choices: &mut [Monitor], names: &[MonitorName]) {
 }
 
 impl AnalyzerApp {
-    pub(super) fn tablet_monitors(&self) -> Monitors {
+    pub(super) fn monitor_choices(&self, mode: ScreenMode) -> Monitors {
+        let target = match mode {
+            ScreenMode::Tablet => &self.settings_tablet_display,
+            ScreenMode::Mirror if self.platform == Platform::Windows => &self.mirror_display,
+            _ => return Monitors::default(),
+        };
         let desk = &self.control.shared.desk;
-        Monitors::new(
-            &desk.screens(),
-            &desk.names(),
-            &self.settings_tablet_display,
-        )
+        Monitors::new(&desk.screens(), &desk.names(), target)
     }
 
-    /// Draw on the monitor with this [`Screen::id`]. The main one is saved
-    /// as that, whichever it is by then.
-    pub(super) fn draw_on(&mut self, id: (u64, u32)) {
+    /// Read the current layout again in case the monitor went away between
+    /// painting the desk and the click. The main monitor follows Windows.
+    pub(super) fn pick_monitor(&mut self, mode: ScreenMode, id: (u64, u32), running: bool) {
         let desk = &self.control.shared.desk;
-        let screen = desk.screens().into_iter().find(|screen| screen.id == id);
+        let screens = desk.screens();
+        let screen = own_screens(&screens)
+            .into_iter()
+            .find(|screen| screen.id == id);
         let device = desk.names().into_iter().find(|named| named.id == id);
         if let (Some(screen), Some(named)) = (screen, device) {
-            self.set_tablet_display(if screen.primary() {
+            let display = if screen.primary() {
                 String::new()
             } else {
                 named.device
-            });
+            };
+            self.use_monitor(mode, display, running);
+        }
+    }
+
+    pub(super) fn use_monitor(&mut self, mode: ScreenMode, display: String, running: bool) {
+        match mode {
+            ScreenMode::Tablet => self.set_tablet_display(display),
+            ScreenMode::Mirror if self.mirror_display != display => {
+                self.set_capture_display(display);
+                self.apply_display(running);
+            }
+            _ => {}
         }
     }
 }
@@ -158,6 +174,28 @@ mod tests {
             Monitors::new(&[], &[], r"\\.\DISPLAY3"),
             Monitors::default()
         );
+    }
+
+    #[test]
+    fn the_main_monitor_follows_windows_and_a_named_one_stays_put() {
+        let names = [
+            named(1, "A"),
+            named(2, "B"),
+            named(3, "C"),
+            named(4, "iPad"),
+        ];
+        let ipad = Screen {
+            ipad: true,
+            ..screen(4, 5760)
+        };
+        let before = [screen(1, 0), screen(2, 1920), screen(3, 3840), ipad];
+        let after = [screen(1, -1920), screen(2, 0), screen(3, 1920), ipad];
+        let main = Monitors::new(&before, &names, "");
+        assert_eq!(chosen(&main), [(1, true), (2, false), (3, false)]);
+        let moved = Monitors::new(&after, &names, "");
+        assert_eq!(chosen(&moved), [(1, false), (2, true), (3, false)]);
+        assert_eq!(Monitors::new(&after, &names, &names[0].device), main);
+        assert!(Monitors::new(&after, &names, &names[3].device).gone);
     }
 
     #[test]

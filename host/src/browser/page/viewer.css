@@ -1,31 +1,99 @@
-:root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #101113; color: #fafafa }
+@font-face { font-family: Geist; src: url('/regular.woff2') format('woff2'); font-display: swap }
+@font-face { font-family: Geist; src: url('/semibold.woff2') format('woff2'); font-weight: 600 800; font-display: swap }
+:root {
+  color-scheme: light dark;
+  --canvas: #f6f6f7; --surface: #fff; --raised: #f7f7f8; --line: #d6d6dc;
+  --text: #111114; --muted: #53535f; --focus: #637000; --accent: #e8ff47;
+  font: 100% Geist, system-ui, sans-serif; color: var(--text); background: var(--canvas)
+}
+@media (prefers-color-scheme: dark) {
+  :root { --canvas: #0a0a0b; --surface: #121214; --raised: #1a1a1d; --line: #34343b;
+    --text: #f4f4f5; --muted: #b1b1bc; --focus: var(--accent) }
+}
+@media (min-width: 1800px) { :root { font-size: 125% } }
 [hidden] { display: none !important }
-body { margin: 0; min-height: 100dvh; display: grid; place-items: center }
-main { width: min(28rem, calc(100vw - 3rem)); padding: 2rem 0 }
-h1 { margin: 0 0 .5rem; font-size: 2rem; letter-spacing: -.03em }
-p { color: #a7aab0; line-height: 1.5 }
-label, main input, main button { display: block; width: 100%; box-sizing: border-box }
-label { margin-top: 1.5rem; font-size: .9rem }
-input[type=text] { margin: .5rem 0 1rem; padding: 1rem; border: 1px solid #44474a; border-radius: .5rem; background: #202225; color: #fff; font: 1.25rem ui-monospace, monospace; letter-spacing: .2em }
-button { padding: .8rem 1rem; border: 0; border-radius: .5rem; background: #80d5b0; color: #101d17; font: 600 1rem system-ui, sans-serif; cursor: pointer }
-button:disabled { opacity: .5; cursor: default }
-#forget { margin: 1.5rem 0 0; background: #26292e; color: #fff; font-size: .9rem }
-.option { display: flex; align-items: center; gap: .6rem; margin: 1rem 0 }
-.option input { flex: none; width: 1.2rem; height: 1.2rem; margin: 0; accent-color: #80d5b0 }
-
-#display { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000 }
+* { box-sizing: border-box }
+body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center;
+  padding: max(1rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(.75rem, env(safe-area-inset-left)) }
+main { width: min(100%, 27rem); min-width: 0; padding: clamp(1rem, 5vw, 2rem);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 1.25rem }
+header { display: flex; align-items: center; gap: .625rem; font-size: 1.125rem; font-weight: 600; letter-spacing: -.035em }
+[dir=rtl] header { justify-content: end }
+header img { border-radius: .5rem }
+h1 { margin: 1.75rem 0 .5rem; font-size: 1.65rem; line-height: 1.17; letter-spacing: -.035em; font-weight: 600; overflow-wrap: anywhere }
+p { margin: 0 0 1.25rem; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere }
+.choices { margin: 1.25rem 0; padding: .25rem 1rem; border-radius: .85rem; background: var(--raised) }
+.choices .option:not([hidden]) + .option { border-top: 1px solid var(--line) }
+.choices .option { font-weight: 600; min-height: 3.2rem }
+.option span { flex: 1; overflow-wrap: anywhere }
+.option input { order: 1 }
+#options summary { padding-inline: 0; font-size: .94rem; color: var(--muted); font-weight: 500 }
+.digits { display: block; position: relative; margin: .9rem 0 .5rem }
+#slots { display: grid; grid-template-columns: repeat(3, 1fr) .45fr repeat(3, 1fr); gap: clamp(3px, .9vw, 7px); align-items: center }
+#slots b { display: grid; place-items: center; height: 3.7rem; font: 600 clamp(1.4rem, 7vw, 1.9rem) Geist, monospace;
+  font-variant-numeric: tabular-nums; background: var(--raised); border: 1px solid var(--line); border-radius: .6rem }
+#slots i { height: 2px; background: var(--muted); width: 70%; justify-self: center }
+#code { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .001; font-size: 1.25rem; cursor: text }
+.digits:focus-within .active { outline: 2px solid var(--focus); outline-offset: 2px }
+.option { display: flex; min-height: 2.8rem; align-items: center; gap: .75rem; padding: .4rem 0; font-size: .94rem; cursor: pointer }
+.option input { flex: none; margin: 0; accent-color: var(--focus) }
+button, select, summary { border: 0; padding: .75rem 1rem; border-radius: .65rem; font: 600 1rem Geist, system-ui, sans-serif;
+  color: inherit; background: transparent; cursor: pointer; min-height: 44px; overflow-wrap: anywhere }
+button:disabled { opacity: .6; cursor: default }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px }
+main button { width: 100%; margin-top: .5rem }
+#start, #resume button { background: var(--accent); color: #0c0d04; margin-top: 1.25rem; min-height: 3.125rem }
+#start:enabled:hover, #resume button:hover { background: #f1ff8a }
+#forget, #cancel { background: var(--raised) }
+#viewer, #display, #pad { position: fixed; inset: 0; width: 100%; height: 100%; background: black }
+#display { object-fit: contain }
+#display:focus-visible { outline-offset: -3px }
 #display.controlling { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: none }
-#toolbar, #stats, #notice { position: fixed; z-index: 1; margin: 0; border-radius: .6rem; background: #15181ded; color: #fff; font-size: .85rem }
-#toolbar { top: max(1rem, env(safe-area-inset-top)); right: max(1rem, env(safe-area-inset-right)); display: flex; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100vw - 2rem) }
-#toolbar button { background: transparent; color: #fff; font-size: inherit }
-#toolbar button:hover, #toolbar button:focus-visible { background: #34383e }
-#toolbar.compact { opacity: .5 }
-#toolbar.compact:hover, #toolbar.compact:focus-within { opacity: 1 }
-#toolbar.compact button:not(#toggle) { display: none }
-#notice { left: 50%; bottom: max(1.5rem, env(safe-area-inset-bottom)); padding: .7rem 1rem; transform: translateX(-50%) }
-#stats { top: max(1rem, env(safe-area-inset-top)); left: max(1rem, env(safe-area-inset-left)); font-variant-numeric: tabular-nums }
-#stats summary { padding: .8rem 1rem; cursor: pointer }
-#stats dl { display: grid; grid-template-columns: auto auto; gap: .35rem 1rem; margin: 0; padding: 0 1rem .8rem }
-#stats dt { color: #c1c6cd }
-#stats dd { margin: 0; text-align: right }
+#pad { display: grid; place-items: center; pointer-events: none; color: #a1a1aa; background: #121214; box-shadow: inset 0 0 0 2px #34343b }
+#toolbar, #notice, #resume { position: fixed; z-index: 1 }
+#bar, #extras, #notice { --focus: var(--accent); color-scheme: dark; background: #121214f5; color: #f4f4f5;
+  border: 1px solid #34343b; border-radius: .95rem; box-shadow: 0 3px 16px #0003 }
+#toolbar { --top: max(.75rem, env(safe-area-inset-top)); --bottom: max(.75rem, env(safe-area-inset-bottom));
+  top: var(--top); left: max(.75rem, env(safe-area-inset-left)); right: max(.75rem, env(safe-area-inset-right));
+  display: flex; flex-direction: column; align-items: center; gap: .4rem; pointer-events: none }
+#toolbar.bottom { top: auto; bottom: var(--bottom); flex-direction: column-reverse }
+#bar, #tools { display: flex; align-items: center; gap: 2px }
+#bar, #extras { padding: 4px; pointer-events: auto; max-width: 100%; overflow: auto }
+#bar button { display: grid; place-items: center; min-width: 44px; padding: 0 }
+#bar svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-linejoin: round; stroke-linecap: round; stroke-width: 1.8 }
+#fullscreen:not(.full) .shrink, #fullscreen.full .expand { display: none }
+.bottom #toggle svg { transform: rotate(180deg) }
+#toolbar :is(button, select, summary):hover, #mode, #more[aria-expanded=true] { background: #29292f }
+#toolbar button[aria-pressed=true] { background: var(--accent); color: #111114 }
+#toolbar :focus-visible { outline-offset: -2px }
+#disconnect { color: #ffa6a6 }
+#extras { width: min(18rem, 100%); max-height: calc(100dvh - var(--top) - var(--bottom) - 56px - .4rem);
+  overscroll-behavior: contain }
+#extras :is(button, select, summary) { width: 100%; font-size: .94rem; text-align: start; padding: .7rem .85rem }
+#toolbar.compact #bar { padding: 0; border: none; background: transparent; box-shadow: none }
+.compact #toggle { width: 64px; opacity: .75 }
+.compact #toggle svg { display: none }
+.compact #toggle::after { content: ""; width: 38px; height: 5px; border-radius: 6px; background: white;
+  box-shadow: 0 0 0 1px #0007, 0 1px 5px #0009 }
+.compact #toggle:hover, .compact #toggle:focus-visible { background: #121214; opacity: 1 }
+#stats dl { display: grid; grid-template-columns: auto auto; gap: .4rem .7rem; margin: .5rem .8rem; font-size: .85rem }
+#stats dt { color: #c1c6cd; overflow-wrap: anywhere }
+#stats dd { margin: 0; text-align: end; direction: ltr; font-variant-numeric: tabular-nums }
+#notice, #resume { left: 50%; bottom: max(1.5rem, env(safe-area-inset-bottom)); padding: .75rem 1rem; margin: 0;
+  transform: translateX(-50%); width: max-content; max-width: calc(100% - 2rem) }
+#toolbar.bottom ~ #notice { bottom: auto; top: max(1.5rem, env(safe-area-inset-top)) }
+#resume { bottom: 50%; transform: translate(-50%, 50%); z-index: 2; padding: 0; display: flex; flex-wrap: wrap;
+  gap: .5rem; justify-content: center; pointer-events: none }
+#resume button { margin: 0; pointer-events: auto }
 #typing { position: fixed; left: 1rem; bottom: 1rem; width: 1px; height: 1px; padding: 0; border: 0; opacity: .01; pointer-events: none }
+@media (prefers-reduced-motion: no-preference) {
+  button, #toolbar { transition: opacity 150ms ease-out, background-color 150ms ease-out }
+  #toolbar:not(.compact) #tools, #extras { animation: reveal 180ms ease-out }
+  @keyframes reveal { from { opacity: 0; transform: translateY(-4px) } }
+}
+:lang(ar) { letter-spacing: normal }
+.option input { appearance: none; width: 2.25rem; height: 1.375rem; padding: .125rem; border: 1px solid var(--line); border-radius: 2rem; background: var(--raised); cursor: pointer }
+.option input::before { content: ''; display: block; border-radius: 50%; background: var(--muted); height: 100%; aspect-ratio: 1 }
+.option input:checked { background: var(--accent); border-color: #9fae36 }
+.option input:checked::before { margin-inline-start: auto; background: #14160c }
+@media (forced-colors: active) { .option input { appearance: auto } }

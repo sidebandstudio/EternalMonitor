@@ -4,6 +4,7 @@ version = "0.4.0"
 edition = "2021"
 
 [features]
+browser-viewer = []
 # Deterministic ephemeral keys and randomness for golden transcripts and fuzz
 # targets. Never enabled by the host or any shipped build.
 test-hooks = []
