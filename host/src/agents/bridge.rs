@@ -69,7 +69,7 @@ pub fn run_if_requested() {
     }
     let place = args.next().unwrap_or_default();
     let key = std::env::var(KEY).unwrap_or_default();
-    let address = crate::settings::app_data_dir().map(|dir| channel::address(&dir, &place));
+    let address = channel::registered_address(&place);
     let ask = move |tool: Option<&str>, arguments: Value, asked: &Asked| {
         let address = address
             .as_ref()

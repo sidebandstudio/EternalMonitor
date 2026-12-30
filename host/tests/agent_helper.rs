@@ -27,11 +27,20 @@ struct Helper {
 
 impl Helper {
     fn start(home: &Path, place: &str, key: &str) -> Self {
+        let finder = cfg!(all(
+            target_os = "macos",
+            feature = "developer",
+            feature = "test-hooks"
+        ));
+        Self::in_editor(home, place, key, (!finder).then_some(home))
+    }
+
+    fn in_editor(home: &Path, place: &str, key: &str, appdata: Option<&Path>) -> Self {
         let mut editor = Command::new(std::env::current_exe().unwrap());
-        #[cfg(all(target_os = "macos", feature = "developer", feature = "test-hooks"))]
         editor.env("HOME", home).env_remove("APPDATA");
-        #[cfg(not(all(target_os = "macos", feature = "developer", feature = "test-hooks")))]
-        editor.env("APPDATA", home);
+        if let Some(folder) = appdata {
+            editor.env("APPDATA", folder);
+        }
         let mut process = editor
             .args([bridge::ARG, place])
             // An editor has its own environment, outside the test launcher.
@@ -236,6 +245,14 @@ fn main() {
     assert_eq!(open["isError"], false, "{open}");
     assert_eq!(open["structuredContent"]["stream"], "showing");
     assert!(agents.connection(Agent::ClaudeCode).unwrap().seen);
+
+    #[cfg(all(target_os = "macos", feature = "developer", feature = "test-hooks"))]
+    for custom in [dir.join("session"), dir.join("editor")] {
+        let mut terminal = Helper::in_editor(&dir, &place, &key, Some(&custom));
+        assert_eq!(terminal.status()["structuredContent"]["stream"], "showing");
+        terminal.leave();
+        assert!(!custom.join(eternal_host::build_identity::NAME).exists());
+    }
 
     let mut stranger = Helper::start(&dir, &place, "another key");
     let refused = stranger.status();

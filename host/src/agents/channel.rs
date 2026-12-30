@@ -78,6 +78,30 @@ pub(crate) fn place_for(program: &Path, settings: &Path) -> Option<String> {
     name.rsplit('-').next().map(str::to_owned)
 }
 
+/// An editor launched from a terminal can inherit APPDATA while one
+/// launched from Finder does not. The saved channel identifies which
+/// directory the Mac Dev host used. Pick it before sending the key.
+pub(super) fn registered_address(place: &str) -> Option<PathBuf> {
+    #[cfg(all(target_os = "macos", feature = "developer", feature = "test-hooks"))]
+    {
+        let program = std::env::current_exe().ok()?;
+        let normal = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|home| home.is_absolute())
+            .map(|home| {
+                home.join("Library/Application Support")
+                    .join(crate::build_identity::NAME)
+            });
+        normal
+            .into_iter()
+            .chain(crate::settings::app_data_dir())
+            .find(|dir| place_for(&program, dir).as_deref() == Some(place))
+            .map(|dir| address(&dir, place))
+    }
+    #[cfg(not(all(target_os = "macos", feature = "developer", feature = "test-hooks")))]
+    crate::settings::app_data_dir().map(|dir| address(&dir, place))
+}
+
 #[cfg(windows)]
 pub fn address(_dir: &Path, place: &str) -> PathBuf {
     format!(r"\\.\pipe\EternalMonitor-agents-{place}").into()
