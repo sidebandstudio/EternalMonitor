@@ -7,12 +7,11 @@ final class WelcomeTests: UITestCase {
     /// don't make an install look used.
     private let arguments = ["-appLanguage", "", "-allowUSB", "NO"]
 
-    /// A fresh install: nothing saved (earlier tests' settings are wiped)
-    /// and, after `forgetPairings`, nothing paired.
+    /// A fresh install with no preferences and no paired computers.
     private func launchFresh(_ app: XCUIApplication) {
         app.launchArguments = arguments
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
-        launchCleanly(app)
+        launchCleanly(app, withoutPairings: true)
         app.launchEnvironment["EM_FRESH_INSTALL"] = nil
     }
 
@@ -31,7 +30,6 @@ final class WelcomeTests: UITestCase {
     /// button and searches only once it is tapped. It isn't shown again.
     func testAFreshInstallStartsWithOneButton() {
         let app = XCUIApplication()
-        forgetPairings(app)
         launchFresh(app)
         let find = app.buttons["welcome.find"]
         XCTAssertTrue(find.waitForExistence(timeout: 15), app.debugDescription)
@@ -51,7 +49,6 @@ final class WelcomeTests: UITestCase {
     /// back, and searches from there too. It is offered later as well.
     func testTheComputersAppIsOneTapAway() {
         let app = XCUIApplication()
-        forgetPairings(app)
         // The download is offered again only when the search finds no PC.
         app.launchEnvironment["EM_UI_PREVIEW"] = "none"
         launchFresh(app)
@@ -84,12 +81,11 @@ final class WelcomeTests: UITestCase {
     func testUpgraderWithAChangedSettingSkipsTheWelcomeScreen() {
         let app = XCUIApplication()
         let arguments = arguments + ["-settingsOnPC", "NO"]
-        forgetPairings(app)
         // The earlier version: nothing saved, then Keep screen awake turned off.
         // The argument stands in for the old connect screen; it isn't saved.
         app.launchArguments = ["-didSeeOnboarding", "YES"] + arguments
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
-        launchCleanly(app)
+        launchCleanly(app, withoutPairings: true)
         app.launchEnvironment["EM_FRESH_INSTALL"] = nil
         let settings = app.buttons["settings.button"]
         XCTAssertTrue(settings.waitForExistence(timeout: 15))
@@ -150,18 +146,6 @@ final class WelcomeTests: UITestCase {
         XCTAssertTrue(find.waitForExistence(timeout: 10), app.debugDescription)
         find.tap()
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
-    }
-
-    /// Pairings live in the Keychain, which outlives the app, and the unit
-    /// tests' fake PC leaves one there. Forget them the way a person would.
-    private func forgetPairings(_ app: XCUIApplication) {
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-appLanguage", ""]
-        launchCleanly(app)
-        let settings = app.buttons["settings.button"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 10))
-        settings.tap()
-        app.forgetPairedPCs()
-        app.buttons["settings.done"].tap()
     }
 
     /// Presses a Settings switch until it shows `value`. SwiftUI exposes

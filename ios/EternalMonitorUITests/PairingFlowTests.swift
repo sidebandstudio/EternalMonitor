@@ -13,7 +13,7 @@ final class PairingFlowTests: UITestCase {
                                "-privateConnection", environment["EM_PRIVATE"] == "1" ? "YES" : "NO"]
         app.launchEnvironment["EM_AUTOCONNECT"] = host
         app.launchEnvironment["EM_E2E_LOG"] = "1"
-        launchForPairing(app)
+        launchCleanly(app, withoutPairings: true)
         let digits = app.descendants(matching: .any)["pairing.code"]
         XCTAssertTrue(digits.waitForExistence(timeout: 10))
         // The sixth digit pairs.

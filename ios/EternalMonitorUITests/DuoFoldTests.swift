@@ -61,7 +61,7 @@ final class DuoFoldTests: UITestCase {
                                "-playPCaudio", "NO", "-pictureFit", "fit"]
         app.launchEnvironment["EM_UI_PREVIEW"] = "address"
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
-        launchForPairing(app)
+        launchCleanly(app, withoutPairings: true)
         let hostField = app.textFields["connect.host"]
         let connect = app.buttons["connect.button"]
         XCTAssertTrue(hostField.waitForExistence(timeout: 15))

@@ -267,8 +267,8 @@ final class TourTests: UITestCase {
     func testOnlyANewInstallGetsItByItself() {
         let app = XCUIApplication()
         app.launchArguments = arguments
-        app.launchEnvironment = ["EM_UI_PREVIEW": "help-back", "EM_FRESH_INSTALL": "1", "EM_NO_PAIRINGS": "1"]
-        launchCleanly(app)
+        app.launchEnvironment = ["EM_UI_PREVIEW": "help-back", "EM_FRESH_INSTALL": "1"]
+        launchCleanly(app, withoutPairings: true)
         let close = app.buttons["help.cancel"]
         XCTAssertTrue(close.waitForExistence(timeout: 15))
         XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 15))

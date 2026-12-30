@@ -86,25 +86,9 @@ extension XCTestCase {
             && missedExit.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
-    /// Launches `app` with nothing left for XCTest to terminate first. If
-    /// XCTest still misses an exit, that one failure is expected and the app
-    /// is launched once more. A crash of the app reports a different issue,
-    /// so it, any other launch failure and a second miss fail the test.
-    /// Forget only the simulator's test pairings on the first launch.
-    /// Relaunches in the same test must still use the saved token.
-    func launchForPairing(_ app: XCUIApplication) {
-        #if targetEnvironment(simulator)
-        app.launchEnvironment["EM_UI_PAIRING"] = "1"
-        app.launchEnvironment["EM_NO_PAIRINGS"] = "1"
-        #endif
-        launchCleanly(app)
-        app.launchEnvironment.removeValue(forKey: "EM_NO_PAIRINGS")
-    }
-
     /// After a successful pairing the PC replaces its code. XCTest retries
     /// run against the same PC, so ask for the latest code on each attempt.
-    func pairingCode() throws -> String {
-        let environment = ProcessInfo.processInfo.environment
+    func pairingCode(_ environment: [String: String] = ProcessInfo.processInfo.environment) throws -> String {
         guard let log = environment["EM_PAIRING_HOST_LOG"] else {
             return try XCTUnwrap(environment["EM_PAIRING_CODE"], "No code for the external PC")
         }
@@ -116,6 +100,10 @@ extension XCTestCase {
         return String(code)
     }
 
+    /// Launches `app` with nothing left for XCTest to terminate first. If
+    /// XCTest still misses an exit, that one failure is expected and the app
+    /// is launched once more. A crash of the app reports a different issue,
+    /// so it, any other launch failure and a second miss fail the test.
     /// The app follows the device's language unless the test chooses one:
     /// a test that failed after choosing one in the app leaves it saved.
     /// Nor does it go back to the PC an earlier test left, unless `returning`.
@@ -123,7 +111,14 @@ extension XCTestCase {
     /// share the Mac's ports, and another test's PC may call at the usual one.
     /// It connects without a private connection unless the test asks for one:
     /// most tests' PC has none.
-    func launchCleanly(_ app: XCUIApplication, returning: Bool = false) {
+    /// Set withoutPairings on the first launch only. A token reconnect
+    /// needs the Keychain entries from the previous process.
+    func launchCleanly(_ app: XCUIApplication, returning: Bool = false, withoutPairings: Bool = false) {
+        // Includes tests which forget PCs in Settings or start the tour.
+        #if targetEnvironment(simulator)
+        app.launchEnvironment["EM_UI_PAIRING"] = "1"
+        app.launchEnvironment["EM_NO_PAIRINGS"] = withoutPairings ? "1" : nil
+        #endif
         let stay = ["-returnToLastPC", "NO"]
         if let index = app.launchArguments.firstIndex(of: stay[0]) { app.launchArguments.removeSubrange(index...index + 1) }
         if !returning { app.launchArguments += stay }
@@ -175,6 +170,20 @@ extension XCTestCase {
 
 final class UITestLaunchingTests: XCTestCase {
     private static let fault = "Failed to terminate com.eternal.monitor:20016: Failed to terminate com.eternal.monitor:0"
+
+    func testPairingReadsTheNewCodeOnARetry() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let first = "pairing_code=001234\n"
+        try Data(first.utf8).write(to: file)
+        let local = ["EM_PAIRING_HOST_LOG": file.path]
+        XCTAssertEqual(try pairingCode(local), "001234")
+
+        let next = first + "pairing_code=\u{1b}[32m043210\u{1b}[0m\n"
+        try Data(next.utf8).write(to: file)
+        XCTAssertEqual(try pairingCode(local), "043210")
+        XCTAssertEqual(try pairingCode(["EM_PAIRING_CODE": "000987"]), "000987")
+    }
 
     /// An issue as XCTest's runner raises it: an assertion failure with no
     /// source location. (Recording one from here would give it this file's

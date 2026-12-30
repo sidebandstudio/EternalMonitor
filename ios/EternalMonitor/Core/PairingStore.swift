@@ -15,15 +15,27 @@ protocol PairingStorage {
 }
 
 struct KeychainPairingStorage: PairingStorage {
-    static let service: String = {
-        let name = "com.eternal.monitor.pairing"
+    // Forgetting paired PCs clears both the address book and the keys for
+    // private connections. A UI test needs its own copy of both across launches.
+    private static let testSuffix: String = {
         #if DEBUG && targetEnvironment(simulator)
-        // The pairing tests need the Keychain across launches. Starting one
-        // over must never clear a developer's saved PCs.
-        if ProcessInfo.processInfo.environment["EM_UI_PAIRING"] == "1" { return name + ".ui-test" }
+        if ProcessInfo.processInfo.environment["EM_UI_PAIRING"] == "1" { return ".ui-test" }
         #endif
-        return name
+        return ""
     }()
+    static let service = "com.eternal.monitor.pairing" + testSuffix
+    static var privateKeys: KeychainKeyStore {
+        KeychainKeyStore(service: KeychainKeyStore.defaultService + testSuffix)
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    static func resetUITestPairings() throws {
+        guard !testSuffix.isEmpty else { return }
+        try privateKeys.deleteAll()
+        try KeychainPairingStorage().remove(account: nil)
+    }
+    #endif
+
     struct Failure: Error { let status: OSStatus }
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service]
