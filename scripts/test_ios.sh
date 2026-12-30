@@ -214,11 +214,21 @@ blank=set()
 # The PC's own picture with words or the reconnecting card on it: hardly any
 # accent of ours is there.
 plain=set()
+# Neutral notices have no lime accent. Require a second, tight screenshot
+# of the notice, so bright elements elsewhere cannot stand in for its text.
+notices={
+    'DisplayStateTests/testAWeakWiFiIsNamedOverThePictureAndNotOverThePanel()': 'weak-wifi',
+    'DisplayStateTests/testALockedPCSaysSoOverTheHeldPicture()': 'pc-locked',
+    'DisplayStateTests/testAPCWithNoDisplaySaysSoOverTheHeldPicture()': 'pc-no-display',
+}
+notice_crops=set()
 # While the camera is on, the edge and the way to stop it are red, and
 # nothing else has a color.
 red=set()
 if (shots/'manifest.json').is_file():
     for test in json.loads((shots/'manifest.json').read_text()):
+        notice=notices.get(test.get('testIdentifier'))
+        seen=set()
         for attachment in test.get('attachments', []):
             shot=(test.get('testIdentifier'), attachment.get('suggestedHumanReadableName', '').split('_')[0])
             # Nobody touched the deck for a while.
@@ -252,12 +262,19 @@ if (shots/'manifest.json').is_file():
                 red.add(attachment['exportedFileName'])
             if shot == ('DisplayStateTests/testTabletAreaBlankAndReturn()', 'tablet-blank'):
                 blank.add(attachment['exportedFileName'])
-            if shot in [('DisplayStateTests/testALockedPCSaysSoOverTheHeldPicture()', 'pc-locked'),
-                        ('StreamLifecycleTests/testHostRestart()', 'signal-lost')]:
+            if shot == ('StreamLifecycleTests/testHostRestart()', 'signal-lost'):
                 plain.add(attachment['exportedFileName'])
+            if notice and shot[1] in (notice, notice+'-notice'):
+                name=attachment['exportedFileName']
+                if not (shots/name).is_file():
+                    sys.exit('FAIL: no image for '+shot[1])
+                seen.add(shot[1])
+                (plain if shot[1]==notice else notice_crops).add(name)
+        if notice and seen!={notice,notice+'-notice'}:
+            sys.exit('FAIL: missing picture or notice for '+notice)
 for path in paths:
     print(path, flush=True)
-    check=[] if path.name in blank | plain | red else ['--assert-ui']
+    check=[] if path.name in blank | plain | red | notice_crops else ['--assert-ui']
     result=subprocess.run([sys.argv[1],str(path),*check],text=True,capture_output=True)
     path.with_suffix('.pixels.json').write_text(result.stdout)
     if result.returncode:
@@ -267,6 +284,8 @@ for path in paths:
         sys.exit('FAIL: the blank tablet surface should be black')
     if path.name in plain and json.loads(result.stdout)['mean_luminance'] < 2:
         sys.exit('FAIL: the picture under the words is black')
+    if path.name in notice_crops and not 0.01 <= json.loads(result.stdout)['bright_fraction'] <= 0.45:
+        sys.exit('FAIL: the notice needs light text on a dark background')
     if path.name in red and json.loads(result.stdout)['red_fraction'] < 0.02:
         sys.exit('FAIL: the red of a running camera is missing')
 PY
