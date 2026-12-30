@@ -1945,7 +1945,10 @@ impl AnalyzerApp {
                     copy_logs = widgets::quiet_link(ui, tr("Copy logs")).clicked();
                 });
             });
-            if let Some(text) = copy_logs.then(crate::logging::session_log_text).flatten() {
+            if let Some(text) = copy_logs
+                .then(|| crate::logging::copied_log_text(&self.control.shared))
+                .flatten()
+            {
                 self.copy(ui.ctx(), Copied::Logs, text);
             }
         }
