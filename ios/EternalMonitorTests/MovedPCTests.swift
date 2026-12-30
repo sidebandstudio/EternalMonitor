@@ -376,6 +376,29 @@ final class MovedPCTests: XCTestCase {
         }
     }
 
+    func testThreeStaleAddressesCannotCrowdOutTheCurrentBonjourAnswer() async throws {
+        let network = ScriptedNetwork(real: "192.0.2.40", token: Self.token)
+        var searches = 0
+        let manager = try scriptedManager(network, timing: .init()) {
+            searches += 1
+            return [DiscoveredHost(name: "EternalMonitor (Test PC)", address: "192.0.2.40", port: 9876)]
+        }
+        defer { manager.cancel() }
+        let scanner = NetworkScanner()
+        var stale = found("EternalMonitor (Test PC)", "192.0.2.31")
+        stale.alternatives = ["192.0.2.32", "192.0.2.33"]
+        scanner.hosts = [stale]
+        manager.discoveryForHelp = scanner
+        manager.makePCBrowser = { FakePCBrowser() }
+        manager.connect(host: "192.0.2.20", port: 9876)
+        try await until("the fresh address answers", seconds: 24) { network.heard("192.0.2.40").contains(.hello2) }
+        XCTAssertEqual(searches, 1)
+        XCTAssertEqual(network.heard("192.0.2.40").first, .identify)
+        XCTAssertTrue(network.heard("192.0.2.33").isEmpty, "only three addresses are checked")
+        XCTAssertTrue(network.heard("192.0.2.31").allSatisfy { $0 == .identify })
+        XCTAssertTrue(network.heard("192.0.2.32").allSatisfy { $0 == .identify })
+    }
+
     func testANumberedTwinStillNeedsAChoice() async throws {
         let old = FakeUDPHost(), new = FakeUDPHost()
         let setup = try setUp(old: old, new: new, token: Self.token, connectTimeout: 10)
@@ -741,6 +764,57 @@ final class MovedPCTests: XCTestCase {
             XCTAssertEqual(setup.asked(), [], "\(String(describing: found))")
             XCTAssertEqual(setup.manager.problem, .noReply(usb: false))
         }
+    }
+
+    /// A live listing can prove an alternate route to a PC even when
+    /// this iPad never found the original address through Bonjour.
+    func testAnAlternateRouteLeavesTheTypedAddressAndPairingInPlace() async throws {
+        for listed: Bool? in [false, nil] {
+            let old = FakeUDPHost(), new = FakeUDPHost()
+            let setup = try setUp(old: old, new: new, token: Self.token, found: listed, connectTimeout: 12)
+            defer { setup.manager.cancel() }
+            let scanner = NetworkScanner()
+            scanner.hosts = [found("EternalMonitor (Test PC)", "127.0.0.1", port: new.port)]
+            setup.manager.discoveryForHelp = scanner
+            setup.manager.makePCBrowser = { FakePCBrowser() }
+            setup.manager.connect(host: "127.0.0.1", port: old.port)
+            try await stream(setup, from: new)
+            XCTAssertTrue(setup.asked().isEmpty)
+            XCTAssertFalse(new.helloBeforeIdentify)
+            XCTAssertEqual(try setup.pairings.token(address: address(old)), Self.token)
+            XCTAssertEqual(try setup.pairings.token(address: address(new)), Self.token)
+            let original = try XCTUnwrap(RecentConnectionStore.shared.entry(host: "127.0.0.1", port: old.port))
+            XCTAssertEqual(original.found, listed)
+            XCTAssertEqual(RecentConnectionStore.shared.connections.first?.port, new.port)
+        }
+    }
+
+    func testCancelDuringStartupStopsTheProofBeforeCheckingTheRoute() async throws {
+        let defaults = UserDefaults.standard
+        let saved = ["returnToLastPC", "returnByCable", "autoReconnect", "provenPCs"]
+            .map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        let host = FakeUDPHost()
+        let setup = try setUp(old: host, new: FakeUDPHost(), token: Self.token, connectTimeout: 8)
+        defaults.set(true, forKey: "returnToLastPC")
+        defaults.set(false, forKey: "returnByCable")
+        defaults.set(true, forKey: "autoReconnect")
+        defaults.set("127.0.0.1", forKey: "lastHost")
+        defaults.set(Int(host.port), forKey: "lastPort")
+        ProvenPCs.remember(address(host), pairing: Self.token)
+        let link = IdentityLink()
+        var links = 0
+        setup.manager.makeUDPLink = { _ in
+            links += 1
+            return link
+        }
+        setup.manager.returnToLastPC()
+        try await until("asked once", seconds: 3) { link.questions > 0 }
+        setup.manager.cancel()
+        try await until("proof cancelled", seconds: 1) { link.stopped }
+        XCTAssertEqual(links, 1, "no path check after cancel")
+        XCTAssertEqual(setup.manager.state, .disconnected)
+        XCTAssertNil(setup.manager.problem)
     }
 
     /// The PC at the new address showed it holds the pairing, then wasn't

@@ -49,18 +49,25 @@ struct DisplayView: View {
                 ReconnectingCard(pc: connectionManager.attemptComputer, useAnother: connectionManager.cancel)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
             } else if connectionManager.pcLocked {
-                pcLockedPill
+                capturePill(pcLockedText, symbol: "lock.fill", id: "display.pcLocked")
                     .transition(.opacity)
                     .allowsHitTesting(false)
             } else if let notice = connectionManager.linuxScreenNotice {
-                // The host sends the instructions as video, including to older iPads.
-                Color.clear
-                    .allowsHitTesting(false)
-                    .accessibilityElement()
-                    .accessibilityLabel(notice == Heartbeat.noticeLinuxApproval
-                        ? L("Approve screen sharing on your Linux computer.")
-                        : L("Screen sharing stopped. Check EternalMonitor on your Linux computer."))
-                    .accessibilityIdentifier("display.linuxScreenNotice")
+                let instructions = notice == Heartbeat.noticeLinuxApproval
+                    ? L("Approve screen sharing on your Linux computer.")
+                    : L("Screen sharing stopped. Check EternalMonitor on your Linux computer.")
+                if connectionManager.picturePaused {
+                    // The notice frame itself may still be on its way.
+                    capturePill(instructions, symbol: "display", id: "display.linuxScreenNotice")
+                        .allowsHitTesting(false)
+                } else {
+                    // The host sends the instructions as video, including to older iPads.
+                    Color.clear
+                        .allowsHitTesting(false)
+                        .accessibilityElement()
+                        .accessibilityLabel(instructions)
+                        .accessibilityIdentifier("display.linuxScreenNotice")
+                }
             } else if connectionManager.macNeedsScreenRecording {
                 // The picture itself says this.
                 Color.clear
@@ -140,13 +147,13 @@ struct DisplayView: View {
 
     /// Over the held picture while the PC is locked or shows a permission
     /// prompt, until it captures again.
-    private var pcLockedPill: some View {
+    private func capturePill(_ text: String, symbol: String, id: String) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "lock.fill")
+            Image(systemName: symbol)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.text)
                 .accessibilityHidden(true)
-            Text(pcLockedText)
+            Text(text)
                 .font(.app(15, .semibold, relativeTo: .subheadline))
                 .foregroundStyle(Theme.text)
         }
@@ -156,8 +163,8 @@ struct DisplayView: View {
         .background(glass(Self.pill))
         .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(pcLockedText)
-        .accessibilityIdentifier("display.pcLocked")
+        .accessibilityLabel(text)
+        .accessibilityIdentifier(id)
     }
 
     /// Over the held picture while the PC has no display turned on, until

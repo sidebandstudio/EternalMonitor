@@ -553,9 +553,9 @@ final class ConnectionManager: ObservableObject {
     /// asked for (kept here) if the PC doesn't answer there.
     private var pendingRedirect: (host: String, port: UInt16)?
     private var attemptRedirect: (host: String, port: UInt16)?
-    /// The proof the PC at a remembered address is checked for, before any
-    /// attempt starts (see `connectViaRemembered`).
-    private var redirectCheck: UUID?
+    /// Cancel also stops the proof at startup or before trying a
+    /// remembered address, including any pending local route lookup.
+    private var redirectCheck: Task<Void, Never>?
     /// The current session's no-video steps, with a PC that takes them, and
     /// the step whose result isn't known yet, as its log line names it.
     private var noVideoFallback: NoVideoFallback?
@@ -1600,18 +1600,18 @@ final class ConnectionManager: ObservableObject {
         isReturning = true
         cableWait = nil
         state = .connecting
-        let check = UUID()
-        redirectCheck = check
         record(.info, "connection", "Asking the last PC to show it is the same one")
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let answer = await self.askPC(target, token: token, for: proven ? self.timing.connectTimeoutSeconds : 0) { [weak self] in
-                self?.redirectCheck == check
+        redirectCheck?.cancel()
+        redirectCheck = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            let answer = await self.askPC(target, token: token, for: proven ? self.timing.connectTimeoutSeconds : 0) {
+                !Task.isCancelled
             }
+            guard !Task.isCancelled else { return }
             // This iPad's network may be in the way.
             var failure: ConnectionProblem?
             if case nil = answer, proven { failure = await LinkCheck.problem(host: host, link: self.makeUDPLink(port)) }
-            guard self.redirectCheck == check else { return }
+            guard !Task.isCancelled else { return }
             self.redirectCheck = nil
             self.state = .disconnected
             switch answer {
@@ -1740,13 +1740,12 @@ final class ConnectionManager: ObservableObject {
         endReconnectCycle()
         // Try again and a resume go to the address tapped.
         lastTarget = from
-        let check = UUID()
-        redirectCheck = check
         connectionError = nil
         problem = nil
         state = .connecting
-        Task { @MainActor [weak self] in
-            guard let self else { return }
+        redirectCheck?.cancel()
+        redirectCheck = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled else { return }
             let to = remembered.to
             let toFrom = { [weak self] (result: String) in
                 guard let self else { return }
@@ -1757,10 +1756,10 @@ final class ConnectionManager: ObservableObject {
                 self.record(.info, "connection", "no_video_fallback step=remembered result=\(result)")
             }
             let route = await self.localRoute(to.host, to.port)
-            guard self.redirectCheck == check else { return }
+            guard !Task.isCancelled else { return }
             guard let route, MovedPC.isLocal(to.host, over: route) else { return toFrom("not_local") }
             let same = await self.proves(host: to.host, port: to.port, token: remembered.token)
-            guard self.redirectCheck == check else { return }
+            guard !Task.isCancelled else { return }
             guard same else { return toFrom("not_confirmed") }
             self.redirectCheck = nil
             self.state = .disconnected
@@ -3328,7 +3327,8 @@ final class ConnectionManager: ObservableObject {
     var picturePaused: Bool { holdsPicture || waitingForReplacement }
     /// Back after a gap, but locked or without a screen to show.
     var waitingForCapture: Bool {
-        signalLost && waitingForReplacement && (pcLocked || pcNoDisplay || pcGraphicsCard != nil)
+        signalLost && waitingForReplacement && (pcLocked || pcNoDisplay || pcGraphicsCard != nil
+                                                || linuxScreenNotice == Heartbeat.noticeLinuxApproval)
     }
     var showsPictureWait: Bool {
         holdsPicture || (signalLost && waitingForReplacement && picturePairing != nil && autoReconnectEnabled && !pcLocked)
@@ -3711,15 +3711,16 @@ final class ConnectionManager: ObservableObject {
         // offer only routes that no longer reach this computer.
         var tried = Set<String>()
         while current(), tried.count < MovedPC.candidatesTried {
-            if candidates.isEmpty {
-                guard maySearch else { break }
+            // Never spend the final route and proof on a cached address
+            // until Bonjour has had a chance to report the current lease.
+            if maySearch && (candidates.isEmpty || tried.count == MovedPC.candidatesTried - 1) {
                 maySearch = false
                 let fresh = await findPCs(service)
                 guard current(), !ambiguous(fresh) else { return nil }
                 candidates = MovedPC.newAddresses(pcName: name, host: from.host, port: from.port, found: fresh,
-                                                  homeAddress: homeAddress)
-                continue
+                                                  homeAddress: homeAddress) + candidates
             }
+            guard !candidates.isEmpty else { break }
             let moved = candidates.removeFirst()
             guard tried.insert(PairingStore.address(host: moved.host, port: moved.port)).inserted else { continue }
             guard let route = await localRoute(moved.host, moved.port), current(), MovedPC.isLocal(moved.host, over: route) else {
@@ -3732,7 +3733,12 @@ final class ConnectionManager: ObservableObject {
             }
             guard !Task.isCancelled, current(), !ambiguous(discoveryForHelp?.claims ?? []),
                   savedPairing(host: from.host, port: from.port) == token else { return nil }
-            guard case .same = proof else { continue }
+            guard case .same = proof else {
+                let triesAnother = tried.count < MovedPC.candidatesTried && (maySearch || !candidates.isEmpty)
+                let next = triesAnother ? "trying its next address" : "staying at the saved address"
+                record(.info, "connection", "The PC there didn't show it is the saved one: \(next)")
+                continue
+            }
             record(.info, "connection", "It is the saved PC: connecting there")
             return (moved.host, moved.port, Move(from: from, name: name, token: token))
         }
@@ -3769,15 +3775,21 @@ final class ConnectionManager: ObservableObject {
             record(.warning, "pairing", "The PC's new address wasn't saved on this iPad; keeping the saved one")
             return false
         }
+        // A verified alternate interface can restore a connection without
+        // retiring an address entered by hand, by QR or by an older app.
+        let old = RecentConnectionStore.shared.entry(host: move.from.host, port: move.from.port)
+        let oldAddress = PairingStore.address(host: move.from.host, port: move.from.port)
+        let wasListed = old?.found == true || (old == nil && foundAddresses.contains(oldAddress))
+        let replacesOld = wasListed && homeAddress(move.from.host)
         RecentConnectionStore.shared.moved(from: move.from, to: new, name: hostInfo?.hostName ?? move.name,
-                                           replacesOld: move.noVideo || homeAddress(move.from.host))
+                                           replacesOld: move.noVideo || replacesOld)
         if move.noVideo {
             // The PC still answers at the old address: its pairing stays,
             // and connecting there goes here first.
             NoVideoPaths.remember(from: .init(host: move.from.host, port: move.from.port),
                                   to: .init(host: new.host, port: new.port), pairing: move.token)
-        } else if homeAddress(move.from.host) {
-            try? pairingStore.remove(address: PairingStore.address(host: move.from.host, port: move.from.port))
+        } else if replacesOld {
+            try? pairingStore.remove(address: oldAddress)
         }
         return true
     }
@@ -4800,7 +4812,8 @@ final class ConnectionManager: ObservableObject {
         stopCardSearch()
         if end == .userDisconnect || end == .connectTimeout || forTheMode { releasePicture() }
         // Still checking the remembered address: nothing went out yet.
-        if redirectCheck != nil {
+        if let check = redirectCheck {
+            check.cancel()
             redirectCheck = nil
             state = .disconnected
             return
