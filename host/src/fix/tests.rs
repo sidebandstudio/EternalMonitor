@@ -1448,12 +1448,20 @@ fn linux_checks_discovery_and_never_attempts_windows_repairs() {
         });
         let view = settled(&start(&pc, Problem::Reach));
         let advice = advice(&view);
-        assert_eq!(advice.button, Button::Home);
         let body = advice.body.english();
-        assert!(
-            body.contains(if advertising { "QR code" } else { "5353" }),
-            "{body}"
-        );
+        // Discovery and the stream's way in are told apart: only a PC that
+        // announces itself is sent to the firewall help.
+        if advertising {
+            assert_eq!(advice.button, Button::ConnectionCheck);
+            assert!(body.contains("QR code") && body.contains("Check connection"));
+            assert!(!body.contains("5353"), "{body}");
+        } else {
+            assert_eq!(advice.button, Button::Home);
+            assert!(
+                body.contains("5353") && !body.contains("firewall"),
+                "{body}"
+            );
+        }
         let world = pc.0.lock();
         assert!(!world.acts.contains(&Act::ReadFirewall));
         assert_eq!(world.acts.contains(&Act::RestartStream), !advertising);

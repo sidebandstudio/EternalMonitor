@@ -1371,7 +1371,7 @@
   "Virtual display": "가상 디스플레이",
   "Desktop sharing": "데스크톱 공유",
   "This PC is announcing itself": "이 PC가 네트워크에 자신의 정보를 알리고 있습니다",
-  "Use the same Wi-Fi network, then try the QR code or address on the home page. If that also fails, check the streaming UDP port in your firewall and whether the router isolates devices.": "같은 Wi-Fi에 연결한 다음 홈 화면의 QR 코드나 주소를 사용해 보세요. 그래도 연결되지 않으면 방화벽에서 스트리밍 UDP 포트를 확인하고 공유기가 기기 간 통신을 차단하는지 확인하세요.",
+  "Use the same Wi-Fi network, then try the QR code or address on the home page. If that also fails, Check connection shows the streaming port and a firewall rule for your iPad. Also check whether the router isolates devices.": "같은 Wi-Fi에 연결한 다음 홈 화면의 QR 코드나 주소를 사용해 보세요. 그래도 연결되지 않으면 연결 확인에서 스트리밍 포트와 iPad용 방화벽 규칙을 볼 수 있습니다. 공유기가 기기 간 통신을 차단하는지도 확인하세요.",
   "Your iPad may not find this PC automatically": "iPad가 이 PC를 자동으로 찾지 못할 수 있습니다",
   "Enter the address on the home page. For automatic discovery, check that the network allows multicast UDP on port 5353.": "홈 화면의 주소를 입력하세요. 자동 검색을 사용하려면 네트워크에서 포트 5353의 UDP 멀티캐스트를 허용해야 합니다.",
   "Linux doesn't see an iPad on a cable": "Linux에서 케이블로 연결한 iPad를 찾을 수 없습니다",
@@ -1442,5 +1442,16 @@
   "Touchscreen input isn't available here. Your fingers work as a mouse.": "여기서는 터치스크린 입력을 사용할 수 없어요. 손가락으로 마우스를 제어할 수 있어요.",
   "While you draw, the PC's sound is off. Choose EternalMonitor Pencil in your drawing app.": "그리는 동안 PC 소리가 꺼져요. 그리기 앱에서 EternalMonitor Pencil을 선택하세요.",
   "Linux didn't list a graphics card.": "Linux에서 그래픽 카드를 찾지 못했습니다.",
-  "Choose a card for the window and automatic video encoding. If it isn't available, the app picks another.": "창 표시와 자동 동영상 인코딩에 사용할 그래픽 카드를 선택하세요. 사용할 수 없으면 앱이 다른 카드를 선택합니다."
+  "Choose a card for the window and automatic video encoding. If it isn't available, the app picks another.": "창 표시와 자동 동영상 인코딩에 사용할 그래픽 카드를 선택하세요. 사용할 수 없으면 앱이 다른 카드를 선택합니다.",
+  "Your iPad uses the cable. For Wi-Fi, use the same local network on both devices. If this PC has a firewall, it must let in the streaming port.": "iPad가 케이블을 사용하고 있습니다. Wi-Fi를 사용하려면 두 기기에서 같은 로컬 네트워크를 사용하세요. 이 PC에 방화벽이 있다면 스트리밍 포트를 허용해야 합니다.",
+  "Firewall on this PC": "이 PC의 방화벽",
+  "Wi-Fi streaming needs inbound UDP port {port}. EternalMonitor can't tell whether a firewall blocks it.": "Wi-Fi 스트리밍에는 인바운드 UDP {port}번 포트가 필요합니다. EternalMonitor는 방화벽이 이를 차단하는지 알 수 없습니다.",
+  "If you use UFW, check that it is active. If UFW reports that it is inactive, it isn't blocking the stream. EternalMonitor never changes your firewall.": "UFW를 사용한다면 활성화되어 있는지 확인하세요. UFW가 비활성 상태라고 표시되면 스트리밍을 차단하지 않습니다. EternalMonitor는 방화벽을 변경하지 않습니다.",
+  "Your iPad's address": "iPad 주소",
+  "On your iPad, open Settings > Wi-Fi and tap the info button next to the network. Use the IP Address shown there.": "iPad에서 설정 > Wi-Fi를 열고 네트워크 옆의 정보 버튼을 탭하세요. 그곳에 표시된 IP 주소를 사용하세요.",
+  "Enter one private IPv4 address, such as 192.168.1.20.": "192.168.1.20 같은 사설 IPv4 주소 하나를 입력하세요.",
+  "Allow streaming from this IP address": "이 IP 주소에서 스트리밍 허용",
+  "To remove a rule you added, use the original IP address and port. Check both before running this command.": "추가한 규칙을 삭제하려면 처음에 사용한 IP 주소와 포트를 입력하세요. 명령을 실행하기 전에 두 값을 모두 확인하세요.",
+  "With another firewall, allow inbound UDP port {port} from this address only. Discovery is separate and uses multicast UDP 5353. If your iPad doesn't find this PC, type this PC's address on the iPad. Don't forward any port on your router.": "다른 방화벽을 쓴다면 이 주소에서 오는 인바운드 UDP {port}번 포트만 허용하세요. 검색은 별도이며 UDP 5353 멀티캐스트를 사용합니다. iPad가 이 PC를 찾지 못하면 iPad에 이 PC의 주소를 입력하세요. 공유기에서 포트를 포워딩하지 마세요.",
+  "Copy command": "명령 복사"
 }

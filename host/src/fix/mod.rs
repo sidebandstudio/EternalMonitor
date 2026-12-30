@@ -161,6 +161,9 @@ pub enum Button {
     Home,
     /// The same check once more.
     Again,
+    /// Check connection, which on Linux shows the streaming port and how to
+    /// let one device through a firewall.
+    ConnectionCheck,
 }
 
 /// The one thing only the person can do.

@@ -1371,7 +1371,7 @@
   "Virtual display": "虚拟显示器",
   "Desktop sharing": "桌面共享",
   "This PC is announcing itself": "这台电脑正在广播自己的位置",
-  "Use the same Wi-Fi network, then try the QR code or address on the home page. If that also fails, check the streaming UDP port in your firewall and whether the router isolates devices.": "请连接同一个 Wi-Fi 网络，再试试主页上的二维码或地址。如果仍无法连接，请检查防火墙中的串流 UDP 端口，并确认路由器是否开启了设备隔离。",
+  "Use the same Wi-Fi network, then try the QR code or address on the home page. If that also fails, Check connection shows the streaming port and a firewall rule for your iPad. Also check whether the router isolates devices.": "请连接同一个 Wi-Fi 网络，再试试主页上的二维码或地址。如果仍无法连接，“检查连接”会显示串流端口和适用于你的 iPad 的防火墙规则。另请确认路由器是否开启了设备隔离。",
   "Your iPad may not find this PC automatically": "iPad 可能无法自动找到这台电脑",
   "Enter the address on the home page. For automatic discovery, check that the network allows multicast UDP on port 5353.": "请输入主页上的地址。如需自动发现，请确保网络允许通过 5353 端口进行 UDP 多播。",
   "Linux doesn't see an iPad on a cable": "Linux 未检测到通过线缆连接的 iPad",
@@ -1442,5 +1442,16 @@
   "Touchscreen input isn't available here. Your fingers work as a mouse.": "此处无法使用触控屏输入。你可以用手指控制鼠标。",
   "While you draw, the PC's sound is off. Choose EternalMonitor Pencil in your drawing app.": "绘图时电脑声音会关闭。请在绘图应用中选择 EternalMonitor Pencil。",
   "Linux didn't list a graphics card.": "Linux 未找到显卡。",
-  "Choose a card for the window and automatic video encoding. If it isn't available, the app picks another.": "选取用于显示窗口和自动编码视频的显卡。如果该显卡不可用，应用会选取其他显卡。"
+  "Choose a card for the window and automatic video encoding. If it isn't available, the app picks another.": "选取用于显示窗口和自动编码视频的显卡。如果该显卡不可用，应用会选取其他显卡。",
+  "Your iPad uses the cable. For Wi-Fi, use the same local network on both devices. If this PC has a firewall, it must let in the streaming port.": "你的 iPad 正在使用线缆。若要使用 Wi-Fi，请将两台设备接入同一本地网络。如果这台电脑有防火墙，它必须放行串流端口。",
+  "Firewall on this PC": "这台电脑的防火墙",
+  "Wi-Fi streaming needs inbound UDP port {port}. EternalMonitor can't tell whether a firewall blocks it.": "通过 Wi-Fi 串流需要入站 UDP 端口 {port}。EternalMonitor 无法判断防火墙是否拦截了它。",
+  "If you use UFW, check that it is active. If UFW reports that it is inactive, it isn't blocking the stream. EternalMonitor never changes your firewall.": "如果你使用 UFW，请检查它是否已启用。如果 UFW 显示未启用，它就没有拦截串流。EternalMonitor 从不更改你的防火墙。",
+  "Your iPad's address": "你的 iPad 的地址",
+  "On your iPad, open Settings > Wi-Fi and tap the info button next to the network. Use the IP Address shown there.": "在 iPad 上打开“设置”>“Wi-Fi”，轻点网络旁边的信息按钮。使用其中显示的 IP 地址。",
+  "Enter one private IPv4 address, such as 192.168.1.20.": "请输入一个私有 IPv4 地址，例如 192.168.1.20。",
+  "Allow streaming from this IP address": "允许来自此 IP 地址的串流",
+  "To remove a rule you added, use the original IP address and port. Check both before running this command.": "要移除你添加的规则，请使用添加时的 IP 地址和端口。运行此命令前，请核对这两项。",
+  "With another firewall, allow inbound UDP port {port} from this address only. Discovery is separate and uses multicast UDP 5353. If your iPad doesn't find this PC, type this PC's address on the iPad. Don't forward any port on your router.": "如使用其他防火墙，请仅允许来自此地址的入站 UDP 端口 {port}。设备发现是单独的，使用 UDP 5353 多播。如果 iPad 找不到这台电脑，请在 iPad 上输入这台电脑的地址。请勿在路由器上转发任何端口。",
+  "Copy command": "复制命令"
 }

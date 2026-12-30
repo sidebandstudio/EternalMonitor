@@ -1371,7 +1371,7 @@
   "Virtual display": "شاشة افتراضية",
   "Desktop sharing": "مشاركة سطح المكتب",
   "This PC is announcing itself": "يعلن هذا الكمبيوتر عن وجوده على الشبكة",
-  "Use the same Wi-Fi network, then try the QR code or address on the home page. If that also fails, check the streaming UDP port in your firewall and whether the router isolates devices.": "استخدم شبكة Wi-Fi نفسها ثم جرّب رمز QR أو العنوان في الصفحة الرئيسية. إذا لم تنجح المحاولة، فتحقق من منفذ UDP للبث في جدار الحماية ومن إعداد عزل الأجهزة في جهاز التوجيه.",
+  "Use the same Wi-Fi network, then try the QR code or address on the home page. If that also fails, Check connection shows the streaming port and a firewall rule for your iPad. Also check whether the router isolates devices.": "استخدم شبكة Wi-Fi نفسها ثم جرّب رمز QR أو العنوان في الصفحة الرئيسية. إذا لم تنجح المحاولة، فإن فحص الاتصال يعرض منفذ البث وقاعدة جدار حماية لجهاز iPad. تحقق أيضًا من إعداد عزل الأجهزة في جهاز التوجيه.",
   "Your iPad may not find this PC automatically": "قد لا يعثر iPad على هذا الكمبيوتر تلقائيًا",
   "Enter the address on the home page. For automatic discovery, check that the network allows multicast UDP on port 5353.": "أدخل العنوان في الصفحة الرئيسية. للاكتشاف التلقائي، تأكد من أن الشبكة تسمح ببث UDP المتعدد على المنفذ 5353.",
   "Linux doesn't see an iPad on a cable": "لم يعثر Linux على iPad متصل بكابل",
@@ -1442,5 +1442,16 @@
   "Touchscreen input isn't available here. Your fingers work as a mouse.": "الإدخال عبر شاشة اللمس غير متاح هنا. تعمل أصابعك كفأرة.",
   "While you draw, the PC's sound is off. Choose EternalMonitor Pencil in your drawing app.": "يُكتم صوت الكمبيوتر أثناء الرسم. اختر EternalMonitor Pencil في تطبيق الرسم.",
   "Linux didn't list a graphics card.": "لم يعثر Linux على أي بطاقة رسومات.",
-  "Choose a card for the window and automatic video encoding. If it isn't available, the app picks another.": "اختر بطاقة رسومات للنافذة ولترميز الفيديو تلقائيًا. إذا لم تكن متاحة، يختار التطبيق بطاقة أخرى."
+  "Choose a card for the window and automatic video encoding. If it isn't available, the app picks another.": "اختر بطاقة رسومات للنافذة ولترميز الفيديو تلقائيًا. إذا لم تكن متاحة، يختار التطبيق بطاقة أخرى.",
+  "Your iPad uses the cable. For Wi-Fi, use the same local network on both devices. If this PC has a firewall, it must let in the streaming port.": "يستخدم iPad الكابل. لاستخدام Wi-Fi، استخدم الشبكة المحلية نفسها على الجهازين. إذا كان على هذا الكمبيوتر جدار حماية، فيجب أن يسمح بمنفذ البث.",
+  "Firewall on this PC": "جدار الحماية على هذا الكمبيوتر",
+  "Wi-Fi streaming needs inbound UDP port {port}. EternalMonitor can't tell whether a firewall blocks it.": "يحتاج البث عبر Wi-Fi إلى منفذ UDP الوارد {port}. لا يستطيع EternalMonitor معرفة ما إذا كان جدار حماية يحظره.",
+  "If you use UFW, check that it is active. If UFW reports that it is inactive, it isn't blocking the stream. EternalMonitor never changes your firewall.": "إذا كنت تستخدم UFW، فتحقق مما إذا كان نشطًا. إذا أفاد UFW بأنه غير نشط، فهو لا يحظر البث. لا يغيّر EternalMonitor جدار الحماية أبدًا.",
+  "Your iPad's address": "عنوان جهاز iPad",
+  "On your iPad, open Settings > Wi-Fi and tap the info button next to the network. Use the IP Address shown there.": "على iPad، افتح الإعدادات > Wi-Fi واضغط على زر المعلومات بجانب الشبكة. استخدم عنوان IP الظاهر هناك.",
+  "Enter one private IPv4 address, such as 192.168.1.20.": "أدخل عنوان IPv4 خاصًا واحدًا، مثل 192.168.1.20.",
+  "Allow streaming from this IP address": "السماح بالبث من عنوان IP هذا",
+  "To remove a rule you added, use the original IP address and port. Check both before running this command.": "لإزالة قاعدة أضفتها، استخدم عنوان IP والمنفذ الأصليين. تأكد من كليهما قبل تشغيل هذا الأمر.",
+  "With another firewall, allow inbound UDP port {port} from this address only. Discovery is separate and uses multicast UDP 5353. If your iPad doesn't find this PC, type this PC's address on the iPad. Don't forward any port on your router.": "مع جدار حماية آخر، اسمح بمنفذ UDP الوارد {port} من هذا العنوان فقط. الاكتشاف منفصل ويستخدم بث UDP المتعدد على المنفذ 5353. إذا لم يعثر iPad على هذا الكمبيوتر، فاكتب عنوان هذا الكمبيوتر على iPad. لا تُعِد توجيه أي منفذ في جهاز التوجيه.",
+  "Copy command": "نسخ الأمر"
 }

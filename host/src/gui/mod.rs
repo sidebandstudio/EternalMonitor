@@ -488,6 +488,8 @@ enum Copied {
     Logs,
     Email,
     AgentLine(crate::agents::Agent),
+    /// A firewall command from Check connection on Linux.
+    Ufw(connection_check::Ufw),
 }
 
 pub struct AnalyzerApp {

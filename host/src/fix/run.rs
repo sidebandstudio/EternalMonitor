@@ -1263,8 +1263,8 @@ impl Run {
             return Ok(if facts.linux.is_some_and(|d| d.advertising) {
                 you(
                     "This PC is announcing itself",
-                    "Use the same Wi-Fi network, then try the QR code or address on the home page. If that also fails, check the streaming UDP port in your firewall and whether the router isolates devices.",
-                    Button::Home,
+                    "Use the same Wi-Fi network, then try the QR code or address on the home page. If that also fails, Check connection shows the streaming port and a firewall rule for your iPad. Also check whether the router isolates devices.",
+                    Button::ConnectionCheck,
                 )
             } else {
                 you(

@@ -1071,6 +1071,11 @@ impl AnalyzerApp {
                 self.leave_fix();
             }
             Button::Again => self.fix_a_problem(Some(view.problem)),
+            Button::ConnectionCheck => {
+                self.fix.from = Page::Home;
+                self.leave_fix();
+                self.check_connection(&super::StatsSnapshot::take());
+            }
         }
     }
 }
@@ -1086,6 +1091,7 @@ fn advice_buttons(advice: &Advice) -> Vec<(Press, Tone, &'static str)> {
         Button::Mirror => tr("Use Mirror"),
         Button::Home => tr("Open the home page"),
         Button::Again => again,
+        Button::ConnectionCheck => tr("Check connection"),
     };
     let mut buttons = vec![(Press::Advice(advice.button), Tone::Primary, label)];
     if matches!(

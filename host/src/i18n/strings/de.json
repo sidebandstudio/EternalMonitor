@@ -1371,7 +1371,7 @@
   "Virtual display": "Virtueller Bildschirm",
   "Desktop sharing": "Desktopfreigabe",
   "This PC is announcing itself": "Dieser PC gibt sich im Netzwerk zu erkennen",
-  "Use the same Wi-Fi network, then try the QR code or address on the home page. If that also fails, check the streaming UDP port in your firewall and whether the router isolates devices.": "Nutze dasselbe WLAN (Wi-Fi) und probiere den QR-Code oder die Adresse auf der Startseite. Prüfe sonst den UDP-Port für die Übertragung in der Firewall und ob der Router die Geräte voneinander isoliert.",
+  "Use the same Wi-Fi network, then try the QR code or address on the home page. If that also fails, Check connection shows the streaming port and a firewall rule for your iPad. Also check whether the router isolates devices.": "Nutze dasselbe WLAN (Wi-Fi) und probiere den QR-Code oder die Adresse auf der Startseite. Klappt das nicht, zeigt „Verbindung prüfen“ den Übertragungsport und eine Firewall-Regel für dein iPad. Prüfe auch, ob der Router die Geräte voneinander isoliert.",
   "Your iPad may not find this PC automatically": "Dein iPad findet diesen PC möglicherweise nicht automatisch",
   "Enter the address on the home page. For automatic discovery, check that the network allows multicast UDP on port 5353.": "Gib die Adresse von der Startseite ein. Für die automatische Erkennung muss das Netzwerk UDP-Multicast auf Port 5353 zulassen.",
   "Linux doesn't see an iPad on a cable": "Linux erkennt kein iPad am Kabel",
@@ -1442,5 +1442,16 @@
   "Touchscreen input isn't available here. Your fingers work as a mouse.": "Hier ist keine Touchscreen-Eingabe möglich. Deine Finger steuern die Maus.",
   "While you draw, the PC's sound is off. Choose EternalMonitor Pencil in your drawing app.": "Beim Zeichnen ist der PC-Ton aus. Wähle in deiner Zeichen-App „EternalMonitor Pencil“.",
   "Linux didn't list a graphics card.": "Linux hat keine Grafikkarte gefunden.",
-  "Choose a card for the window and automatic video encoding. If it isn't available, the app picks another.": "Wähle eine Grafikkarte für das Fenster und die automatische Videokodierung. Ist sie nicht verfügbar, wählt die App eine andere."
+  "Choose a card for the window and automatic video encoding. If it isn't available, the app picks another.": "Wähle eine Grafikkarte für das Fenster und die automatische Videokodierung. Ist sie nicht verfügbar, wählt die App eine andere.",
+  "Your iPad uses the cable. For Wi-Fi, use the same local network on both devices. If this PC has a firewall, it must let in the streaming port.": "Dein iPad nutzt das Kabel. Für WLAN (Wi-Fi) nutze auf beiden Geräten dasselbe lokale Netzwerk. Hat dieser PC eine Firewall, muss sie den Übertragungsport durchlassen.",
+  "Firewall on this PC": "Firewall auf diesem PC",
+  "Wi-Fi streaming needs inbound UDP port {port}. EternalMonitor can't tell whether a firewall blocks it.": "Die Übertragung per WLAN (Wi-Fi) braucht eingehenden UDP-Port {port}. EternalMonitor kann nicht erkennen, ob eine Firewall ihn blockiert.",
+  "If you use UFW, check that it is active. If UFW reports that it is inactive, it isn't blocking the stream. EternalMonitor never changes your firewall.": "Wenn du UFW nutzt, prüfe, ob es aktiv ist. Meldet UFW, dass es inaktiv ist, blockiert es die Übertragung nicht. EternalMonitor ändert deine Firewall nie.",
+  "Your iPad's address": "Adresse deines iPad",
+  "On your iPad, open Settings > Wi-Fi and tap the info button next to the network. Use the IP Address shown there.": "Öffne auf dem iPad Einstellungen > WLAN (Wi-Fi) und tippe neben dem Netzwerk auf die Infotaste. Verwende die dort angezeigte IP-Adresse.",
+  "Enter one private IPv4 address, such as 192.168.1.20.": "Gib eine einzelne private IPv4-Adresse ein, z. B. 192.168.1.20.",
+  "Allow streaming from this IP address": "Streaming von dieser IP-Adresse erlauben",
+  "To remove a rule you added, use the original IP address and port. Check both before running this command.": "Um eine hinzugefügte Regel zu entfernen, verwende die ursprüngliche IP-Adresse und den ursprünglichen Port. Prüfe beides, bevor du den Befehl ausführst.",
+  "With another firewall, allow inbound UDP port {port} from this address only. Discovery is separate and uses multicast UDP 5353. If your iPad doesn't find this PC, type this PC's address on the iPad. Don't forward any port on your router.": "Erlaube bei einer anderen Firewall eingehenden UDP-Port {port} nur von dieser Adresse. Die Erkennung ist davon getrennt und nutzt UDP-Multicast 5353. Findet dein iPad diesen PC nicht, gib die Adresse dieses PCs auf dem iPad ein. Leite am Router keine Ports weiter.",
+  "Copy command": "Befehl kopieren"
 }

@@ -83,7 +83,7 @@ H.264 software encoding needs libx264. H.265 software encoding needs libx265.
    shares the entire X11 desktop unless you specify `--output NAME`.
 4. Use **Settings** to change desktop access, audio, startup and tray behavior.
    If the desktop has no StatusNotifier tray, use the normal window controls.
-   **Help → Fix a problem** and **Help → Check connection** provide diagnostics.
+   **Settings → Help → Fix a problem** and **Settings → Help → Check connection** provide diagnostics.
 
 ### If the cable works but Wi-Fi doesn't
 
@@ -99,7 +99,9 @@ problems from a connection or permission problem.
   (9876 by default), your LAN firewall rules and guest Wi-Fi isolation.
   Keep access limited to your trusted network. No internet port forwarding
   is needed. If the pairing window reports a keyring problem, unlock the
-  desktop keyring and reopen the host.
+  desktop keyring and reopen the host. **Settings → Help → Check connection** shows
+  the port in use and, under **Firewall on this PC**, the commands below
+  for the device address you enter. The app never changes the firewall.
 - **The computer connects but the picture waits.** Look on the Linux desktop
   for the sharing or input dialog. If sharing was refused, follow the
   instructions in the host and retry. Use the matching iOS build when
@@ -110,6 +112,34 @@ problems from a connection or permission problem.
 - **USB** uses `usbmuxd`. Unlock both devices, connect a data cable, tap
   **Trust** if asked and open the iOS app. When Linux cannot confirm the
   desktop is unlocked, pair over Wi-Fi before using the cable.
+
+#### Allow one IP address through UFW
+
+Find the device's address on the iPad or iPhone: **Settings → Wi-Fi**, tap
+the info button next to the network, and read **IP Address**. The example
+uses `192.168.48.2` and the default port. Replace both with your own values.
+Check that EternalMonitor is listening on the port shown in **Check connection**.
+If another program is using that port, resolve the conflict first.
+Check whether UFW is active first. If it reports `inactive`, UFW isn't what
+blocks the stream.
+
+```sh
+sudo ufw status
+sudo ufw allow in proto udp from 192.168.48.2 to any port 9876
+```
+
+This rule matches traffic from that source address. Other rules still apply.
+If you added this rule, use the same address and port to remove it later.
+
+```sh
+sudo ufw delete allow in proto udp from 192.168.48.2 to any port 9876
+```
+
+DHCP can assign the address to another device. Reserve it in your router,
+or replace the rule when it changes. With another firewall, such as
+firewalld or nftables, allow inbound UDP on the streaming port from the
+device's address only. Discovery is separate: it uses multicast UDP 5353,
+and you can enter the computer's address on the device instead.
 
 ## Displays and input
 

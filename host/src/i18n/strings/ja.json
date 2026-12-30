@@ -1371,7 +1371,7 @@
   "Virtual display": "仮想ディスプレイ",
   "Desktop sharing": "デスクトップ共有",
   "This PC is announcing itself": "この PC はネットワークに自身の情報を通知しています",
-  "Use the same Wi-Fi network, then try the QR code or address on the home page. If that also fails, check the streaming UDP port in your firewall and whether the router isolates devices.": "同じ Wi-Fi に接続し、ホーム画面の QR コードかアドレスをお試しください。接続できない場合は、ファイアウォールの配信用 UDP ポートとルーターの端末間通信制限を確認してください。",
+  "Use the same Wi-Fi network, then try the QR code or address on the home page. If that also fails, Check connection shows the streaming port and a firewall rule for your iPad. Also check whether the router isolates devices.": "同じ Wi-Fi に接続し、ホーム画面の QR コードかアドレスをお試しください。接続できない場合は、「接続を確認」に配信ポートと iPad 用のファイアウォール規則が表示されます。ルーターの端末間通信制限も確認してください。",
   "Your iPad may not find this PC automatically": "iPad でこの PC を自動検出できない場合があります",
   "Enter the address on the home page. For automatic discovery, check that the network allows multicast UDP on port 5353.": "ホーム画面のアドレスを入力してください。自動検出には、ネットワークでポート 5353 の UDP マルチキャストを許可する必要があります。",
   "Linux doesn't see an iPad on a cable": "Linux がケーブルで接続した iPad を検出できません",
@@ -1442,5 +1442,16 @@
   "Touchscreen input isn't available here. Your fingers work as a mouse.": "ここではタッチスクリーン入力を使えません。指でマウスを操作できます。",
   "While you draw, the PC's sound is off. Choose EternalMonitor Pencil in your drawing app.": "描画中は PC の音がオフになります。描画アプリで「EternalMonitor Pencil」を選択してください。",
   "Linux didn't list a graphics card.": "Linux でグラフィックカードが見つかりませんでした。",
-  "Choose a card for the window and automatic video encoding. If it isn't available, the app picks another.": "ウインドウの描画と自動ビデオエンコードに使うグラフィックカードを選んでください。使えない場合は別のカードを自動で選びます。"
+  "Choose a card for the window and automatic video encoding. If it isn't available, the app picks another.": "ウインドウの描画と自動ビデオエンコードに使うグラフィックカードを選んでください。使えない場合は別のカードを自動で選びます。",
+  "Your iPad uses the cable. For Wi-Fi, use the same local network on both devices. If this PC has a firewall, it must let in the streaming port.": "iPad はケーブルで接続しています。Wi-Fi を使うには、両方のデバイスを同じローカルネットワークに接続してください。この PC にファイアウォールがある場合は、配信ポートを許可する必要があります。",
+  "Firewall on this PC": "この PC のファイアウォール",
+  "Wi-Fi streaming needs inbound UDP port {port}. EternalMonitor can't tell whether a firewall blocks it.": "Wi-Fi での配信には受信 UDP ポート {port} が必要です。ファイアウォールがブロックしているかどうかは EternalMonitor では判断できません。",
+  "If you use UFW, check that it is active. If UFW reports that it is inactive, it isn't blocking the stream. EternalMonitor never changes your firewall.": "UFW を使っている場合は、有効かどうかを確認してください。UFW が無効と表示される場合、配信はブロックされていません。EternalMonitor がファイアウォールを変更することはありません。",
+  "Your iPad's address": "iPad のアドレス",
+  "On your iPad, open Settings > Wi-Fi and tap the info button next to the network. Use the IP Address shown there.": "iPad で「設定」>「Wi-Fi」を開き、ネットワークの横にある情報ボタンをタップします。そこに表示される IP アドレスを使ってください。",
+  "Enter one private IPv4 address, such as 192.168.1.20.": "192.168.1.20 のようなプライベート IPv4 アドレスを 1 つ入力してください。",
+  "Allow streaming from this IP address": "このIPアドレスからのストリーミングを許可",
+  "To remove a rule you added, use the original IP address and port. Check both before running this command.": "追加したルールを削除するには、追加時のIPアドレスとポートを使います。コマンドを実行する前に両方を確認してください。",
+  "With another firewall, allow inbound UDP port {port} from this address only. Discovery is separate and uses multicast UDP 5353. If your iPad doesn't find this PC, type this PC's address on the iPad. Don't forward any port on your router.": "別のファイアウォールでは、このアドレスからの受信 UDP ポート {port} だけを許可してください。検出は別の仕組みで、UDP 5353 のマルチキャストを使います。iPad がこの PC を見つけられない場合は、iPad にこの PC のアドレスを入力してください。ルーターでポートを転送しないでください。",
+  "Copy command": "コマンドをコピー"
 }

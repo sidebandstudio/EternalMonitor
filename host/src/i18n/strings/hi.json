@@ -1371,7 +1371,7 @@
   "Virtual display": "वर्चुअल डिस्प्ले",
   "Desktop sharing": "डेस्कटॉप शेयर करना",
   "This PC is announcing itself": "यह पीसी नेटवर्क पर अपनी मौजूदगी बता रहा है",
-  "Use the same Wi-Fi network, then try the QR code or address on the home page. If that also fails, check the streaming UDP port in your firewall and whether the router isolates devices.": "उसी Wi-Fi नेटवर्क से जुड़ें और होम पेज का QR कोड या पता आज़माएँ। अगर फिर भी कनेक्शन न बने, तो फ़ायरवॉल में स्ट्रीमिंग का UDP पोर्ट और राउटर में डिवाइस आइसोलेशन की सेटिंग जाँचें।",
+  "Use the same Wi-Fi network, then try the QR code or address on the home page. If that also fails, Check connection shows the streaming port and a firewall rule for your iPad. Also check whether the router isolates devices.": "उसी Wi-Fi नेटवर्क से जुड़ें और होम पेज का QR कोड या पता आज़माएँ। अगर फिर भी कनेक्शन न बने, तो कनेक्शन जाँचें में स्ट्रीमिंग पोर्ट और आपके iPad के लिए फ़ायरवॉल नियम दिखता है। राउटर में डिवाइस आइसोलेशन की सेटिंग भी जाँचें।",
   "Your iPad may not find this PC automatically": "हो सकता है कि iPad इस पीसी को अपने आप न खोज पाए",
   "Enter the address on the home page. For automatic discovery, check that the network allows multicast UDP on port 5353.": "होम पेज पर दिया पता डालें। अपने आप खोजने के लिए जाँचें कि नेटवर्क पोर्ट 5353 पर UDP मल्टीकास्ट की अनुमति देता है।",
   "Linux doesn't see an iPad on a cable": "Linux को केबल से जुड़ा iPad नहीं मिला",
@@ -1442,5 +1442,16 @@
   "Touchscreen input isn't available here. Your fingers work as a mouse.": "यहाँ टचस्क्रीन इनपुट उपलब्ध नहीं है। आपकी उँगलियाँ माउस की तरह काम करती हैं।",
   "While you draw, the PC's sound is off. Choose EternalMonitor Pencil in your drawing app.": "ड्रॉ करते समय पीसी की आवाज़ बंद रहती है। अपने ड्रॉइंग ऐप में EternalMonitor Pencil चुनें।",
   "Linux didn't list a graphics card.": "Linux को कोई ग्राफ़िक्स कार्ड नहीं मिला।",
-  "Choose a card for the window and automatic video encoding. If it isn't available, the app picks another.": "विंडो और अपने आप वीडियो एन्कोड करने के लिए एक ग्राफ़िक्स कार्ड चुनें। अगर यह उपलब्ध नहीं है, तो ऐप दूसरा कार्ड चुन लेगा।"
+  "Choose a card for the window and automatic video encoding. If it isn't available, the app picks another.": "विंडो और अपने आप वीडियो एन्कोड करने के लिए एक ग्राफ़िक्स कार्ड चुनें। अगर यह उपलब्ध नहीं है, तो ऐप दूसरा कार्ड चुन लेगा।",
+  "Your iPad uses the cable. For Wi-Fi, use the same local network on both devices. If this PC has a firewall, it must let in the streaming port.": "आपका iPad केबल इस्तेमाल कर रहा है। Wi-Fi के लिए दोनों डिवाइस पर एक ही स्थानीय नेटवर्क इस्तेमाल करें। अगर इस PC पर फ़ायरवॉल है, तो उसे स्ट्रीमिंग पोर्ट की अनुमति देनी होगी।",
+  "Firewall on this PC": "इस PC का फ़ायरवॉल",
+  "Wi-Fi streaming needs inbound UDP port {port}. EternalMonitor can't tell whether a firewall blocks it.": "Wi-Fi पर स्ट्रीमिंग के लिए आने वाला UDP पोर्ट {port} चाहिए। EternalMonitor यह नहीं बता सकता कि कोई फ़ायरवॉल इसे रोक रहा है या नहीं।",
+  "If you use UFW, check that it is active. If UFW reports that it is inactive, it isn't blocking the stream. EternalMonitor never changes your firewall.": "अगर आप UFW इस्तेमाल करते हैं, तो जाँचें कि वह चालू है या नहीं। अगर UFW बताए कि वह बंद है, तो वह स्ट्रीम को नहीं रोक रहा। EternalMonitor आपका फ़ायरवॉल कभी नहीं बदलता।",
+  "Your iPad's address": "आपके iPad का पता",
+  "On your iPad, open Settings > Wi-Fi and tap the info button next to the network. Use the IP Address shown there.": "अपने iPad पर सेटिंग्स > Wi-Fi खोलें और नेटवर्क के पास जानकारी बटन पर टैप करें। वहाँ दिखाया गया IP पता इस्तेमाल करें।",
+  "Enter one private IPv4 address, such as 192.168.1.20.": "एक निजी IPv4 पता डालें, जैसे 192.168.1.20।",
+  "Allow streaming from this IP address": "इस आईपी पते से स्ट्रीमिंग की अनुमति दें",
+  "To remove a rule you added, use the original IP address and port. Check both before running this command.": "अपना जोड़ा हुआ नियम हटाने के लिए मूल आईपी पता और पोर्ट इस्तेमाल करें। यह कमांड चलाने से पहले दोनों की जाँच करें।",
+  "With another firewall, allow inbound UDP port {port} from this address only. Discovery is separate and uses multicast UDP 5353. If your iPad doesn't find this PC, type this PC's address on the iPad. Don't forward any port on your router.": "दूसरे फ़ायरवॉल में, सिर्फ़ इस पते से आने वाले UDP पोर्ट {port} की अनुमति दें। खोज अलग है और UDP 5353 मल्टीकास्ट इस्तेमाल करती है। अगर आपका iPad इस PC को न ढूँढ पाए, तो iPad पर इस PC का पता लिखें। राउटर पर कोई पोर्ट फ़ॉरवर्ड न करें।",
+  "Copy command": "कमांड कॉपी करें"
 }
