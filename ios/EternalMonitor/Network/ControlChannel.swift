@@ -67,6 +67,7 @@ final class ControlChannel {
     private var lastHelloNonce: UInt32 = 0
     private var helloBytes = Data()
     private var helloTemplate: Hello2?
+    private(set) var retriedWithCode = false
     private var helloAttempts = 0
     /// The PC said it isn't streaming: keep asking, without a retry budget.
     private var waitingForStream = false
@@ -201,6 +202,7 @@ final class ControlChannel {
             hello.clientNonce = clientNonce
             hello.authToken = Data(repeating: 0, count: 16)
             hello.pairingCode = code
+            retriedWithCode = true
             helloTemplate = hello
             helloAttempts = 0
             waitingForStream = false

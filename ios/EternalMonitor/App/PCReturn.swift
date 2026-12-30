@@ -108,7 +108,7 @@ struct PCReturn {
     /// that leaves and comes back may have a try again.
     mutating func heard(_ hosts: [DiscoveredHost]) -> Bool {
         var current: [String: DiscoveredHost] = [:]
-        for pc in hosts where matches(pc) { current[Self.key(pc)] = pc }
+        for pc in hosts.flatMap(\.endpoints) where matches(pc) { current[Self.key(pc)] = pc }
         heardAny = true
         for pc in current.values { seenAt.insert("\(pc.address ?? ""):\(pc.port)") }
         for pc in hosts where pc.address == nil {

@@ -60,7 +60,7 @@ struct GetAppScreen: View {
                     .buttonStyle(ConnectButtonStyle(kind: .primary))
                     .accessibilityIdentifier("getApp.find")
                 ShareLink(item: URL(string: "https://\(Self.site)")!) {
-                    Label(L("Send the address"), systemImage: "square.and.arrow.up")
+                    Label(L("Share the download link"), systemImage: "square.and.arrow.up")
                 }
                 .buttonStyle(ConnectButtonStyle(kind: .secondary))
                 .accessibilityIdentifier("getApp.share")
@@ -706,6 +706,7 @@ private struct TroublePicture: View {
 /// What happened, one thing to do, and two other ways on: the cable and help.
 struct TroubleScreen: View {
     let trouble: Trouble
+    let failedAddress: String?
     /// Another PC that could be used now.
     let other: HomePC?
     let connect: (HomePC) -> Void
@@ -726,14 +727,32 @@ struct TroubleScreen: View {
                     .accessibilityHidden(true)
             }
             ConnectTitle(text: trouble.shownTitle).padding(.top, 14)
-            KindLine(pc: trouble.pc).padding(.top, 10)
-            ConnectText(text: trouble.detail.text)
+            KindLine(pc: trouble.pc, text: failedAddress).padding(.top, 10)
+            if let symbol = trouble.stepSymbol {
+                VStack(alignment: .leading, spacing: 16) {
+                    instruction(symbol, trouble.detail.text, id: "connect.detail")
+                    if let next = trouble.nextStep {
+                        instruction(symbol == "shield" ? "questionmark.circle" : symbol == "wifi" ? "number" : "wifi", next.text)
+                    }
+                }
+                .frame(maxWidth: 500)
+                .padding(.top, 20)
+            } else {
+                ConnectText(text: trouble.detail.text)
+            }
             if let hint = trouble.hint { ConnectText(text: hint.text) }
             if let waiting = trouble.waiting { ConnectProgress(text: waiting.text).padding(.top, 22) }
             ConnectButtons {
+                if trouble.download {
+                    ShareLink(item: URL(string: "https://\(GetAppScreen.site)")!) {
+                        Label(L("Share the download link"), systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(ConnectButtonStyle(kind: .primary))
+                    .accessibilityIdentifier("connect.download")
+                }
                 if let action = trouble.action {
                     Button { act(action) } label: { Text(title(action)) }
-                        .buttonStyle(ConnectButtonStyle(kind: .primary))
+                        .buttonStyle(ConnectButtonStyle(kind: trouble.download ? .secondary : .primary))
                         .accessibilityIdentifier(id(action))
                 }
                 if let otherwise = trouble.otherwise {
@@ -751,12 +770,25 @@ struct TroubleScreen: View {
                     .accessibilityIdentifier("connect.help")
             }
             .padding(.top, 28)
-            if trouble.pc != nil, let other { otherPC(other).padding(.top, 26) }
+            if let other { otherPC(other).padding(.top, 26) }
         }
         .onAppear { AccessibilityNotification.ScreenChanged().post() }
-        .onChange(of: [trouble.shownTitle, trouble.detail.text] + [trouble.hint?.text].compactMap { $0 }) { _, words in
+        .onChange(of: [trouble.shownTitle, trouble.detail.text] + [trouble.nextStep?.text, trouble.hint?.text].compactMap { $0 }) { _, words in
             AccessibilityNotification.Announcement(words.joined(separator: ". ")).post()
         }
+    }
+
+    private func instruction(_ symbol: String, _ text: String, id: String = "connect.nextStep") -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Image(systemName: symbol).foregroundStyle(Theme.accent).frame(width: 26).accessibilityHidden(true)
+            Text(text.keptTogether)
+                .accessibilityIdentifier(id)
+                .accessibilityLabel(text)
+                .foregroundStyle(Theme.text)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.app(17, relativeTo: .body))
     }
 
     private func otherPC(_ pc: HomePC) -> some View {
@@ -787,6 +819,8 @@ struct TroubleScreen: View {
 
     private func title(_ action: Trouble.Action) -> String {
         switch action {
+        case .wake: return trouble.pc.map { L("Wake \($0.inText)") } ?? L("Wake computer")
+        case .enableInput: return L("Turn on and connect")
         case .retry: return L("Try again")
         case .useCable: return L("Use a cable")
         case .useWiFi: return L("Use Wi-Fi instead")
@@ -804,6 +838,8 @@ struct TroubleScreen: View {
 
     private func id(_ action: Trouble.Action) -> String {
         switch action {
+        case .wake: return "connect.wake"
+        case .enableInput: return "connect.enableInput"
         case .retry: return "connect.retry"
         case .useCable: return "connect.useCable"
         case .useWiFi: return "connect.useWiFi"

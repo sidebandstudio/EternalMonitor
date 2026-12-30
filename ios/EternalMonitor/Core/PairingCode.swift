@@ -25,7 +25,7 @@ enum PairingCode {
     /// that seals its connection `scan`, with `token` naming the PC
     /// (`PairingStore.reference`).
     static func parse(_ value: String, privately: Bool = PrivateConnection.isOn)
-        -> Result<(host: String, port: UInt16, token: Data?, scan: Invitation?), ParseError> {
+        -> Result<(host: String, port: UInt16, token: Data?, scan: Invitation?, alternatives: [String]), ParseError> {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let components = URLComponents(string: trimmed),
               components.scheme?.lowercased() == scheme
@@ -56,6 +56,15 @@ enum PairingCode {
             guard let token, token.contains(where: { $0 != 0 }) else { return .failure(.invalidToken) }
         }
         let scan = privately ? Invitation(qr: trimmed) : nil
-        return .success((host, UInt16(rawPort), scan.map { PairingStore.reference($0.hostId) } ?? token, scan))
+        // Only the private invitation identifies the computer at a second
+        // address. A legacy code stays at the address it was made for.
+        var alternatives: [String] = []
+        if scan != nil, let list = components.queryItems?.first(where: { $0.name == "alt" })?.value {
+            for ip in list.split(separator: ",").prefix(3).map(String.init)
+                where ip != host && MovedPC.isHomeAddress(ip) && !alternatives.contains(ip) {
+                alternatives.append(ip)
+            }
+        }
+        return .success((host, UInt16(rawPort), scan.map { PairingStore.reference($0.hostId) } ?? token, scan, alternatives))
     }
 }
