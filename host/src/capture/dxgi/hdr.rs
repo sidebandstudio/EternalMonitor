@@ -138,6 +138,20 @@ impl Surfaces {
     }
 }
 
+/// Only the extra FP16 conversion resources are optional. In particular,
+/// ReleaseFrame and CPU readback failures must keep their normal handling.
+#[derive(Debug)]
+pub(super) enum ReadError {
+    Frame(windows::core::Error),
+    Surfaces(windows::core::Error),
+}
+
+impl From<windows::core::Error> for ReadError {
+    fn from(error: windows::core::Error) -> Self {
+        Self::Frame(error)
+    }
+}
+
 pub(super) struct Mapper {
     vs: ID3D11VertexShader,
     ps: ID3D11PixelShader,
@@ -182,6 +196,17 @@ impl Mapper {
         })
     }
 
+    fn ensure_surfaces(
+        &mut self,
+        device: &ID3D11Device,
+        size: (u32, u32),
+    ) -> std::result::Result<(), ReadError> {
+        if self.surfaces.as_ref().is_none_or(|s| s.size != size) {
+            self.surfaces = Some(Surfaces::new(device, size).map_err(ReadError::Surfaces)?);
+        }
+        Ok(())
+    }
+
     fn convert(
         &mut self,
         device: &ID3D11Device,
@@ -189,7 +214,7 @@ impl Mapper {
         src: &ID3D11Texture2D,
         size: (u32, u32),
         dst: &ID3D11Texture2D,
-    ) -> Result<()> {
+    ) -> std::result::Result<(), ReadError> {
         let mut update = self.surfaces.is_none();
         if self.last_check.elapsed() >= Duration::from_secs(2) {
             self.last_check = Instant::now();
@@ -202,9 +227,7 @@ impl Mapper {
                 update = true;
             }
         }
-        if self.surfaces.as_ref().is_none_or(|s| s.size != size) {
-            self.surfaces = Some(Surfaces::new(device, size)?);
-        }
+        self.ensure_surfaces(device, size)?;
         let surface = self.surfaces.as_ref().unwrap();
         // SAFETY: the capture loop exclusively owns this immediate context.
         // Both copies have matching dimensions and compatible DXGI format groups.
@@ -241,7 +264,7 @@ pub(super) fn stage(
     ctx: &ID3D11DeviceContext,
     src: &ID3D11Texture2D,
     dst: &ID3D11Texture2D,
-) -> Result<()> {
+) -> std::result::Result<(), ReadError> {
     if let Some(mapper) = mapper {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         unsafe { src.GetDesc(&mut desc) };
@@ -249,7 +272,9 @@ pub(super) fn stage(
             return mapper.convert(device, ctx, src, (desc.Width, desc.Height), dst);
         }
         if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
-            return Err(windows::Win32::Foundation::E_UNEXPECTED.into());
+            return Err(ReadError::Frame(
+                windows::Win32::Foundation::E_UNEXPECTED.into(),
+            ));
         }
     }
     unsafe { ctx.CopyResource(dst, src) };
@@ -262,8 +287,7 @@ mod tests {
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 
-    // Use software D3D and the real shader and staging format without a display.
-    fn render_row(format: DXGI_FORMAT, bytes: &[u8], hdr: bool) -> Result<Vec<[u8; 4]>> {
+    fn warp_device() -> Result<ID3D11Device> {
         let mut device = None;
         unsafe {
             D3D11CreateDevice(
@@ -278,7 +302,37 @@ mod tests {
                 None,
             )?;
         }
-        let device = device.unwrap();
+        Ok(device.unwrap())
+    }
+
+    #[test]
+    fn deferred_surface_failure_is_optional_on_first_frame_and_resize() -> Result<()> {
+        let device = warp_device()?;
+        let mut mapper = Mapper::new(&device, DISPLAYCONFIG_SDR_WHITE_LEVEL::default())?;
+        // A zero width makes WARP reject the real allocation deterministically
+        // without exhausting GPU memory. Try both an empty and a populated cache.
+        for cached in [false, true] {
+            if cached {
+                mapper.ensure_surfaces(&device, (4, 1)).unwrap();
+            }
+            assert!(matches!(
+                mapper.ensure_surfaces(&device, (0, 1)),
+                Err(ReadError::Surfaces(_))
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn readback_errors_are_not_surface_failures() {
+        let error =
+            windows::core::Error::from(windows::Win32::Graphics::Dxgi::DXGI_ERROR_ACCESS_LOST);
+        assert!(matches!(ReadError::from(error), ReadError::Frame(_)));
+    }
+
+    // Use software D3D and the real shader and staging format without a display.
+    fn render_row(format: DXGI_FORMAT, bytes: &[u8], hdr: bool) -> Result<Vec<[u8; 4]>> {
+        let device = warp_device()?;
         let ctx = unsafe { device.GetImmediateContext()? };
         let stride = if format == DXGI_FORMAT_R16G16B16A16_FLOAT {
             8
@@ -319,7 +373,7 @@ mod tests {
         unsafe {
             ctx.UpdateSubresource(&src, 0, None, bytes.as_ptr().cast(), bytes.len() as u32, 0);
         }
-        stage(&mut mapper, &device, &ctx, &src, &dst)?;
+        stage(&mut mapper, &device, &ctx, &src, &dst).expect("stage test row");
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         // SAFETY: only inspect the initialized row, and copy it before Unmap.
         let pixels = unsafe {

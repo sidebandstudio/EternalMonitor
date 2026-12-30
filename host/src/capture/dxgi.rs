@@ -137,6 +137,7 @@ const IDLE_TEARDOWN_DELAY: Duration = Duration::from_secs(5);
 enum ActiveExit {
     Stop,
     Idle,
+    HdrUnavailable(windows::core::Error),
 }
 
 /// Enumerate adapters, select the output to duplicate, create duplication,
@@ -157,7 +158,7 @@ pub fn run_capture_loop(
     if reconcile_virtual_display(&requested_target, Publisher::new(&shared, generation)).is_none() {
         return Ok(());
     }
-    loop {
+    capture_until_stop(|allow_hdr| {
         while super::capture_is_current(&shared, generation)
             && !client_connected(&shared)
             && shared.vdd_output.lock().is_none()
@@ -166,17 +167,37 @@ pub fn run_capture_loop(
             std::thread::sleep(Duration::from_millis(50));
         }
         if !super::capture_is_current(&shared, generation) {
-            return Ok(());
+            return Ok(ActiveExit::Stop);
         }
-        match run_active_capture_loop(
+        run_active_capture_loop(
             slot,
             shared.clone(),
             generation,
             frame_number,
             &requested_target,
-        )? {
+            allow_hdr,
+        )
+    })
+}
+
+type CaptureError = Box<dyn std::error::Error + Send + Sync>;
+
+fn capture_until_stop(
+    mut capture: impl FnMut(bool) -> Result<ActiveExit, CaptureError>,
+) -> Result<(), CaptureError> {
+    let mut allow_hdr = true;
+    loop {
+        match capture(allow_hdr)? {
             ActiveExit::Stop => return Ok(()),
+            ActiveExit::HdrUnavailable(error) if !allow_hdr => return Err(error.into()),
+            // The frame has been released and the active loop has dropped
+            // the duplication and its device. Keep the slot and session alive.
+            ActiveExit::HdrUnavailable(error) => {
+                warn!(%error, "HDR surfaces unavailable; reopening with standard duplication");
+                allow_hdr = false;
+            }
             ActiveExit::Idle => {
+                allow_hdr = true;
                 info!("Released idle DXGI capture device (no client connected)");
             }
         }
@@ -189,6 +210,7 @@ fn run_active_capture_loop(
     generation: u64,
     frame_number: &mut u64,
     requested_target: &CaptureTarget,
+    allow_hdr: bool,
 ) -> Result<ActiveExit, Box<dyn std::error::Error + Send + Sync>> {
     let publisher = Publisher::new(&shared, generation);
     // The capture adapter FOLLOWS the chosen output (which may differ from the
@@ -297,6 +319,8 @@ fn run_active_capture_loop(
 
     // --- Duplicate the output ---
     let output1: IDXGIOutput1 = output.cast()?;
+    // Do not retry HDR on ACCESS_LOST after falling back to standard duplication.
+    let try_hdr = allow_hdr && !second_screen;
     // `None` only between releasing a lost duplication and creating its
     // replacement inside the ACCESS_LOST handler.
     let (first, mut mapper) = {
@@ -304,7 +328,7 @@ fn run_active_capture_loop(
         duplicate_output(
             &output1,
             &device,
-            !second_screen,
+            try_hdr,
             super::hold_watchdog(&shared, generation),
         )?
         .inspect_err(|error| {
@@ -799,7 +823,7 @@ fn run_active_capture_loop(
                 }
                 let seen_image = &mut picture.seen_image;
                 let frame_data = read_back_image(&shared, generation, seen_image, || {
-                    windows::core::Result::Ok(if let Some(desktop_texture) = desktop_texture {
+                    Ok(if let Some(desktop_texture) = desktop_texture {
                         match desktop_texture {
                             Ok(desktop_texture) => {
                                 let staged = hdr::stage(
@@ -869,7 +893,10 @@ fn run_active_capture_loop(
                 });
                 let frame_data = match frame_data {
                     Ok(frame_data) => frame_data,
-                    Err(error) => {
+                    Err(hdr::ReadError::Surfaces(error)) => {
+                        return Ok(ActiveExit::HdrUnavailable(error));
+                    }
+                    Err(hdr::ReadError::Frame(error)) => {
                         lost_after_acquire = Some(access_lost_or(error)?);
                         continue;
                     }
@@ -1052,7 +1079,7 @@ fn run_active_capture_loop(
                         );
                     };
                     let call = super::second_screen::driver_call(&shared, generation);
-                    let retried = duplicate_output(&output1, &device, !second_screen, poll);
+                    let retried = duplicate_output(&output1, &device, try_hdr, poll);
                     drop(call);
                     let retried = match retried {
                         Ok(retried) => {
@@ -1860,6 +1887,39 @@ fn draw_monochrome_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hdr_allocation_failure_reopens_once_and_idle_allows_a_new_attempt() {
+        let mut attempts = Vec::new();
+        capture_until_stop(|allow_hdr| {
+            attempts.push(allow_hdr);
+            Ok(match attempts.len() {
+                1 => ActiveExit::HdrUnavailable(windows::Win32::Foundation::E_OUTOFMEMORY.into()),
+                2 => ActiveExit::Idle,
+                _ => ActiveExit::Stop,
+            })
+        })
+        .unwrap();
+        assert_eq!(attempts, [true, false, true]);
+    }
+
+    #[test]
+    fn standard_capture_failure_does_not_loop_back_to_hdr() {
+        let mut attempts = Vec::new();
+        let error = capture_until_stop(|allow_hdr| {
+            attempts.push(allow_hdr);
+            assert!(attempts.len() <= 2);
+            if allow_hdr {
+                return Ok(ActiveExit::HdrUnavailable(
+                    windows::Win32::Foundation::E_OUTOFMEMORY.into(),
+                ));
+            }
+            Err("standard duplication failed".into())
+        })
+        .unwrap_err();
+        assert_eq!(attempts, [true, false]);
+        assert_eq!(error.to_string(), "standard duplication failed");
+    }
 
     #[test]
     fn smoother_learns_how_many_pictures_the_captured_screen_shows() {
