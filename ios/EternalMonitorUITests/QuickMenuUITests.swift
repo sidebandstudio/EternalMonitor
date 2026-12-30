@@ -12,6 +12,12 @@ final class QuickMenuUITests: UITestCase {
         if !more.contains("-tablet.tool") { app.launchArguments += ["-tablet.tool", "finger"] }
         app.launchEnvironment["EM_UI_PREVIEW"] = "tablet"
         app.launchEnvironment["EM_UI_PENCIL"] = pencil
+        #if targetEnvironment(simulator)
+        // The scripted Pencil Pro needs a matching iPad, even on a runner
+        // whose default simulator has no squeeze or double-tap support.
+        app.launchEnvironment["EM_UI_PENCIL_MODEL"] = "iPad15,3"
+        app.launchEnvironment["EM_UI_PENCIL_SYSTEM"] = "free"
+        #endif
         app.launchEnvironment.merge(environment) { $1 }
         launchCleanly(app)
         return app
@@ -85,7 +91,8 @@ final class QuickMenuUITests: UITestCase {
         XCTAssertFalse(app.buttons["quickMenu.0"].exists)
     }
 
-    func testHoldingTheMiddleButtonPansAndOffersTheMidStrokeSwitch() {
+    func testHoldingTheMiddleButtonPansAndOffersTheMidStrokeSwitch() throws {
+        if #unavailable(iOS 17.5) { throw XCTSkip("A Pencil squeeze needs iPadOS 17.5.") }
         let app = launch("over 0.5 0.5; squeeze; go 0.6 0.6 200; let-go",
                          ["-tablet.tool", "pencil", "-pencil.squeeze", "hold_middle"],
                          ["EM_UI_PENCIL_HOLD": "1", "EM_FRESH_INSTALL": "1"])
@@ -101,13 +108,26 @@ final class QuickMenuUITests: UITestCase {
         capture("pencil-hold-settings", app)
     }
 
-    func testQuickMenuAloneDoesNotAdvertisePencilHold() {
+    func testQuickMenuAloneDoesNotAdvertisePencilHold() throws {
+        if #unavailable(iOS 17.5) { throw XCTSkip("A Pencil squeeze needs iPadOS 17.5.") }
         let app = launch("over 0.5 0.5; squeeze; let-go", ["-pencil.squeeze", "hold_middle"],
                          ["EM_UI_PENCIL_HOLD": "0", "EM_UI_PREVIEW": "mirror"])
         openPencilSettings(app)
         XCTAssertTrue(app.buttons["settings.quickMenu"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["EternalMonitor on this PC needs an update"].firstMatch.waitForExistence(timeout: 8))
     }
+
+    #if targetEnvironment(simulator)
+    func testAnIPadWithoutPencilGesturesStillOffersDrawingButNoSqueeze() {
+        let app = launch("", ["-pencil.squeeze", "hold_middle"],
+                         ["EM_UI_PENCIL_MODEL": "iPad15,7", "EM_UI_PENCIL_HOLD": "1"])
+        openPencilSettings(app)
+        XCTAssertTrue(app.switches["settings.drawingMode"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["settings.squeeze"].exists)
+        XCTAssertFalse(app.switches["settings.squeeze.midStroke"].exists)
+        XCTAssertFalse(app.buttons["settings.quickMenu"].exists)
+    }
+    #endif
 
     // MARK: Settings
 
@@ -184,7 +204,7 @@ final class QuickMenuUITests: UITestCase {
         XCTAssertTrue(app.staticTexts[update].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(app.buttons["settings.quickMenu"].exists)
         app.terminate()
-        app = launch("over 0.5 0.5", [], ["EM_UI_PENCIL_SYSTEM": "off"])
+        app = launch("over 0.5 0.5", ["-pencil.doubleTap", "menu"], ["EM_UI_PENCIL_SYSTEM": "off"])
         openPencilSettings(app)
         let off = "Off in iPadOS. Change it in the iPad's Settings > Apple Pencil."
         XCTAssertTrue(app.staticTexts[off].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
