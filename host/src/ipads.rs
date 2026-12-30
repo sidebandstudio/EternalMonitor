@@ -164,7 +164,7 @@ pub fn now_s() -> u64 {
 
 impl Ipads {
     /// The list of a new PC, in no file.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn kept_from_the_start() -> Self {
         Self {
             saved: Saved {
@@ -178,6 +178,10 @@ impl Ipads {
     /// `fresh`: this PC runs the app for the first time. `built_s` is when
     /// this program was made, so it's later than that.
     pub fn open(path: PathBuf, fresh: bool, built_s: u64, now_s: u64) -> Self {
+        #[cfg(feature = "test-hooks")]
+        if crate::transport::v3::temporary_pairings() {
+            return Self::kept_from_the_start();
+        }
         let text = read(&path);
         let found = text.as_ref().map(|text| {
             let text = text.as_ref()?;
