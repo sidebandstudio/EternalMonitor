@@ -1365,5 +1365,14 @@
   "{number} devices were paired": "عدد الأجهزة التي تم الاقتران معها: {number}",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. ليست كلها لك؟ أظهِرها وأزِل ما ليس لك.",
   "Play on the PC too": "تشغيل الصوت على الكمبيوتر أيضًا",
-  "Play on the Mac too": "تشغيل الصوت على الـ Mac أيضًا"
+  "Play on the Mac too": "تشغيل الصوت على الـ Mac أيضًا",
+  "Live performance": "الأداء المباشر",
+  "Diagnostics": "التشخيص",
+  "Run diagnostics": "بدء التشخيص",
+  "Front camera": "الكاميرا الأمامية",
+  "Rear camera": "الكاميرا الخلفية",
+  "Checks the stream for two seconds without starting the camera.": "يفحص البث لمدة ثانيتين دون تشغيل الكاميرا.",
+  "No new frames. Move a window and check again.": "لا توجد إطارات جديدة. حرّك نافذة وأعد الفحص.",
+  "Software encoding in use. Check your graphics driver.": "الترميز البرمجي قيد الاستخدام. تحقق من برنامج تشغيل الرسومات.",
+  "No device names, addresses or pairing codes.": "لا يتضمن أسماء الأجهزة أو العناوين أو رموز الاقتران."
 }

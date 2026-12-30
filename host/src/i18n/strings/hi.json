@@ -1365,5 +1365,14 @@
   "{number} devices were paired": "{number} डिवाइस पेयर हो गए",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}। सभी आपके नहीं हैं? उन्हें देखें और जो आपका नहीं है उसे निकालें।",
   "Play on the PC too": "PC पर भी चलाएँ",
-  "Play on the Mac too": "Mac पर भी चलाएँ"
+  "Play on the Mac too": "Mac पर भी चलाएँ",
+  "Live performance": "लाइव प्रदर्शन",
+  "Diagnostics": "डायग्नोस्टिक्स",
+  "Run diagnostics": "जाँच शुरू करें",
+  "Front camera": "सामने का कैमरा",
+  "Rear camera": "पीछे का कैमरा",
+  "Checks the stream for two seconds without starting the camera.": "कैमरा चालू किए बिना दो सेकंड तक स्ट्रीम की जाँच करता है।",
+  "No new frames. Move a window and check again.": "नए फ़्रेम नहीं मिले। विंडो को खिसकाकर फिर से जाँचें।",
+  "Software encoding in use. Check your graphics driver.": "सॉफ़्टवेयर एन्कोडिंग चालू है। ग्राफ़िक्स ड्राइवर की जाँच करें।",
+  "No device names, addresses or pairing codes.": "डिवाइस के नाम, पते और पेयरिंग कोड शामिल नहीं हैं।"
 }

@@ -264,12 +264,13 @@ pub(super) fn stage(
     ctx: &ID3D11DeviceContext,
     src: &ID3D11Texture2D,
     dst: &ID3D11Texture2D,
-) -> std::result::Result<(), ReadError> {
+) -> std::result::Result<u32, ReadError> {
     if let Some(mapper) = mapper {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         unsafe { src.GetDesc(&mut desc) };
         if desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT {
-            return mapper.convert(device, ctx, src, (desc.Width, desc.Height), dst);
+            mapper.convert(device, ctx, src, (desc.Width, desc.Height), dst)?;
+            return Ok((mapper.white.SDRWhiteLevel * 80 + 500) / 1000);
         }
         if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
             return Err(ReadError::Frame(
@@ -278,7 +279,7 @@ pub(super) fn stage(
         }
     }
     unsafe { ctx.CopyResource(dst, src) };
-    Ok(())
+    Ok(0)
 }
 
 #[cfg(test)]

@@ -346,6 +346,8 @@ fn run_active_capture_loop(
         // it, and the next pipeline wants it.
         return Ok(ActiveExit::Stop);
     }
+    *shared.display_monitor.lock() = None;
+    let mut last_white = None;
     info!("Desktop duplication active");
     note_gpu_outcome(&shared, Outcome::Worked);
     if !second_screen {
@@ -845,7 +847,14 @@ fn run_active_capture_loop(
                                 unsafe {
                                     dupl.ReleaseFrame()?;
                                 }
-                                staged?;
+                                let white = staged?;
+                                if last_white != Some(white)
+                                    && super::capture_is_current(&shared, generation)
+                                {
+                                    *shared.display_monitor.lock() =
+                                        Some((generation, second_screen, white));
+                                    last_white = Some(white);
+                                }
 
                                 let mut pixel_buf = match spare
                                     .take()
@@ -1039,6 +1048,8 @@ fn run_active_capture_loop(
                 // Windows refuses a second duplication of the same output.
                 duplication = None;
                 drop(mapper.take());
+                last_white = None;
+                *shared.display_monitor.lock() = None;
                 let mut last_code = e.code();
                 // Set while the last try was a driver call that did not
                 // return in time. The last try decides, as for errors.
