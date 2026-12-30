@@ -1,9 +1,8 @@
 import SwiftUI
 
-/// Shows the camera's question, its red edge and Stop in a window of their
-/// own, over sheets and all else in the app. iPadOS draws only the keyboard
-/// over it: Stop and the edge stay above that, and it goes away while the
-/// question is there. The window exists only while there is something to show,
+/// Shows the camera's question, status and Stop over sheets and the rest
+/// of the app. Stop stays above the keyboard, which hides for the question.
+/// The window exists only while there is something to show,
 /// and touches beside its controls go to the window below.
 struct CameraLayer: ViewModifier {
     @ObservedObject var model: CameraModel

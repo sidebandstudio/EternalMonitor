@@ -1,8 +1,7 @@
 import AVFoundation
 import SwiftUI
 
-/// While a program on the PC wants the camera: the question, and from the yes
-/// on a red edge, oneself, and Stop. `CameraLayer` puts it over everything.
+/// CameraLayer keeps the consent prompt, preview, status and Stop above the app.
 struct CameraOverlay: View {
     @ObservedObject var model: CameraModel
     @ObservedObject var microphone: MicCapture
@@ -67,7 +66,6 @@ struct CameraOverlay: View {
             CameraScreen(model: model, side: side, limit: limit).transition(.opacity)
         }
         if let other = model.asksAbout { question(.other(other)) }
-        RedEdge()
     }
 
     private func question(_ about: CameraQuestion.About) -> some View {
@@ -271,13 +269,75 @@ private struct CameraScreen: View {
     }
 }
 
-/// Over the PC's screen: small, at the bottom.
+/// Over the desktop, keep Stop separate from the disclosure hit target.
+struct CompactCameraBar: View {
+    let expand: () -> Void
+    let stop: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: expand) {
+                HStack(spacing: 6) {
+                    Circle().fill(CameraRed.light).frame(width: 9, height: 9)
+                    Text(L("Camera on"))
+                        .font(.app(13, .semibold, relativeTo: .subheadline))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(2)
+                }
+                .padding(.leading, 10)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("camera.expand")
+            .accessibilityHint(L("Show"))
+            Button(action: stop) {
+                Text(L("Stop"))
+                    .font(.app(14, .semibold, relativeTo: .subheadline))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: 52, minHeight: 34)
+                    .background(CameraRed.button, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityLabel(L("Stop the camera"))
+            .accessibilityIdentifier("camera.stop")
+        }
+        .padding(.trailing, 6)
+        .padding(.vertical, 1)
+        .background(Theme.surface.opacity(0.97), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .strokeBorder(Theme.borderStrong, lineWidth: 1).allowsHitTesting(false))
+        .shadow(color: .black.opacity(0.24), radius: 6, y: 2)
+    }
+}
+
+/// The compact status opens the preview and camera switch. Keep warnings
+/// readable whenever another program blocks the feed or quality is limited.
 private struct CameraBar: View {
     @ObservedObject var model: CameraModel
     let side: CameraSide
     let limit: CameraQuality.Limit?
 
+    private var needsDetails: Bool { model.hiddenBy != nil || limit != nil }
+
     var body: some View {
+        Group {
+            if model.previewExpanded || needsDetails {
+                details
+            } else {
+                CompactCameraBar(expand: { model.previewExpanded = true }, stop: { model.stop() })
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("camera.bar")
+    }
+
+    private var details: some View {
         // Oneself is smaller on a narrow screen, so that the words fit. The
         // largest text has its own row.
         ViewThatFits(in: .horizontal) {
@@ -286,10 +346,6 @@ private struct CameraBar: View {
             card { HStack(spacing: 13) { words; buttons } }
             card { VStack(alignment: .leading, spacing: 9) { words; buttons } }
         }
-        // It lies over the PC's screen: more would cover too much of it.
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("camera.bar")
     }
 
     private func preview(_ width: CGFloat) -> some View {
@@ -298,7 +354,27 @@ private struct CameraBar: View {
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    private var words: some View {
+    @ViewBuilder private var words: some View {
+        if needsDetails {
+            descriptionLabel
+        } else {
+            Button { model.previewExpanded = false } label: {
+                HStack(spacing: 6) {
+                    descriptionLabel
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Theme.textMuted)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("camera.collapse")
+            .accessibilityHint(L("Close"))
+        }
+    }
+
+    private var descriptionLabel: some View {
         VStack(alignment: .leading, spacing: 2) {
             CameraOnLabel(model: model).lineLimit(1)
             Text(model.whatHelps ?? limit?.words ?? side.fullName)
@@ -476,18 +552,6 @@ private struct CameraNoticeView: View {
 private enum CameraRed {
     static let light = Color(hex: 0xEF4444)
     static let button = Color(hex: 0xDC2626)
-}
-
-/// Around the whole screen while the camera is on, or what the keyboard
-/// leaves of it.
-private struct RedEdge: View {
-    var body: some View {
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .strokeBorder(CameraRed.light, lineWidth: 6)
-            .ignoresSafeArea(.container)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
 }
 
 private struct StopButtonStyle: ButtonStyle {

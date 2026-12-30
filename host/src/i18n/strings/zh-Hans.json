@@ -1422,5 +1422,14 @@
   "Let this browser control this PC": "允许此浏览器控制这台电脑",
   "Let this browser control this Mac": "允许此浏览器控制这台 Mac",
   "Can control": "可控制",
-  "Watch only": "仅观看"
+  "Watch only": "仅观看",
+  "Live performance": "实时监控",
+  "Diagnostics": "诊断",
+  "Run diagnostics": "一键诊断",
+  "Front camera": "前置摄像头",
+  "Rear camera": "后置摄像头",
+  "Checks the stream for two seconds without starting the camera.": "采样串流状态两秒，不会开启摄像头。",
+  "No new frames. Move a window and check again.": "未检测到新帧。请移动窗口后复测。",
+  "Software encoding in use. Check your graphics driver.": "正在使用软件编码，请检查显卡驱动。",
+  "No device names, addresses or pairing codes.": "不含设备名、地址或配对码。"
 }

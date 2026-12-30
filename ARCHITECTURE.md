@@ -30,6 +30,19 @@ newest first, and requests an IDR with backoff, keeping its queue bounded. It
 finishes the frame it is writing, and a keyframe replaces queued frames only
 when it cannot fit behind them.
 
+On an HDR mirror, DXGI can supply FP16 scRGB. The host normalizes it to the
+source display's SDR white level and rolls off the brightest values before
+the regular SDR encode path. Allocation failures fall back to standard
+duplication for the rest of that capture session. The Performance page
+reports HDR conversion only when a frame actually took that path.
+
+DXGI compares repeated presents byte for byte before skipping them. After
+an NVENC key picture, an unchanged desktop can get one follow-up frame
+after 90 ms. H.264 NVENC on the Direct3D BGRA path uses P3 up to four
+megapixels and 60 fps. Set `ETERNAL_NVENC_PRESET=p1` to retain P1.
+Before the first bitrate change, six seconds of sustained clean Wi-Fi
+traffic can qualify for one earlier increase.
+
 DXGI captures the selected desktop rectangle and composites the cursor. Synthetic
 capture supplies a deterministic moving pattern and an encoded frame counter on
 macOS and in tests. Unless someone picked another input, NVIDIA's encoders take
@@ -185,8 +198,9 @@ camera/receiver → camera/fit → shared memory → camera DLL → Windows' cam
   do, while no device is there and while one asks. Others in the call may see it.
 - `ios/EternalMonitor/Camera/` asks, takes, encodes in hardware and sends. It
   stops when the app leaves the screen, when the program lets go, and three
-  seconds after the PC falls silent. The question, the red edge and Stop are in
-  a window of their own over everything else, from the yes on. With its own switch
+  seconds after the PC falls silent. The question, camera status and Stop are in
+  a window of their own over everything else. Tap the compact status to see
+  the preview and switch cameras. With its own switch
   off the device tells the PC so and asks nobody.
 
 Only programs of the user whose app runs get the picture, or make the question
@@ -197,6 +211,12 @@ shows a program that joins later: with another user's in it, or one that Windows
 says nothing about, everybody gets the still picture. Programs that have the
 camera at the same time all get the same picture: Windows doesn't tell them apart.
 When the one with the yes ends, the next is asked about.
+
+The virtual camera keeps one decoded picture for presentation. It can hold
+an early picture for up to 24 ms. A newer picture replaces it without
+postponing delivery. Control and repair messages go through immediately.
+The service checks consent again before publishing. The Windows monitor
+counts delivered frames over the last second without saving any images.
 
 Stop is behind nothing. On the device no byte leaves after the tap, while the
 camera itself may still be closing. On the PC it goes past the pictures that wait,
@@ -345,6 +365,15 @@ in the failure reporter run, so the restart starts without it. Second screen
 mirrors there until the user chooses it again. It also ships a UDP
 firewall rule. Runtime upgrade, task-ACL and
 uninstall checks remain hardware gates.
+
+The Windows host keeps a snapshot of the physical desktop in memory for
+one successful virtual display enable/disable cycle. On disable it waits
+for Windows to load the returning layout. If the same primary ran at the
+same rate before and during extension, but now runs slower on the original
+layout, the host tests the original rate and verifies the result before
+saving it. A temporary higher rate can be restored for the session only
+when the extended profile confirmed it and the old saved rate returned.
+This check shares the driver turn with the topology change.
 
 mDNS advertises `_eternaldisplay._udp` with version/protocol/platform metadata,
 refreshes without an unregister gap, and sends goodbye on exit. Manual IP and QR

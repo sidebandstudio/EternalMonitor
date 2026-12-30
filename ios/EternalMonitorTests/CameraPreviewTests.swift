@@ -73,6 +73,12 @@ final class CameraPreviewTests: XCTestCase {
 
             model.heard(CameraMessage.wanted, Data([1, 0, 0, 0, 0xD0, 2, 0, 0, 0, 0, 0, 0, 0]))
             model.start(.front)
+            if overPicture {
+                await wait("compact camera bar") { model.barHeight > 0 }
+                XCTAssertFalse(model.previewExpanded)
+                XCTAssertTrue(previews(in: window.layer).isEmpty)
+                model.previewExpanded = true
+            }
             await staysShown("before the first picture")
             camera.pictures.isDark = false
             await wait("the first picture") { model.isOn }
@@ -89,6 +95,7 @@ final class CameraPreviewTests: XCTestCase {
             model.answerOther(maySee: true)
             await staysShown("after the question")
             model.disconnected()
+            XCTAssertFalse(model.previewExpanded)
         }
     }
 
