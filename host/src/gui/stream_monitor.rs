@@ -232,6 +232,32 @@ fn camera(app: &AnalyzerApp) -> Feed {
 fn link_issue(rtt: Option<f64>, lost: Option<f64>) -> bool {
     rtt.is_some_and(|ms| ms >= 80.0) || lost.is_some_and(|p| p >= 1.0)
 }
+
+fn network_report(live: bool, usb: bool, rtt: Option<f64>, lost: Option<f64>) -> (String, bool) {
+    if !live {
+        return (tr("Not connected").into(), false);
+    }
+    if rtt.is_none() && lost.is_none() {
+        return (tr("Waiting").into(), false);
+    }
+    // A quiet screen can have a current round-trip time but no new fragments.
+    // Report the measurements we have without implying zero packet loss.
+    let mut text = String::from(if usb { "USB" } else { "Wi-Fi" });
+    if let Some(ms) = rtt {
+        text.push_str(&format!(" · {} {ms:.1} ms", tr("Round-trip time")));
+    }
+    if let Some(percent) = lost {
+        text.push_str(&format!(" · {} {percent:.2}%", tr("Unrecovered loss")));
+    }
+    let warn = link_issue(rtt, lost);
+    if warn && !usb {
+        text.push_str(" · ");
+        text.push_str(tr(
+            "Move closer to your Wi-Fi router, or plug the iPad in with a cable.",
+        ));
+    }
+    (text, warn)
+}
 fn mode(virtual_screen: bool, nits: u32) -> String {
     if virtual_screen {
         tr("Second screen").into()
@@ -352,8 +378,8 @@ impl AnalyzerApp {
                     },
                     "Mbps",
                 ),
-                (tr("Round-trip time"), delay.clone(), "ms"),
-                (tr("Unrecovered loss"), percent.clone(), "%"),
+                (tr("Round-trip time"), delay, "ms"),
+                (tr("Unrecovered loss"), percent, "%"),
             ];
             let n = if ui.available_width() >= 530.0 { 4 } else { 2 };
             for group in metrics.chunks(n) {
@@ -395,22 +421,7 @@ impl AnalyzerApp {
                 };
                 rows.push((tr("Screen"), screen_text, screen.warn || stalled));
                 let scan_loss = interval_loss(run.baseline, r.copied());
-                let issue = scan_loss.is_some() && link_issue(rtt, scan_loss);
-                let network = if !live {
-                    tr("Not connected").to_string()
-                } else if let Some(percent) = scan_loss {
-                    format!(
-                        "{link} · RTT {delay} ms · {} {percent:.2}% {}",
-                        tr("Unrecovered loss"),
-                        if issue {
-                            tr("Move closer to your Wi-Fi router, or plug the iPad in with a cable.")
-                        } else {
-                            ""
-                        }
-                    )
-                } else {
-                    tr("Waiting").into()
-                };
+                let (network, issue) = network_report(live, client.on_usb(), rtt, scan_loss);
                 rows.push((tr("Network"), network, issue));
                 rows.push((
                     tr("Camera"),
@@ -510,6 +521,21 @@ mod tests {
             frags_lost: lost,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn scan_reports_delay_even_without_fragments() {
+        let (delay, warn) = network_report(true, false, Some(80.0), None);
+        assert!(warn);
+        assert!(delay.contains("80.0 ms"));
+        assert!(!delay.contains('%'));
+        assert!(!network_report(true, false, Some(79.9), None).1);
+        let (usb, warn) = network_report(true, true, None, Some(1.0));
+        assert!(warn);
+        assert!(usb.contains("1.00%"));
+        assert!(!usb.contains("Wi-Fi"));
+        assert!(!network_report(true, false, None, None).1);
+        assert!(!network_report(false, false, Some(100.0), Some(10.0)).1);
     }
 
     #[test]

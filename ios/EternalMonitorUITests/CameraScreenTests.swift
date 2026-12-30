@@ -58,6 +58,8 @@ final class CameraScreenTests: UITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: back, object: app.buttons["camera.flip"])], timeout: 30), .completed)
         assertNoRedEdge("landscape camera")
         capture("camera-sideways")
+        XCTAssertTrue(stop.isHittable)
+        capture("camera-sideways-stop", element: stop)
         stop.tap()
         XCTAssertTrue(app.buttons["camera.askAgain"].waitForExistence(timeout: 30))
         XCTAssertFalse(stop.exists)
@@ -107,6 +109,7 @@ final class CameraScreenTests: UITestCase {
             XCTAssertTrue(says(app, "Close “Recorder” on your PC").exists)
             XCTAssertFalse(says(app, "Camera on").exists)
             capture("\(preview)-stays")
+            capture("\(preview)-stays-stop", element: stop)
             app.buttons["camera.stop"].tap()
             XCTAssertTrue(app.buttons["camera.askAgain"].waitForExistence(timeout: 30))
         }

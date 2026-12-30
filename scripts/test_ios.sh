@@ -220,6 +220,12 @@ plain=set()
 # control screenshots separately from the desktop behind them.
 red={}
 compact=set()
+camera_pairs={
+    'CameraScreenTests/testATapStartsTheCameraAndStopEndsIt()': {'camera-sideways'},
+    'CameraScreenTests/testAnotherProgramAsksWhileTheCameraIsOn()': {'camera-over-other-stays','camera-other-stays'},
+}
+camera_seen=set()
+stop_seen=set()
 if (shots/'manifest.json').is_file():
     for test in json.loads((shots/'manifest.json').read_text()):
         for attachment in test.get('attachments', []):
@@ -245,9 +251,15 @@ if (shots/'manifest.json').is_file():
             if shot in [('TourTests/testSkipIsThereFromTheFirstMoment()', 'skipped'),
                         ('TourTests/testWhatWentWrongIsSaidInsteadOfTheTour()', 'refused, closed')]:
                 plain.add(attachment['exportedFileName'])
-            if shot in [('CameraScreenTests/testATapStartsTheCameraAndStopEndsIt()', 'camera-sideways'),
-                        ('CameraScreenTests/testAnotherProgramAsksWhileTheCameraIsOn()', 'camera-other-stays')]:
-                red[attachment['exportedFileName']]=0.02
+            # A full 13-inch iPad can be more than 98% non-red with a
+            # perfectly visible Stop button. Check its own bounds instead.
+            for name in camera_pairs.get(shot[0], ()):
+                if shot[1]==name:
+                    camera_seen.add(name)
+                    plain.add(attachment['exportedFileName'])
+                elif shot[1]==name+'-stop':
+                    stop_seen.add(name)
+                    red[attachment['exportedFileName']]=0.2
             if shot[0] == 'CameraScreenTests/testNotNowLeavesTheScreenAsItWas()':
                 if shot[1] == 'camera-over-the-screen':
                     plain.add(attachment['exportedFileName'])
@@ -262,6 +274,8 @@ if (shots/'manifest.json').is_file():
                 plain.add(attachment['exportedFileName'])
 if compact and len(compact) != 3:
     sys.exit('FAIL: incomplete compact camera screenshots')
+if camera_seen != stop_seen:
+    sys.exit(f'FAIL: missing camera screen or Stop screenshot for {sorted(camera_seen ^ stop_seen)}')
 for path in paths:
     print(path, flush=True)
     check=[] if path.name in blank | plain | red.keys() else ['--assert-ui']
