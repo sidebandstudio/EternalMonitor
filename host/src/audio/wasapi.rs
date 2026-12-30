@@ -13,8 +13,8 @@ use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
-    COINIT_MULTITHREADED, STGM_READ,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT,
+    COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, STGM_READ,
 };
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
@@ -30,9 +30,11 @@ const FLOAT_GUID: GUID = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71)
 struct ComApartment(std::marker::PhantomData<std::rc::Rc<()>>);
 impl ComApartment {
     fn new() -> windows::core::Result<Self> {
-        unsafe {
-            CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
-        }
+        Self::with_mode(COINIT_MULTITHREADED)
+    }
+    fn with_mode(mode: COINIT) -> windows::core::Result<Self> {
+        // SAFETY: Drop balances every successful call on this thread.
+        unsafe { CoInitializeEx(None, mode).ok()? };
         Ok(Self(std::marker::PhantomData))
     }
 }
@@ -80,6 +82,63 @@ fn device_name(device: &IMMDevice) -> windows::core::Result<String> {
         let text = name.to_string();
         CoTaskMemFree(Some(name.0.cast()));
         Ok(text?)
+    }
+}
+
+/// Read-only capture endpoint level. Keep COM and the interface on the
+/// microphone worker, never in the PortAudio callback.
+pub(crate) struct CaptureLevel {
+    volume: Endpoints::IAudioEndpointVolume,
+    device: IMMDevice,
+    _apartment: ComApartment,
+}
+
+impl CaptureLevel {
+    pub(crate) fn find(matches: impl Fn(&str) -> bool) -> Option<Self> {
+        // PortAudio may already have selected an STA on this worker. Take
+        // our own reference in that apartment and balance it on drop.
+        let apartment = ComApartment::with_mode(COINIT_APARTMENTTHREADED)
+            .or_else(|_| ComApartment::new())
+            .ok()?;
+        // SAFETY: the apartment outlives the interfaces created here.
+        unsafe {
+            let devices: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let inputs = devices
+                .EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)
+                .ok()?;
+            for i in 0..inputs.GetCount().ok()? {
+                let Ok(device) = inputs.Item(i) else { continue };
+                if device_name(&device).is_ok_and(|name| matches(&name)) {
+                    let volume = device.Activate(CLSCTX_ALL, None).ok()?;
+                    return Some(Self {
+                        volume,
+                        device,
+                        _apartment: apartment,
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    pub(crate) fn active(&self) -> bool {
+        // SAFETY: the device is used on its original COM apartment.
+        unsafe { self.device.GetState() }.is_ok_and(|state| state == DEVICE_STATE_ACTIVE)
+    }
+
+    pub(crate) fn muted(&self) -> Option<bool> {
+        // SAFETY: the endpoint is owned by this worker's COM apartment.
+        unsafe { self.volume.GetMute() }
+            .ok()
+            .map(|mute| mute.as_bool())
+    }
+
+    pub(crate) fn db(&self) -> Option<f32> {
+        // SAFETY: the endpoint is owned by this worker's COM apartment.
+        unsafe { self.volume.GetMasterVolumeLevel() }
+            .ok()
+            .filter(|db| db.is_finite())
     }
 }
 

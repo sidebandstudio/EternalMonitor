@@ -81,7 +81,7 @@
   "index.cam.mom": "妈妈",
   "index.cam.camera": "相机",
   "index.cam.ask": "“视频通话”想使用这台 iPhone 的摄像头。",
-  "index.cam.askNote": "在你选择之前，摄像头不会打开。声音不会传出去。",
+  "index.cam.askNote": "在你选择之前，摄像头会保持关闭。麦克风共享需单独开启。",
   "index.cam.front": "前置",
   "index.cam.back": "后置",
   "index.cam.not": "以后再说",

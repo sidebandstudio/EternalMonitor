@@ -8,6 +8,6 @@ BOOL EMHingeAvailable(void);
 BOOL EMSetHingeAngle(double degrees, NSTimeInterval timeout, NSString * _Nullable * _Nullable error);
 // XCUIDevice can't rotate the iPhone Duo simulator; Device Hub's orientation
 // picker can. `orientation` is portrait, landscape-left, landscape-right or pud.
-BOOL EMSetDeviceOrientation(NSString *orientation, NSString * _Nullable * _Nullable error);
+BOOL EMSetDeviceOrientation(NSString * _Nonnull orientation, NSString * _Nullable * _Nullable error);
 // The simulator's touchscreen services, one per display, for diagnostics.
-NSArray<NSDictionary *> *EMTouchscreens(void);
+NSArray<NSDictionary *> * _Nonnull EMTouchscreens(void);

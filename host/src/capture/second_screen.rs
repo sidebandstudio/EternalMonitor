@@ -26,7 +26,7 @@
 //! desktop off it.
 
 pub(crate) mod facts;
-#[cfg(debug_assertions)]
+#[cfg(any(test, debug_assertions))]
 pub mod fake;
 mod memory;
 pub(crate) mod scale;
@@ -363,7 +363,7 @@ pub(crate) struct State {
     task_health: Option<crate::vdd::VddTaskHealth>,
     /// Whether the user's desktop is away, as an end-to-end test's fake
     /// display says in place of Windows: see [`desktop_away`].
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     fake_desktop_away: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
@@ -404,7 +404,7 @@ impl State {
                 },
                 #[cfg(test)]
                 task_health: self.task_health,
-                #[cfg(debug_assertions)]
+                #[cfg(any(test, debug_assertions))]
                 fake_desktop_away: self.fake_desktop_away.take(),
                 ..State::default()
             };
@@ -534,7 +534,7 @@ impl State {
             windows: self.windows,
             #[cfg(test)]
             task_health: self.task_health,
-            #[cfg(debug_assertions)]
+            #[cfg(any(test, debug_assertions))]
             fake_desktop_away: self.fake_desktop_away.take(),
             ..State::default()
         };
@@ -715,7 +715,7 @@ impl State {
     /// [`desktop_away`], or what the fake display an end-to-end test
     /// installed says.
     fn desktop_away(&self) -> bool {
-        #[cfg(debug_assertions)]
+        #[cfg(any(test, debug_assertions))]
         if let Some(away) = &self.fake_desktop_away {
             return away.load(std::sync::atomic::Ordering::Relaxed);
         }
@@ -1302,7 +1302,7 @@ pub(crate) fn set_facts(shared: &SharedControl, facts: Option<crate::gpu_prefere
 }
 
 /// Have refreshes read `facts` in place of Windows.
-#[cfg(debug_assertions)]
+#[cfg(any(test, debug_assertions))]
 pub(crate) fn use_fake_facts(
     shared: &SharedControl,
     facts: std::sync::Arc<Mutex<Option<crate::gpu_preference::GpuFacts>>>,
@@ -1579,9 +1579,9 @@ pub fn note_capture_error(shared: &SharedControl, generation: u64) {
 pub fn note_interruption(shared: &SharedControl, generation: u64) {
     // Copied out first: an `if let` on the lock would hold it through the
     // call, which locks it again.
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     let fake_away = shared.second_screen.lock().fake_desktop_away.clone();
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     if let Some(away) = fake_away {
         let away = away.load(std::sync::atomic::Ordering::Relaxed);
         note_interruption_while(shared, generation, away);
@@ -1867,8 +1867,10 @@ pub(crate) struct Worker {
     /// This app run's Enables on Windows 10, for the start line.
     #[cfg(any(windows, test, debug_assertions))]
     windows_10_enables: std::sync::atomic::AtomicU32,
+    /// Only the most recent Windows 10 attempt can receive a driver result.
+    windows_10_start: Mutex<Option<std::sync::Arc<Windows10Start>>>,
     /// The fake display an end-to-end test installed, in place of the driver.
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     fake: Mutex<Option<fake::FakeDisplay>>,
 }
 
@@ -1940,7 +1942,7 @@ pub(crate) fn stream_stopped(shared: &SharedControl) {
 /// Ask the worker to change the display. Returns at once.
 pub(crate) fn send(shared: &SharedControl, command: Command) {
     // End-to-end tests: the worker turns a fake display on and off.
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     if let Some(display) = fake::installed(shared) {
         fake::send(shared, display, command);
         return;
@@ -2252,7 +2254,7 @@ pub(crate) trait Driver {
     }
     /// Windows 10, once the start's result is out: read what the driver
     /// logged for it, off this thread, and log it in a line of its own.
-    fn after_windows_10_start(&self, _outcome: &'static str) {}
+    fn after_windows_10_start(&self, _start: std::sync::Weak<Windows10Start>) {}
     /// How long Windows has run, for the Windows 10 start line.
     fn uptime(&self) -> Option<Duration> {
         None
@@ -2652,6 +2654,9 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         return;
     }
     if on_windows_10 {
+        // A slow read of the previous attempt could see the next Enable's
+        // log. Retire that read before even preparing the driver's settings.
+        shared.vdd_worker.windows_10_start.lock().take();
         driver.prepare_windows_10(&outputs);
     } else {
         driver.prepare(&outputs);
@@ -3064,12 +3069,55 @@ fn windows_10_start_done(
          win10_uptime_s={uptime} win10_enables={enables}",
         waited.as_millis() as u64
     );
-    driver.after_windows_10_start(outcome);
+    let start = std::sync::Arc::new(Windows10Start {
+        outcome,
+        waited,
+        enables,
+        log: std::sync::OnceLock::new(),
+    });
+    let pending = std::sync::Arc::downgrade(&start);
+    *shared.vdd_worker.windows_10_start.lock() = Some(start);
+    driver.after_windows_10_start(pending);
+}
+
+/// Only fixed fields from the current process. No raw driver lines or paths.
+pub(crate) struct Windows10Start {
+    outcome: &'static str,
+    waited: Duration,
+    enables: u32,
+    log: std::sync::OnceLock<crate::vdd_driver_log::DriverLog>,
+}
+
+/// Put the two relevant lines together for Copy logs. Looking at the
+/// latest result never starts a disk read or waits for a driver.
+pub(crate) fn windows_10_for_copy(shared: &SharedControl) -> Option<String> {
+    let latest = shared.vdd_worker.windows_10_start.lock();
+    let start = latest.as_ref()?;
+    let fields = start.log.get().map_or_else(
+        || "vdd_log=pending".to_owned(),
+        crate::vdd_driver_log::DriverLog::fields,
+    );
+    Some(format!(
+        "win10_start={} win10_waited_ms={} win10_enables={}\n{fields}",
+        start.outcome,
+        start.waited.as_millis(),
+        start.enables
+    ))
 }
 
 /// The driver's log for a Windows 10 start, in a line of its own.
 #[cfg(any(windows, test))]
-fn log_windows_10_driver_log(outcome: &'static str, log: crate::vdd_driver_log::DriverLog) {
+fn log_windows_10_driver_log(
+    start: &std::sync::Weak<Windows10Start>,
+    log: crate::vdd_driver_log::DriverLog,
+) {
+    // Upgrade only *after* reading. A new attempt discards the old result,
+    // even if the same failure and the same log file occur twice in a row.
+    let Some(start) = start.upgrade() else { return };
+    if start.log.set(log).is_err() {
+        return;
+    }
+    let outcome = start.outcome;
     info!(
         "Second screen driver log before Windows 11: win10_start={outcome} {}",
         log.fields()
@@ -3126,7 +3174,7 @@ fn streaming_on_it(shared: &SharedControl) -> bool {
 
 /// Debug builds only: the home page's tests have the second screen up for
 /// the connected iPad without Windows.
-#[cfg(debug_assertions)]
+#[cfg(any(test, debug_assertions))]
 #[doc(hidden)]
 pub fn set_test_second_screen(shared: &SharedControl) {
     *shared.vdd_output.lock() = Some("DISPLAY9".into());
@@ -3810,7 +3858,7 @@ impl Driver for WindowsDriver<'_> {
         *self.windows_10.borrow_mut() = Some(mark);
     }
 
-    fn after_windows_10_start(&self, outcome: &'static str) {
+    fn after_windows_10_start(&self, start: std::sync::Weak<Windows10Start>) {
         use crate::vdd_driver_log::{DriverLog, HELPER};
         let Some(mark) = self.windows_10.borrow_mut().take() else {
             return;
@@ -3819,17 +3867,18 @@ impl Driver for WindowsDriver<'_> {
         // parsed as this start's.
         let mark = match mark.and_then(crate::vdd_driver_log::PendingMark::take) {
             Ok(mark) => mark,
-            Err(why) => return log_windows_10_driver_log(outcome, DriverLog::unread(why)),
+            Err(why) => return log_windows_10_driver_log(&start, DriverLog::unread(why)),
         };
+        let pending = start.clone();
         let read = move || {
             let log = match driver_log_folder() {
                 Some(folder) => crate::vdd_driver_log::read_since(&folder, &mark),
                 None => DriverLog::unread("unreadable"),
             };
-            log_windows_10_driver_log(outcome, log);
+            log_windows_10_driver_log(&pending, log);
         };
         if !HELPER.start(read) {
-            log_windows_10_driver_log(outcome, DriverLog::unread("busy"));
+            log_windows_10_driver_log(&start, DriverLog::unread("busy"));
         }
     }
 
@@ -4351,16 +4400,16 @@ mod tests {
             }
         }
 
-        fn after_windows_10_start(&self, outcome: &'static str) {
+        fn after_windows_10_start(&self, start: std::sync::Weak<Windows10Start>) {
             self.calls.borrow_mut().push(Call::LogRead);
             if let Some(Err(why)) = self.mark.borrow_mut().take().map(|m| m.take()) {
                 return log_windows_10_driver_log(
-                    outcome,
+                    &start,
                     crate::vdd_driver_log::DriverLog::unread(why),
                 );
             }
             log_windows_10_driver_log(
-                outcome,
+                &start,
                 crate::vdd_driver_log::parse(
                     "[x] [INFO] Driver Starting\r\n[x] [INFO] IDDCX Version: 0x1500\r\n",
                 ),
@@ -4622,6 +4671,7 @@ mod tests {
                 "{build:?} {forced}"
             );
             assert!(windows_10_lines(&lines).is_empty(), "{lines:?}");
+            assert_eq!(windows_10_for_copy(&shared), None);
             assert_eq!(shared.second_screen.lock().windows, Windows::Supported);
             assert_eq!(remembered_failure(&shared), Some("attach_timeout"));
             assert_eq!(
@@ -4632,6 +4682,49 @@ mod tests {
                 0
             );
         }
+    }
+
+    #[test]
+    fn a_slow_read_cannot_attach_a_later_driver_failure_to_an_earlier_start() {
+        let shared = second_screen_selected();
+        note_windows(&shared, Some(19045), false, true);
+        connect_viewer(&shared);
+        assert_eq!(next_step(&shared, Instant::now()), Step::Attach);
+        let previous = std::sync::Arc::new(Windows10Start {
+            outcome: "no_monitor",
+            waited: Duration::from_secs(10),
+            enables: 1,
+            log: std::sync::OnceLock::new(),
+        });
+        let delayed = std::sync::Arc::downgrade(&previous);
+        *shared.vdd_worker.windows_10_start.lock() = Some(previous);
+        shared
+            .vdd_worker
+            .windows_10_enables
+            .store(1, Ordering::Relaxed);
+        assert_eq!(
+            windows_10_for_copy(&shared).as_deref(),
+            Some("win10_start=no_monitor win10_waited_ms=10000 win10_enables=1\nvdd_log=pending")
+        );
+
+        let on_sleep = |_: Duration| {
+            // Already retired during the new Enable, even before its result.
+            assert!(delayed.upgrade().is_none());
+            assert_eq!(windows_10_for_copy(&shared), None);
+        };
+        let mut driver = FakeDriver::new(secs(2.0), None, &on_sleep);
+        driver.device_until_attached = Some(DeviceState::NoMonitor);
+        attach(&shared, &driver, ATTACH_TIMEOUT);
+        let local = windows_10_for_copy(&shared).unwrap();
+        assert!(local.starts_with("win10_start=no_monitor win10_waited_ms="));
+        assert!(local.contains(" win10_enables=2\nvdd_log=found vdd_log_adapter=pending "));
+        assert_eq!(local.lines().count(), 2);
+        let late_log = crate::vdd_driver_log::parse(
+            "[INFO] Driver Starting\n[ERROR] Failed to initialize adapter. Status: -1\n",
+        );
+        let lines = messages(|| log_windows_10_driver_log(&delayed, late_log));
+        assert!(windows_10_lines(&lines).is_empty());
+        assert_eq!(windows_10_for_copy(&shared), Some(local));
     }
 
     /// Windows 10 with the driver: the start is handled as on the base, with
@@ -4762,6 +4855,9 @@ mod tests {
             "{}",
             lines[1]
         );
+        assert!(windows_10_for_copy(&shared)
+            .unwrap()
+            .contains("\nvdd_log=no_mark "));
         drop(release);
     }
 

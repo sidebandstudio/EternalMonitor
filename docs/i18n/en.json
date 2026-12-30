@@ -80,7 +80,7 @@
   "index.cam.mom": "Mom",
   "index.cam.camera": "Camera",
   "index.cam.ask": "“Video Call” wants to use this iPhone’s camera.",
-  "index.cam.askNote": "It stays off until you choose. No sound is sent.",
+  "index.cam.askNote": "The camera stays off until you choose. Microphone sharing is separate.",
   "index.cam.front": "Front",
   "index.cam.back": "Back",
   "index.cam.not": "Not now",

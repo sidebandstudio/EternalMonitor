@@ -1,16 +1,16 @@
 //! What the virtual display driver's own log says about one start, on
 //! Windows 10 only.
 //!
-//! The bundled driver (VirtualDrivers Virtual-Display-Driver 24.12.24, which
-//! the 25.05.03 Setup installs) writes `Logs\log_<date>.txt` in its folder
-//! (`VDDPATH`, else `C:\VirtualDisplayDriver`) when its settings say
-//! `<logging>true</logging>`. At that default level it logs its start, the
-//! IddCx version Windows has, and the NTSTATUS of a failed adapter or
-//! monitor setup; the monitor's success lines are debug lines, so at this
-//! level a monitor setup with no failure line reads as attempted. The host
-//! turns the log on only for a Windows 10 start, where Windows usually adds
-//! no monitor for the running device and the host can't tell why from
-//! outside the driver.
+//! VirtualDrivers Virtual-Display-Driver (the bundled 24.12.24 and the
+//! separately installed 26.12.3) writes `Logs\log_<date>.txt`
+//! in its folder (`VDDPATH`, else `C:\VirtualDisplayDriver`) when its
+//! settings say `<logging>true</logging>`. At that default level it logs its
+//! start, the IddCx version Windows has, and the NTSTATUS of a failed adapter
+//! or monitor setup; the monitor's success lines are debug lines (26.12.3 has
+//! none), so at this level a monitor setup with no failure line reads as
+//! attempted. The host turns the log on only for a Windows 10 start, where
+//! Windows usually adds no monitor for the running device and the host can't
+//! tell why from outside the driver.
 //!
 //! Only fixed tokens and numbers leave this module: the driver's lines are
 //! never logged, so no path or name in them reaches the host's log.
@@ -67,7 +67,8 @@ pub enum Step {
 pub enum Monitor {
     /// The driver never got to it.
     None,
-    /// It began (`Creating Monitor:`), and no failure was logged.
+    /// It began, and no failure was logged: `Creating Monitor:`, or for
+    /// 26.12.3, which doesn't say, the adapter step that ends after it.
     Attempted,
     /// The driver's own success line after `IddCxMonitorCreate`, a debug
     /// line.
@@ -76,6 +77,8 @@ pub enum Monitor {
     CreateFailed(Status),
     /// `IddCxMonitorArrival` failed.
     ArrivalFailed(Status),
+    /// One of the two failed. 26.12.3 doesn't say which.
+    ReportFailed(Status),
 }
 
 /// What one start added to the driver's log.
@@ -129,6 +132,7 @@ impl DriverLog {
             Monitor::Created => ("created", None),
             Monitor::CreateFailed(status) => ("create_failed", Some(status)),
             Monitor::ArrivalFailed(status) => ("arrival_failed", Some(status)),
+            Monitor::ReportFailed(status) => ("report_failed", Some(status)),
         };
         let status = |status: Option<Status>| match status {
             None => "none".to_string(),
@@ -244,6 +248,16 @@ impl Helper {
     /// Run `work` on the helper's thread, unless it is busy. False when it
     /// didn't run.
     pub fn start(&'static self, work: impl FnOnce() + Send + 'static) -> bool {
+        self.run(work, |()| {})
+    }
+
+    // A completed mark can immediately be followed by its read. Let go of
+    // the disk worker before publishing the result to the display worker.
+    fn run<T>(
+        &'static self,
+        work: impl FnOnce() -> T + Send + 'static,
+        publish: impl FnOnce(T) + Send + 'static,
+    ) -> bool {
         use std::sync::atomic::Ordering::SeqCst;
         if self.busy.swap(true, SeqCst) {
             return false;
@@ -253,9 +267,10 @@ impl Helper {
             .spawn(move || {
                 let running = self.running.fetch_add(1, SeqCst) + 1;
                 self.peak.fetch_max(running, SeqCst);
-                work();
+                let result = work();
                 self.running.fetch_sub(1, SeqCst);
                 self.busy.store(false, SeqCst);
+                publish(result);
             });
         if spawned.is_err() {
             self.busy.store(false, SeqCst);
@@ -289,8 +304,7 @@ impl PendingMark {
     ) -> Self {
         let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
         let done = std::sync::Arc::clone(&slot);
-        let started = helper.start(move || {
-            let mark = scan();
+        let started = helper.run(scan, move |mark| {
             *done
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(mark);
@@ -361,7 +375,7 @@ pub fn read_since(folder: &Path, mark: &Mark) -> DriverLog {
     let from = start.max(len.saturating_sub(MOST_READ));
     // From inside a line (the end of the file was mid-line at the mark, or
     // the read is cut to its end): the rest of that line is not a line.
-    let read = match read_from(&file, from.saturating_sub(1)) {
+    let read = match read_from(&file, from.saturating_sub(1), len) {
         Ok(bytes) if from == 0 => parse(&whole_lines(&String::from_utf8_lossy(&bytes), false)),
         Ok(bytes) => {
             let mid_line = bytes.first() != Some(&b'\n');
@@ -383,12 +397,15 @@ pub fn read_since(folder: &Path, mark: &Mark) -> DriverLog {
     }
 }
 
-fn read_from(file: &Path, from: u64) -> std::io::Result<Vec<u8>> {
+fn read_from(file: &Path, from: u64, end: u64) -> std::io::Result<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(file)?;
     file.seek(SeekFrom::Start(from))?;
     let mut bytes = Vec::new();
-    file.take(MOST_READ + 1).read_to_end(&mut bytes)?;
+    // Opening a log on a slow volume can take longer than a whole start.
+    // Never attribute lines appended after the scan to this attempt.
+    file.take(end.saturating_sub(from).min(MOST_READ + 1))
+        .read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -429,6 +446,7 @@ pub fn parse(text: &str) -> DriverLog {
         any |= !line.trim().is_empty();
         if line.contains("] Driver Starting") {
             started = true;
+            iddcx = None;
             adapter = Step::Pending;
             monitor = Monitor::None;
         } else if let Some(at) = line.find("IDDCX Version: 0x") {
@@ -443,12 +461,21 @@ pub fn parse(text: &str) -> DriverLog {
         } else if line.contains("Finished Setting up adapter.") {
             if matches!(adapter, Step::Pending | Step::Unknown) {
                 adapter = Step::Ok;
+                // Both drivers set the monitor up before they say this.
+                if started && monitor == Monitor::None {
+                    monitor = Monitor::Attempted;
+                }
             }
         } else if let Some(status) = status_after(line, "Failed to create monitor. Status:") {
             monitor = Monitor::CreateFailed(status);
         } else if let Some(status) = status_after(line, "Failed to report monitor arrival. Status:")
         {
             monitor = Monitor::ArrivalFailed(status);
+        } else if let Some(status) = status_after(
+            line,
+            "Could not report the virtual monitor to Windows. Status:",
+        ) {
+            monitor = Monitor::ReportFailed(status);
         } else if line.contains("Monitor created successfully.") {
             if monitor == Monitor::Attempted {
                 monitor = Monitor::Created;
@@ -513,6 +540,62 @@ mod tests {
             "vdd_log=found vdd_log_adapter=ok vdd_log_adapter_status=none \
              vdd_log_monitor=attempted vdd_log_monitor_status=none vdd_log_iddcx=0x1500"
         );
+    }
+
+    /// The lines of a start of 26.12.3 on a PC, at the default level,
+    /// without the settings it lists before it and its self-check, whose
+    /// messages run over several lines.
+    const WORKED_26: &str = "\
+[2026-12-21 18:41:58] [INFO] HardwareCursor is enabled.
+[2026-12-21 18:41:58] [INFO] Driver Starting
+[2026-12-21 18:41:58] [INFO] VDD Path: C:\\VirtualDisplayDriver
+[2026-12-21 18:41:58] [INFO] IDDCX Version: 0x10c00
+[2026-12-21 18:41:58] [INFO] Using vdd_settings.xml
+[2026-12-21 18:41:58] [INFO] === VALIDATION SUMMARY ===
+  Total Issues Found: 2
+  Configuration Valid: Yes
+[2026-12-21 18:41:58] [ERROR] Phase 5 integration completed with errors
+[2026-12-21 18:41:58] [INFO] Using hardcoded edid
+[2026-12-21 18:41:59] [INFO] Applied Adapter configs.
+[2026-12-21 18:41:59] [INFO] Finished Setting up adapter.
+";
+
+    #[test]
+    fn a_26_12_3_start_reads_as_the_older_driver_does() {
+        let log = parse(&crlf(WORKED_26));
+        assert_eq!(log.adapter, Step::Ok);
+        assert_eq!(log.monitor, Monitor::Attempted);
+        assert_eq!((log.read, log.iddcx), ("found", Some(0x10c00)));
+        let failed = WORKED_26.replace(
+            "[2026-12-21 18:41:59] [INFO] Finished",
+            "[2026-12-21 18:41:59] [ERROR] Could not report the virtual monitor to Windows. \
+             Status: -1073741823\n[2026-12-21 18:41:59] [INFO] Finished",
+        );
+        let log = parse(&failed);
+        assert_eq!(
+            log.monitor,
+            Monitor::ReportFailed(Status::Code(0xC000_0001))
+        );
+        assert!(log
+            .fields()
+            .contains("vdd_log_monitor=report_failed vdd_log_monitor_status=0xc0000001"));
+    }
+
+    #[test]
+    fn incomplete_starts_cannot_borrow_a_previous_drivers_details() {
+        let log = parse(&format!("{WORKED_26}[x] [INFO] Driver Starting\n"));
+        assert_eq!((log.iddcx, log.monitor), (None, Monitor::None));
+        let tail = parse("[x] [INFO] Finished Setting up adapter.\n");
+        assert_eq!((tail.read, tail.monitor), ("no_start", Monitor::None));
+    }
+
+    /// The older driver's log read between two lines of its start: the
+    /// monitor was not begun yet.
+    #[test]
+    fn a_log_that_ends_before_the_monitor_step_names_no_attempt() {
+        let before = WORKED.split("[2026-12-03 10:00:01] [INFO] Creating").next();
+        let log = parse(before.unwrap());
+        assert_eq!((log.adapter, log.monitor), (Step::Pending, Monitor::None));
     }
 
     /// With debug lines on, the driver's own success line counts.
@@ -711,6 +794,48 @@ mod tests {
         assert_eq!(log.adapter, Step::Ok, "the end, the last start");
         assert_eq!(log.read, "found");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_read_ends_at_the_length_seen_before_a_later_enable_appends() {
+        use std::io::Write;
+        let dir = temp_folder("vdd-driver-log-append");
+        let file = dir.join("log_2026-12-03.txt");
+        std::fs::write(&file, crlf(WORKED)).unwrap();
+        let (_, end, _) = newest(&dir).unwrap();
+        let mut writer = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap();
+        writer
+            .write_all(
+                b"[INFO] Driver Starting\r\n[ERROR] Failed to initialize adapter. Status: -1\r\n",
+            )
+            .unwrap();
+        drop(writer);
+        let bytes = read_from(&file, 0, end).unwrap();
+        assert_eq!(
+            parse(std::str::from_utf8(&bytes).unwrap()).adapter,
+            Step::Ok
+        );
+        assert_eq!(bytes.len() as u64, end);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn publishing_a_completed_scan_cannot_block_its_read() {
+        let helper: &'static Helper = Box::leak(Box::new(Helper::new()));
+        let (sent, received) = std::sync::mpsc::channel();
+        assert!(helper.run(
+            || (),
+            move |()| {
+                sent.send(helper.start(|| {})).unwrap();
+            }
+        ));
+        assert!(received
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap());
+        assert_eq!(helper.peak(), 1);
     }
 
     /// A mark that stalls never holds up its caller, its read reports

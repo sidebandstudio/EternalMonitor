@@ -60,7 +60,7 @@ impl AnalyzerApp {
             },
         );
         if copy_logs {
-            if let Some(text) = crate::logging::session_log_text() {
+            if let Some(text) = crate::logging::copied_log_text(&self.control.shared) {
                 self.copy(ui.ctx(), Copied::Logs, text);
             }
         }
@@ -76,6 +76,9 @@ impl AnalyzerApp {
             client_card(ui, client, snap.pipeline_running, tablet, quality);
         });
         ui.add_space(GAP - 10.0);
+
+        #[cfg(windows)]
+        self.microphone_performance(ui);
 
         if self.tablet_mode() {
             let monitors = self.monitor_choices(self.screen_mode());
