@@ -4,6 +4,7 @@
 //! display reconciliation) stays in the parent module.
 
 mod hdr;
+mod settle;
 
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
@@ -420,6 +421,7 @@ fn run_active_capture_loop(
     let mut dirty_rect_buf: Vec<RECT> = Vec::with_capacity(64);
     // Time of the last frame handed downstream — drives the idle keepalive (T1d).
     let mut last_send = Instant::now();
+    let mut published = false;
     let mut last_look: Option<Instant> = None;
 
     // Desktop Duplication never bakes the mouse cursor into the desktop image — it sends
@@ -533,6 +535,10 @@ fn run_active_capture_loop(
         // it when the connected client's answer differs from the cache's.
         place = place_of(&cursor);
         let draws_pointer = pointer_apart(shared.client_draws_pointer(), place);
+        if !client_connected(&shared) || !picture.real() || last_frame_has_pointer == draws_pointer
+        {
+            published = false;
+        }
         if picture.seen_image && last_frame_has_pointer == draws_pointer {
             let mut pixel_buf = frame_buffer(frame_bytes);
             // A lost duplication goes to the handler below, which keeps the
@@ -762,12 +768,13 @@ fn run_active_capture_loop(
                         }
                         if skip == Acquired::PointerOnly
                             && client_connected(&shared)
-                            && keepalive_due(
+                            && keepalive_allowed(picture.real(), second_screen)
+                            && (keepalive_due(
                                 last_send.elapsed(),
                                 shared.force_next_idr.load(Ordering::SeqCst),
                                 picture.real(),
-                            )
-                            && keepalive_allowed(picture.real(), second_screen)
+                            ) || (picture.real()
+                                && settle::due(last_send, &shared.desktop_key_picture)))
                         {
                             resend_last_frame(
                                 slot,
@@ -804,6 +811,7 @@ fn run_active_capture_loop(
                         row_bytes = (frame_width * 4) as usize;
                         frame_bytes = row_bytes * frame_height as usize;
                         spare = None;
+                        published = false;
                         last_frame = Arc::new(frame_buffer(frame_bytes));
                         picture.resized();
                         start_picture.duplicated(Instant::now());
@@ -904,7 +912,22 @@ fn run_active_capture_loop(
 
                 if let Some(data) = frame_data {
                     picture.cached();
-                    if idle.on_frame(client_connected(&shared), now) == FrameUse::Publish {
+                    let watching = client_connected(&shared);
+                    if idle.on_frame(watching, now) == FrameUse::Publish {
+                        let duplicate =
+                            watching && published && settle::unchanged(&data, &last_frame);
+                        if duplicate {
+                            let since = last_send.elapsed();
+                            if !shared.force_next_idr.load(Ordering::SeqCst)
+                                && !keepalive_due(since, false, true)
+                                && !settle::due(last_send, &shared.desktop_key_picture)
+                            {
+                                spare = Some(data);
+                                continue;
+                            }
+                        } else if watching {
+                            published = true;
+                        }
                         if !super::note_frame(publisher, (frame_width, frame_height)) {
                             return Ok(ActiveExit::Stop);
                         }
@@ -914,7 +937,7 @@ fn run_active_capture_loop(
                             data: Arc::clone(&data),
                             width: frame_width,
                             height: frame_height,
-                            cached: false,
+                            cached: duplicate,
                         });
                         last_send = now;
                     } else if super::capture_is_current(&shared, generation) {
@@ -943,12 +966,13 @@ fn run_active_capture_loop(
                 // black before the first real frame, which is still a valid keyframe). A
                 // pending keyframe request is answered without waiting for the keepalive.
                 if client_connected(&shared)
-                    && keepalive_due(
+                    && keepalive_allowed(picture.real(), second_screen)
+                    && (keepalive_due(
                         last_send.elapsed(),
                         shared.force_next_idr.load(Ordering::SeqCst),
                         picture.real(),
-                    )
-                    && keepalive_allowed(picture.real(), second_screen)
+                    ) || (picture.real()
+                        && settle::due(last_send, &shared.desktop_key_picture)))
                 {
                     resend_last_frame(
                         slot,

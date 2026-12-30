@@ -41,6 +41,9 @@ pub struct SharedControl {
     /// frame and forces an IDR, reopening AMF sessions because AMF ignores
     /// per-frame keyframe requests (see `encoder::ignores_forced_keyframes`).
     pub force_next_idr: Arc<AtomicBool>,
+    /// Capture timestamp of the last NVENC key picture, for DXGI stills.
+    #[cfg(windows)]
+    pub(crate) desktop_key_picture: Arc<Mutex<Option<std::time::Instant>>>,
     /// When the encoder made its last needed key picture (`clock`, ms). It
     /// starts coarse, so capture sends a still desktop a few times after it.
     #[cfg(target_os = "macos")]
@@ -340,6 +343,8 @@ impl SharedControl {
                 listen_port,
             ))))),
             force_next_idr: Arc::new(AtomicBool::new(false)),
+            #[cfg(windows)]
+            desktop_key_picture: Default::default(),
             #[cfg(target_os = "macos")]
             key_picture_ms: Default::default(),
             encoder_override: Arc::new(Mutex::new(None)),
