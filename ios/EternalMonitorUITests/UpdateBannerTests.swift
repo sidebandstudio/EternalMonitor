@@ -75,7 +75,11 @@ final class UpdateBannerTests: UITestCase {
         let app = launch(manifest: manifest)
         let banner = app.otherElements["update.banner"]
         XCTAssertTrue(banner.waitForExistence(timeout: 20))
-        app.buttons["update.dismiss"].tap()
+        let close = app.buttons["update.dismiss"]
+        XCTAssertGreaterThanOrEqual(close.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(close.frame.height, 44)
+        // Inside the new target but outside the old 28-point square.
+        close.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.08)).tap()
         XCTAssertFalse(banner.waitForExistence(timeout: 2))
         app.terminate()
         let relaunched = launch(manifest: manifest, resetDismissal: false)
