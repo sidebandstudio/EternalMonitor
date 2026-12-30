@@ -33,30 +33,10 @@ struct MicControl: View {
                 .buttonStyle(PanelButtonStyle(fill: Theme.surfaceRaised, focused: focus))
                 .accessibilityIdentifier("mic.setup")
                 .panelItem(.microphone, frames)
-                .confirmationDialog(choice?.computer ?? "", isPresented: Binding(
-                    get: { choice != nil }, set: { if !$0 { choice = nil } }
-                ), titleVisibility: .visible, presenting: choice) { offer in
-                    if mic.phase != .off {
-                        Button(L("Stop"), role: .destructive) { if mic.offer == offer { mic.stop() } }
-                    } else if mic.available {
-                        Button(L("Share this time")) { if mic.offer == offer { mic.startDisplay() } }
-                        if !mic.automatic {
-                            Button(L("Share automatically with this PC")) { if mic.offer == offer { mic.setAutomatic(true) } }
-                        }
-                        Button(mic.enhancement ? L("Use original audio") : L("Use voice processing")) {
-                            if mic.offer == offer { mic.setEnhancement(!mic.enhancement) }
-                        }
-                    }
-                    if mic.automatic {
-                        Button(L("Turn off automatic sharing"), role: .destructive) {
-                            if mic.offer == offer { mic.setAutomatic(false) }
-                        }
-                    }
-                    Button(L("Cancel"), role: .cancel) {}
-                } message: { _ in
-                    Text(L("Apps on this PC can hear you through Steam Streaming Microphone. Automatic sharing starts when you connect to this PC. Stop ends sharing for this connection.")
-                         + "\n\n" + L("Voice processing reduces echo and noise."))
+                .sheet(item: $choice) { offer in
+                    MicChoice(mic: mic, offer: offer, choice: $choice).belowMicrophone().appLanguage()
                 }
+                .onChange(of: mic.phase) { _, _ in choice = nil }
                 .onChange(of: mic.offer) { _, current in
                     if current != choice { choice = nil }
                 }
@@ -78,6 +58,124 @@ struct MicControl: View {
         }
         if mic.automatic { return L("Automatic sharing is on") }
         return L("Off")
+    }
+}
+
+/// Keep the one-time action first. Configuring the sound never grants access.
+private struct MicChoice: View {
+    @ObservedObject var mic: MicCapture
+    let offer: MicCapture.Offer
+    @Binding var choice: MicCapture.Offer?
+    @State private var height: CGFloat = 470
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                HStack(spacing: 12) {
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 22))
+                        .frame(width: 46, height: 46)
+                        .background(Theme.surfaceRaised, in: Circle())
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(L("Microphone"))
+                            .font(.app(22, .semibold, relativeTo: .title2))
+                            .accessibilityAddTraits(.isHeader)
+                        Text(verbatim: offer.computer)
+                            .font(.app(16, .medium, relativeTo: .body))
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                    Button { choice = nil } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 44, height: 44)
+                            .background(Theme.surfaceRaised, in: Circle())
+                    }
+                    .accessibilityLabel(L("Cancel"))
+                    .keyboardShortcut(.cancelAction)
+                }
+                Text(L("Apps on this PC can hear you through Steam Streaming Microphone. Automatic sharing starts when you connect to this PC. Stop ends sharing for this connection."))
+                    .font(.app(16, relativeTo: .body))
+                    .lineSpacing(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if mic.phase == .off, mic.available {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Button {
+                            guard choice == offer, mic.offer == offer else { return }
+                            mic.setEnhancement(!mic.enhancement)
+                        } label: {
+                            Label(mic.enhancement ? L("Use original audio") : L("Use voice processing"),
+                                  systemImage: "waveform")
+                                .font(.app(16, .medium, relativeTo: .body))
+                                .foregroundStyle(Theme.accent)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        Text(L("Voice processing reduces echo and noise."))
+                            .font(.app(14, relativeTo: .footnote))
+                            .foregroundStyle(Theme.textMuted)
+                    }
+                }
+                VStack(spacing: 10) {
+                    if mic.phase != .off {
+                        Button(L("Stop")) { choose { mic.stop() } }
+                            .buttonStyle(SecondaryButtonStyle(foreground: Theme.danger))
+                    } else if mic.available {
+                        Button { choose { mic.startDisplay() } } label: {
+                            Text(L("Share this time")).padding(.horizontal, 10)
+                        }
+                        .buttonStyle(PrimaryButtonStyle())
+                        if !mic.automatic {
+                            Button { choose { mic.setAutomatic(true) } } label: {
+                                Text(L("Share automatically with this PC")).padding(.horizontal, 10)
+                            }
+                            .buttonStyle(SecondaryButtonStyle())
+                        }
+                    }
+                    if mic.automatic {
+                        Button(L("Turn off automatic sharing")) { choose { mic.setAutomatic(false) } }
+                            .buttonStyle(SecondaryButtonStyle(foreground: Theme.danger))
+                    }
+                }
+                .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: 500)
+            .padding(24)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = ceil($0) }
+            .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .foregroundStyle(Theme.text)
+        .buttonStyle(.plain)
+        .presentationBackground(Color(hex: 0x111113))
+        .presentationCornerRadius(28)
+        .presentationDetents([.height(height), .large])
+        .accessibilityAction(.escape) { choice = nil }
+    }
+
+    private func choose(_ action: () -> Void) {
+        guard choice == offer, mic.offer == offer else { return }
+        choice = nil
+        action()
+    }
+}
+
+/// The microphone lives in a different window. Reserve space only for app
+/// controls, never for the picture or its input coordinates.
+extension EnvironmentValues {
+    @Entry var micStopRoom: CGFloat = 0
+}
+
+extension View {
+    func belowMicrophone() -> some View { modifier(BelowMicrophone()) }
+}
+
+private struct BelowMicrophone: ViewModifier {
+    @Environment(\.micStopRoom) private var room
+
+    func body(content: Content) -> some View {
+        content.padding(.top, room)
     }
 }
 

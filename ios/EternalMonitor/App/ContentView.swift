@@ -66,7 +66,7 @@ struct ContentView: View {
         .modifier(ConnectionFeel())
         // The panel and a change of mode are all there is to hear.
         .accessibilityHidden(showsControls && (controls.isOpen || connectionManager.modeOnItsWay != nil))
-        .overlay { if showsControls { StreamControls(asksForRole: asksForRole) } }
+        .overlay { if showsControls { StreamControls(asksForRole: asksForRole).belowMicrophone() } }
         .overlay {
             if asksForRole {
                 RoleChoice(pc: pc, mac: connectionManager.sessionHostIsMac) { only in
@@ -96,8 +96,6 @@ struct ContentView: View {
         }
         .onChange(of: language.current) { _, language in connectionManager.deck.changeLanguage(language) }
         .modifier(MicLifetime(mic: connectionManager.microphone))
-        .modifier(CameraLayer(model: connectionManager.camera, microphone: connectionManager.microphone,
-                              overPicture: connectionManager.state == .connected))
         .environmentObject(controls)
         .onChange(of: showsControls) { _, shown in if !shown { controls.reset() } }
         .environment(\.openHelp) { controls.help = HelpRequest(problem: nil, context: connectionManager.feedbackContext) }
@@ -105,8 +103,10 @@ struct ContentView: View {
             let request = await FeedbackRequest.make(.general, context: connectionManager.feedbackContext)
             if controls.feedback == nil { controls.feedback = request }
         }
-        .sheet(item: $controls.help) { HelpSheet(request: $0).appLanguage() }
+        .sheet(item: $controls.help) { HelpSheet(request: $0).belowMicrophone().appLanguage() }
         .feedbackSheet($controls.feedback)
+        .modifier(CameraLayer(model: connectionManager.camera, microphone: connectionManager.microphone,
+                              overPicture: connectionManager.state == .connected))
         .overlay(alignment: .top) { CableNotice(shown: connectionManager.nowUsingCable) }
         .appLanguage()
         #if DEBUG

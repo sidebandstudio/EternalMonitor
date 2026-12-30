@@ -10,13 +10,15 @@ struct CameraLayer: ViewModifier {
     /// The PC's screen is on this device. Else the camera has it all.
     let overPicture: Bool
     @State private var notice: CameraNotice?
+    @State private var stopHeight: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
+            .environment(\.micStopRoom, microphone.phase == .off ? 0 : stopHeight)
             .background(CameraWindowHolder(isShown: hasItAll || model.phase.isFilming || notice != nil || microphone.phase != .off,
                                            hasItAll: hasItAll,
                                            overlay: CameraOverlay(model: model, microphone: microphone, overPicture: overPicture,
-                                                                  notice: $notice))
+                                                                  notice: $notice, stopHeight: $stopHeight))
                 .accessibilityHidden(true))
             .onChange(of: model.phase) { old, new in
                 notice = CameraNotice(from: old, to: new, overPicture: overPicture)

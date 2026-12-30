@@ -328,7 +328,7 @@ struct StreamControls: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            PanelKeys(active: model.isOpen && !model.hasSheet, pressed: key)
+            PanelKeys(active: model.isOpen && !model.hasSheet && microphoneChoice == nil, pressed: key)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
@@ -342,7 +342,7 @@ struct StreamControls: View {
         .animation(Motion.fade, value: connection.screenFailure)
         .animation(reduceMotion ? nil : Motion.fade, value: connection.wifiIsWeak)
         .animation(Motion.fade, value: connection.note)
-        .sheet(isPresented: $model.settings) { SettingsView().appLanguage() }
+        .sheet(isPresented: $model.settings) { SettingsView().belowMicrophone().appLanguage() }
         .onChange(of: showsWeakWiFi, initial: true) { _, shows in
             // It can come and go for as long as the Wi-Fi is weak.
             guard shows, !saidWeakWiFi else { return }
