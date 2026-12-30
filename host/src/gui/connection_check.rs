@@ -2061,6 +2061,16 @@ mod tests {
     }
 
     #[test]
+    fn a_linux_keyring_failure_never_offers_to_erase_pairings() {
+        for older in [false, true] {
+            let issue = no_list(Platform::Linux, NoList::Unreadable, older);
+            assert_eq!(issue.action, Action::Reopen);
+            assert_eq!(issue.still_connects, older);
+            assert!(issue.body.contains("Secret Service"));
+        }
+    }
+
+    #[test]
     fn linux_firewall_help_keeps_undo_but_only_opens_a_running_hosts_port() {
         use StreamState::*;
         let linux = Platform::Linux;

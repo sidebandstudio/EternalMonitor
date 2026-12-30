@@ -45,6 +45,7 @@ fn window_with_control(
     settings.save().unwrap();
     let mut shared = SharedControl::new(9876, 15_000_000);
     linux::install(&mut shared, None, &settings).unwrap();
+    *shared.listen_on.lock() = settings.listen_on.clone();
     if connected {
         shared.pairing.lock().configure(true, gui_stream::TOKEN);
         if settings.capture_display.as_deref() == Some(CAPTURE_VIRTUAL_SENTINEL) {
@@ -272,7 +273,97 @@ fn permissions_and_full_settings_fit_the_linux_window_in_every_language() {
         );
         reset_stats();
     }
+    exercise_desktop_links(access, &work);
     std::fs::remove_dir_all(work).unwrap();
+}
+
+/// Only the stand-ins are on PATH. The desktop buttons can never start a
+/// real control center, including when the first choice is unavailable.
+fn exercise_desktop_links(access: Access, work: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let bin = work.join("settings-programs");
+    std::fs::create_dir(&bin).unwrap();
+    for program in ["gnome-control-center", "systemsettings", "kcmshell6"] {
+        let path = bin.join(program);
+        std::fs::write(
+            &path,
+            r#"#!/bin/sh
+printf '%s %s\n' "${0##*/}" "$*" >> "$HOME/opened"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    std::env::set_var("PATH", &bin);
+    let opened = work.join("opened");
+    let check = |expected: &str| {
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            let calls = std::fs::read_to_string(&opened).unwrap_or_default();
+            if calls.ends_with('\n') {
+                assert_eq!(calls, format!("{expected}\n"));
+                std::fs::remove_file(&opened).unwrap();
+                return;
+            }
+            assert!(Instant::now() < until, "no request to open {expected}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    for (desktop, display, network) in [
+        (
+            "GNOME",
+            "gnome-control-center display",
+            "gnome-control-center network",
+        ),
+        (
+            "Plasma:KDE",
+            "systemsettings kcm_kscreen",
+            "systemsettings kcm_networkmanagement",
+        ),
+        (
+            "kde",
+            "kcmshell6 kcm_kscreen",
+            "kcmshell6 kcm_networkmanagement",
+        ),
+    ] {
+        if desktop == "kde" {
+            std::fs::remove_file(bin.join("systemsettings")).unwrap();
+        }
+        std::env::set_var("XDG_CURRENT_DESKTOP", desktop);
+        reset_stats();
+        PIPELINE_STATS.lock().listen_addr = "unknown:9876".into();
+        // A selected adapter keeps the automatic address check from
+        // replacing this offline state with the test machine's real IP.
+        let mut offline = show(
+            SettingsFile {
+                listen_on: eternal_host::network::ListenOn::Adapter("Offline".into()),
+                ..settings("en", Some(access))
+            },
+            900.,
+        );
+        click(&mut offline, "Open network settings", Role::Button);
+        check(network);
+        drop(offline);
+
+        reset_stats();
+        let (mut connected, shared, _commands) = window_with_control(
+            SettingsFile {
+                capture_display: Some(CAPTURE_VIRTUAL_SENTINEL.into()),
+                ..settings("en", Some(access))
+            },
+            900.,
+        );
+        shared.desk.fail_for_test();
+        connected.run_steps(5);
+        click(
+            &mut connected,
+            "Arrange it in System Settings",
+            Role::Button,
+        );
+        check(display);
+    }
 }
 
 /// X11 can select a RandR output directly. Wayland has to send the
