@@ -94,15 +94,28 @@ default-features = false
 features = ["codec", "format", "software-scaling", "software-resampling"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
+socket2 = { version = "0.5", features = ["all"] }
 # ScreenCast portal on Wayland, ximagesrc on X11. Both feed the same encoder.
 ashpd = "0.12"
+pipewire = "0.10"
+ksni = "0.3.9"
+# Reuse winit's Wayland connection to pass the desktop's activation
+# token to an existing window on a tray click or a second launch.
+raw-window-handle = "0.6"
+smithay-client-toolkit = { version = "0.20", default-features = false }
+wayland-client = { version = "0.31", features = ["system", "dlopen"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 futures-util = "0.3"
 gstreamer-app = "0.25"
 gstreamer-video = "0.25"
 # Keep v3 pairing keys in the desktop's Secret Service.
 libsecret = { version = "0.9", features = ["v0_19"] }
 gio = "0.22"
-x11rb = { version = "0.13", features = ["xtest", "randr"] }
+# Render the desktop's own icon theme (including SVGs) on app buttons.
+freedesktop-icons = "0.4"
+gdk-pixbuf = "0.22"
+x11rb = { version = "0.13", features = ["xtest", "randr", "shape", "xinput", "xfixes"] }
+xkbcommon-dl = { version = "0.4.2", features = ["x11"] }
 evdev = "0.13"
 reis = "0.7"
 xkbcommon = { version = "0.9", default-features = false }
@@ -210,6 +223,9 @@ eternal-camera = { path = "../camera" }
 [[test]]
 name = "agent_helper"
 harness = false
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+egui_kittest = { version = "0.36", features = ["eframe"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 egui_kittest = { version = "0.36", features = ["eframe", "wgpu", "snapshot"] }

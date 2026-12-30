@@ -3,6 +3,22 @@
 Cargo builds these in place of the crates.io release (`[patch.crates-io]` in
 the workspace `Cargo.toml`). Each keeps its upstream license files.
 
+## wayland-client 0.31.14
+
+Copied from the [crates.io release](https://crates.io/crates/wayland-client/0.31.14)
+of wayland-client (MIT). The only source change is marked `EternalMonitor patch`
+in `src/event_queue.rs`.
+
+When a Wayland desktop removes the last pointer, both winit and the clipboard
+can release their pointer in response to a seat capability change. A pointer
+frame already in the queue then arrives without the proxy data both clients
+require. This crashed the Linux window when a Plasma sharing session ended.
+Discard events for released pointers at dispatch. Other interfaces, including
+ones with protocol destructor events, keep their existing behavior.
+
+Run `cargo test -p eternal-host --test wayland_pointer` on Linux when upgrading.
+Remove the patch once the unmodified dependency passes that regression test.
+
 ## egui-wgpu 0.36.2
 
 Copied from the crates.io release of egui-wgpu 0.36.2

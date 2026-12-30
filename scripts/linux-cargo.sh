@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $(uname -s) == Linux ]] || { echo "Run this on Linux." >&2; exit 1; }
+unset ETERNAL_LINUX_FFMPEG
 if [[ -n ${FFMPEG_DIR:-} ]] || [[ $(pkg-config --modversion libavcodec 2>/dev/null) == 61.19.* ]]; then
     exec cargo "$@"
 fi
@@ -14,6 +15,26 @@ extra=()
 if pkg-config --exists x265; then
     prefix+="-hevc"
     extra+=(--enable-libx265 --enable-encoder=libx265 --enable-decoder=hevc --enable-parser=hevc)
+fi
+# Enable the hardware paths for which development headers are present.
+# Do not require a driver (packages are often built on a different host).
+if [[ ${ETERNAL_FFMPEG_SOFTWARE_ONLY:-0} != 1 ]]; then
+    if pkg-config --exists 'ffnvcodec >= 11.1.5.3'; then
+        prefix+="-nv"
+        extra+=(--enable-ffnvcodec --enable-nvenc --enable-encoder=h264_nvenc,hevc_nvenc)
+    fi
+    if pkg-config --exists libva-drm libdrm; then
+        prefix+="-va"
+        extra+=(--enable-vaapi --enable-libdrm --enable-encoder=h264_vaapi,hevc_vaapi)
+        if pkg-config --exists 'vpl >= 2.6'; then
+            prefix+="-vpl"
+            extra+=(--enable-libvpl --enable-encoder=h264_qsv,hevc_qsv)
+        fi
+    fi
+    if [[ -r /usr/include/AMF/core/Version.h ]]; then
+        prefix+="-amf"
+        extra+=(--enable-amf --enable-encoder=h264_amf,hevc_amf)
+    fi
 fi
 if [[ ! -f "$prefix/.installed" ]]; then
     pkg-config --exists x264 opus || { echo "Install the x264 and Opus development packages first." >&2; exit 1; }
@@ -36,6 +57,7 @@ if [[ ! -f "$prefix/.installed" ]]; then
     rm -rf "$source_dir"
     trap - EXIT
 fi
+export ETERNAL_LINUX_FFMPEG="${prefix##*/}"
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 exec cargo "$@"
