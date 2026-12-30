@@ -77,23 +77,25 @@ enum MovedPC {
     /// the same name show up. Services still resolving count.
     /// `scanner`: tests give one that resolves `name` with fakes.
     @MainActor
-    static func find(_ name: String, seconds: Double = findSeconds, using scanner: NetworkScanner? = nil) async -> [DiscoveredHost] {
+    static func find(_ name: String, seconds: Double = findSeconds, using scanner: NetworkScanner? = nil,
+                     now: () -> ContinuousClock.Instant = { .now },
+                     pause: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) async -> [DiscoveredHost] {
         let scanner = scanner ?? NetworkScanner(resolvingOnly: name)
         scanner.retriesWhenEmpty = false
         scanner.startScan()
         defer { scanner.stopScan() }
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(seconds)
+        let deadline = now() + .seconds(seconds)
         var foundAt: ContinuousClock.Instant?
-        while clock.now < deadline {
-            do { try await Task.sleep(for: .milliseconds(250)) } catch { return [] }
+        while now() < deadline {
+            do { try await pause(.milliseconds(250)) } catch { return [] }
+            guard !Task.isCancelled else { return [] }
             guard scanner.searchProblem == nil else { return [] }
             scanner.readPendingAddresses()
             if scanner.hasSettledAddress(name) {
                 if let foundAt {
-                    if clock.now - foundAt >= .milliseconds(750) { break }
+                    if now() - foundAt >= .milliseconds(750) { break }
                 } else {
-                    foundAt = clock.now
+                    foundAt = now()
                 }
             } else {
                 foundAt = nil

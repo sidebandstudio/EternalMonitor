@@ -327,19 +327,26 @@ final class DiscoveryTests: XCTestCase {
         scanner.browse = { _ in }
         scanner.serviceNamed = { _ in pc }
         scanner.resolveIPv4 = { _ in [] }
+        // Deliver the full answer at a known instant. Simulator scheduling
+        // delays must not consume the search or duplicate-name window.
         let began = ContinuousClock.now
-        let search = Task { await MovedPC.find(name, seconds: 4, using: scanner) }
-        try await Task.sleep(for: .milliseconds(1500))
-        XCTAssertEqual(scanner.hosts.map(\.address), ["192.168.1.32"], "the provisional answer is listed")
-        XCTAssertTrue(scanner.isScanning, "and the look goes on past its wait for a second service")
-        pc.addresses = [ipv4("192.168.1.45")]
-        scanner.netServiceDidResolveAddress(pc)
-        let found = await search.value
-        let took = began.duration(to: .now)
+        var elapsed = Duration.zero
+        let found = await MovedPC.find(name, seconds: 4, using: scanner, now: { began + elapsed }) { interval in
+            elapsed += interval
+            guard elapsed == .milliseconds(1500) else { return }
+            XCTAssertEqual(scanner.hosts.map(\.address), ["192.168.1.32"], "the provisional answer is listed")
+            XCTAssertTrue(scanner.isScanning, "the search continued past the duplicate-name interval")
+            pc.addresses = [self.ipv4("192.168.1.45")]
+            scanner.netServiceDidResolveAddress(pc)
+            let timeout = ContinuousClock.now + .seconds(3)
+            while !scanner.hasSettledAddress(name) && ContinuousClock.now < timeout {
+                await Task.yield()
+            }
+            XCTAssertTrue(scanner.hasSettledAddress(name))
+        }
         XCTAssertEqual(found.first { $0.name == name }?.address, "192.168.1.45")
         XCTAssertEqual(found.first { $0.name == name }?.alternatives, ["192.168.1.32"])
-        XCTAssertGreaterThanOrEqual(took, .milliseconds(2250), "with the wait for a second service after the full answer")
-        XCTAssertLessThan(took, .milliseconds(3750), "the full answer ends the look before its deadline")
+        XCTAssertEqual(elapsed, .milliseconds(2250), "wait exactly 750 ms after the full answer")
         XCTAssertEqual(MovedPC.newAddresses(pcName: "Drawing", host: "192.168.1.20", port: 9876, found: found).map { $0.host },
                        ["192.168.1.45", "192.168.1.32"])
     }
