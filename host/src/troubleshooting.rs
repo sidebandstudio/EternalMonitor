@@ -22,6 +22,10 @@ pub enum WindowDrawing {
     Automatic,
     Dx12,
     Vulkan,
+    #[cfg(target_os = "linux")]
+    OpenGl,
+    #[cfg(target_os = "linux")]
+    Software,
     /// Microsoft's software renderer: slow, but needs no graphics driver.
     Warp,
 }
@@ -32,6 +36,10 @@ impl WindowDrawing {
             Self::Automatic => "automatic",
             Self::Dx12 => "dx12",
             Self::Vulkan => "vulkan",
+            #[cfg(target_os = "linux")]
+            Self::OpenGl => "opengl",
+            #[cfg(target_os = "linux")]
+            Self::Software => "software",
             Self::Warp => "warp",
         }
     }

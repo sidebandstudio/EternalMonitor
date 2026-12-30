@@ -2,6 +2,7 @@
 //! rejects absolute D-Bus input on those streams. Use its EIS connection
 //! for the entire session and match the region by ID, never by screen order.
 use super::{Action, Button, Key, Remote, Result};
+use crate::input::CaptureGeometry;
 use parking_lot::Mutex;
 use reis::{
     ei,
@@ -14,7 +15,8 @@ use xkbcommon::xkb;
 pub(crate) struct Eis {
     connection: Connection,
     devices: Arc<Mutex<Vec<Active>>>,
-    pixels: (u32, u32),
+    viewport: Mutex<Viewport>,
+    legacy_edges: bool,
     _stop: Stop,
 }
 
@@ -28,7 +30,6 @@ impl Drop for Stop {
 
 struct Active {
     device: Device,
-    region: Option<usize>,
     symbols: HashMap<u32, (u32, bool)>,
 }
 
@@ -64,25 +65,70 @@ fn symbols(device: &Device) -> Option<HashMap<u32, (u32, bool)>> {
     Some(symbols)
 }
 
+struct Viewport {
+    mapping: Option<String>,
+    area: Option<CaptureGeometry>,
+    pixels: (u32, u32),
+}
+
+impl Viewport {
+    fn region<'a>(&self, device: &'a Device) -> Option<&'a Region> {
+        device.regions().iter().find(|r| {
+            r.width > 0
+                && r.height > 0
+                && match (self.mapping.as_deref(), r.mapping_id.as_deref()) {
+                    (Some(wanted), Some(actual)) => wanted == actual,
+                    _ => self.area.is_some_and(|a| {
+                        r.x as i32 == a.left
+                            && r.y as i32 == a.top
+                            && r.width == a.width
+                            && r.height == a.height
+                    }),
+                }
+        })
+    }
+}
+
+fn interior(value: i32, length: u32) -> i32 {
+    let end = length.saturating_sub(1) as i32;
+    let margin = (end / 2).min(128);
+    value.clamp(margin, end - margin)
+}
+
 fn coordinate(value: i32, pixels: u32, origin: u32, logical: u32) -> f32 {
     let end = pixels.saturating_sub(1).max(1);
     origin as f32
         + value.clamp(0, end as i32) as f32 * logical.saturating_sub(1) as f32 / end as f32
 }
 
+#[derive(Clone, Copy)]
+enum Devices {
+    Screen { keyboard: bool, touch: bool },
+    Shortcuts,
+}
+
 fn listen(
     context: ei::Context,
-    mapping: &str,
-    touch: bool,
+    viewport: &Viewport,
+    devices: Devices,
     live: &Mutex<Vec<Active>>,
     tx: tokio::sync::oneshot::Sender<Connection>,
 ) -> Result<()> {
     let (conn, stream) =
         context.handshake_blocking("EternalMonitor", ei::handshake::ContextType::Sender)?;
-    let mut caps = Cap::PointerAbsolute | Cap::Button | Cap::Scroll | Cap::Keyboard;
-    if touch {
-        caps |= Cap::Touch;
-    }
+    let caps = match devices {
+        Devices::Shortcuts => Cap::Keyboard.into(),
+        Devices::Screen { keyboard, touch } => {
+            let mut caps = Cap::PointerAbsolute | Cap::Button;
+            if keyboard {
+                caps |= Cap::Scroll | Cap::Keyboard | Cap::Pointer;
+            }
+            if touch {
+                caps |= Cap::Touch;
+            }
+            caps
+        }
+    };
     let mut ready = Some(tx);
     let mut sequence = 0u32;
     for event in stream {
@@ -90,20 +136,13 @@ fn listen(
             EiEvent::SeatAdded(e) => e.seat.bind_capabilities(caps),
             EiEvent::DeviceResumed(e) => {
                 let device = e.device;
-                let region = device.regions().iter().position(|r| {
-                    r.mapping_id.as_deref() == Some(mapping) && r.width > 0 && r.height > 0
-                });
-                if region.is_none() && !device.regions().is_empty() {
-                    continue;
-                }
+                // A display move can publish replacement devices before the
+                // host has received the new layout. Keep them, then choose
+                // only the region of the granted stream when sending input.
                 sequence = sequence.wrapping_add(1);
                 device.device().start_emulating(conn.serial(), sequence);
                 let symbols = symbols(&device).unwrap_or_default();
-                live.lock().push(Active {
-                    device,
-                    region,
-                    symbols,
-                });
+                live.lock().push(Active { device, symbols });
             }
             EiEvent::DevicePaused(e) => live.lock().retain(|d| d.device != e.device),
             EiEvent::DeviceRemoved(e) => live.lock().retain(|d| d.device != e.device),
@@ -113,14 +152,17 @@ fn listen(
         conn.flush()?;
         if ready.is_some() {
             let active = live.lock();
-            if active
-                .iter()
-                .any(|a| a.region.is_some() && a.device.has_capability(Cap::PointerAbsolute))
-                && active
-                    .iter()
-                    .any(|a| a.device.has_capability(Cap::Keyboard))
-                && active.iter().any(|a| a.device.has_capability(Cap::Button))
-            {
+            let has = |cap| active.iter().any(|a| a.device.has_capability(cap));
+            let complete = match devices {
+                Devices::Shortcuts => has(Cap::Keyboard),
+                Devices::Screen { keyboard, .. } => {
+                    active.iter().any(|a| {
+                        viewport.region(&a.device).is_some()
+                            && a.device.has_capability(Cap::PointerAbsolute)
+                    }) && (!keyboard || (has(Cap::Keyboard) && has(Cap::Button)))
+                }
+            };
+            if complete {
                 if let Some(tx) = ready.take() {
                     let _ = tx.send(conn.clone());
                 }
@@ -134,22 +176,50 @@ fn listen(
 impl Eis {
     pub(crate) async fn connect(
         remote: &Remote,
-        mapping: &str,
+        mapping: Option<&str>,
+        area: Option<CaptureGeometry>,
         pixels: (u32, u32),
+    ) -> Result<Self> {
+        Self::open(
+            remote,
+            mapping,
+            area,
+            pixels,
+            Devices::Screen {
+                keyboard: remote.keyboard,
+                touch: remote.touch,
+            },
+        )
+        .await
+    }
+
+    pub(crate) async fn keyboard(remote: &Remote) -> Result<Self> {
+        Self::open(remote, None, None, (0, 0), Devices::Shortcuts).await
+    }
+
+    async fn open(
+        remote: &Remote,
+        mapping: Option<&str>,
+        area: Option<CaptureGeometry>,
+        pixels: (u32, u32),
+        requested: Devices,
     ) -> Result<Self> {
         let socket = remote.api.connect_to_eis(&remote.session).await?;
         let socket = UnixStream::from(socket);
         let stop = Stop(socket.try_clone()?);
         let context = ei::Context::new(socket)?;
-        let mapping = mapping.to_owned();
-        let touch = remote.touch;
+        let initial = Viewport {
+            mapping: mapping.map(str::to_owned),
+            area,
+            pixels,
+        };
         let devices = Arc::new(Mutex::new(Vec::<Active>::new()));
         let live = devices.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         std::thread::Builder::new()
             .name("EIS input".into())
             .spawn(move || {
-                if let Err(e) = listen(context, &mapping, touch, &live, tx) {
+                if let Err(e) = listen(context, &initial, requested, &live, tx) {
                     tracing::debug!(error = %e,"The desktop ended input");
                 }
                 live.lock().clear();
@@ -160,20 +230,62 @@ impl Eis {
         Ok(Self {
             connection,
             devices,
-            pixels,
+            legacy_edges: remote.separate,
+            viewport: Mutex::new(Viewport {
+                mapping: mapping.map(str::to_owned),
+                area,
+                pixels,
+            }),
             _stop: stop,
         })
     }
 
+    pub(crate) fn retarget(&self, pixels: (u32, u32), area: Option<CaptureGeometry>) {
+        let mut viewport = self.viewport.lock();
+        viewport.area = area;
+        viewport.pixels = pixels;
+    }
+
     pub(super) fn supports_touch(&self) -> bool {
-        self.devices
-            .lock()
+        self.devices.lock().iter().any(|a| {
+            a.device.has_capability(Cap::Touch) && self.viewport.lock().region(&a.device).is_some()
+        })
+    }
+
+    pub(crate) fn relative(&self, dx: i32, dy: i32) -> Result<()> {
+        let active = self.devices.lock();
+        let pointer = active
             .iter()
-            .any(|a| a.region.is_some() && a.device.has_capability(Cap::Touch))
+            .find(|a| a.device.has_capability(Cap::Pointer))
+            .ok_or("No relative pointer on this desktop")?;
+        pointer
+            .device
+            .interface::<ei::Pointer>()
+            .ok_or("Missing pointer")?
+            .motion_relative(dx as f32, dy as f32);
+        pointer
+            .device
+            .device()
+            .frame(self.connection.serial(), crate::clock::host_now_us());
+        self.connection.flush()?;
+        Ok(())
+    }
+
+    /// Old Plasma applies its physical edge barrier even to the first
+    /// absolute event from a different monitor, shifting a click or leaving
+    /// it on the other display. Enter the interior before sending the real
+    /// coordinate. A held pen or mouse must never get this extra motion.
+    pub(super) fn enter(&self, x: i32, y: i32) -> Result<()> {
+        if self.legacy_edges {
+            let p = self.viewport.lock().pixels;
+            self.send(Action::Motion(interior(x, p.0), interior(y, p.1)))?;
+        }
+        Ok(())
     }
 
     pub(super) fn send(&self, action: Action) -> Result<()> {
         let active = self.devices.lock();
+        let viewport = self.viewport.lock();
         let cap = match action {
             Action::Motion(..) => Cap::PointerAbsolute,
             Action::Key(Key::Mouse(_), _) => Cap::Button,
@@ -185,15 +297,16 @@ impl Eis {
             .iter()
             .find(|a| {
                 a.device.has_capability(cap)
-                    && (!matches!(cap, Cap::PointerAbsolute | Cap::Touch) || a.region.is_some())
+                    && (!matches!(cap, Cap::PointerAbsolute | Cap::Touch)
+                        || viewport.region(&a.device).is_some())
             })
             .ok_or("Desktop input is paused")?;
         let d = &target.device;
         let point = |x, y| -> Result<_> {
-            let region: &Region = &d.regions()[target.region.ok_or("Missing virtual display")?];
+            let region = viewport.region(d).ok_or("Missing virtual display")?;
             Ok((
-                coordinate(x, self.pixels.0, region.x, region.width),
-                coordinate(y, self.pixels.1, region.y, region.height),
+                coordinate(x, viewport.pixels.0, region.x, region.width),
+                coordinate(y, viewport.pixels.1, region.y, region.height),
             ))
         };
         match action {
@@ -264,6 +377,7 @@ impl Drop for Eis {
         for a in self.devices.lock().drain(..) {
             a.device.device().stop_emulating(self.connection.serial());
         }
+        self.connection.connection().disconnect();
         let _ = self.connection.flush();
     }
 }
@@ -271,6 +385,13 @@ impl Drop for Eis {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn first_motion_can_enter_even_at_the_corner_of_a_plasma_screen() {
+        assert_eq!((interior(0, 1920), interior(1079, 1080)), (128, 951));
+        assert_eq!(interior(1439, 1920), 1439);
+        assert_eq!(interior(0, 120), 59);
+    }
+
     #[test]
     fn scaled_region_stays_inside_the_selected_monitor() {
         assert_eq!(coordinate(-1, 1920, 1024, 960), 1024.);

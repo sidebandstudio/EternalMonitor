@@ -7,14 +7,16 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use eternal_host::capture::linux::{Mirror, Options};
+use eternal_host::capture::linux::{install, Options};
 use eternal_host::control::{SharedControl, SupervisorCommand};
 use eternal_host::transport::{session::Connections, v3};
 use eternal_wire::reassembly::{AddOutcome, Reassembler};
 use eternal_wire::v2::control::{
-    encode_control, ControlMessage, InputEvent, CAP_DECODE_H264, CONTROL_HEADER_SIZE, FEATURE_DECK,
-    FEATURE_WANTS_INPUT, HOSTCAP_AUDIO, HOSTCAP_DECK, HOSTCAP_KEYBOARD, HOSTCAP_PEN,
-    HOSTCAP_POINTER, HOSTCAP_SCREEN_CONTROLS, HOSTCAP_USB,
+    encode_control, parse_control, ControlMessage, InputEvent, KeyframeReason, KeyframeRequest,
+    ReceiverReport, CAP_DECODE_H264, CONTROL_HEADER_SIZE, FEATURE_DECK, FEATURE_DRAWS_POINTER,
+    FEATURE_MEDIA_SIZE, FEATURE_WANTS_INPUT, HOSTCAP_AUDIO, HOSTCAP_DECK, HOSTCAP_KEYBOARD,
+    HOSTCAP_MEDIA_SIZE, HOSTCAP_PEN, HOSTCAP_POINTER, HOSTCAP_SCREEN_CONTROLS, HOSTCAP_USB,
+    MIN_MEDIA_DGRAM, POINTER_VISIBLE,
 };
 use eternal_wire::v2::media::MediaHeader;
 use eternal_wire::v2::PacketType;
@@ -29,6 +31,20 @@ use x11rb::{
     connection::Connection,
     protocol::xproto::{ConnectionExt, CreateWindowAux, WindowClass},
 };
+
+// Decode the control payload inside an authenticated v3 record.
+fn control(kind: u8, session_id: u32, body: &[u8]) -> ControlMessage {
+    let mut packet = vec![0; CONTROL_HEADER_SIZE + body.len()];
+    eternal_wire::v2::CommonPrefix {
+        packet_type: PacketType::from_u8(kind).unwrap(),
+        flags: 0,
+        payload_len: body.len().try_into().unwrap(),
+    }
+    .encode_into(&mut packet);
+    packet[8..12].copy_from_slice(&session_id.to_le_bytes());
+    packet[CONTROL_HEADER_SIZE..].copy_from_slice(body);
+    parse_control(&packet).unwrap().1
+}
 
 fn pair(socket: &UdpSocket, code: u32) -> (Id16, ClientKey) {
     let exchange = |message: &[u8]| {
@@ -103,7 +119,7 @@ fn paint(color: &str) {
         return;
     }
     let status = match std::env::var("ETERNAL_TEST_DESKTOP").as_deref() {
-        Ok("xvfb") => Command::new("xsetroot").args(["-solid", color]).status(),
+        Ok("xvfb" | "xvfb-translated") => Command::new("xsetroot").args(["-solid", color]).status(),
         Ok("sway-headless") => Command::new("swaymsg")
             .args(["output", "HEADLESS-1", "bg", color, "solid_color"])
             .status(),
@@ -134,22 +150,40 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
     // the pre-bound socket (including any packets waiting for startup).
     *shared.listen_on.lock() = eternal_host::network::ListenOn::Adapter("isolated test".into());
     *shared.stream_socket.lock() = Some(bind);
-    let mirror = if extended {
-        let options = Options::parse(
+    let options = if extended {
+        Options::parse(
             [
                 "--extend", "--size", "960x540", "--input", "--deck", "--sound",
             ]
             .into_iter()
             .map(String::from),
         )
-        .unwrap();
-        let display = Mirror::start(&mut shared, options).unwrap();
-        assert_eq!(shared.capture_geometry.lock().unwrap().left, 1280);
-        paint("#000000");
-        display
+        .unwrap()
     } else {
-        Mirror::open(&mut shared).unwrap()
+        Options::default()
     };
+    install(&mut shared, Some(options), &Default::default()).unwrap();
+    let assert_idle = || {
+        assert!(shared.capture_geometry.lock().is_none());
+        if extended {
+            let (c, i) = x11rb::connect(None).unwrap();
+            let screen = &c.setup().roots[i];
+            assert_eq!(
+                (screen.width_in_pixels, screen.height_in_pixels),
+                (1280, 720)
+            );
+            assert_eq!(
+                x11rb::protocol::randr::get_monitors(&c, screen.root, true)
+                    .unwrap()
+                    .reply()
+                    .unwrap()
+                    .monitors
+                    .len(),
+                1
+            );
+        }
+    };
+    assert_idle();
     v3::enable(&shared);
     assert!(v3::paired(&shared).unwrap().unwrap().is_empty());
     assert_eq!(shared.session.lock().connections(), Connections::V3);
@@ -174,14 +208,42 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
         .set_read_timeout(Some(Duration::from_secs(8)))
         .unwrap();
     let (id, key) = pair(&socket, code);
+    // Completing pairing is not an invitation to extend the desktop.
+    assert_idle();
+    // A router translates the device's UDP source port. The old app still
+    // advertises its local port, unreachable from the PC. Catch those
+    // packets separately so this also checks the initial destination.
+    let unreachable = (std::env::var("ETERNAL_TEST_DESKTOP").as_deref() == Ok("xvfb-translated"))
+        .then(|| UdpSocket::bind("127.0.0.1:0").unwrap());
+    let mut previous_sent = 0;
+    let mut first_media = true;
+    let mut attempts = [1200, MIN_MEDIA_DGRAM].into_iter();
     let mut client = Client::new(
         ClientConfig::new(id),
         HelloPayload {
             device_name: "Linux mirror test".into(),
             device_id: 77,
-            listen_port: socket.local_addr().unwrap().port(),
+            // A single-socket iPad uses the observed source port, even behind NAT.
+            // Also keep coverage for a client advertising its own media port.
+            listen_port: if extended {
+                0
+            } else {
+                unreachable
+                    .as_ref()
+                    .unwrap_or(&socket)
+                    .local_addr()
+                    .unwrap()
+                    .port()
+            },
             decoder_caps: CAP_DECODE_H264,
-            feature_caps: FEATURE_WANTS_INPUT | FEATURE_DECK,
+            feature_caps: FEATURE_WANTS_INPUT
+                | FEATURE_DECK
+                | if unreachable.is_some() {
+                    FEATURE_MEDIA_SIZE
+                } else {
+                    0
+                }
+                | if extended { FEATURE_DRAWS_POINTER } else { 0 },
             screen_px_w: 960,
             screen_px_h: 540,
             refresh_hz: 60,
@@ -199,25 +261,170 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
     let mut live = false;
     let mut changed_pixels = false;
     let pointer = extended.then(|| x11rb::connect(None).unwrap());
+    let mut shape = None;
+    let mut pieces = Vec::new();
+    let mut pointer_seen = false;
+    let mut pointer_left = false;
     let mut changed = false;
+    let mut sent_input = false;
     let start = Instant::now();
     let mut outputs = client.connect(start.elapsed(), key, v3::wall_us());
+    socket
+        .set_read_timeout(Some(Duration::from_millis(40)))
+        .unwrap();
+    let mut next_ping = Instant::now();
     'receive: loop {
         assert!(
             start.elapsed() < Duration::from_secs(12),
-            "No video or input response. Pixels changed = {changed_pixels}"
+            "Linux stream timed out. Live {live}, input sent {sent_input}, black {changed}, white {changed_pixels}, shape {shape:?}, visible {pointer_seen}, client drawing {}, withheld {}, latest {:?}",
+            shared.client_draws_pointer(), shared.pointer.withheld(), shared.pointer.latest().1
         );
-        mirror.check().unwrap();
         for output in outputs {
             match output {
                 ClientOutput::Send(packet) => {
                     socket.send(&packet).unwrap();
                 }
                 ClientOutput::Live { accept, .. } => {
+                    if unreachable.is_some() {
+                        assert_ne!(accept.host_caps & HOSTCAP_MEDIA_SIZE, 0);
+                    }
                     if extended {
                         assert_eq!(accept.rights, RIGHT_SCREEN | RIGHT_CONTROLS);
-                        let required = HOSTCAP_KEYBOARD | HOSTCAP_AUDIO | HOSTCAP_DECK;
+                        let required =
+                            HOSTCAP_KEYBOARD | HOSTCAP_AUDIO | HOSTCAP_DECK | HOSTCAP_POINTER;
                         assert_eq!(accept.host_caps & required, required);
+                    } else {
+                        assert_eq!(accept.rights, RIGHT_SCREEN);
+                        // An older viewer still has the cursor in its video.
+                        assert_ne!(accept.host_caps & HOSTCAP_POINTER, 0);
+                        assert_eq!(
+                            accept.host_caps
+                                & (HOSTCAP_AUDIO
+                                    | HOSTCAP_DECK
+                                    | HOSTCAP_KEYBOARD
+                                    | HOSTCAP_PEN
+                                    | HOSTCAP_SCREEN_CONTROLS
+                                    | HOSTCAP_USB),
+                            0
+                        );
+                    }
+                    live = true;
+                }
+                ClientOutput::Deliver {
+                    session_id,
+                    inner_type,
+                    body,
+                    ..
+                } if inner_type == PacketType::Heartbeat as u8 && unreachable.is_some() => {
+                    let ControlMessage::Heartbeat(beat) = control(inner_type, session_id, &body)
+                    else {
+                        unreachable!()
+                    };
+                    let sent = beat.frames_sent.unwrap();
+                    if sent <= previous_sent {
+                        continue;
+                    }
+                    let Some(size) = attempts.next() else {
+                        continue;
+                    };
+                    previous_sent = sent;
+                    for (kind, message) in [
+                        (
+                            PacketType::ReceiverReport,
+                            ControlMessage::ReceiverReport(ReceiverReport::default()),
+                        ),
+                        (
+                            PacketType::KeyframeRequest,
+                            ControlMessage::KeyframeRequest(KeyframeRequest {
+                                stream_epoch: 0,
+                                last_complete_seq: 0,
+                                reason: KeyframeReason::Startup,
+                                max_media_dgram: size,
+                            }),
+                        ),
+                    ] {
+                        let encoded = encode_control(session_id, sent, &message);
+                        let record = client
+                            .seal(start.elapsed(), kind as u8, &encoded[CONTROL_HEADER_SIZE..])
+                            .unwrap();
+                        socket.send(&record).unwrap();
+                    }
+                }
+                ClientOutput::Deliver {
+                    session_id,
+                    inner_type,
+                    body,
+                    ..
+                } if inner_type == PacketType::PointerShape as u8 => {
+                    assert!(extended, "no cursor packets for a legacy viewer");
+                    let ControlMessage::PointerShape(part) = control(inner_type, session_id, &body)
+                    else {
+                        unreachable!()
+                    };
+                    if shape.is_none_or(|(id, _, _)| id != part.shape_id) {
+                        shape = Some((part.shape_id, part.hot_x, part.hot_y));
+                        pieces = vec![false; part.total_len as usize];
+                    }
+                    let start_at = part.offset as usize;
+                    pieces[start_at..start_at + part.data.len()].fill(true);
+                    if pieces.iter().all(|got| *got) {
+                        let message = ControlMessage::ReceiverReport(ReceiverReport {
+                            pointer_shape_id: part.shape_id,
+                            ..Default::default()
+                        });
+                        let packet = encode_control(session_id, 3, &message);
+                        let report = client
+                            .seal(
+                                start.elapsed(),
+                                PacketType::ReceiverReport as u8,
+                                &packet[CONTROL_HEADER_SIZE..],
+                            )
+                            .unwrap();
+                        socket.send(&report).unwrap();
+                    }
+                }
+                ClientOutput::Deliver {
+                    session_id,
+                    inner_type,
+                    body,
+                    ..
+                } if inner_type == PacketType::PointerState as u8 => {
+                    assert!(extended, "no pointer state for a legacy viewer");
+                    let ControlMessage::PointerState(state) =
+                        control(inner_type, session_id, &body)
+                    else {
+                        unreachable!()
+                    };
+                    if state.flags & POINTER_VISIBLE != 0 {
+                        let (id, hx, hy) = shape.expect("shape before position");
+                        assert_eq!(id, state.shape_id);
+                        assert!(pieces.iter().all(|got| *got));
+                        assert_eq!(
+                            (state.x + i32::from(hx), state.y + i32::from(hy)),
+                            (959, 539)
+                        );
+                        pointer_seen = true;
+                    } else if pointer_seen && changed_pixels {
+                        pointer_left = true;
+                    }
+                }
+                ClientOutput::Deliver {
+                    session_id,
+                    inner_type,
+                    body,
+                    ..
+                } if inner_type == PacketType::Media as u8 => {
+                    if unreachable.is_some() {
+                        assert_eq!(attempts.len(), 0, "switched before trying smaller packets");
+                    }
+                    if extended && !sent_input {
+                        let area = shared.capture_geometry.lock().expect("the screen is live");
+                        assert_eq!(
+                            (area.left, area.top, area.width, area.height),
+                            (1280, 0, 960, 540)
+                        );
+                        paint("#000000");
+                        sent_input = true;
                         for (id, kind) in [
                             (1, eternal_host::input::KIND_MOUSE_ABS),
                             (2, eternal_host::input::KIND_KEY),
@@ -235,11 +442,13 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
                                 scroll_dy: 0,
                                 keycode: 4,
                                 modifiers: 0,
-                                client_time_us: 1000,
+                                // Same monotonic clock as the pings, so a slow
+                                // first frame cannot age a fresh input event.
+                                client_time_us: start.elapsed().as_micros() as u64,
                                 tilt_x: 0,
                                 tilt_y: 0,
                             });
-                            let packet = encode_control(accept.session_id, id, &control);
+                            let packet = encode_control(session_id, id, &control);
                             let sealed = client
                                 .seal(
                                     start.elapsed(),
@@ -249,30 +458,16 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
                                 .unwrap();
                             socket.send(&sealed).unwrap();
                         }
-                    } else {
-                        assert_eq!(accept.rights, RIGHT_SCREEN);
-                        assert_eq!(
-                            accept.host_caps
-                                & (HOSTCAP_AUDIO
-                                    | HOSTCAP_DECK
-                                    | HOSTCAP_KEYBOARD
-                                    | HOSTCAP_PEN
-                                    | HOSTCAP_POINTER
-                                    | HOSTCAP_SCREEN_CONTROLS
-                                    | HOSTCAP_USB),
-                            0
-                        );
                     }
-                    live = true;
-                }
-                ClientOutput::Deliver {
-                    session_id,
-                    inner_type,
-                    body,
-                    ..
-                } if inner_type == PacketType::Media as u8 => {
                     let packet = media_datagram(inner_type, session_id, &body).unwrap();
                     let (header, payload) = MediaHeader::decode(&packet).unwrap();
+                    if first_media {
+                        assert!(
+                            header.is_keyframe,
+                            "video must start with a keyframe on the reachable port"
+                        );
+                        first_media = false;
+                    }
                     let AddOutcome::Completed(data) =
                         assembler.add_media(header, payload, Instant::now())
                     else {
@@ -285,8 +480,10 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
                         assert_eq!((frame.width(), frame.height()), (960, 540));
                         let luma = frame.data(0)[32 * frame.stride(0) + 32];
                         if changed && luma > 220 {
-                            changed_pixels = true;
                             if let Some((c, i)) = &pointer {
+                                if changed_pixels || !pointer_seen {
+                                    continue;
+                                }
                                 let pos = c
                                     .query_pointer(c.setup().roots[*i].root)
                                     .unwrap()
@@ -298,6 +495,22 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
                                 {
                                     continue;
                                 }
+                                // Moving to the main screen must hide the overlay.
+                                changed_pixels = true;
+                                c.warp_pointer(
+                                    0u32,
+                                    c.setup().roots[*i].root,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    100,
+                                    100,
+                                )
+                                .unwrap()
+                                .check()
+                                .unwrap();
+                                continue;
                             }
                             break 'receive;
                         }
@@ -310,12 +523,55 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
                 _ => {}
             }
         }
+        if pointer_left {
+            break 'receive;
+        }
         let mut buffer = [0; 2048];
-        let n = socket.recv(&mut buffer).unwrap();
-        outputs = client.handle_datagram(start.elapsed(), &buffer[..n], v3::wall_us());
+        // Behave like a real viewer while Xorg and the encoder start. A
+        // client that goes silent during setup loses its session lease.
+        if live && Instant::now() >= next_ping {
+            let stamp = (start.elapsed().as_micros() as u64).to_le_bytes();
+            let ping = client
+                .seal(start.elapsed(), PacketType::Ping as u8, &stamp)
+                .unwrap();
+            socket.send(&ping).unwrap();
+            next_ping = Instant::now() + Duration::from_millis(500);
+        }
+        outputs = match socket.recv(&mut buffer) {
+            Ok(n) => client.handle_datagram(start.elapsed(), &buffer[..n], v3::wall_us()),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                Vec::new()
+            }
+            Err(error) => panic!("receiving the mirror: {error}"),
+        };
+        outputs.extend(client.poll(start.elapsed(), v3::wall_us()));
     }
-    tx.send(SupervisorCommand::Shutdown).unwrap();
-    host.join().unwrap();
+    if let Some(old_port) = unreachable {
+        old_port.set_nonblocking(true).unwrap();
+        assert!(old_port.recv(&mut [0; 2048]).unwrap() > 0);
+    }
+    for output in client.disconnect(0) {
+        if let ClientOutput::Send(packet) = output {
+            socket.send(&packet).unwrap();
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while shared.client_connected()
+        || shared.capture_geometry.lock().is_some()
+        || (extended && x11rb::connect(None).unwrap().0.setup().roots[0].width_in_pixels != 1280)
+    {
+        assert!(
+            Instant::now() < deadline,
+            "screen lingered after the viewer left"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_idle();
     if let Some((c, _)) = &pointer {
         for _ in 0..100 {
             if c.query_keymap().unwrap().reply().unwrap().keys[4] & 64 == 0 {
@@ -326,28 +582,16 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
         assert_eq!(
             c.query_keymap().unwrap().reply().unwrap().keys[4] & 64,
             0,
-            "keyboard release on shutdown"
+            "keyboard release on disconnect"
         );
     }
+    assert!(
+        shared.running.load(std::sync::atomic::Ordering::SeqCst),
+        "host still listening"
+    );
+    tx.send(SupervisorCommand::Shutdown).unwrap();
+    host.join().unwrap();
     drop(shared);
-    drop(mirror);
-    if extended {
-        let (c, i) = x11rb::connect(None).unwrap();
-        let screen = &c.setup().roots[i];
-        assert_eq!(
-            (screen.width_in_pixels, screen.height_in_pixels),
-            (1280, 720)
-        );
-        assert_eq!(
-            x11rb::protocol::randr::get_monitors(&c, screen.root, true)
-                .unwrap()
-                .reply()
-                .unwrap()
-                .monitors
-                .len(),
-            1
-        );
-    }
     let reopened = SharedControl::new(address.port(), 5_000_000);
     v3::enable(&reopened);
     assert_eq!(v3::paired(&reopened).unwrap().unwrap().len(), 1);

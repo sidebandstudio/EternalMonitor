@@ -25,6 +25,8 @@ use input::{select_input, EncoderInput};
 mod keeping_up;
 use keeping_up::{SleepingCard, WideScreen};
 mod nvenc;
+#[cfg(target_os = "linux")]
+mod vaapi;
 #[cfg(target_os = "macos")]
 pub mod videotoolbox;
 #[cfg(target_os = "macos")]
@@ -607,6 +609,10 @@ fn run_encode_loop(
                     let mut still_opening = None;
                     let (name, state) = open_remaining_encoders(
                         (&desired_encoder, &e.to_string()),
+                        #[cfg(target_os = "linux")]
+                        crate::gpu::linux::va_vendor(),
+                        #[cfg(not(target_os = "linux"))]
+                        None,
                         crate::gpu::vendors_present,
                         |name| {
                             let opened = open(
@@ -928,6 +934,13 @@ fn run_encode_loop(
         // A reopen can wait on the driver until this pipeline is over.
         let live = publisher.publish(|stats| {
             stats.record_convert(convert_start.elapsed().as_micros());
+            // On Linux the first full-size conversion can be much slower
+            // than later ones. Give the initial codec submission its own
+            // watchdog interval. From then on only encoded output counts.
+            #[cfg(target_os = "linux")]
+            if shared.linux.is_some() && encoder.frames_submitted == 0 {
+                crate::capture::heartbeat(&shared.hb_encode_frame_ms);
+            }
             shared
                 .encoder_reopens_for_bitrate
                 .store(reopens_for_bitrate, Ordering::Relaxed);
@@ -1644,6 +1657,13 @@ impl EncoderState {
         captured: Instant,
         frame_number: u64,
     ) -> Result<(), ffmpeg_next::Error> {
+        #[cfg(target_os = "linux")]
+        if self.opened_encoder.ends_with("_vaapi") {
+            vaapi::submit(&mut self.encoder, &self.frame)?;
+        } else {
+            self.encoder.send_frame(&self.frame)?;
+        }
+        #[cfg(not(target_os = "linux"))]
         self.encoder.send_frame(&self.frame)?;
         self.frames_submitted += 1;
         self.in_flight.submitted(pts, captured, frame_number);
@@ -2028,6 +2048,10 @@ fn session_context(
     encoder.set_width(args.size.0);
     encoder.set_height(args.size.1);
     encoder.set_format(args.pixel_format);
+    #[cfg(target_os = "linux")]
+    if args.encoder_name.ends_with("_vaapi") {
+        vaapi::configure(&mut encoder)?;
+    }
     if args.legacy_pts {
         encoder.set_time_base(ffmpeg_next::Rational(1, 60));
     } else {
@@ -2144,7 +2168,7 @@ fn take_still_opening(
 /// one time-limited lane. libx264 and VideoToolbox do not take the lock.
 fn takes_codec_lock(encoder_name: &str) -> bool {
     encoder_name == "libx265"
-        || ["_nvenc", "_amf", "_qsv"]
+        || ["_nvenc", "_amf", "_qsv", "_vaapi"]
             .iter()
             .any(|suffix| encoder_name.ends_with(suffix))
 }
@@ -2163,6 +2187,7 @@ fn takes_codec_lock(encoder_name: &str) -> bool {
 /// warnings while they were tried.
 fn open_remaining_encoders<T>(
     (failed, why): (&str, &str),
+    vaapi_vendor: Option<GpuVendor>,
     vendors_present: impl FnOnce() -> Option<Vec<GpuVendor>>,
     mut open: impl FnMut(&str) -> Result<T, Box<dyn std::error::Error + Send + Sync>>,
 ) -> Result<(&'static str, T), Box<dyn std::error::Error + Send + Sync>> {
@@ -2184,7 +2209,10 @@ fn open_remaining_encoders<T>(
             format!("{name}: {reason}")
         });
     };
-    let mut hardware = if matches!(failed, "h264_nvenc" | "h264_amf" | "h264_qsv") {
+    let mut hardware = if matches!(
+        failed,
+        "h264_nvenc" | "h264_amf" | "h264_qsv" | "h264_vaapi"
+    ) {
         vec![
             ("h264_nvenc", GpuVendor::Nvidia),
             ("h264_amf", GpuVendor::Amd),
@@ -2193,6 +2221,13 @@ fn open_remaining_encoders<T>(
     } else {
         Vec::new()
     };
+    // A failed Quick Sync, AMF or NVENC open can still leave a working
+    // render node. Try it before probing codecs for absent hardware.
+    if !hardware.is_empty() {
+        if let Some(vendor) = vaapi_vendor {
+            hardware.push(("h264_vaapi", vendor));
+        }
+    }
     let vendors = if hardware.is_empty() {
         None
     } else {
@@ -2435,7 +2470,7 @@ impl LaunchFailures {
 }
 
 fn is_hardware_encoder(encoder_name: &str) -> bool {
-    ["_nvenc", "_amf", "_qsv"]
+    ["_nvenc", "_amf", "_qsv", "_vaapi"]
         .iter()
         .any(|suffix| encoder_name.ends_with(suffix))
 }
@@ -3065,6 +3100,7 @@ pub fn hevc_variant_of(h264_name: &str) -> Option<&'static str> {
         "h264_nvenc" => Some("hevc_nvenc"),
         "h264_amf" => Some("hevc_amf"),
         "h264_qsv" => Some("hevc_qsv"),
+        "h264_vaapi" => Some("hevc_vaapi"),
         "h264_videotoolbox" => Some("hevc_videotoolbox"),
         "libx264" => Some("libx265"),
         _ => None,
@@ -3279,11 +3315,13 @@ fn codec_display_name_for(encoder_name: &str) -> &str {
         "h264_nvenc" => "H.264 (NVENC)",
         "h264_amf" => "H.264 (AMF)",
         "h264_qsv" => "H.264 (QSV)",
+        "h264_vaapi" => "H.264 (VA-API)",
         "h264_videotoolbox" => "H.264 (VideoToolbox)",
         "libx264" => "H.264 (x264)",
         "hevc_nvenc" => "HEVC (NVENC)",
         "hevc_amf" => "HEVC (AMF)",
         "hevc_qsv" => "HEVC (QSV)",
+        "hevc_vaapi" => "HEVC (VA-API)",
         "hevc_videotoolbox" => "HEVC (VideoToolbox)",
         "libx265" => "HEVC (x265)",
         other => other,
@@ -3426,6 +3464,13 @@ fn encoder_options(encoder_name: &str) -> ffmpeg_next::Dictionary<'_> {
             // reach the iPad 3 s late. Laptops moved onto their Intel iGPU
             // encode here when NVENC can't open.
             opts.set("async_depth", "1");
+        }
+        "h264_vaapi" | "hevc_vaapi" => {
+            opts.set("async_depth", "1");
+            opts.set("idr_interval", "0");
+            if encoder_name == "h264_vaapi" {
+                opts.set("profile", "constrained_baseline");
+            }
         }
         "libx264" => {
             opts.set("preset", "ultrafast");
@@ -4391,16 +4436,34 @@ mod tests {
     #[test]
     fn startup_tries_other_hardware_before_software() {
         let mut attempts = Vec::new();
-        let (selected, ()) = open_remaining_encoders(("h264_nvenc", "test"), no_list, |name| {
-            attempts.push(name.to_string());
-            match name {
-                "h264_qsv" => Ok(()),
-                _ => Err("device unavailable".into()),
-            }
-        })
-        .unwrap();
+        let (selected, ()) =
+            open_remaining_encoders(("h264_nvenc", "test"), None, no_list, |name| {
+                attempts.push(name.to_string());
+                match name {
+                    "h264_qsv" => Ok(()),
+                    _ => Err("device unavailable".into()),
+                }
+            })
+            .unwrap();
         assert_eq!(attempts, ["h264_amf", "h264_qsv"]);
         assert_eq!(selected, "h264_qsv");
+    }
+
+    #[test]
+    fn failed_quick_sync_can_use_the_same_cards_vaapi_device_before_software() {
+        let mut attempts = Vec::new();
+        let (selected, ()) = open_remaining_encoders(
+            ("h264_qsv", "unavailable"),
+            Some(GpuVendor::Intel),
+            || Some(vec![GpuVendor::Intel]),
+            |name| {
+                attempts.push(name.to_string());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(attempts, ["h264_vaapi"]);
+        assert_eq!(selected, "h264_vaapi");
     }
 
     /// No adapter list: off Windows, or DXGI could not list every card.
@@ -4419,6 +4482,7 @@ mod tests {
         let mut attempts = Vec::new();
         let (selected, ()) = open_remaining_encoders(
             (failed, "test"),
+            None,
             || vendors,
             |name| {
                 attempts.push(name.to_string());
@@ -4462,6 +4526,7 @@ mod tests {
         let mut attempts = Vec::new();
         let result = open_remaining_encoders(
             ("h264_videotoolbox", "test"),
+            None,
             || panic!("asked"),
             |name| {
                 attempts.push(name.to_string());
@@ -4720,6 +4785,7 @@ mod tests {
             let mut attempts = Vec::new();
             let result = open_remaining_encoders::<()>(
                 ("h264_nvenc", "h264_nvenc open failed: FFmpeg code=-38"),
+                None,
                 || Some(vec![GpuVendor::Nvidia, GpuVendor::Intel]),
                 |name| {
                     attempts.push(name.to_string());
@@ -4745,7 +4811,7 @@ mod tests {
         }
         // An encoder that opens logs no error.
         let (_, lines) = logged(|| {
-            open_remaining_encoders(("h264_nvenc", "failed"), no_list, |name| match name {
+            open_remaining_encoders(("h264_nvenc", "failed"), None, no_list, |name| match name {
                 "libx264" => Ok(()),
                 _ => Err("device unavailable".into()),
             })
@@ -5033,11 +5099,12 @@ mod tests {
         // are refused at once, and x264 opens.
         let started = Instant::now();
         let mut attempts = Vec::new();
-        let (selected, ()) = open_remaining_encoders(("h264_nvenc", "test"), no_list, |name| {
-            attempts.push(name.to_string());
-            open(name)
-        })
-        .unwrap();
+        let (selected, ()) =
+            open_remaining_encoders(("h264_nvenc", "test"), None, no_list, |name| {
+                attempts.push(name.to_string());
+                open(name)
+            })
+            .unwrap();
         assert_eq!(attempts, ["h264_amf", "h264_qsv", "libx264"]);
         assert_eq!(selected, "libx264");
         assert!(started.elapsed() < Duration::from_secs(5));
@@ -5298,11 +5365,12 @@ mod tests {
         );
         // NVENC and AMF are refused at once behind it; x264 gives a picture.
         let mut attempts = Vec::new();
-        let (name, opened) = open_remaining_encoders((preferred, "stalled"), no_list, |name| {
-            attempts.push(name.to_string());
-            open_in(lanes, name, Opening::First, || {})
-        })
-        .unwrap();
+        let (name, opened) =
+            open_remaining_encoders((preferred, "stalled"), None, no_list, |name| {
+                attempts.push(name.to_string());
+                open_in(lanes, name, Opening::First, || {})
+            })
+            .unwrap();
         assert_eq!(attempts, ["h264_nvenc", "h264_amf", "libx264"]);
         assert_eq!((name, opened.as_str()), ("libx264", "libx264"));
         // The encode loop's calls for this fallback.
@@ -7063,7 +7131,7 @@ mod tests {
     fn startup_uses_software_only_after_all_other_hardware_fails() {
         for failed in ["h264_nvenc", "h264_amf", "h264_qsv"] {
             let mut attempts = Vec::new();
-            let (selected, ()) = open_remaining_encoders((failed, "test"), no_list, |name| {
+            let (selected, ()) = open_remaining_encoders((failed, "test"), None, no_list, |name| {
                 attempts.push(name.to_string());
                 if name == "libx264" {
                     Ok(())
@@ -7078,7 +7146,7 @@ mod tests {
             assert_eq!(attempts.last().unwrap(), "libx264");
         }
         assert!(
-            open_remaining_encoders::<()>(("h264_amf", "test"), no_list, |_| {
+            open_remaining_encoders::<()>(("h264_amf", "test"), None, no_list, |_| {
                 Err("no encoder can open".into())
             })
             .is_err()
@@ -7090,7 +7158,7 @@ mod tests {
     fn non_windows_backends_keep_their_software_fallback() {
         let mut attempts = Vec::new();
         let (selected, ()) =
-            open_remaining_encoders(("h264_videotoolbox", "test"), no_list, |name| {
+            open_remaining_encoders(("h264_videotoolbox", "test"), None, no_list, |name| {
                 attempts.push(name.to_string());
                 Ok(())
             })
@@ -9672,7 +9740,7 @@ mod tests {
 
     /// The real encode stage on NVENC at 720p, fed a synthetic frame every
     /// 33 ms, with every thread's lines kept for the checks and echoed.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     struct NativeStage {
         lines: std::sync::Arc<parking_lot::Mutex<Vec<u8>>>,
         shared: SharedControl,
@@ -9689,10 +9757,53 @@ mod tests {
         number: u64,
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     impl NativeStage {
         fn start() -> Self {
             Self::start_with("h264_nvenc")
+        }
+
+        fn connect_viewer(shared: &SharedControl, encoder: &str) {
+            // Without an iPad the encoder is put away every 5 s.
+            struct Config;
+            impl crate::transport::session::ConfigSource for Config {
+                fn stream_config(&self) -> eternal_wire::v2::control::StreamConfig {
+                    Default::default()
+                }
+                fn host_name(&self) -> String {
+                    "TEST".into()
+                }
+            }
+            use eternal_wire::v2::control::{self, ControlMessage, Hello2};
+            let hello = ControlMessage::Hello2(Hello2 {
+                proto_min: 2,
+                proto_max: 2,
+                client_nonce: 1,
+                listen_port: 50000,
+                decoder_caps: control::CAP_DECODE_H264 | control::CAP_DECODE_HEVC,
+                feature_caps: 0,
+                screen_px_w: 2732,
+                screen_px_h: 2048,
+                screen_pt_w: 1366,
+                screen_pt_h: 1024,
+                refresh_hz: 120,
+                device_name: "Test iPad".into(),
+                device_id: 0,
+                preferred_fps: 120,
+                auth_token: [0; 16],
+                pairing_code: 0,
+            });
+            shared.session.lock().handle_control(
+                crate::transport::link::PeerId::udp("10.0.0.5:50000".parse().unwrap()),
+                0,
+                hello,
+                &Config,
+                Instant::now(),
+            );
+            assert!(shared.client_connected());
+            shared
+                .hevc_enabled
+                .store(is_hevc_encoder(encoder), Ordering::SeqCst);
         }
 
         fn start_with(encoder: &str) -> Self {
@@ -9723,6 +9834,7 @@ mod tests {
             let (tx, mut rx) = mpsc::channel(NAL_CHANNEL_CAPACITY);
             let shared = SharedControl::new(0, 8_000_000);
             shared.running.store(true, Ordering::SeqCst);
+            Self::connect_viewer(&shared, encoder);
             PIPELINE_STATS.lock().mark_pipeline_started();
             let gpu = GpuInfo {
                 encoder_name: encoder.to_string(),
@@ -9835,7 +9947,7 @@ mod tests {
     /// Prints a MEASURE line for each part: pictures a second and Mbit/s as
     /// they come out, and the longest gap between two pictures.
     /// `cargo test -p eternal-host --lib smoother_while_a_film_plays -- --ignored --nocapture`
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     #[ignore = "native: measures a real encoder"]
     fn smoother_while_a_film_plays() {
@@ -9857,46 +9969,6 @@ mod tests {
             .collect();
         let mut stage = NativeStage::start_with(&encoder);
         let shared = stage.shared.clone();
-        // Without an iPad the encoder is put away every 5 s.
-        struct Config;
-        impl crate::transport::session::ConfigSource for Config {
-            fn stream_config(&self) -> eternal_wire::v2::control::StreamConfig {
-                Default::default()
-            }
-            fn host_name(&self) -> String {
-                "TEST".into()
-            }
-        }
-        use eternal_wire::v2::control::{self, ControlMessage, Hello2};
-        let hello = ControlMessage::Hello2(Hello2 {
-            proto_min: 2,
-            proto_max: 2,
-            client_nonce: 1,
-            listen_port: 50000,
-            decoder_caps: control::CAP_DECODE_H264 | control::CAP_DECODE_HEVC,
-            feature_caps: 0,
-            screen_px_w: 2732,
-            screen_px_h: 2048,
-            screen_pt_w: 1366,
-            screen_pt_h: 1024,
-            refresh_hz: 120,
-            device_name: "Test iPad".into(),
-            device_id: 0,
-            preferred_fps: 120,
-            auth_token: [0; 16],
-            pairing_code: 0,
-        });
-        shared.session.lock().handle_control(
-            crate::transport::link::PeerId::udp("10.0.0.5:50000".parse().unwrap()),
-            0,
-            hello,
-            &Config,
-            Instant::now(),
-        );
-        assert!(shared.client_connected());
-        shared
-            .hevc_enabled
-            .store(encoder.starts_with("hevc"), Ordering::SeqCst);
         shared.target_fps.store(120, Ordering::SeqCst);
         shared.abr_current_bps.store(BPS, Ordering::SeqCst);
         {
@@ -9970,7 +10042,7 @@ mod tests {
     /// and for each change the longest gap between packets in the next 2 s
     /// (the hitch) and the time to the next keyframe.
     /// `cargo test -p eternal-host --lib bitrate_steps_on_a_lossy_link -- --ignored --nocapture`
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     #[ignore = "native: measures a real encoder for minutes"]
     fn bitrate_steps_on_a_lossy_link() {
@@ -10083,7 +10155,7 @@ mod tests {
     /// limit, closes the late NVENC session on its own thread, and then goes
     /// back to NVENC through an open in the background.
     /// `cargo test -p eternal-host --lib a_real_nvenc_open -- --ignored --nocapture`
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     #[ignore = "native: needs an NVIDIA GPU"]
     fn a_real_nvenc_open_that_stalls_recovers_through_software() {
@@ -10165,7 +10237,7 @@ mod tests {
     /// software from 3 s and switches to that same NVENC session when it
     /// opens, with no stall and no second open.
     /// `cargo test -p eternal-host --lib a_slow_real_nvenc_open -- --ignored --nocapture`
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     #[ignore = "native: needs an NVIDIA GPU"]
     fn a_slow_real_nvenc_open_is_taken_once_it_opens() {
@@ -10222,7 +10294,7 @@ mod tests {
     /// first try would be due (2 s), and a bitrate change then reopens at
     /// once instead of waiting for it.
     /// `cargo test -p eternal-host --lib a_bitrate_change_after -- --ignored --nocapture`
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     #[ignore = "native: needs an NVIDIA GPU"]
     fn a_bitrate_change_after_a_stalled_nvenc_reopen_clears_is_prompt() {

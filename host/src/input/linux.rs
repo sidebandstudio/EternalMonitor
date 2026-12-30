@@ -1,24 +1,29 @@
 //! The input worker owns the keyboard, fingers and pen for a session.
 //! A portal target never uses XWayland as a fallback.
 mod eis;
+mod touch;
+use super::touch::TouchDevice;
 use super::{
     injector::{Sink, Touch},
     neutral::{resolve_intents, Button, InputIntent, NormPoint, PenIntent},
-    norm_to_output_pixel, CaptureGeometry, EventDeduper, PenPhase,
+    norm_to_output_pixel,
+    pen_mark::{Look, Pen, PenMark, Ring},
+    CaptureGeometry, EventDeduper, PenPhase, PenSample,
 };
-use crate::capture::linux::{portal::Remote, Options};
+use crate::capture::linux::{portal::Remote, DesktopAccess, Options};
 use ashpd::desktop::remote_desktop::KeyState;
 pub(crate) use eis::Eis;
-use eternal_wire::v2::control::{FingerPhase, Fingers, InputEvent};
+use eternal_wire::v2::control::{Fingers, InputEvent};
 use evdev::{
     uinput::VirtualDevice, AbsInfo, AbsoluteAxisCode as Axis, AttributeSet, EventType,
     InputEvent as Ev, KeyCode, UinputAbsSetup,
 };
 use std::{
     collections::BTreeSet,
-    sync::Weak,
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
+use touch::Contacts;
 use x11rb::{
     connection::Connection,
     protocol::{
@@ -84,7 +89,21 @@ fn lock_state() -> Option<bool> {
 pub(crate) enum Target {
     X11(Box<RustConnection>, u32),
     Portal(Weak<Remote>),
+    TabletPointer(Box<parking_lot::Mutex<VirtualDevice>>),
     None,
+}
+
+impl Drop for Target {
+    fn drop(&mut self) {
+        // A flush only hands the events to the socket. If this is the last
+        // request before close, Xorg can tear down the XTest client before
+        // processing a release. Include short-lived Deck shortcut targets.
+        if let Self::X11(connection, _) = self {
+            if let Err(error) = x11rb::wrapper::ConnectionExt::sync(connection.as_ref()) {
+                tracing::debug!(%error, "X11 closed before confirming input release");
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Ord, PartialOrd, Eq, PartialEq)]
@@ -99,6 +118,9 @@ impl Target {
         if let Some(remote) = remote {
             return Ok(Self::Portal(remote));
         }
+        if crate::capture::linux::wayland() {
+            return Err("No Wayland remote desktop grant".into());
+        }
         let (c, index) = x11rb::connect(None)?;
         xtest::get_version(&c, 2, 2)?.reply()?;
         let root = c.setup().roots[index].root;
@@ -107,6 +129,23 @@ impl Target {
     fn send(&self, action: Action) -> Result<()> {
         match self {
             Self::None => Ok(()),
+            Self::TabletPointer(mouse) => {
+                match action {
+                    Action::Motion(x, y) => mouse.lock().emit(&[
+                        Ev::new(EventType::ABSOLUTE.0, Axis::ABS_X.0, x),
+                        Ev::new(EventType::ABSOLUTE.0, Axis::ABS_Y.0, y),
+                    ])?,
+                    Action::Key(Key::Mouse(Button::Left), down) => {
+                        mouse.lock().emit(&[Ev::new(
+                            EventType::KEY.0,
+                            KeyCode::BTN_LEFT.0,
+                            i32::from(down),
+                        )])?
+                    }
+                    _ => return Err("Drawing tablet only accepts pointing and drawing".into()),
+                }
+                Ok(())
+            }
             Self::X11(c, root) => {
                 let post = |kind, code, x, y| {
                     xtest::fake_input(c.as_ref(), kind, code, 0, *root, x, y, 0).map(|_| ())
@@ -326,6 +365,24 @@ fn evdev_key(usage: u16) -> Option<u16> {
     })
 }
 
+/// The tablet-only protocol permits absolute motion and a single left
+/// contact. Keep the mouse separate from the pressure-sensitive tablet
+/// so libinput recognises both and a finger doesn't look like a pen.
+fn make_tablet_pointer() -> std::io::Result<Target> {
+    let mut build = VirtualDevice::builder()?
+        .name("EternalMonitor Tablet Pointer")
+        .with_keys(&AttributeSet::from_iter([KeyCode::BTN_LEFT]))?;
+    for axis in [Axis::ABS_X, Axis::ABS_Y] {
+        build = build.with_absolute_axis(&UinputAbsSetup::new(
+            axis,
+            AbsInfo::new(0, 0, 65535, 0, 0, 0),
+        ))?;
+    }
+    Ok(Target::TabletPointer(Box::new(parking_lot::Mutex::new(
+        build.build()?,
+    ))))
+}
+
 fn make_pen() -> std::io::Result<VirtualDevice> {
     let keys = AttributeSet::from_iter([
         KeyCode::BTN_TOOL_PEN,
@@ -350,6 +407,32 @@ fn make_pen() -> std::io::Result<VirtualDevice> {
     build.build()
 }
 
+/// A uinput tablet covers the root framebuffer. Map only the position,
+/// preserving the subpixel detail on single monitors and all tool data.
+fn on_canvas(mut p: PenIntent, output: CaptureGeometry, (width, height): (u32, u32)) -> PenIntent {
+    p.at = canvas_point(p.at, output, (width, height));
+    p
+}
+
+fn canvas_point(
+    mut point: NormPoint,
+    output: CaptureGeometry,
+    (width, height): (u32, u32),
+) -> NormPoint {
+    let axis = |v: u16, offset: i32, length: u32, span: u32| {
+        if span < 2 {
+            return 0;
+        }
+        let distance =
+            i64::from(offset) * 65535 + i64::from(v) * i64::from(length.saturating_sub(1));
+        let whole = i64::from(span - 1);
+        ((distance + whole / 2) / whole).clamp(0, 65535) as u16
+    };
+    point.x = axis(point.x, output.left, output.width, width);
+    point.y = axis(point.y, output.top, output.height, height);
+    point
+}
+
 fn stroke(p: PenIntent) -> [Ev; 7] {
     let key = |k: KeyCode, v| Ev::new(EventType::KEY.0, k.0, v);
     let abs = |a: Axis, v| Ev::new(EventType::ABSOLUTE.0, a.0, v);
@@ -372,43 +455,291 @@ fn stroke(p: PenIntent) -> [Ev; 7] {
     ]
 }
 
-pub(crate) struct Desktop {
-    target: Target,
-    tablet: Option<VirtualDevice>,
-    session: Option<u32>,
-    keys: BTreeSet<Key>,
-    fingers: BTreeSet<u8>,
-    sequence: Option<u32>,
-    dedup: EventDeduper,
-    surrogate: Option<u16>,
-    pen: Option<PenIntent>,
-}
+/// The injector and Deck live for the life of the app, while the desktop
+/// grant changes on every connection. A replaced session's queued input may
+/// never be sent to the new display, even when the rectangles are identical.
+#[derive(Clone)]
+pub(crate) struct Channel(Arc<parking_lot::Mutex<Desktop>>);
 
-impl Desktop {
-    pub(crate) fn new(options: &Options, remote: Option<Weak<Remote>>) -> Result<Self> {
-        let target = if options.input {
+impl Channel {
+    pub fn new(pen: bool, access: Option<DesktopAccess>) -> Result<Self> {
+        // Opening the builder checks access without registering a tablet
+        // on the desktop before permission and authentication.
+        if pen {
+            VirtualDevice::builder()?;
+        }
+        let mut desktop = Desktop::new(pen);
+        desktop.access = access;
+        Ok(Self(Arc::new(parking_lot::Mutex::new(desktop))))
+    }
+
+    pub fn tablet_allowed(&self) -> bool {
+        self.0.lock().tablet_tool().is_some()
+    }
+
+    pub fn attach(
+        &self,
+        session: u32,
+        options: &Options,
+        remote: Option<Weak<Remote>>,
+        canvas: Option<(u32, u32)>,
+    ) -> Result<()> {
+        let target = if options.input || options.pen {
             Target::open(remote)?
         } else {
             Target::None
         };
-        let tablet = if options.pen {
-            Some(make_pen().map_err(|e| {
-                format!("Cannot open the tablet. Check /dev/uinput permission ({e})")
-            })?)
+        let tablet = options.pen.then(make_pen).transpose()?;
+        let contacts = if options.input {
+            Contacts::open(&target, canvas)
         } else {
             None
         };
-        Ok(Self {
-            target,
-            tablet,
+        let mut d = self.0.lock();
+        d.close();
+        d.target = target;
+        d.owner = Some(session);
+        d.control = options.input;
+        d.tablet = tablet;
+        d.contacts = contacts;
+        d.canvas = canvas;
+        Ok(())
+    }
+
+    pub fn tablet_canvas(&self, canvas: Option<(u32, u32)>) {
+        self.0.lock().tablet_canvas = canvas;
+    }
+
+    pub fn set_panel(&self, panel: Option<CaptureGeometry>, canvas: (u32, u32)) {
+        let mut desktop = self.0.lock();
+        desktop.panel = panel;
+        desktop.canvas = panel.map(|_| canvas);
+    }
+    /// Reaching a corner with the Pencil or by touching the iPad should
+    /// never make the desktop mouse cross onto another monitor.
+    pub fn local_pointer(&self) -> bool {
+        self.0
+            .try_lock()
+            .is_some_and(|desktop| desktop.local_pointer())
+    }
+
+    /// A frame with the new cursor may arrive after the recent-motion
+    /// interval, particularly on a busy desktop. Recognize the iPad's own
+    /// destination once, even if the user has already lifted the pen.
+    pub fn local_pointer_at(&self, screen: CaptureGeometry, (x, y): (i32, i32)) -> bool {
+        self.0.try_lock().is_some_and(|desktop| {
+            if let Some(at) = desktop.landing.get() {
+                let (px, py) = norm_to_output_pixel(at.x, at.y, screen);
+                // Input goes to logical pixels, cursor metadata to physical
+                // ones. Allow rounding in each direction on scaled outputs.
+                if px.abs_diff(x) <= 2 && py.abs_diff(y) <= 2 {
+                    desktop.landing.set(None);
+                    return false;
+                }
+            }
+            desktop.local_pointer()
+        })
+    }
+
+    pub fn detach(&self) {
+        self.0.lock().close();
+    }
+
+    pub fn shortcut(&self, mods: &[u16], key: Option<u16>, symbol: Option<char>) -> bool {
+        let desktop = self.0.lock();
+        if matches!(desktop.target, Target::None) && !crate::capture::linux::wayland() {
+            // A buttons-only connection has no display grant.
+            return Target::open(None).is_ok_and(|target| target.shortcut(mods, key, symbol));
+        }
+        if let Target::Portal(grant) = &desktop.target {
+            if !grant.upgrade().is_some_and(|r| r.keyboard) {
+                return false;
+            }
+        }
+        desktop.target.shortcut(mods, key, symbol)
+    }
+
+    pub fn marker(&self) -> Option<(u16, u16, bool)> {
+        let mut desktop = self.0.try_lock()?;
+        let p = desktop.pen?;
+        if matches!(p.phase, PenPhase::Leave | PenPhase::Cancel)
+            || desktop.pen_at.elapsed() > Duration::from_millis(800)
+        {
+            return None;
+        }
+        let pen = match p.phase {
+            PenPhase::Down | PenPhase::Move => Pen::Touches,
+            PenPhase::Hover => Pen::Hovers,
+            PenPhase::Up => Pen::Lifted,
+            _ => Pen::Away,
+        };
+        match desktop.ring.look(pen, Instant::now()).0 {
+            Look::Hidden => None,
+            look => Some((p.at.x, p.at.y, look == Look::Faint)),
+        }
+    }
+}
+
+impl Sink for Channel {
+    fn mark_pen(&mut self, on: bool) {
+        let mut desktop = self.0.lock();
+        let enabled = on && desktop.tablet_only;
+        desktop.mark.turn(enabled);
+    }
+    fn tablet(&mut self, session: u32) {
+        let mut d = self.0.lock();
+        if d.owner == Some(session) {
+            return;
+        }
+        let Some(tool) = d.tablet_tool() else { return };
+        d.close();
+        d.owner = Some(session);
+        d.tablet_only = true;
+        if tool == TabletTool::Pen {
+            match make_pen() {
+                Ok(tablet) => d.tablet = Some(tablet),
+                Err(error) => tracing::warn!(%error, "Could not open the drawing tablet"),
+            }
+        }
+        let pointer = if crate::capture::linux::wayland() {
+            make_tablet_pointer().map_err(Into::into)
+        } else {
+            Target::open(None)
+        };
+        match pointer {
+            Ok(target) => d.target = target,
+            Err(error) => tracing::warn!(%error, "Could not open the drawing tablet pointer"),
+        }
+    }
+    fn relay(&mut self, id: u32, event: &InputEvent, rect: CaptureGeometry, late: bool) {
+        let mut d = self.0.lock();
+        if d.owner == Some(id) {
+            d.relay(id, event, rect, late);
+        }
+    }
+    fn fingers(&mut self, id: u32, frame: &Fingers, rect: CaptureGeometry, late: bool) {
+        let mut d = self.0.lock();
+        if d.owner == Some(id) {
+            d.fingers(id, frame, rect, late);
+        }
+    }
+    fn reset(&mut self) {
+        let mut d = self.0.lock();
+        if d.tablet_only {
+            d.close();
+        } else {
+            d.reset();
+        }
+    }
+    fn touch(&self) -> Touch {
+        self.0.lock().touch()
+    }
+    fn pen_available(&self) -> bool {
+        self.0.lock().pen_available()
+    }
+    fn keep_alive(&mut self, output: Option<CaptureGeometry>) {
+        self.0.lock().keep_alive(output);
+    }
+    fn spaced_until(&self) -> Option<Instant> {
+        None
+    }
+    fn tick_needed(&self) -> bool {
+        self.0.lock().tick_needed()
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum TabletTool {
+    Pointer,
+    Pen,
+}
+
+struct Desktop {
+    owner: Option<u32>,
+    pen_capable: bool,
+    access: Option<DesktopAccess>,
+    control: bool,
+    tablet_only: bool,
+    canvas: Option<(u32, u32)>,
+    tablet_canvas: Option<(u32, u32)>,
+    panel: Option<CaptureGeometry>,
+    pen_at: Instant,
+    ring: Ring,
+    mark: PenMark,
+    motion: std::cell::Cell<Option<Instant>>,
+    landing: std::cell::Cell<Option<NormPoint>>,
+    target: Target,
+    tablet: Option<VirtualDevice>,
+    session: Option<u32>,
+    keys: BTreeSet<Key>,
+    contacts: Option<TouchDevice<Contacts>>,
+    dedup: EventDeduper,
+    surrogate: Option<u16>,
+    pen: Option<PenIntent>,
+    last_rect: CaptureGeometry,
+}
+
+impl Desktop {
+    fn new(pen_capable: bool) -> Self {
+        Self {
+            owner: None,
+            pen_capable,
+            access: None,
+            control: false,
+            tablet_only: false,
+            canvas: None,
+            tablet_canvas: None,
+            panel: None,
+            pen_at: Instant::now(),
+            ring: Ring::default(),
+            mark: PenMark::default(),
+            motion: Default::default(),
+            landing: Default::default(),
+            target: Target::None,
+            tablet: None,
             session: None,
             keys: BTreeSet::new(),
-            fingers: BTreeSet::new(),
-            sequence: None,
+            contacts: None,
             dedup: EventDeduper::default(),
             surrogate: None,
             pen: None,
-        })
+            last_rect: CaptureGeometry {
+                left: 0,
+                top: 0,
+                width: 1,
+                height: 1,
+            },
+        }
+    }
+    fn tablet_tool(&self) -> Option<TabletTool> {
+        // The command-line tablet explicitly requests a pen. In the GUI a
+        // paired device can draw with the left button alone. XTest needs no
+        // virtual pen. A Wayland tablet pointer still needs /dev/uinput.
+        let Some(access) = &self.access else {
+            return self.pen_capable.then_some(TabletTool::Pen);
+        };
+        let grant = access.lock().unwrap_or_default();
+        if grant.pen && self.pen_capable {
+            Some(TabletTool::Pen)
+        } else if grant.input && (self.pen_capable || !crate::capture::linux::wayland()) {
+            Some(TabletTool::Pointer)
+        } else {
+            None
+        }
+    }
+    fn close(&mut self) {
+        self.reset();
+        self.owner = None;
+        self.target = Target::None;
+        self.tablet = None;
+        self.contacts = None;
+        self.control = false;
+        self.motion.set(None);
+        self.landing.set(None);
+        self.tablet_only = false;
+        self.mark.turn(false);
+        self.canvas = None;
+        self.panel = None;
     }
     fn switch(&mut self, session: u32) {
         if self.session != Some(session) {
@@ -416,20 +747,65 @@ impl Desktop {
             self.session = Some(session)
         }
     }
-    fn position(&self, point: NormPoint, mut rect: CaptureGeometry) -> (i32, i32) {
+    fn position(&self, point: NormPoint, rect: CaptureGeometry) -> (i32, i32) {
+        if matches!(self.target, Target::TabletPointer(_)) {
+            let absolute = self
+                .tablet_canvas
+                .map_or(point, |canvas| canvas_point(point, rect, canvas));
+            return (absolute.x.into(), absolute.y.into());
+        }
+        norm_to_output_pixel(point.x, point.y, self.input_rect(rect))
+    }
+
+    fn input_rect(&self, mut rect: CaptureGeometry) -> CaptureGeometry {
         if let Target::Portal(r) = &self.target {
             if let Some((w, h)) = r
                 .upgrade()
-                .and_then(|r| r.size)
+                .filter(|r| r.eis.get().is_none())
+                .and_then(|r| {
+                    self.panel
+                        .map(|a| (a.width as i32, a.height as i32))
+                        .or(r.size)
+                })
                 .filter(|(w, h)| *w > 0 && *h > 0)
             {
                 rect.width = w as u32;
                 rect.height = h as u32;
             }
         }
-        norm_to_output_pixel(point.x, point.y, rect)
+        rect
+    }
+    fn local_pointer(&self) -> bool {
+        !self.pointer_held()
+            && self
+                .motion
+                .get()
+                .is_none_or(|at| at.elapsed() > Duration::from_millis(75))
+    }
+    fn pointer_held(&self) -> bool {
+        self.tick_needed()
+            || self.keys.iter().any(|k| matches!(k, Key::Mouse(_)))
+            || self
+                .pen
+                .is_some_and(|p| matches!(p.phase, PenPhase::Down | PenPhase::Move))
     }
     fn post(&self, action: Action) {
+        if let (Action::Motion(x, y), Target::Portal(remote)) = (&action, &self.target) {
+            let new_motion = self
+                .motion
+                .get()
+                .is_none_or(|at| at.elapsed() > Duration::from_millis(100));
+            if new_motion && !self.pointer_held() {
+                if let Some(r) = remote.upgrade() {
+                    if let Some(eis) = r.eis.get() {
+                        let _ = eis.enter(*x, *y);
+                    }
+                }
+            }
+        }
+        if matches!(action, Action::Motion(..) | Action::Touch(..)) {
+            self.motion.set(Some(Instant::now()));
+        }
         if let Err(e) = self.target.send(action) {
             tracing::debug!(error=%e,"Desktop declined input")
         }
@@ -444,12 +820,40 @@ impl Desktop {
             self.post(Action::Key(k, down));
         }
     }
-    fn pen(&mut self, p: PenIntent) {
+    fn point(&self, at: NormPoint, rect: CaptureGeometry) {
+        self.landing.set(Some(at));
+        let (x, y) = self.position(at, rect);
+        self.post(Action::Motion(x, y));
+    }
+
+    fn pen(&mut self, p: PenIntent, rect: CaptureGeometry) {
         if let Some(device) = &mut self.tablet {
-            if let Err(e) = device.emit(&stroke(p)) {
+            let canvas = if self.tablet_only {
+                self.tablet_canvas.or(self.canvas)
+            } else {
+                self.canvas
+            };
+            let mapped =
+                canvas.map_or(p, |canvas| on_canvas(p, self.panel.unwrap_or(rect), canvas));
+            if let Err(e) = device.emit(&stroke(mapped)) {
                 tracing::warn!(error=%e,"Linux tablet unavailable")
             }
+            if self.tablet_only {
+                let (x, y) = norm_to_output_pixel(p.at.x, p.at.y, rect);
+                self.mark.follow(PenSample {
+                    phase: p.phase,
+                    x,
+                    y,
+                    x_norm: p.at.x,
+                    y_norm: p.at.y,
+                    pressure: p.pressure_x1000.into(),
+                    tilt_x: p.tilt_x.into(),
+                    tilt_y: p.tilt_y.into(),
+                });
+            }
+            self.pen_at = Instant::now();
             self.pen = Some(p);
+            self.last_rect = rect;
         }
     }
 }
@@ -464,7 +868,24 @@ impl Sink for Desktop {
         if !self.dedup.accept(event) {
             return;
         }
+        if self.tablet_only {
+            if let Target::X11(c, root) = &self.target {
+                self.canvas = c
+                    .get_geometry(*root)
+                    .ok()
+                    .and_then(|reply| reply.reply().ok())
+                    .map(|g| (g.width.into(), g.height.into()));
+            }
+        }
         for intent in resolve_intents(event) {
+            // The portal also grants absolute pointer motion for a pen.
+            // That alone must never let a client inject keys, clicks or scroll.
+            if matches!(intent, InputIntent::Pen(_)) && self.tablet.is_none() {
+                continue;
+            }
+            if !self.control && !self.tablet_only && !matches!(intent, InputIntent::Pen(_)) {
+                continue;
+            }
             match intent {
                 InputIntent::Key { usage, down, .. } if !late || !down => {
                     if let Some(code) = evdev_key(usage) {
@@ -484,24 +905,27 @@ impl Sink for Desktop {
                         self.key(k, false)
                     }
                 }
-                InputIntent::PointerMove { at } if !late => {
-                    let (x, y) = self.position(at, rect);
-                    self.post(Action::Motion(x, y))
-                }
+                InputIntent::PointerMove { at } if !late => self.point(at, rect),
                 InputIntent::ButtonDown { button, .. } if !late => {
                     self.key(Key::Mouse(button), true)
                 }
                 InputIntent::ButtonUp { button, .. } => self.key(Key::Mouse(button), false),
                 InputIntent::Scroll { at, dx, dy } if !late => {
-                    let (x, y) = self.position(at, rect);
-                    self.post(Action::Motion(x, y));
+                    self.point(at, rect);
                     self.post(Action::Scroll(dx, dy))
                 }
                 InputIntent::Pen(p)
                     if !late
                         || matches!(p.phase, PenPhase::Leave | PenPhase::Up | PenPhase::Cancel) =>
                 {
-                    self.pen(p)
+                    // A tablet event alone need not move the desktop mouse
+                    // (notably in KWin). Move it through the selected portal
+                    // stream or X11 output too, without synthesizing a click.
+                    if !late && matches!(p.phase, PenPhase::Hover | PenPhase::Down | PenPhase::Move)
+                    {
+                        self.point(p.at, rect);
+                    }
+                    self.pen(p, rect)
                 }
                 _ => (),
             }
@@ -516,57 +940,42 @@ impl Sink for Desktop {
             return;
         }
         self.switch(session);
-        if self
-            .sequence
-            .is_some_and(|prev| frame.number.wrapping_sub(prev) as i32 <= 0)
-        {
-            return;
+        let now = Instant::now();
+        self.motion.set(Some(now));
+        let area = self.input_rect(rect);
+        if let Some(touch) = &mut self.contacts {
+            touch.fingers(session, frame, area, late, now);
         }
-        self.sequence = Some(frame.number);
-        let mut down = BTreeSet::new();
-        for f in &frame.fingers {
-            if !late && f.phase == FingerPhase::Down {
-                let (x, y) = self.position(
-                    NormPoint {
-                        x: f.x_norm,
-                        y: f.y_norm,
-                    },
-                    rect,
-                );
-                down.insert(f.contact);
-                self.post(Action::Touch(
-                    f.contact,
-                    Some((x, y, !self.fingers.contains(&f.contact))),
-                ));
-            }
-        }
-        for &id in self.fingers.difference(&down) {
-            self.post(Action::Touch(id, None));
-        }
-        self.fingers = down;
     }
     fn reset(&mut self) {
         for k in std::mem::take(&mut self.keys) {
             self.post(Action::Key(k, false))
         }
-        for id in std::mem::take(&mut self.fingers) {
-            self.post(Action::Touch(id, None))
+        if let Some(touch) = &mut self.contacts {
+            touch.reset();
         }
         if let Some(p) = self.pen.take() {
-            self.pen(PenIntent {
-                phase: PenPhase::Leave,
-                ..p
-            });
+            self.pen(
+                PenIntent {
+                    phase: PenPhase::Leave,
+                    ..p
+                },
+                self.last_rect,
+            );
             self.pen = None
         }
+        self.mark.leave();
+        self.ring = Ring::default();
         self.surrogate = None;
         self.session = None;
-        self.sequence = None;
         self.dedup = EventDeduper::default();
     }
     fn touch(&self) -> Touch {
-        let Target::Portal(remote) = &self.target else {
+        if !self.control || self.contacts.is_none() {
             return Touch::Missing;
+        }
+        let Target::Portal(remote) = &self.target else {
+            return Touch::Ready;
         };
         if remote
             .upgrade()
@@ -578,14 +987,23 @@ impl Sink for Desktop {
         }
     }
     fn pen_available(&self) -> bool {
-        self.tablet.is_some()
+        self.pen_capable
     }
-    fn keep_alive(&mut self, _: Option<CaptureGeometry>) {}
+    fn keep_alive(&mut self, output: Option<CaptureGeometry>) {
+        if self.tick_needed() && locked() {
+            self.reset();
+            return;
+        }
+        let area = output.map(|r| self.input_rect(r));
+        if let Some(touch) = &mut self.contacts {
+            touch.tick(area, Instant::now());
+        }
+    }
     fn spaced_until(&self) -> Option<Instant> {
         None
     }
     fn tick_needed(&self) -> bool {
-        false
+        self.contacts.as_ref().is_some_and(TouchDevice::tick_needed)
     }
 }
 
@@ -598,6 +1016,159 @@ impl Drop for Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tablet_follows_the_granted_tools_even_when_a_pen_is_available() {
+        let access = DesktopAccess::default();
+        let mut desktop = Desktop::new(true);
+        desktop.access = Some(access.clone());
+        assert_eq!(desktop.tablet_tool(), None);
+        let mut granted = crate::capture::linux::Access {
+            input: true,
+            ..Default::default()
+        };
+        *access.lock() = Some(granted);
+        assert_eq!(desktop.tablet_tool(), Some(TabletTool::Pointer));
+        granted.pen = true;
+        *access.lock() = Some(granted);
+        assert_eq!(desktop.tablet_tool(), Some(TabletTool::Pen));
+        desktop.pen_capable = false;
+        granted.input = false;
+        *access.lock() = Some(granted);
+        assert_eq!(desktop.tablet_tool(), None);
+    }
+
+    #[test]
+    fn a_slow_cursor_reply_does_not_send_the_pen_to_the_next_display() {
+        let channel = Channel::new(false, None).unwrap();
+        let screen = CaptureGeometry {
+            left: 1920,
+            top: 0,
+            width: 2360,
+            height: 1240,
+        };
+        channel
+            .0
+            .lock()
+            .point(NormPoint { x: 0, y: u16::MAX }, screen);
+        channel
+            .0
+            .lock()
+            .motion
+            .set(Some(Instant::now() - Duration::from_secs(1)));
+        assert!(!channel.local_pointer_at(screen, (1920, 1238)));
+        assert!(channel.local_pointer_at(screen, (1930, 1239)));
+        assert!(channel.local_pointer_at(screen, (1920, 1239)));
+    }
+
+    #[test]
+    fn a_held_button_keeps_a_stationary_ipad_drag_on_the_ipad() {
+        let channel = Channel::new(false, None).unwrap();
+        let button = Key::Mouse(Button::Left);
+        assert!(channel.local_pointer());
+        channel.0.lock().key(button, true);
+        assert!(!channel.local_pointer());
+        channel.0.lock().key(button, false);
+        assert!(channel.local_pointer());
+    }
+
+    #[test]
+    #[ignore = "requires a disposable Xorg dummy desktop"]
+    fn xorg_releases_held_keys_and_buttons_before_closing_the_input_client() {
+        assert_eq!(std::env::var("ETERNAL_TEST_DESKTOP").as_deref(), Ok("xorg"));
+        let (observer, index) = x11rb::connect(None).unwrap();
+        let root = observer.setup().roots[index].root;
+        let state = || {
+            let keys = observer.query_keymap().unwrap().reply().unwrap().keys;
+            let mouse = observer.query_pointer(root).unwrap().reply().unwrap().mask;
+            (
+                keys[4] & 64 != 0,
+                mouse.contains(xproto::KeyButMask::BUTTON1),
+            )
+        };
+        let mut input = Desktop::new(false);
+        for _ in 0..24 {
+            assert_eq!(state(), (false, false));
+            input.target = Target::open(None).unwrap();
+            input.key(Key::Code(30), true);
+            input.key(Key::Mouse(Button::Left), true);
+            let Target::X11(connection, _) = &input.target else {
+                panic!("expected XTest")
+            };
+            x11rb::wrapper::ConnectionExt::sync(connection.as_ref()).unwrap();
+            assert_eq!(state(), (true, true));
+            input.close();
+            assert_eq!(state(), (false, false));
+        }
+    }
+
+    fn tablet_press() -> InputEvent {
+        InputEvent {
+            input_ver: 1,
+            kind: crate::input::KIND_MOUSE_ABS,
+            phase: crate::input::PHASE_BEGAN,
+            buttons: 1,
+            event_id: 1,
+            x_norm: 16384,
+            y_norm: 32768,
+            pressure_x1000: 0,
+            scroll_dx: 0,
+            scroll_dy: 0,
+            keycode: 0,
+            modifiers: 1,
+            client_time_us: 0,
+            tilt_x: 0,
+            tilt_y: 0,
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a disposable Xorg dummy desktop"]
+    fn xorg_tablet_points_and_releases_without_a_native_pen() {
+        use crate::capture::linux::Access;
+        assert_eq!(std::env::var("ETERNAL_TEST_DESKTOP").as_deref(), Ok("xorg"));
+        let (observer, index) = x11rb::connect(None).unwrap();
+        let root = observer.setup().roots[index].root;
+        let pointer = || observer.query_pointer(root).unwrap().reply().unwrap();
+        let granted = DesktopAccess::default();
+        let mut input = Channel::new(false, Some(granted.clone())).unwrap();
+        assert!(!input.tablet_allowed());
+        *granted.lock() = Some(Access {
+            input: true,
+            ..Default::default()
+        });
+        assert!(input.tablet_allowed());
+        input.tablet(17);
+        let area = CaptureGeometry {
+            left: 200,
+            top: 100,
+            width: 640,
+            height: 360,
+        };
+        let mut touch = tablet_press();
+        input.relay(17, &touch, area, false);
+        touch.kind = crate::input::KIND_PENCIL;
+        touch.event_id += 1;
+        touch.x_norm = u16::MAX;
+        input.relay(17, &touch, area, false);
+        {
+            let d = input.0.lock();
+            assert!(d.tablet.is_none());
+            let Target::X11(connection, _) = &d.target else {
+                panic!("expected XTest")
+            };
+            x11rb::wrapper::ConnectionExt::sync(connection.as_ref()).unwrap();
+        }
+        let down = pointer();
+        assert!(down.mask.contains(xproto::KeyButMask::BUTTON1));
+        assert!(down.root_x.abs_diff(360) <= 1 && down.root_y.abs_diff(280) <= 1);
+        input.reset();
+        assert!(!pointer().mask.contains(xproto::KeyButMask::BUTTON1));
+        *granted.lock() = Some(Access::default());
+        input.tablet(18);
+        assert!(matches!(input.0.lock().target, Target::None));
+    }
+
     #[test]
     #[ignore = "requires access to /dev/uinput in an isolated VM"]
     fn tablet_has_a_pen_and_no_screen() {
@@ -605,15 +1176,56 @@ mod tests {
             std::env::var("ETERNAL_TEST_TABLET").as_deref(),
             Ok("uinput")
         );
-        use crate::{capture::linux::Mirror, control::SharedControl};
+        use crate::{capture::linux::install, control::SharedControl};
         let mut shared = SharedControl::new(0, 5_000_000);
         let options = Options::parse(["--tablet".into()].into_iter()).unwrap();
-        let _tablet = Mirror::start(&mut shared, options).unwrap();
-        assert!(shared.linux_screen.is_none());
-        assert!(shared.linux_area.is_some());
+        install(&mut shared, Some(options), &Default::default()).unwrap();
+        assert!(shared.capture_geometry.lock().is_none());
+        let host = shared.linux.as_ref().unwrap();
+        assert!(host.options.tablet);
+        assert!(host.input.0.lock().tablet.is_none());
+        let mut input = host.input.clone();
+        input.tablet(17);
+        assert!(input.0.lock().tablet.is_some());
         assert!(std::fs::read_to_string("/proc/bus/input/devices")
             .unwrap()
             .contains("EternalMonitor Pencil"));
+        if crate::capture::linux::wayland() {
+            assert!(matches!(input.0.lock().target, Target::TabletPointer(_)));
+            assert!(std::fs::read_to_string("/proc/bus/input/devices")
+                .unwrap()
+                .contains("EternalMonitor Tablet Pointer"));
+            let area = CaptureGeometry {
+                left: 0,
+                top: 0,
+                width: 1920,
+                height: 1080,
+            };
+            input.tablet_canvas(Some((1920, 1080)));
+            let mut touch = tablet_press();
+            // Give the isolated compositor time to discover the virtual devices.
+            std::thread::sleep(Duration::from_secs(2));
+            input.relay(0, &touch, area, false);
+            assert!(input.0.lock().keys.is_empty(), "stale session");
+            for (phase, x) in [
+                (crate::input::PHASE_BEGAN, 16384),
+                (crate::input::PHASE_MOVED, 32768),
+                (crate::input::PHASE_ENDED, 49152),
+            ] {
+                touch.phase = phase;
+                touch.x_norm = x;
+                input.relay(17, &touch, area, false);
+                assert_eq!(
+                    input.0.lock().keys.contains(&Key::Mouse(Button::Left)),
+                    phase != crate::input::PHASE_ENDED
+                );
+                std::thread::sleep(Duration::from_millis(100));
+                touch.event_id += 1;
+            }
+        }
+        input.reset();
+        assert!(input.0.lock().tablet.is_none());
+        assert!(matches!(input.0.lock().target, Target::None));
     }
     #[test]
     fn maps_extended_keys_and_tablet_pressure() {

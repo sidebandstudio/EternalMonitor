@@ -411,9 +411,21 @@ pub struct Second {
     pub smaller: Vec<(u32, u32)>,
 }
 
+/// Status of services supplied by a Linux desktop. A successful
+/// announcement is not proof that the iPad can reach the host.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LinuxDesktop {
+    pub advertising: bool,
+    pub usb: bool,
+    pub wayland: bool,
+    pub sharing_failed: bool,
+    pub sharing: bool,
+}
+
 /// Everything that can be read without waiting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Facts {
+    pub linux: Option<LinuxDesktop>,
     pub stream: Stream,
     /// How often it was started, a restart included.
     pub starts: u64,

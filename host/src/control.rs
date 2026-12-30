@@ -103,13 +103,10 @@ pub struct SharedControl {
     /// (`crate::local_network`).
     #[cfg(target_os = "macos")]
     pub local_network_refused: Arc<std::sync::atomic::AtomicBool>,
-    /// Only the Linux command-line mirror has a desktop capture source.
+    /// The desktop integration outlives individual streams. Each screen
+    /// grant and its input target belong to one authenticated viewer.
     #[cfg(target_os = "linux")]
-    pub(crate) linux: Option<crate::capture::linux::Options>,
-    #[cfg(target_os = "linux")]
-    pub(crate) linux_area: Option<crate::input::CaptureGeometry>,
-    #[cfg(target_os = "linux")]
-    pub(crate) linux_screen: Option<gstreamer_app::AppSink>,
+    pub(crate) linux: Option<Arc<crate::capture::linux::Host>>,
     /// macOS: stream and control this Mac, as the app does. Without it, as
     /// in every test, there is only the test pattern and the input recorder.
     #[cfg(target_os = "macos")]
@@ -378,10 +375,6 @@ impl SharedControl {
             this_mac: false,
             #[cfg(target_os = "linux")]
             linux: None,
-            #[cfg(target_os = "linux")]
-            linux_area: None,
-            #[cfg(target_os = "linux")]
-            linux_screen: None,
             #[cfg(target_os = "macos")]
             input_display: Default::default(),
             #[cfg(target_os = "macos")]
@@ -538,7 +531,14 @@ impl SharedControl {
 
     /// The mode saved in settings. A window opens after the stream has
     /// started: an iPad can have ended the tablet mode by then.
-    pub(crate) fn restore_tablet_mode(&self, saved: bool) {
+    pub fn restore_tablet_mode(&self, saved: bool) {
+        // Desktop permissions and access to uinput can change between logins.
+        #[cfg(target_os = "linux")]
+        let saved = saved
+            && self
+                .linux
+                .as_ref()
+                .is_none_or(|host| host.input.tablet_allowed());
         let noted = self.tablet_left.lock();
         if noted.is_none() {
             self.tablet_requested.store(saved, Ordering::SeqCst);

@@ -24,6 +24,10 @@ impl AnalyzerApp {
         let heading = ui.label(title(tr("Settings")));
         widgets::automation_id(&heading, tr("Settings"));
         widgets::group(ui, tr("Everyday"), |ui| self.everyday_rows(ui));
+        #[cfg(target_os = "linux")]
+        if self.platform == Platform::Linux {
+            widgets::group(ui, tr("Desktop access"), |ui| self.linux_settings(ui));
+        }
         let devices = tr("Your iPads");
         widgets::group(ui, devices, |ui| self.ipad_rows(ui));
         widgets::group(ui, tr("Try the Beta"), |ui| self.beta_rows(ui));
@@ -34,22 +38,32 @@ impl AnalyzerApp {
     }
 
     fn everyday_rows(&mut self, ui: &mut Ui) {
-        if cfg!(windows) {
+        // Login and tray settings need an implementation on this build.
+        if cfg!(any(windows, target_os = "linux")) && self.platform != Platform::Mac {
+            let login = if self.platform == Platform::Linux {
+                tr("Open when I sign in")
+            } else {
+                tr("Open when Windows starts")
+            };
             let mut start = self.settings_start_on_boot;
             widgets::setting_row(
                 ui,
-                tr("Open when Windows starts"),
+                login,
                 tr("Your iPad can connect without you touching the PC."),
                 64.0,
                 |ui| {
-                    widgets::toggle(ui, &mut start, "Open when Windows starts");
+                    widgets::toggle(ui, &mut start, login);
                 },
             );
             if start != self.settings_start_on_boot {
                 self.set_start_on_boot(start);
             }
             if self.start_refused {
-                let refused = tr("Windows didn't allow this change. Try again.");
+                let refused = if self.platform == Platform::Linux {
+                    tr("Couldn't save the login entry. Check your configuration folder and try again.")
+                } else {
+                    tr("Windows didn't allow this change. Try again.")
+                };
                 widgets::row_note(ui, refused, WARNING);
             }
             widgets::rule(ui);
@@ -57,7 +71,11 @@ impl AnalyzerApp {
             widgets::setting_row(
                 ui,
                 tr("Keep running when I close the window"),
-                tr("Find it next to the clock."),
+                if self.platform == Platform::Linux {
+                    tr("Keep sharing in the system tray when your desktop supports it.")
+                } else {
+                    tr("Find it next to the clock.")
+                },
                 64.0,
                 |ui| {
                     widgets::toggle(
@@ -76,7 +94,7 @@ impl AnalyzerApp {
             widgets::rule(ui);
         }
         // The Mac host has no updates yet.
-        if self.platform == Platform::Windows {
+        if self.platform != Platform::Mac {
             let mut automatic = self.settings_check_updates;
             widgets::setting_row(
                 ui,
@@ -248,7 +266,14 @@ impl AnalyzerApp {
 
     fn no_list_row(&mut self, ui: &mut Ui, why: NoList) {
         let (title, text) = connection_check::no_list_text(self.platform, why);
-        let start_over = (why == NoList::Unreadable).then(|| tr("Start over"));
+        let reopen = self.platform == Platform::Linux;
+        let start_over = (why == NoList::Unreadable).then(|| {
+            if reopen {
+                tr("Reopen EternalMonitor")
+            } else {
+                tr("Start over")
+            }
+        });
         let width = start_over.map_or(0.0, |label| widgets::button_width(ui, None, label));
         let mut clicked = false;
         widgets::setting_row(ui, title, text, width, |ui| {
@@ -257,7 +282,11 @@ impl AnalyzerApp {
         });
         widgets::rule(ui);
         if clicked {
-            self.start_pairing_over();
+            if reopen {
+                self.restart_now(crate::relaunch::Reason::Plain);
+            } else {
+                self.start_pairing_over();
+            }
         }
     }
 
@@ -290,8 +319,22 @@ impl AnalyzerApp {
 
     fn help_rows(&mut self, ui: &mut Ui) {
         let platform = self.platform;
-        // It repairs Windows Firewall, the cable and the driver.
-        if platform == Platform::Windows {
+        if platform == Platform::Linux {
+            let check = tr("Check connection");
+            widgets::setting_row(
+                ui,
+                check,
+                tr("Check Wi-Fi, USB and the second screen."),
+                widgets::button_width(ui, None, check),
+                |ui| {
+                    if widgets::button(ui, Tone::Secondary, None, check).clicked() {
+                        self.check_connection(&StatsSnapshot::take());
+                    }
+                },
+            );
+            widgets::rule(ui);
+        }
+        if platform != Platform::Mac {
             let fix = tr("Fix a problem");
             let mut clicked = false;
             widgets::setting_row(
@@ -327,7 +370,7 @@ impl AnalyzerApp {
             self.open_feedback();
         }
         // A switch that is on would say that something is sent.
-        if platform == Platform::Mac && !crate::telemetry::available() {
+        if platform != Platform::Windows && !crate::telemetry::available() {
             return;
         }
         widgets::rule(ui);

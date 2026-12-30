@@ -54,7 +54,7 @@ mod desk;
 mod driver_wait;
 mod feedback_panel;
 mod first_look;
-mod fonts;
+pub(crate) mod fonts;
 mod home;
 mod icons;
 mod mac_permission;
@@ -83,8 +83,10 @@ mod tablet_monitor;
 pub mod test_window;
 mod theme;
 mod tour;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 mod tray;
+#[cfg(target_os = "linux")]
+pub(crate) use tray::raise_linux_window;
 #[cfg(windows)]
 pub(crate) use tray::ClosingSign;
 mod scenes;
@@ -104,7 +106,7 @@ pub use page_fix::set_fix_pc;
 pub use sign_in::ShowRequests;
 
 #[cfg(target_os = "linux")]
-pub mod linux;
+mod linux;
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -140,6 +142,7 @@ use theme::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
     Windows,
+    Linux,
     Mac,
 }
 
@@ -149,7 +152,7 @@ impl Platform {
     /// and the iPhone or iPad.
     pub(crate) fn says(self, windows: &'static str, mac: &'static str) -> &'static str {
         match self {
-            Self::Windows => windows,
+            Self::Windows | Self::Linux => windows,
             Self::Mac => mac,
         }
     }
@@ -157,6 +160,8 @@ impl Platform {
     pub fn current() -> Self {
         if cfg!(target_os = "macos") {
             Self::Mac
+        } else if cfg!(target_os = "linux") && !crate::capture::synthetic_requested() {
+            Self::Linux
         } else {
             Self::Windows
         }
@@ -403,6 +408,8 @@ const ENCODER_CHOICES: &[(&str, &str)] = &[
     ("NVENC", "h264_nvenc"),
     ("AMF", "h264_amf"),
     ("QSV", "h264_qsv"),
+    #[cfg(target_os = "linux")]
+    ("VA-API", "h264_vaapi"),
     ("x264", "libx264"),
 ];
 
@@ -512,6 +519,8 @@ pub struct AnalyzerApp {
     /// The code for the app's Beta, while Settings shows it.
     beta_code: (bool, store_code::StoreCode),
     updates: crate::updates::Updater,
+    #[cfg(target_os = "linux")]
+    linux_releases: crate::updates::linux::Releases,
     /// The line about updates, also while it closes.
     update_line: Option<update_banner::Line>,
     /// "What's new" is open there.
@@ -550,7 +559,7 @@ pub struct AnalyzerApp {
     settings_keep_running_in_tray: bool,
     settings_camera: bool,
     tray_icon_used: bool,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     tray: tray::Tray,
     /// The question about the camera on the iPad was mentioned next to the
     /// clock.
@@ -642,6 +651,12 @@ pub struct AnalyzerApp {
     /// One-shot deadline after startup to trim cold GPU/shader init pages
     /// from the Windows working set once the first frames have painted.
     startup_trim_at: Option<Instant>,
+    #[cfg(target_os = "linux")]
+    linux_access: crate::capture::linux::Access,
+    #[cfg(target_os = "linux")]
+    linux_graphics_card: Option<String>,
+    #[cfg(target_os = "linux")]
+    linux_graphics_at_launch: Option<String>,
 }
 
 impl AnalyzerApp {
@@ -714,7 +729,7 @@ impl AnalyzerApp {
         // The Mac host has no tablet mode yet.
         control
             .shared
-            .restore_tablet_mode(persisted.tablet_mode && platform == Platform::Windows);
+            .restore_tablet_mode(persisted.tablet_mode && platform != Platform::Mac);
         control
             .shared
             .mark_pen
@@ -765,7 +780,7 @@ impl AnalyzerApp {
         let tray = tray::Tray::new(cc, persisted.keep_running_in_tray);
         // The updater fetches and starts the Windows installer. The Mac host
         // has no updates yet: it never checks or offers one.
-        let updates = if platform == Platform::Mac {
+        let updates = if platform != Platform::Windows {
             crate::updates::Updater::off()
         } else {
             let ctx = cc.egui_ctx.clone();
@@ -796,11 +811,17 @@ impl AnalyzerApp {
         let restart = crate::relaunch::Restart::new(control.shared.handoff.clone());
         let build = store_code::Store::of(env!("CARGO_PKG_VERSION"));
         let mut app = Self {
+            #[cfg(target_os = "linux")]
+            linux_access: persisted.linux_access.unwrap_or_default(),
+            #[cfg(target_os = "linux")]
+            linux_graphics_card: persisted.linux_graphics_card.clone(),
+            #[cfg(target_os = "linux")]
+            linux_graphics_at_launch: persisted.linux_graphics_card.clone(),
             settings_encoder_input: persisted.encoder_input,
             settings_check_updates: persisted.check_for_updates,
             settings_beta_updates: persisted.beta_updates,
             settings_try_beta: persisted.try_beta,
-            goes_with_iphones: platform == Platform::Mac || build.has_iphone(build),
+            goes_with_iphones: platform != Platform::Windows || build.has_iphone(build),
             build,
             escape_is_taken: false,
             beta_code: (false, store_code::StoreCode::new(store_code::Store::Beta)),
@@ -808,6 +829,8 @@ impl AnalyzerApp {
                 waiting: updates.just_installed(),
             },
             updates,
+            #[cfg(target_os = "linux")]
+            linux_releases: Default::default(),
             update_line: None,
             update_more: false,
             update_fixes: false,
@@ -842,10 +865,14 @@ impl AnalyzerApp {
             tray_icon_used: persisted.tray_icon_used,
             #[cfg(windows)]
             tray,
+            #[cfg(target_os = "linux")]
+            tray: tray::Tray::default(),
             #[cfg(windows)]
             camera_noted: false,
             settings_hevc_enabled: persisted.hevc_enabled,
-            settings_vdd_match: persisted.vdd_match_resolution,
+            // The "let Windows choose" setting in a migrated profile cannot
+            // override the Linux preset or disable rotation.
+            settings_vdd_match: platform == Platform::Linux || persisted.vdd_match_resolution,
             settings_vdd_orientation: persisted.vdd_orientation,
             settings_dirty_at: None,
             settings_encoder_choice: encoder_choice,
@@ -1004,6 +1031,22 @@ impl AnalyzerApp {
             tablet_display: (!self.settings_tablet_display.is_empty())
                 .then(|| self.settings_tablet_display.clone()),
             tablet_ring: self.control.shared.mark_pen.load(Ordering::SeqCst),
+            #[cfg(target_os = "linux")]
+            linux_access: self
+                .control
+                .shared
+                .linux
+                .as_ref()
+                .and_then(|host| *host.access.lock()),
+            #[cfg(target_os = "linux")]
+            linux_graphics_card: self.linux_graphics_card.clone(),
+            #[cfg(target_os = "linux")]
+            linux_default_size: self
+                .control
+                .shared
+                .linux
+                .as_ref()
+                .and_then(|h| *h.default_size.lock()),
             hevc_enabled: self.settings_hevc_enabled,
             stream_audio: if mac {
                 on_disk.stream_audio
@@ -1214,6 +1257,14 @@ impl AnalyzerApp {
         self.control.shared.tablet_requested.load(Ordering::SeqCst)
     }
 
+    fn pen_enabled(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Some(host) = &self.control.shared.linux {
+            return host.permissions().pen;
+        }
+        true
+    }
+
     fn screen_mode(&self) -> ScreenMode {
         #[cfg(target_os = "macos")]
         if self.platform == Platform::Mac {
@@ -1354,7 +1405,13 @@ impl AnalyzerApp {
         self.persist_settings();
         if live {
             self.asks.turns();
-            crate::capture::second_screen::settle_again(&self.control.shared);
+            #[cfg(target_os = "linux")]
+            if let Some(host) = &self.control.shared.linux {
+                host.request_size();
+            }
+            if self.platform == Platform::Windows {
+                crate::capture::second_screen::settle_again(&self.control.shared);
+            }
         }
     }
 
@@ -1365,7 +1422,7 @@ impl AnalyzerApp {
         let shared = &self.control.shared;
         self.settings_vdd_match
             && shared.vdd_output.lock().is_some()
-            && shared.vdd_prepared.lock().is_some()
+            && (self.platform == Platform::Linux || shared.vdd_prepared.lock().is_some())
     }
 
     fn set_hevc(&mut self, enabled: bool) {
@@ -1399,7 +1456,7 @@ impl AnalyzerApp {
         self.persist_settings();
     }
 
-    /// False when Windows refused.
+    /// False if the desktop refused.
     fn set_start_on_boot(&mut self, enabled: bool) -> bool {
         match set_startup_registry(enabled) {
             Ok(()) => {
@@ -1409,7 +1466,7 @@ impl AnalyzerApp {
                 true
             }
             Err(error) => {
-                warn!(%error, "Could not change opening with Windows");
+                warn!(%error, "Could not change opening at sign-in");
                 self.start_refused = true;
                 false
             }
@@ -1798,6 +1855,10 @@ impl AnalyzerApp {
         if self.settings_packet_size != u32::from(crate::troubleshooting::FULL_PACKET) {
             self.set_packet_size(u32::from(crate::troubleshooting::FULL_PACKET));
         }
+        #[cfg(target_os = "linux")]
+        if self.linux_graphics_card.take().is_some() {
+            self.persist_settings();
+        }
         self.set_window_drawing(WindowDrawing::Automatic);
         self.set_listen_on(crate::network::ListenOn::All);
         // A switch the notice made is undone, back to what the user had;
@@ -1944,6 +2005,8 @@ impl eframe::App for AnalyzerApp {
                     });
             });
 
+        #[cfg(target_os = "linux")]
+        self.linux_first_use(&ctx);
         self.draw_connection_check(&ctx, &snap, &client);
         self.cable_window(&ctx, &snap);
         self.draw_feedback_panel(&ctx, &client);
@@ -1985,6 +2048,10 @@ impl eframe::App for AnalyzerApp {
                 .offer_hide_hint(self.tray_icon_used, client.info.is_some());
             self.tray_controls(&client);
             self.camera_note();
+        }
+        #[cfg(target_os = "linux")]
+        if self.control.shared.linux.is_some() {
+            self.tray_controls(ctx, &client, _frame);
         }
         self.ipads_tour_ends(&client);
         self.show_who_asks();
@@ -2093,6 +2160,14 @@ impl AnalyzerApp {
                     .any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
         });
         let needs_user = self.cable_window_open || widgets::warning_shown(ctx);
+        #[cfg(target_os = "linux")]
+        let needs_user = needs_user
+            || self
+                .control
+                .shared
+                .linux
+                .as_ref()
+                .is_some_and(|h| self.welcome.is_some() || h.access.lock().is_none());
         let Some(sign_in) = self.sign_in.as_mut() else {
             return;
         };
@@ -2136,7 +2211,7 @@ impl AnalyzerApp {
     }
 
     fn sign_in_command(&self, ctx: &egui::Context, command: Option<sign_in::Command>) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if self.tray.sign_in_command(command) {
             return;
         }
@@ -2255,14 +2330,11 @@ impl AnalyzerApp {
                 widgets::automation_id(&item, label);
                 item.clicked()
             };
-            // Both are about Windows Firewall, the cable and the driver.
-            if self.platform == Platform::Windows {
-                if item(tr("Fix a problem")) {
-                    self.fix_a_problem(None);
-                }
-                if item(tr("Check connection")) {
-                    self.check_connection(snap);
-                }
+            if self.platform != Platform::Mac && item(tr("Fix a problem")) {
+                self.fix_a_problem(None);
+            }
+            if self.platform != Platform::Mac && item(tr("Check connection")) {
+                self.check_connection(snap);
             }
             if item(tr("Send feedback")) {
                 self.open_feedback();
@@ -2585,6 +2657,14 @@ pub fn detect_local_ip(listen_port: u16) -> String {
         let ip = ip.map_or_else(|| "unknown".to_string(), |ip| ip.to_string());
         return format!("{ip}:{listen_port}");
     }
+    // On Linux the default route often belongs to a VPN. Prefer the LAN
+    // the iPad can actually reach, even on a network without internet.
+    #[cfg(target_os = "linux")]
+    if let Some(ip) = crate::network::adapters().and_then(|adapters| {
+        crate::network::preferred_lan(&adapters, crate::network::default_route())
+    }) {
+        return format!("{ip}:{listen_port}");
+    }
     // Primary: ask the OS which local interface would route toward a public address. This is the
     // happy path on any machine with a normal default route.
     if let Ok(addr) = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| {
@@ -2723,6 +2803,11 @@ pub fn run_gui(
             .with_icon(std::sync::Arc::new(icon)),
         ..Default::default()
     };
+    #[cfg(target_os = "linux")]
+    {
+        // Link the Wayland surface to the installed desktop entry.
+        options.viewport = options.viewport.with_app_id("com.eternal.monitor");
+    }
     // The window's thread makes its first graphics call only once the
     // driver has answered the same calls on another thread, and is watched
     // until it is confirmed drawing.

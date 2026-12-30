@@ -577,8 +577,14 @@ impl Sim {
             .await;
             tokio::time::sleep(STEP).await;
             self.ipad.drain().await;
-            self.injected.extend(recorder::take());
         }
+        // Advancing Tokio's paused clock doesn't run the input thread.
+        // Let it finish the queued batch before checking every contact.
+        assert!(
+            self.shared.input.wait_idle(REAL_LIMIT),
+            "input still pending after {REAL_LIMIT:?}"
+        );
+        self.injected.extend(recorder::take());
         assert_eq!(self.jobs(), 0);
     }
 

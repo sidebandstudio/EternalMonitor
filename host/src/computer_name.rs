@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use eternal_wire::name;
-use eternal_wire::v2::control::{Computer, COMPUTER_MAC, COMPUTER_WINDOWS};
+use eternal_wire::v2::control::{Computer, COMPUTER_LINUX, COMPUTER_MAC, COMPUTER_WINDOWS};
 use parking_lot::{Condvar, Mutex};
 
 use crate::i18n::{self, Lang};
@@ -32,6 +32,8 @@ struct Names {
     lang: Lang,
     /// Counts the changes of what is shown.
     changes: u64,
+    #[cfg(target_os = "linux")]
+    bound: std::net::Ipv4Addr,
 }
 
 impl Names {
@@ -48,6 +50,8 @@ impl Default for ComputerName {
                 suggested: network_name(),
                 lang: Lang::En,
                 changes: 0,
+                #[cfg(target_os = "linux")]
+                bound: std::net::Ipv4Addr::LOCALHOST,
             }),
             changed: Condvar::new(),
             seals: AtomicBool::new(false),
@@ -59,6 +63,23 @@ impl Default for ComputerName {
 }
 
 impl ComputerName {
+    /// Publish only interfaces the UDP socket actually accepts. A change
+    /// wakes the same mDNS worker that announces a name change.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn listening(&self, ip: std::net::Ipv4Addr) {
+        let mut names = self.names.lock();
+        if names.bound != ip {
+            names.bound = ip;
+            names.changes += 1;
+            self.changed.notify_all();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn bound(&self) -> std::net::Ipv4Addr {
+        self.names.lock().bound
+    }
+
     /// The name iPads show.
     pub fn shown(&self) -> String {
         self.names.lock().shown().to_string()
@@ -154,6 +175,7 @@ impl ComputerName {
             kind: match platform() {
                 "windows" => COMPUTER_WINDOWS,
                 "macos" => COMPUTER_MAC,
+                "linux" => COMPUTER_LINUX,
                 _ => 0,
             },
             name: self.shown(),
@@ -170,13 +192,14 @@ impl ComputerName {
     }
 }
 
-/// What kind of computer this is, as announced on the network. iPads know
-/// "windows" and "macos".
+/// What kind of computer this is, as announced on the network.
 pub(crate) fn platform() -> &'static str {
     if cfg!(windows) {
         "windows"
     } else if cfg!(target_os = "macos") {
         "macos"
+    } else if cfg!(target_os = "linux") {
+        "linux"
     } else {
         "other"
     }

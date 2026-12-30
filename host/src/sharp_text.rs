@@ -182,7 +182,7 @@ impl State {
         })
     }
 
-    #[cfg(any(windows, test, debug_assertions))]
+    #[cfg(any(windows, target_os = "linux", test, debug_assertions))]
     fn took(&mut self, work: &Work, took: Duration) {
         match &mut self.least {
             Some((of, least)) if of == work => *least = took.min(*least),
@@ -191,7 +191,7 @@ impl State {
     }
 
     /// The iPad's own pixels again after [`SMALLER_FOR`], in a quiet moment.
-    #[cfg(any(windows, test, debug_assertions))]
+    #[cfg(any(windows, target_os = "linux", test, debug_assertions))]
     fn try_again(&mut self, now: Instant) {
         let quiet = |since: Instant| now >= since + STILL;
         if !self.still.is_some_and(|(_, since)| quiet(since)) || !self.touched.is_none_or(quiet) {
@@ -332,7 +332,7 @@ impl SharpText {
     }
 
     /// Windows has too few scales at these pixels, and always will.
-    #[cfg(any(windows, test, debug_assertions))]
+    #[cfg(any(windows, target_os = "linux", test, debug_assertions))]
     pub(crate) fn too_few(&self, size: (u32, u32)) {
         self.state.lock().too_few.push(long_side_first(size));
     }
@@ -340,7 +340,7 @@ impl SharpText {
     /// Windows didn't say which scales it has at these pixels, or didn't take
     /// one. Tried again once at the next connection, always when someone picks
     /// a text size, and after an `away` desktop as soon as it is back.
-    #[cfg(any(windows, test, debug_assertions))]
+    #[cfg(any(windows, target_os = "linux", test, debug_assertions))]
     pub(crate) fn refused(&self, size: (u32, u32), away: bool) {
         let mut state = self.state.lock();
         let size = long_side_first(size);
@@ -358,7 +358,7 @@ impl SharpText {
     }
 
     /// Windows took a scale at these pixels.
-    #[cfg(any(windows, test, debug_assertions))]
+    #[cfg(any(windows, target_os = "linux", test, debug_assertions))]
     pub(crate) fn taken(&self, size: (u32, u32)) {
         let size = long_side_first(size);
         let mut state = self.state.lock();
@@ -367,7 +367,7 @@ impl SharpText {
 
     /// The desktop is there. Whether something Windows refused while it was
     /// away can be tried again.
-    #[cfg(any(windows, test, debug_assertions))]
+    #[cfg(any(windows, target_os = "linux", test, debug_assertions))]
     pub(crate) fn desktop_is_back(&self) -> bool {
         let mut again = false;
         for refused in &mut self.state.lock().refused {
@@ -392,7 +392,7 @@ impl SharpText {
     }
 
     /// The display was brought to its size and scale.
-    #[cfg(any(windows, test, debug_assertions))]
+    #[cfg(any(windows, target_os = "linux", test, debug_assertions))]
     pub(crate) fn stands(&self, at_own_pixels: Option<(u32, u32)>) {
         self.state.lock().at_own_pixels = at_own_pixels.map(long_side_first);
     }
@@ -402,7 +402,7 @@ impl SharpText {
     /// someone draws in short strokes, a screen at 120 shows twice as many as
     /// a stream of 60 takes, and in the pauses none: over a second that looks
     /// like a PC that misses half of them.
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "linux", test))]
     pub(crate) fn shown(&self, pictures: u32, since: Duration, frame_time: Duration) {
         let room = (since.as_secs_f64() / frame_time.as_secs_f64()).round();
         let pictures = pictures.min((room as u32).max(1));
@@ -535,7 +535,7 @@ impl SharpText {
     }
 
     /// The second screen was set anew, or its capture: judged anew.
-    #[cfg(any(windows, test, debug_assertions))]
+    #[cfg(any(windows, target_os = "linux", test, debug_assertions))]
     pub(crate) fn begin(&self) {
         self.state.lock().judge = Judge::default();
     }
@@ -543,7 +543,7 @@ impl SharpText {
     /// About once a second while the second screen shows something. `fps`: the
     /// stream's rate now, `planned`: without the moments it rests. True when
     /// the PC turned out too slow for the iPad's own pixels.
-    #[cfg(any(windows, test, debug_assertions))]
+    #[cfg(any(windows, target_os = "linux", test, debug_assertions))]
     pub(crate) fn look(&self, fps: u32, planned: u32, now: Instant) -> bool {
         let shown = self.shown.load(Ordering::Relaxed);
         let counts = Counts {

@@ -288,8 +288,11 @@ impl<K: Keyboard> Source for Shortcuts<K> {
             return Err(text());
         }
         let done = self.0.press(&keys);
-        done.then_some(())
-            .ok_or_else(|| say("This keyboard can't press this shortcut."))
+        done.then_some(()).ok_or_else(|| {
+            self.0
+                .blocked()
+                .unwrap_or_else(|| say("This keyboard can't press this shortcut."))
+        })
     }
 }
 

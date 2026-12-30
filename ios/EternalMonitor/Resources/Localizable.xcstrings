@@ -641,6 +641,77 @@
         }
       }
     },
+    "Approve screen sharing on your Linux computer." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "وافِق على مشاركة الشاشة على كمبيوتر Linux."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bestätige die Bildschirmfreigabe auf deinem Linux-Rechner."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Approve screen sharing on your Linux computer."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aprueba compartir pantalla en tu ordenador con Linux."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autorisez le partage d’écran sur votre ordinateur Linux."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "अपने Linux कंप्यूटर पर स्क्रीन शेयर करने की अनुमति दें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linux コンピュータで画面共有を許可してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linux 컴퓨터에서 화면 공유를 승인하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autorize o compartilhamento de tela no seu computador Linux."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешите демонстрацию экрана на компьютере с Linux."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在 Linux 电脑上允许共享屏幕。"
+          }
+        }
+      }
+    },
     "Asleep. The buttons come back when it wakes up." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6828,6 +6899,77 @@
         }
       }
     },
+    "Screen sharing stopped. Check EternalMonitor on your Linux computer." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "توقفت مشاركة الشاشة. تحقّق من EternalMonitor على كمبيوتر Linux."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Bildschirmfreigabe wurde beendet. Sieh in EternalMonitor auf deinem Linux-Rechner nach."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Screen sharing stopped. Check EternalMonitor on your Linux computer."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se ha detenido el uso compartido de la pantalla. Revisa EternalMonitor en tu ordenador con Linux."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le partage d’écran s’est arrêté. Vérifiez EternalMonitor sur votre ordinateur Linux."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "स्क्रीन शेयरिंग रुक गई। अपने Linux कंप्यूटर पर EternalMonitor देखें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面共有が停止しました。Linux コンピュータの EternalMonitor を確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면 공유가 중지됐어요. Linux 컴퓨터에서 EternalMonitor를 확인하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O compartilhamento de tela parou. Verifique o EternalMonitor no seu computador Linux."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Демонстрация экрана остановлена. Проверьте EternalMonitor на компьютере с Linux."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕共享已停止。请检查 Linux 电脑上的 EternalMonitor。"
+          }
+        }
+      }
+    },
     "Search" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11808,6 +11950,77 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请核对 %@ 与电脑上显示的地址。"
+          }
+        }
+      }
+    },
+    "Check the address in EternalMonitor on Linux and allow it through the firewall on your local network." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحقّق من العنوان في EternalMonitor على Linux واسمح للتطبيق بالاتصال عبر جدار الحماية على شبكتك المحلية."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prüfe die Adresse in EternalMonitor unter Linux und erlaube der App in der Firewall den Zugriff im lokalen Netzwerk."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check the address in EternalMonitor on Linux and allow it through the firewall on your local network."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprueba la dirección en EternalMonitor en Linux y permite que la app se comunique a través del cortafuegos en tu red local."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifiez l’adresse dans EternalMonitor sous Linux et autorisez l’application à traverser le pare-feu sur votre réseau local."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linux पर EternalMonitor में पता जाँचें और अपने स्थानीय नेटवर्क पर फ़ायरवॉल में ऐप को अनुमति दें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linux の EternalMonitor でアドレスを確認し、ファイアウォールでアプリのローカルネットワーク通信を許可してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linux의 EternalMonitor에서 주소를 확인하고 로컬 네트워크의 방화벽에서 앱을 허용하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confira o endereço no EternalMonitor no Linux e permita que o app passe pelo firewall na rede local."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проверьте адрес в EternalMonitor на Linux и разрешите приложению доступ через межсетевой экран в локальной сети."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查 Linux 版 EternalMonitor 中的地址，并允许该应用在本地网络中通过防火墙。"
           }
         }
       }
@@ -26367,6 +26580,77 @@
         }
       }
     },
+    "To draw with Apple Pencil, turn on pen input in EternalMonitor on Linux." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "للرسم باستخدام Apple Pencil، فعّل إدخال القلم في EternalMonitor على Linux."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktiviere die Stifteingabe in EternalMonitor unter Linux, um mit dem Apple Pencil zu zeichnen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To draw with Apple Pencil, turn on pen input in EternalMonitor on Linux."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para dibujar con el Apple Pencil, activa la entrada de lápiz en EternalMonitor en Linux."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour dessiner avec l’Apple Pencil, activez la saisie au stylet dans EternalMonitor sous Linux."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil से ड्रॉ करने के लिए Linux पर EternalMonitor में पेन इनपुट चालू करें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil で描画するには、Linux の EternalMonitor でペン入力をオンにしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil로 그리려면 Linux의 EternalMonitor에서 펜 입력을 켜세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para desenhar com o Apple Pencil, ative a entrada por caneta no EternalMonitor no Linux."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чтобы рисовать с помощью Apple Pencil, включите ввод пером в EternalMonitor на Linux."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要使用 Apple Pencil 绘图，请在 Linux 版 EternalMonitor 中打开笔输入。"
+          }
+        }
+      }
+    },
     "To draw with a finger, open the controls: hold a finger at the top." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -32117,6 +32401,77 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "报告包含设备和 App 版本、连接记录、串流统计和错误，也包括 App 重新启动之前的内容。其中有您所连接电脑的名称和地址。配对码和密钥会被移除。"
+          }
+        }
+      }
+    },
+    "Super" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مفتاح Super"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Super-Taste"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Super"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tecla Super"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touche Super"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Super कुंजी"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Super キー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Super 키"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tecla Super"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Клавиша Super"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Super 键"
           }
         }
       }

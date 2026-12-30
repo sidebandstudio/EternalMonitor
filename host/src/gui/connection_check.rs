@@ -170,6 +170,14 @@ fn replacement(
     detect: impl FnOnce(u16) -> String,
 ) -> Option<String> {
     if on_adapter(adapters, previous) {
+        #[cfg(target_os = "linux")]
+        {
+            let current = previous.parse::<std::net::SocketAddrV4>().ok()?;
+            let lan = crate::network::home_addresses_of(adapters);
+            if !lan.is_empty() && !lan.contains(current.ip()) {
+                return Some(format!("{}:{}", lan[0], current.port()));
+            }
+        }
         return None;
     }
     let port = previous.rsplit_once(':')?.1.parse().ok()?;
@@ -703,6 +711,7 @@ fn no_list(platform: Platform, why: NoList, older: bool) -> InTheWay {
         title: title.into(),
         body: body.into(),
         action: match why {
+            NoList::Unreadable if platform == Platform::Linux => Action::Reopen,
             NoList::Unreadable => Action::StartOver,
             NoList::Unsigned => Action::None,
         },
@@ -712,6 +721,10 @@ fn no_list(platform: Platform, why: NoList, older: bool) -> InTheWay {
 
 pub(super) fn no_list_text(platform: Platform, why: NoList) -> (&'static str, &'static str) {
     match why {
+        NoList::Unreadable if platform == Platform::Linux => (
+            tr("This PC can't read its list of iPads"),
+            tr("Unlock your desktop keyring and check that Secret Service is running. Then reopen EternalMonitor. Your pairings stay on this PC."),
+        ),
         NoList::Unreadable => (
             platform.says(
                 tr("This PC can't read its list of iPads"),
@@ -758,6 +771,23 @@ impl AnalyzerApp {
         }
         let held = crate::startup::port::held();
         let way = match self.platform {
+            Platform::Linux => in_the_way(
+                stream,
+                snap.online(),
+                held.as_ref().and_then(|h| match h.by {
+                    crate::startup::port::HeldBy::Blocked { .. } => Some((
+                        tr("Another program is in the way").into(),
+                        tr("A firewall or security app can do this. Allow EternalMonitor in it.")
+                            .into(),
+                    )),
+                    _ => port_notice_text(h),
+                }),
+                None,
+                Cables {
+                    say: Say::Nothing,
+                    ..Cables::of(snap)
+                },
+            ),
             Platform::Windows => in_the_way(
                 stream,
                 snap.online(),
@@ -838,6 +868,10 @@ impl AnalyzerApp {
                 if button(ui, tr("Open network settings")) {
                     match self.platform {
                         Platform::Windows => open_windows_page("ms-settings:network"),
+                        Platform::Linux => {
+                            #[cfg(target_os = "linux")]
+                            super::linux::open_settings("network");
+                        }
                         Platform::Mac => {
                             open_system_settings("com.apple.Network-Settings.extension")
                         }
@@ -898,7 +932,7 @@ impl AnalyzerApp {
             None
         };
         let status = *shared.vdd_status.lock();
-        let rows = [
+        let mut rows = [
             network(
                 StreamState::of(snap, client),
                 snap.mdns_active,
@@ -917,6 +951,51 @@ impl AnalyzerApp {
             ),
             versions(connected, updates::recent_mismatch()),
         ];
+        if self.platform == Platform::Linux {
+            rows[1] = if wifi {
+                Row::new(
+                    Icon::Lock,
+                    "Local network",
+                    State::Good,
+                    tr("The stream is reaching your device over the network."),
+                )
+            } else {
+                Row::new(Icon::Lock, "Local network", State::Waiting, tr("Use the same local network on both devices. If discovery fails, try the address or QR code. Check inbound UDP for the streaming port and multicast UDP 5353 for discovery."))
+            };
+            rows[2] = if !client.on_usb() && !snap.usb_service_reachable {
+                Row::new(
+                    Icon::Plug,
+                    "USB cable",
+                    State::Waiting,
+                    tr("For a wired connection, start usbmuxd, unlock the device and tap Trust."),
+                )
+            } else {
+                cable(
+                    client.on_usb(),
+                    wifi,
+                    Cables {
+                        say: Say::Nothing,
+                        ..Cables::of(snap)
+                    },
+                )
+            };
+            let (state, detail) = match status {
+                VddStatus::Active => (State::Good, tr("The desktop has an active second screen.")),
+                VddStatus::Attaching => (
+                    State::Checking,
+                    tr("Approve the desktop sharing request if prompted."),
+                ),
+                VddStatus::Failed | VddStatus::TaskFailed => (
+                    State::Attention,
+                    tr("The second screen could not start. See the message on the home page."),
+                ),
+                _ => (
+                    State::Waiting,
+                    tr("A virtual display is only added while a device uses Second screen."),
+                ),
+            };
+            rows[3] = Row::new(Icon::Activity, "Second screen", state, detail);
+        }
         let mut done = false;
         let mut recheck = false;
         let mut feedback = false;

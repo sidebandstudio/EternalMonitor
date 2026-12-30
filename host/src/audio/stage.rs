@@ -30,7 +30,7 @@ enum Source {
     #[cfg(windows)]
     Wasapi(Box<super::wasapi::WasapiSource>),
     #[cfg(target_os = "linux")]
-    Linux(super::linux::Output),
+    Linux(Box<super::linux::Output>),
     #[cfg(target_os = "macos")]
     Mac(super::mac::MacSource),
     #[cfg(test)]
@@ -43,11 +43,13 @@ impl Source {
     /// `this_mac`: the app on a Mac, not a test on one.
     fn open(this_mac: bool, shared: &SharedControl) -> AudioResult<Self> {
         #[cfg(target_os = "linux")]
-        if let Some(options) = &shared.linux {
-            if !options.sound {
+        if let Some(host) = &shared.linux {
+            if !host.options.sound {
                 return Err("Desktop audio is disabled".into());
             }
-            return Ok(Self::Linux(super::linux::Output::open()?));
+            return Ok(Self::Linux(Box::new(super::linux::Output::open(
+                shared.clone(),
+            )?)));
         }
         let selection = std::env::var("ETERNAL_AUDIO").ok();
         if selection

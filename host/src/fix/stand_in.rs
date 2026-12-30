@@ -83,6 +83,7 @@ enum Due {
 /// This PC and its iPad with nothing wrong: second screen, over Wi-Fi.
 pub fn healthy() -> Facts {
     Facts {
+        linux: None,
         stream: Stream::On,
         starts: 1,
         port: None,

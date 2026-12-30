@@ -79,7 +79,8 @@ struct Trouble: Equatable {
         case .noReply(usb: false) where help == .visible, .noReplyAtNewAddress:
             self.init(Self.noAnswer, "Your PC is on, but it isn't answering",
                       // Only Windows warns, and only there is Fix it.
-                      pc?.kind != .mac ? "Look at EternalMonitor on your PC. If it warns about the firewall, choose Fix it."
+                      pc?.kind == .linux ? "Check the address in EternalMonitor on Linux and allow it through the firewall on your local network."
+                          : pc?.kind != .mac ? "Look at EternalMonitor on your PC. If it warns about the firewall, choose Fix it."
                           : retry == nil ? "EternalMonitor should be open there" : "Open EternalMonitor on your PC, then try again.",
                       waiting: waiting, action: retry,
                       pc: pc, named: { "\($0) is on, but it isn't answering" })

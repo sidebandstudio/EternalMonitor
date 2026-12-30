@@ -134,6 +134,9 @@ pub const HOSTCAP_DECK: u16 = 1 << 14;
 /// The host takes [`Fingers`] and hands them to Windows as a touchscreen's.
 /// Without it, fingers work as the mouse, with [`InputEvent`]s.
 pub const MORE_TOUCH: u32 = 1 << 0;
+/// Linux uses the normal PC key layout. Its desktop grants input and
+/// audio separately, and USB uses usbmuxd rather than Apple Devices.
+pub const MORE_LINUX: u32 = 1 << 1;
 /// The smallest media datagram an iPad may ask for: the IPv4 minimum
 /// reassembly size, also the smallest packet size the PC's own setting takes.
 pub const MIN_MEDIA_DGRAM: u16 = 576;
@@ -377,6 +380,10 @@ pub const NOTICE_SECOND_SCREEN_NEEDS_WINDOWS_11: u8 = 6;
 /// A Mac doesn't let EternalMonitor see its screen yet. The video shows a
 /// sentence saying what to do there; this is for a screen reader.
 pub const NOTICE_SCREEN_RECORDING_OFF: u8 = 7;
+/// Linux sends the sharing instructions in the video. These notices let
+/// screen readers describe that same picture.
+pub const NOTICE_LINUX_APPROVAL: u8 = 8;
+pub const NOTICE_LINUX_STOPPED: u8 = 9;
 
 /// Host → client, every heartbeat interval while a session is active.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1009,6 +1016,7 @@ pub struct DeviceState {
 /// Values of [`Computer::kind`]. A device shows any other as unknown.
 pub const COMPUTER_WINDOWS: u8 = 1;
 pub const COMPUTER_MAC: u8 = 2;
+pub const COMPUTER_LINUX: u8 = 3;
 
 /// Longest [`Computer::name`] on the wire, in UTF-8 bytes: room for every
 /// name [`crate::name::clean`] allows.
@@ -1020,7 +1028,7 @@ pub const MAX_COMPUTER_NAME_LEN: usize = 4 * crate::name::MAX_CHARS;
 /// heartbeat, so a new name reaches a connected device within a second.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Computer {
-    /// `COMPUTER_WINDOWS` or `COMPUTER_MAC`.
+    /// Windows, macOS or Linux. Clients ignore other values.
     pub kind: u8,
     pub name: String,
 }

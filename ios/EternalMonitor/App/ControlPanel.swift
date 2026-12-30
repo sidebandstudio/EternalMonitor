@@ -100,7 +100,7 @@ struct ControlPanel: View, Equatable {
     private var footStays: Bool { compact && page == .tiles }
     private var screen: ScreenControls { facts.screen }
     private var mac: Bool { screen.isMac }
-    private var kind: Computer.Kind { mac ? .mac : .windows }
+    private var kind: Computer.Kind { mac ? .mac : (facts.pc?.kind == .linux ? .linux : .windows) }
     /// Second screen's own tiles stay in place while it comes.
     private var comes: Bool { screen.isChanging(.mode) }
     /// A Mac's screen can't be turned, and has no text size to set.

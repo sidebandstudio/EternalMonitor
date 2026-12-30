@@ -66,6 +66,10 @@ impl AnalyzerApp {
                 }
             }
             QuitAsk::No if closes && !told_to_end() => {
+                #[cfg(target_os = "linux")]
+                if self.tray.hide_on_close(ctx) {
+                    return;
+                }
                 let about = if self.control.shared.deck.keeps_a_microphone_off() {
                     About::Microphone
                 } else if self.welcome.is_none() && self.updates.asks_at_close() {

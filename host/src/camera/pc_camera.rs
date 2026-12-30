@@ -9,6 +9,9 @@ pub enum Problem {
     NotHere,
     /// Windows' camera service can load the DLL only on an Intel or AMD PC.
     Arm,
+    /// PipeWire or its camera source is temporarily unavailable.
+    #[cfg(target_os = "linux")]
+    PipeWire,
     /// Windows' own switches for the camera are off.
     AccessOff,
     /// Windows' error code.

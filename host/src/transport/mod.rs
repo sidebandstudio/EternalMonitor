@@ -398,6 +398,10 @@ impl ConfigSource for SharedConfigSource<'_> {
         if self.tablet_mode() {
             return eternal_wire::v2::control::NOTICE_NONE;
         }
+        #[cfg(target_os = "linux")]
+        if let Some(host) = &self.shared.linux {
+            return host.notice.load(Ordering::Relaxed);
+        }
         let block = *self.shared.capture_block.lock();
         #[cfg(target_os = "macos")]
         if block.is_none()
@@ -437,13 +441,25 @@ impl ConfigSource for SharedConfigSource<'_> {
         } else {
             0
         };
+        let controls = if self.shared.screen_controls.available() {
+            eternal_wire::v2::control::HOSTCAP_SCREEN_CONTROLS
+                | eternal_wire::v2::control::HOSTCAP_DEVICE_SETTINGS
+        } else {
+            0
+        };
         #[cfg(target_os = "linux")]
-        if let Some(opts) = &self.shared.linux {
+        if let Some(host) = &self.shared.linux {
+            let opts = host.permissions();
             use eternal_wire::v2::control::{HOSTCAP_AUDIO, HOSTCAP_KEYBOARD};
-            let mut caps = usb | input;
+            let mut caps = usb | controls;
+            if opts.pen {
+                caps |= input;
+            }
             if !self.tablet_mode() {
                 caps |= numbering;
-                // GStreamer embeds the pointer in the picture.
+                if host.separate_pointer {
+                    caps |= eternal_wire::v2::control::HOSTCAP_POINTER;
+                }
                 if opts.input {
                     caps |= HOSTCAP_KEYBOARD;
                 }
@@ -453,13 +469,6 @@ impl ConfigSource for SharedConfigSource<'_> {
             }
             return caps;
         }
-        // Both need a window.
-        let controls = if self.shared.screen_controls.available() {
-            eternal_wire::v2::control::HOSTCAP_SCREEN_CONTROLS
-                | eternal_wire::v2::control::HOSTCAP_DEVICE_SETTINGS
-        } else {
-            0
-        };
         if self.tablet_mode() {
             return input | usb | controls;
         }
@@ -486,12 +495,15 @@ impl ConfigSource for SharedConfigSource<'_> {
     }
 
     fn more(&self) -> u32 {
+        let mut extra = 0;
+        if self.shared.linux_desktop() {
+            extra |= eternal_wire::v2::control::MORE_LINUX;
+        }
         // A graphics tablet has only its Pencil.
         if !self.tablet_mode() && self.shared.input.touch() == crate::input::Touch::Ready {
-            eternal_wire::v2::control::MORE_TOUCH
-        } else {
-            0
+            extra |= eternal_wire::v2::control::MORE_TOUCH;
         }
+        extra
     }
 
     fn host_name(&self) -> String {
@@ -611,11 +623,13 @@ pub async fn start_sender(
     *NEWEST.lock() = (generation, stream_epoch);
 
     let local_addr = socket.local_addr()?;
+    #[cfg(target_os = "linux")]
+    shared.computer.listening(bind_ip);
     if bind_ip.is_unspecified() {
         // Lists the home network addresses before anyone asks for them.
         crate::network::home_addresses();
     }
-    info!(%local_addr, stream_epoch, "UDP transport ready — waiting for a v2 client HELLO");
+    info!(%local_addr, stream_epoch, "UDP transport ready");
     // The Address row and QR code follow every bind, so a chosen network
     // that came back shows its address. Resolved before locking: the stats
     // lock is shared with every pipeline thread.
@@ -671,7 +685,6 @@ pub async fn start_sender(
     // Frames already sitting in the encoder channel when a session starts are
     // pre-IDR leftovers; a new session must begin with a keyframe.
     let mut last_session_id: Option<u32> = None;
-    let mut awaiting_keyframe = true;
     // The frame rate last notified to a session. The VideoToolbox encoder
     // plans its rate after the HELLO_ACK went out and may lower it later, so
     // the first frame of each session and every change send one STREAM_CONFIG
@@ -690,6 +703,7 @@ pub async fn start_sender(
     let mut display_updates = tablet::observe(&shared)?;
 
     let mut state = LoopState {
+        awaiting_keyframe: true,
         tablet_display: None,
         tablet_gate: Default::default(),
         retransmit_ring: RetransmitRing::default(),
@@ -940,7 +954,7 @@ pub async fn start_sender(
                 }
                 if last_session_id != Some(session_id) {
                     last_session_id = Some(session_id);
-                    awaiting_keyframe = true;
+                    state.awaiting_keyframe = true;
                 }
                 #[cfg(target_os = "macos")]
                 {
@@ -953,7 +967,7 @@ pub async fn start_sender(
                         }
                     }
                 }
-                if awaiting_keyframe {
+                if state.awaiting_keyframe {
                     let started = shared.session.lock().client_info().map(|info| info.connected_at);
                     match first_frame_gate(nal.is_keyframe, nal.timestamp, started) {
                         FirstFrame::Send => {}
@@ -980,11 +994,11 @@ pub async fn start_sender(
                 // wait for the keyframe its answer asks for.
                 let wire_bytes = payload.len() + frag_count_usize * (MEDIA_HEADER_SIZE + extra);
                 if !shared.session.lock().may_send_media(session_id, wire_bytes, now()) {
-                    awaiting_keyframe = true;
+                    state.awaiting_keyframe = true;
                     continue;
                 }
-                if awaiting_keyframe {
-                    awaiting_keyframe = false;
+                if state.awaiting_keyframe {
+                    state.awaiting_keyframe = false;
                     shared.session.lock().note_video_sent(session_id, now());
                 }
 
@@ -1601,6 +1615,7 @@ async fn repair_while_pacing(
 
 /// What the transport loop keeps that the session's decisions change.
 struct LoopState {
+    awaiting_keyframe: bool,
     tablet_display: Option<tablet::Reading>,
     tablet_gate: tablet::Gate,
     retransmit_ring: RetransmitRing,
@@ -1672,6 +1687,7 @@ async fn act(
     supervisor: &StreamSupervisor,
 ) {
     update_media_route(shared, actions.updated_route);
+    state.awaiting_keyframe |= actions.await_keyframe;
     if actions.new_target.is_some() || actions.client_lost {
         state.retransmit_ring.clear();
         state.on_the_way = OnTheWay::default();
@@ -2147,7 +2163,7 @@ async fn execute_actions(
         // The managed virtual display outlives its viewer by a grace period,
         // so a quick reconnect finds it, and a start in progress finishes.
         // `second_screen::next_step` turns it off once the grace period ends.
-        if shared.second_screen_chosen() {
+        if shared.second_screen_chosen() && !shared.linux_desktop() {
             match *shared.vdd_status.lock() {
                 VddStatus::Active => info!(
                     grace_s = second_screen::RELEASE_GRACE.as_secs(),
@@ -2917,6 +2933,7 @@ mod tests {
 
     pub(super) fn loop_state() -> LoopState {
         LoopState {
+            awaiting_keyframe: true,
             tablet_display: None,
             tablet_gate: Default::default(),
             on_the_way: OnTheWay::default(),

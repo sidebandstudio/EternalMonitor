@@ -21,16 +21,18 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 LANGUAGES = ("en", "es", "ar", "zh-Hans", "hi", "ru", "ja", "pt-BR", "fr", "de", "ko")
 KINDS = ("new", "better", "fixed")
-APPS = ("windows", "mac", "ipad", "iphone")
+APPS = ("windows", "mac", "linux", "ipad", "iphone")
 # What each app can draw, and where it can lead.
 SCENES = {
     "windows": {"desk", "fix", "iphone", "buttons", "cable"},
+    "linux": {"desk", "fix", "iphone", "buttons", "cable"},
     "mac": {"desk", "iphone", "buttons", "cable"},
     "ipad": {"bar", "text", "pen", "buttons", "fingers", "auto"},
     "iphone": {"bar", "text", "buttons", "fingers", "auto"},
 }
 PLACES = {
     "windows": {"home", "connect", "fix", "buttons"},
+    "linux": {"home", "connect", "fix", "buttons"},
     "mac": {"home", "connect", "buttons"},
     "ipad": set(),
     "iphone": set(),

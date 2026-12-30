@@ -85,6 +85,31 @@ pub fn advertise_service(
         }
     };
 
+    #[cfg(target_os = "linux")]
+    {
+        // NetworkScanner resolves IPv4 and the host binds an IPv4 socket.
+        // Never let an IPv6-only or loopback response win the lookup.
+        use mdns_sd::IfKind;
+        if let Err(error) = mdns.disable_interface(vec![IfKind::IPv6, IfKind::LoopbackV4]) {
+            warn!(%error, "Could not limit Linux discovery to IPv4 network interfaces");
+        }
+        if let Ok(events) = mdns.monitor() {
+            thread::spawn(move || {
+                while let Ok(event) = events.recv() {
+                    match event {
+                        mdns_sd::DaemonEvent::Announce(..) | mdns_sd::DaemonEvent::Respond(_) => {
+                            PIPELINE_STATS.lock().mdns_active = true;
+                        }
+                        mdns_sd::DaemonEvent::Error(error) => {
+                            warn!(%error, "Linux discovery error");
+                            PIPELINE_STATS.lock().mdns_active = false;
+                        }
+                        _ => (),
+                    }
+                }
+            });
+        }
+    }
     let (host, instance_name) = announced_names();
     let host_fqdn = format!("{host}.local.");
 
@@ -98,6 +123,10 @@ pub fn advertise_service(
         computer.proto(),
     )?;
 
+    #[cfg(target_os = "linux")]
+    let mut last_bind = computer.bound();
+    #[cfg(target_os = "linux")]
+    let service_info = for_bind(service_info, last_bind);
     let full_name = service_info.get_fullname().to_string();
     let initial_addrs: Vec<_> = service_info.get_addresses().iter().copied().collect();
     info!(
@@ -106,25 +135,29 @@ pub fn advertise_service(
         host = %host,
         instance = %instance_name,
         addrs = ?initial_addrs,
-        "mDNS service registering — advertising on all non-loopback addresses"
+        "mDNS service registering"
     );
     if let Err(e) = mdns.register(service_info) {
         error!(error = %e, "Failed to register mDNS service");
         return None;
     }
-    info!("mDNS service registered — iPad can now discover this host");
-    PIPELINE_STATS.lock().mdns_active = true;
+    info!("mDNS service registered");
+    #[cfg(not(target_os = "linux"))]
+    {
+        PIPELINE_STATS.lock().mdns_active = true;
+    }
     watch_browsers(on_browse);
     *computer.mdns.lock() = Some(mdns.clone());
 
     let mdns_clone = mdns.clone();
     let host_fqdn_for_thread = host_fqdn.clone();
     let instance_for_thread = instance_name.clone();
-    let _ = full_name; // fullname only mattered for the old unregister cycle
+    #[cfg(not(target_os = "linux"))]
+    let _ = full_name;
     let mut log = ReAdvertLog::default();
     thread::spawn(move || loop {
         if computer.wait_for_change(&mut names_seen, RE_ADVERT_INTERVAL) {
-            info!("mDNS announces this computer's new name");
+            info!("Refreshing mDNS announcement");
         }
         let Some(info) = build_service_info(
             port,
@@ -135,6 +168,17 @@ pub fn advertise_service(
         ) else {
             warn!("mDNS re-advertisement: failed to rebuild ServiceInfo");
             continue;
+        };
+        #[cfg(target_os = "linux")]
+        let info = {
+            let bound = computer.bound();
+            if bound != last_bind {
+                // Retire stale answers only when the binding changes.
+                PIPELINE_STATS.lock().mdns_active = false;
+                let _ = mdns_clone.unregister(&full_name);
+                last_bind = bound;
+            }
+            for_bind(info, bound)
         };
         let addrs: Vec<_> = info.get_addresses().iter().copied().collect();
         // Plain upsert: the service stays continuously advertised (addresses
@@ -150,6 +194,18 @@ pub fn advertise_service(
     });
 
     Some(mdns)
+}
+
+#[cfg(target_os = "linux")]
+fn for_bind(mut service: ServiceInfo, ip: std::net::Ipv4Addr) -> ServiceInfo {
+    use mdns_sd::IfKind;
+    let interface = if ip.is_unspecified() {
+        IfKind::IPv4
+    } else {
+        IfKind::Addr(ip.into())
+    };
+    service.set_interfaces(vec![interface]);
+    service
 }
 
 /// Calls `on_browse` on a thread of its own each time a device that isn't

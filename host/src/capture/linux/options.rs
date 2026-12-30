@@ -27,13 +27,14 @@ impl FromStr for Size {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Options {
     pub extend: Option<Size>,
     pub output: Option<String>,
     pub tablet: bool,
     pub input: bool,
     pub pen: bool,
+    pub ease_crossing: bool,
     pub sound: bool,
     pub hevc: bool,
     pub deck: bool,
@@ -49,6 +50,7 @@ impl Default for Options {
             tablet: false,
             input: false,
             pen: false,
+            ease_crossing: false,
             sound: false,
             hevc: false,
             deck: false,
@@ -58,13 +60,14 @@ impl Default for Options {
     }
 }
 
-pub const HELP: &str = "eternal-host --mirror | --extend | --tablet
+pub const HELP: &str =
+    "eternal-host [--gui]     Open EternalMonitor\neternal-host --mirror | --extend | --tablet
   --size WIDTHxHEIGHT  Second display size (default 1920x1080)
   --output NAME        One X11 monitor instead of the full desktop
   --fps 30|60|90|120   Capture rate
   --input              Allow touch, mouse and keyboard
+  --ease-crossing      Cross unequal screen edges in Second Screen (requires --input)
   --pen                Enable pressure and tilt via /dev/uinput
-  --gui                Open the Linux control window instead of starting a stream
   --hevc               Prefer H.265 when both ends support it
   --sound              Share the audio output
   --deck               Enable Deck actions
@@ -72,6 +75,17 @@ pub const HELP: &str = "eternal-host --mirror | --extend | --tablet
 Press Ctrl+C to stop. On X11 --mirror includes all monitors by default.";
 
 impl Options {
+    pub fn target(&self) -> crate::control::CaptureTarget {
+        use crate::control::CaptureTarget;
+        if self.extend.is_some() {
+            CaptureTarget::VirtualExtended
+        } else if let Some(output) = &self.output {
+            CaptureTarget::Output(output.clone())
+        } else {
+            CaptureTarget::PrimaryAuto
+        }
+    }
+
     pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Self, String> {
         let mut o = Self::default();
         match args.next().as_deref() {
@@ -106,11 +120,15 @@ impl Options {
                 "--input" if !o.tablet => o.input = true,
                 "--hevc" if !o.tablet => o.hevc = true,
                 "--pen" => o.pen = true,
+                "--ease-crossing" if o.extend.is_some() => o.ease_crossing = true,
                 "--sound" if !o.tablet => o.sound = true,
                 "--camera" => o.camera = true,
                 "--deck" => o.deck = true,
                 _ => return Err(format!("Unknown or incompatible option {arg}\n{HELP}")),
             }
+        }
+        if o.ease_crossing && !o.input {
+            return Err("Use --input with --ease-crossing".into());
         }
         Ok(o)
     }

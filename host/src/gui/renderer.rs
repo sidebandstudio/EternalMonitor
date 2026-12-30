@@ -158,6 +158,8 @@ pub struct Status {
     /// The chosen backend failed to start the window before, so the
     /// automatic choice draws it.
     pub chosen_failed: bool,
+    /// No available adapter can fulfil this request.
+    pub unavailable: bool,
     /// Crash avoidance set a backend aside after a launch that never showed
     /// its window.
     pub avoiding: bool,
@@ -231,6 +233,8 @@ impl Plan {
             WindowDrawing::Dx12 => Some(Plan::Dx12),
             WindowDrawing::Vulkan => Some(Plan::Vulkan),
             WindowDrawing::Warp => Some(Plan::Warp),
+            #[cfg(target_os = "linux")]
+            WindowDrawing::OpenGl | WindowDrawing::Software => None,
         }
     }
 
@@ -1071,7 +1075,20 @@ fn select(
         .filter(|adapter| plan != Plan::Warp || adapter.get_info().device_type == DeviceType::Cpu)
         .collect();
     let (candidates, gpus) = describe(&usable, history);
-    let picked = pick(&candidates)
+    #[cfg(target_os = "linux")]
+    let preferred = status()
+        .filter(|s| !s.from_env)
+        .map_or(WindowDrawing::Automatic, |s| s.choice);
+    #[cfg(target_os = "linux")]
+    let picked = {
+        let (index, fallback) =
+            linux_card(&candidates, preferred, crate::gpu::linux::selected_pci());
+        update_status(|s| s.unavailable = fallback);
+        index
+    };
+    #[cfg(not(target_os = "linux"))]
+    let picked = pick(&candidates);
+    let picked = picked
         .ok_or_else(|| "No graphics adapter can draw the EternalMonitor window".to_string())?;
     let marker = |index: usize| Marker {
         gpu: gpus[index].clone(),
@@ -1104,16 +1121,67 @@ fn select(
         "Window renderer selected"
     );
     let drawing = match info.backend {
-        _ if info.device_type == DeviceType::Cpu => "the software renderer (WARP)",
+        _ if cfg!(windows) && info.device_type == DeviceType::Cpu => "the software renderer (WARP)",
         Backend::Dx12 => "DirectX 12",
         Backend::Vulkan => "Vulkan",
         Backend::Metal => "Metal",
         Backend::Gl => "OpenGL",
         other => other.to_str(),
     };
-    update_status(|status| status.backend = Some(drawing.to_string()));
+    let mut name = drawing.to_string();
+    if cfg!(target_os = "linux") && info.device_type == DeviceType::Cpu {
+        name = format!("{name} ({})", info.name);
+    }
+    update_status(|status| status.backend = Some(name));
     crate::startup::simulate_renderer_failure()?;
     Ok(adapter)
+}
+
+/// Keep other usable backends available. A saved choice must not leave
+/// someone with a blank window after a driver or desktop change.
+#[cfg(target_os = "linux")]
+fn linux_card(
+    candidates: &[Candidate],
+    drawing: WindowDrawing,
+    card: Option<(u32, u32)>,
+) -> (Option<usize>, bool) {
+    if let Some(id) = card.filter(|_| drawing != WindowDrawing::Software) {
+        let mut matching = candidates.to_vec();
+        for c in &mut matching {
+            c.avoided |=
+                (c.vendor, c.device) != id || !c.compliant || c.device_type == DeviceType::Cpu;
+        }
+        if let (Some(i), false) = linux_pick(&matching, drawing) {
+            if !matching[i].avoided {
+                return (Some(i), false);
+            }
+        }
+    }
+    linux_pick(candidates, drawing)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_pick(candidates: &[Candidate], choice: WindowDrawing) -> (Option<usize>, bool) {
+    if choice == WindowDrawing::Automatic {
+        return (pick(candidates), false);
+    }
+    let matches = |c: &Candidate| {
+        !c.avoided
+            && match choice {
+                WindowDrawing::Vulkan => c.backend == Backend::Vulkan,
+                WindowDrawing::OpenGl => c.backend == Backend::Gl,
+                WindowDrawing::Software => c.device_type == DeviceType::Cpu,
+                _ => false,
+            }
+    };
+    let mut preferred = candidates.to_vec();
+    for c in &mut preferred {
+        c.avoided = !matches(c);
+    }
+    if let Some(index) = pick(&preferred).filter(|&i| !preferred[i].avoided) {
+        return (Some(index), false);
+    }
+    (pick(candidates), true)
 }
 
 /// Each adapter as [`pick`] sees it, with its GPU key.
@@ -1670,6 +1738,57 @@ mod tests {
     const NVIDIA: u32 = 0x10de;
     const AMD: u32 = 0x1002;
     const MICROSOFT: u32 = 0x1414;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_prefers_the_chosen_gpu_without_reintroducing_a_broken_driver() {
+        let mut list = [
+            on(NVIDIA, Backend::Vulkan, DeviceType::DiscreteGpu, true),
+            on(INTEL, Backend::Vulkan, DeviceType::IntegratedGpu, true),
+            on(INTEL, Backend::Gl, DeviceType::IntegratedGpu, true),
+        ];
+        let card = Some((INTEL, 0));
+        assert_eq!(
+            linux_card(&list, WindowDrawing::Automatic, card),
+            (Some(1), false)
+        );
+        assert_eq!(
+            linux_card(&list, WindowDrawing::OpenGl, card),
+            (Some(2), false)
+        );
+        list[1].avoided = true;
+        assert_eq!(
+            linux_card(&list, WindowDrawing::Vulkan, card),
+            (Some(0), false)
+        );
+        assert_eq!(
+            linux_card(&list, WindowDrawing::Automatic, card),
+            (Some(2), false)
+        );
+        assert_eq!(
+            linux_card(&list, WindowDrawing::Automatic, Some((INTEL, 33))),
+            (Some(0), false)
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_biases_the_requested_renderer_without_stranding_the_window() {
+        let mut list = [
+            candidate(Backend::Vulkan, DeviceType::DiscreteGpu, true),
+            candidate(Backend::Gl, DeviceType::IntegratedGpu, true),
+            candidate(Backend::Vulkan, DeviceType::Cpu, true),
+        ];
+        assert_eq!(linux_pick(&list, WindowDrawing::OpenGl), (Some(1), false));
+        assert_eq!(linux_pick(&list, WindowDrawing::Vulkan), (Some(0), false));
+        assert_eq!(linux_pick(&list, WindowDrawing::Software), (Some(2), false));
+        list[1].avoided = true;
+        assert_eq!(linux_pick(&list, WindowDrawing::OpenGl), (Some(0), true));
+        assert_eq!(
+            linux_pick(&list[..1], WindowDrawing::Software),
+            (Some(0), true)
+        );
+    }
 
     fn candidate(backend: Backend, device_type: DeviceType, compliant: bool) -> Candidate {
         on(NVIDIA, backend, device_type, compliant)

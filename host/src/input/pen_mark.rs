@@ -3,19 +3,23 @@
 //! where it is, and once the tip is down it steps back.
 //!
 //! The input thread only leaves the newest place here and goes on. The
-//! ring's window lives on a thread of its own (`windows_mark`), so nothing
+//! ring's window lives on a thread of its own, so nothing
 //! about it can hold up the pen.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+use super::linux_mark as native_mark;
+#[cfg(windows)]
+use super::windows_mark as native_mark;
 use super::{PenPhase, PenSample};
 
 /// The ring stays back this long after the tip lifts, so it doesn't blink
 /// between the strokes of a word.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 const LINGER: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +56,7 @@ impl Place {
         (self.pen as u64) << 56 | part(self.x) << 28 | part(self.y)
     }
 
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "linux", test))]
     fn unpack(packed: u64) -> Self {
         let part = |bits: u64| ((bits as u32) << 4) as i32 >> 4;
         Self {
@@ -95,7 +99,7 @@ impl Newest {
         self.0.swap(packed, Ordering::SeqCst) != packed
     }
 
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "linux", test))]
     pub(super) fn get(&self) -> Place {
         Place::unpack(self.0.load(Ordering::SeqCst))
     }
@@ -106,8 +110,8 @@ impl Newest {
 pub(super) struct PenMark {
     on: bool,
     newest: Arc<Newest>,
-    #[cfg(windows)]
-    window: Option<super::windows_mark::Window>,
+    #[cfg(any(windows, target_os = "linux"))]
+    window: Option<native_mark::Window>,
 }
 
 impl PenMark {
@@ -116,9 +120,9 @@ impl PenMark {
         if std::mem::replace(&mut self.on, on) == on {
             return;
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if on && self.window.is_none() {
-            self.window = super::windows_mark::Window::open(Arc::clone(&self.newest));
+            self.window = native_mark::Window::open(Arc::clone(&self.newest));
         }
         if !on {
             self.put(Place::AWAY);
@@ -138,7 +142,7 @@ impl PenMark {
 
     fn put(&self, place: Place) {
         if self.newest.put(place) {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             if let Some(window) = &self.window {
                 window.wake();
             }
@@ -160,7 +164,7 @@ impl Drop for PenMark {
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Look {
     Hidden,
@@ -170,14 +174,14 @@ pub(super) enum Look {
 }
 
 /// How the ring looks from one place of the pen to the next.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 #[derive(Debug, Default)]
 pub(super) struct Ring {
     /// When the tip was last seen on the glass.
     touched: Option<Instant>,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 impl Ring {
     /// How it looks now, and when to ask again though the pen says nothing.
     pub(super) fn look(&mut self, pen: Pen, now: Instant) -> (Look, Option<Instant>) {
@@ -202,7 +206,7 @@ impl Ring {
 }
 
 /// What the ring's window has to do next.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Step {
     Nothing,
@@ -215,7 +219,7 @@ pub(super) enum Step {
 }
 
 /// What the ring's window showed last.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 #[derive(Debug, Default)]
 pub(super) struct Shown {
     /// `None` while nobody knows, before the first step and after a refusal.
@@ -224,7 +228,7 @@ pub(super) struct Shown {
     pub dpi: u32,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 impl Shown {
     pub(super) fn step(&mut self, look: Look, at: (i32, i32), dpi: u32) -> Step {
         let before = self.look.replace(look);
@@ -247,24 +251,24 @@ impl Shown {
         }
     }
 
-    /// Windows refused a step: the next one starts afresh.
+    /// The desktop refused a step: the next one starts afresh.
     pub(super) fn forget(&mut self) {
         self.look = None;
     }
 }
 
 /// The ring's radius and the width of its line, in pixels at 96 dpi.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 const RADIUS: f32 = 17.0;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 const LINE: f32 = 2.0;
 /// The dark edge on either side of the line, for white paper.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 const EDGE: f32 = 1.5;
 
 /// The side of the ring's square picture at `dpi`: odd, so that one pixel is
 /// its middle.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub(super) fn side(dpi: u32) -> i32 {
     let half = (RADIUS + LINE / 2.0 + EDGE + 1.0) * dpi as f32 / 96.0;
     half.ceil() as i32 * 2 + 1
@@ -272,7 +276,7 @@ pub(super) fn side(dpi: u32) -> i32 {
 
 /// The ring's picture, row by row: blue, green, red and alpha, the colours
 /// already multiplied by it, as Windows takes them.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub(super) fn picture(dpi: u32) -> Vec<[u8; 4]> {
     const BGR: [f32; 3] = [71.0, 255.0, 232.0];
     let (side, scale) = (side(dpi), dpi as f32 / 96.0);

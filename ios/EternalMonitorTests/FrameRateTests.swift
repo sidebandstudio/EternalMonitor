@@ -5,9 +5,10 @@ import XCTest
 @MainActor
 final class FrameRateTests: XCTestCase {
     override func setUp() async throws {
-        let saved = ["targetFPS", "allowUSB", "drawingMode"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+        let saved = ["targetFPS", "allowUSB", "drawingMode", "onlyDeck"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
         UserDefaults.standard.set(false, forKey: "allowUSB")
         UserDefaults.standard.set(false, forKey: "drawingMode")
+        UserDefaults.standard.set(false, forKey: "onlyDeck")
         UserDefaults.standard.removeObject(forKey: "targetFPS")
         addTeardownBlock { @MainActor in
             for (key, value) in saved { UserDefaults.standard.set(value, forKey: key) }

@@ -8,33 +8,89 @@ use ashpd::desktop::{
 };
 use futures_util::StreamExt;
 use std::{
-    os::fd::{AsRawFd, OwnedFd},
-    sync::Arc,
+    os::fd::OwnedFd,
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
 pub(crate) struct Remote {
     pub api: RemoteDesktop<'static>,
-    pub session: Session<'static, RemoteDesktop<'static>>,
+    pub session: Arc<Session<'static, RemoteDesktop<'static>>>,
     pub node: u32,
     pub size: Option<(i32, i32)>,
     pub touch: bool,
+    pub keyboard: bool,
     pub runtime: tokio::runtime::Handle,
-    mapping: Option<String>,
+    pub separate: bool,
     pub eis: std::sync::OnceLock<crate::input::linux::Eis>,
 }
 
-enum Grant {
-    Screen(Session<'static, Screencast<'static>>),
-    Controls(Arc<Remote>),
+struct Source {
+    node: u32,
+    position: Option<(i32, i32)>,
+    size: Option<(i32, i32)>,
+    mapping: Option<String>,
+    remote: Option<OwnedFd>,
+    metadata: bool,
+}
+impl Source {
+    fn new(screen: &Stream, remote: OwnedFd, cursor: CursorMode) -> Self {
+        Self {
+            node: screen.pipe_wire_node_id(),
+            position: screen.position(),
+            size: screen.size().filter(|&(w, h)| w > 0 && h > 0),
+            mapping: screen
+                .mapping_id()
+                .filter(|m| !m.is_empty())
+                .map(str::to_owned),
+            remote: Some(remote),
+            metadata: cursor == CursorMode::Metadata,
+        }
+    }
 }
 
 pub(super) struct Portal {
-    runtime: tokio::runtime::Runtime,
-    grant: Option<Grant>,
-    pub closed: tokio::task::JoinHandle<()>,
-    remote: OwnedFd,
-    node: u32,
+    pub(super) runtime: &'static tokio::runtime::Runtime,
+    grants: Grants,
+    source: Source,
+}
+
+// ashpd shares its D-Bus connection for the lifetime of the process.
+// Dropping the executor that services it after one session prevents the
+// next viewer from even opening the chooser. Only the executor is shared.
+pub(crate) fn runtime() -> Result<&'static tokio::runtime::Runtime, Error> {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    if let Some(runtime) = RUNTIME.get() {
+        return Ok(runtime);
+    }
+    let bus = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .thread_name("Desktop portal")
+        .enable_all()
+        .build()?;
+    Ok(RUNTIME.get_or_init(|| bus))
+}
+
+#[derive(Default)]
+struct Grants {
+    screen: Option<Session<'static, Screencast<'static>>>,
+    pending: Option<Session<'static, RemoteDesktop<'static>>>,
+    controls: Option<Arc<Remote>>,
+    closed: Vec<tokio::task::JoinHandle<()>>,
+}
+
+async fn wait_for<T>(
+    request: impl std::future::Future<Output = Result<T, Error>>,
+    current: impl Fn() -> bool,
+) -> Result<T, Error> {
+    tokio::pin!(request);
+    let mut poll = tokio::time::interval(Duration::from_millis(50));
+    loop {
+        tokio::select! {
+            result=&mut request=>return result,
+            _=poll.tick()=>if !current(){return Err("Viewer left during display selection".into());}
+        }
+    }
 }
 
 fn one(streams: &[Stream], kind: SourceType) -> Result<&Stream, Error> {
@@ -47,164 +103,369 @@ fn one(streams: &[Stream], kind: SourceType) -> Result<&Stream, Error> {
     Ok(screen)
 }
 
-impl Portal {
-    pub fn choose(options: &Options) -> Result<Self, Error> {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()?;
-        let (grant, closed, remote, node) = runtime.block_on(async {
-            let portal = Screencast::new().await?;
-            let kind = if options.extend.is_some() {
-                SourceType::Virtual
-            } else {
-                SourceType::Monitor
-            };
-            if !portal.available_source_types().await?.contains(kind) {
-                return Err::<_, Error>(
-                    "This desktop cannot share the requested display. Extension requires a portal with Virtual support.".into(),
-                );
-            }
-            let cursor = if portal.available_cursor_modes().await?.contains(CursorMode::Embedded) {
-                CursorMode::Embedded
-            } else {
-                CursorMode::Hidden
-            };
-            if options.input {
-                let api = RemoteDesktop::new().await?;
-                let session = api.create_session().await?;
-                let mut closed = session.receive_closed().await?;
-                let needed = DeviceType::Keyboard | DeviceType::Pointer;
-                let types = api.available_device_types().await? & (needed | DeviceType::Touchscreen);
-                if !types.contains(needed) {
-                    return Err("The desktop portal cannot provide keyboard and pointer input.".into());
-                }
-                api.select_devices(&session, types, None, PersistMode::DoNot)
-                    .await?.response()?;
-                portal.select_sources(&session, cursor, kind.into(), false, None, PersistMode::DoNot)
-                    .await?.response()?;
-                let granted = api.start(&session, None).await?.response()?;
-                if !granted.devices().contains(needed) {
-                    return Err("Keyboard and pointer permission are required for input".into());
-                }
-                let screen = one(granted.streams().unwrap_or_default(), kind)?;
-                let node = screen.pipe_wire_node_id();
-                let size = screen.size().filter(|&(w,h)| w > 0 && h > 0);
-                let mapping = if size.is_none() && options.extend.is_some() {
-                    screen.mapping_id().map(str::to_owned)
-                } else {
-                    None
-                };
-                let fd = portal.open_pipe_wire_remote(&session).await?;
-                let grant = Grant::Controls(Arc::new(Remote {
-                    api, session, node,
-                    size, mapping, eis: Default::default(),
-                    touch: granted.devices().contains(DeviceType::Touchscreen),
-                    runtime: tokio::runtime::Handle::current(),
-                }));
-                let closed = tokio::spawn(async move { closed.next().await; });
-                return Ok((grant, closed, fd, node));
-            }
-            let session = portal.create_session().await?;
-            let mut closed = session.receive_closed().await?;
-            portal.select_sources(&session, cursor, kind.into(), false, None, PersistMode::DoNot)
-                .await?.response()?;
-            let selection = portal.start(&session, None).await?.response()?;
-            let node = one(selection.streams(), kind)?.pipe_wire_node_id();
-            let fd = portal.open_pipe_wire_remote(&session).await?;
-            let closed = tokio::spawn(async move { closed.next().await; });
-            Ok((Grant::Screen(session), closed, fd, node))
-        })?;
-        Ok(Self {
-            runtime,
-            grant: Some(grant),
-            closed,
-            remote,
-            node,
-        })
-    }
-    pub fn controls(&self) -> Option<std::sync::Weak<Remote>> {
-        match self.grant.as_ref()? {
-            Grant::Controls(r) => Some(Arc::downgrade(r)),
-            _ => None,
+impl Grants {
+    // Run this in the runtime, even after a cancelled request. Dropping
+    // a proxy itself schedules D-Bus work.
+    async fn close(&mut self) {
+        for watch in self.closed.drain(..) {
+            watch.abort();
+        }
+        let within = Duration::from_secs(1);
+        if let Some(r) = self.controls.take() {
+            // Retire the stream's EIS devices while their logical monitor
+            // still exists. The input channel only holds a weak reference.
+            let session = Arc::clone(&r.session);
+            drop(r);
+            let _ = tokio::time::timeout(within, session.close()).await;
+        }
+        if let Some(s) = self.pending.take() {
+            let _ = tokio::time::timeout(within, s.close()).await;
+        }
+        if let Some(s) = self.screen.take() {
+            let _ = tokio::time::timeout(within, s.close()).await;
         }
     }
-    pub fn prepare_input(&self, pixels: (u32, u32)) -> Result<(), Error> {
+
+    async fn request(&mut self, options: &Options) -> Result<Source, Error> {
+        let portal = Screencast::new().await?;
+        let kind = if options.extend.is_some() {
+            SourceType::Virtual
+        } else {
+            SourceType::Monitor
+        };
+        // Plasma 6.3 offers New Virtual Output only in ScreenCast's picker.
+        // Combined RemoteDesktop would share the whole workspace.
+        let available = portal.available_source_types().await?;
+        let separate = kind == SourceType::Virtual
+            && super::kde()
+            && !available.contains(kind)
+            && available.contains(SourceType::Monitor);
+        if !available.contains(kind) && !separate {
+            return Err::<_, Error>(
+                    "This desktop cannot share the requested display. Extension requires a portal with Virtual support.".into(),
+                );
+        }
+        let modes = portal.available_cursor_modes().await?;
+        let cursor = if modes.contains(CursorMode::Metadata) {
+            CursorMode::Metadata
+        } else if modes.contains(CursorMode::Embedded) {
+            CursorMode::Embedded
+        } else {
+            CursorMode::Hidden
+        };
+        let mut source = None;
+        let interactive = options.input || options.pen;
+        if separate || !interactive {
+            let asked = if separate { SourceType::Monitor } else { kind };
+            if separate {
+                eprintln!("For Second Screen, choose New Virtual Output in the KDE picker.");
+            }
+            let session = self.screen.insert(portal.create_session().await?);
+            let mut watch = session.receive_closed().await?;
+            self.closed.push(tokio::spawn(async move {
+                watch.next().await;
+            }));
+            portal
+                .select_sources(
+                    session,
+                    cursor,
+                    asked.into(),
+                    false,
+                    None,
+                    PersistMode::DoNot,
+                )
+                .await?
+                .response()?;
+            let selection = portal.start(session, None).await?.response()?;
+            let chosen = if separate {
+                let [selected] = selection.streams() else {
+                    return Err("Choose just New Virtual Output in KDE.".into());
+                };
+                selected
+            } else {
+                one(selection.streams(), kind)?
+            };
+            source = Some(Source::new(
+                chosen,
+                portal.open_pipe_wire_remote(session).await?,
+                cursor,
+            ));
+        }
+        if interactive {
+            let api = RemoteDesktop::new().await?;
+            let session = self.pending.insert(api.create_session().await?);
+            let mut watch = session.receive_closed().await?;
+            self.closed.push(tokio::spawn(async move {
+                watch.next().await;
+            }));
+            // A Pencil needs absolute pointer motion on its display
+            // even on a desktop where the tablet cursor is separate.
+            let needed = if options.input {
+                DeviceType::Keyboard | DeviceType::Pointer
+            } else {
+                DeviceType::Pointer.into()
+            };
+            let requested = if options.input {
+                needed | DeviceType::Touchscreen
+            } else {
+                needed
+            };
+            let types = api.available_device_types().await? & requested;
+            if !types.contains(needed) {
+                return Err("The desktop portal cannot provide the requested input.".into());
+            }
+            api.select_devices(session, types, None, PersistMode::DoNot)
+                .await?
+                .response()?;
+            if !separate {
+                portal
+                    .select_sources(
+                        session,
+                        cursor,
+                        kind.into(),
+                        false,
+                        None,
+                        PersistMode::DoNot,
+                    )
+                    .await?
+                    .response()?;
+            }
+            let granted = api.start(session, None).await?.response()?;
+            if !granted.devices().contains(needed) {
+                return Err("The desktop did not grant the requested input permissions".into());
+            }
+            if !separate {
+                let stream = one(granted.streams().unwrap_or_default(), kind)?;
+                source = Some(Source::new(
+                    stream,
+                    portal.open_pipe_wire_remote(session).await?,
+                    cursor,
+                ));
+            }
+            let selected = source.as_ref().ok_or("No stream was selected")?;
+            self.controls = Some(Arc::new(Remote {
+                api,
+                session: Arc::new(self.pending.take().ok_or("Missing input grant")?),
+                node: selected.node,
+                size: selected.size,
+                separate,
+                eis: Default::default(),
+                keyboard: options.input,
+                touch: options.input && granted.devices().contains(DeviceType::Touchscreen),
+                runtime: tokio::runtime::Handle::current(),
+            }));
+        }
+        source.ok_or_else(|| "No screen was shared".into())
+    }
+}
+
+/// A buttons-only device has no screen session to borrow. The first
+/// press asks for keyboard access. It is never queued across a prompt.
+pub(crate) struct Shortcuts {
+    pub session: u32,
+    grant: tokio::sync::watch::Receiver<Option<std::sync::Weak<Remote>>>,
+}
+
+impl Shortcuts {
+    pub fn ask(
+        session: u32,
+        current: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Result<Self, Error> {
+        let (send, grant) = tokio::sync::watch::channel(None);
+        runtime()?.spawn(async move {
+            let mut grants = Grants::default();
+            let live = || !send.is_closed() && current();
+            if !live() {
+                return;
+            }
+            match wait_for(grants.keyboard(), live).await {
+                Ok(()) => {
+                    if let Some(remote) = &grants.controls {
+                        let _ = send.send(Some(Arc::downgrade(remote)));
+                    }
+                    while live() && !grants.closed.iter().any(|watch| watch.is_finished()) {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                    let _ = send.send(None);
+                }
+                Err(error) => tracing::debug!(%error, "Keyboard access ended"),
+            }
+            grants.close().await;
+        });
+        Ok(Self { session, grant })
+    }
+
+    pub fn ended(&self) -> bool {
+        self.grant.has_changed().is_err()
+    }
+
+    pub fn target(&self) -> Option<crate::input::linux::Target> {
+        self.grant
+            .borrow()
+            .clone()
+            .map(crate::input::linux::Target::Portal)
+    }
+}
+
+impl Grants {
+    async fn keyboard(&mut self) -> Result<(), Error> {
+        let api = RemoteDesktop::new().await?;
+        let session = self.pending.insert(api.create_session().await?);
+        let mut watch = session.receive_closed().await?;
+        self.closed.push(tokio::spawn(async move {
+            watch.next().await;
+        }));
+        api.select_devices(
+            session,
+            DeviceType::Keyboard.into(),
+            None,
+            PersistMode::DoNot,
+        )
+        .await?
+        .response()?;
+        let granted = api.start(session, None).await?.response()?;
+        if !granted.devices().contains(DeviceType::Keyboard) {
+            return Err("No keyboard permission".into());
+        }
+        let remote = self.controls.insert(Arc::new(Remote {
+            api,
+            session: Arc::new(self.pending.take().ok_or("Missing keyboard grant")?),
+            node: 0,
+            size: None,
+            touch: false,
+            keyboard: true,
+            separate: false,
+            eis: Default::default(),
+            runtime: tokio::runtime::Handle::current(),
+        }));
+        // Some portals support only the older keyboard notification API.
+        match tokio::time::timeout(
+            Duration::from_secs(5),
+            crate::input::linux::Eis::keyboard(remote),
+        )
+        .await?
+        {
+            Ok(eis) => {
+                let _ = remote.eis.set(eis);
+            }
+            Err(error) => tracing::debug!(%error,"Using keyboard notifications"),
+        }
+        Ok(())
+    }
+}
+
+impl Portal {
+    pub fn choose(options: &Options, current: impl Fn() -> bool) -> Result<Self, Error> {
+        let runtime = runtime()?;
+        let mut grants = Grants::default();
+        let result = runtime.block_on(wait_for(grants.request(options), current));
+        if result.is_err() {
+            runtime.block_on(grants.close());
+        }
+        Ok(Self {
+            runtime,
+            grants,
+            source: result?,
+        })
+    }
+    pub fn ended(&self) -> bool {
+        self.grants.closed.iter().any(|watch| watch.is_finished())
+    }
+    pub fn position(&self) -> Option<(i32, i32)> {
+        self.source.position
+    }
+    pub fn mapping(&self) -> Option<&str> {
+        self.source.mapping.as_deref()
+    }
+    pub fn controls(&self) -> Option<std::sync::Weak<Remote>> {
+        self.grants.controls.as_ref().map(Arc::downgrade)
+    }
+    pub fn prepare_input(
+        &self,
+        pixels: (u32, u32),
+        region: Option<crate::input::CaptureGeometry>,
+        current: impl Fn() -> bool,
+    ) -> Result<(), Error> {
         // The virtual monitor is only created once PipeWire has negotiated
         // a size. Earlier, there is no absolute input region to bind to.
-        if let Some(Grant::Controls(remote)) = &self.grant {
-            if let Some(mapping) = &remote.mapping {
-                let input = self.runtime.block_on(async {
-                    tokio::time::timeout(
-                        Duration::from_secs(6),
-                        crate::input::linux::Eis::connect(remote, mapping, pixels),
-                    )
-                    .await
-                    .map_err(|_| "The desktop did not provide input for the virtual monitor")?
-                })?;
-                remote
-                    .eis
-                    .set(input)
-                    .map_err(|_| "Input already connected")?;
+        if let Some(remote) = &self.grants.controls {
+            if remote.separate || self.mapping().is_some() {
+                // Prefer the compositor's stream-specific absolute input
+                // region. A sized stream also supports the legacy portal API
+                // when the desktop doesn't implement ConnectToEIS.
+                let input = self.runtime.block_on(wait_for(
+                    async {
+                        tokio::time::timeout(
+                            Duration::from_secs(6),
+                            crate::input::linux::Eis::connect(
+                                remote,
+                                self.mapping(),
+                                region,
+                                pixels,
+                            ),
+                        )
+                        .await
+                        .map_err(|_| "The desktop did not provide input for the virtual monitor")?
+                    },
+                    current,
+                ));
+                match input {
+                    Ok(input) => remote
+                        .eis
+                        .set(input)
+                        .map_err(|_| "Input already connected")?,
+                    Err(error) if remote.size.is_some() && !remote.separate => {
+                        tracing::debug!(%error, "Using the portal's absolute input stream");
+                    }
+                    Err(error) => return Err(error),
+                }
             }
         }
         Ok(())
     }
-    pub fn source(&self, options: &Options) -> String {
-        let caps = options
-            .extend
-            .map(|s| format!(" ! {}", virtual_caps(s)))
-            .unwrap_or_default();
-        format!(
-            "pipewiresrc fd={} path={} always-copy=true{caps}",
-            self.remote.as_raw_fd(),
-            self.node
+    pub fn retarget(
+        &self,
+        area: crate::input::CaptureGeometry,
+        region: Option<crate::input::CaptureGeometry>,
+    ) {
+        if let Some(eis) = self.grants.controls.as_ref().and_then(|r| r.eis.get()) {
+            eis.retarget((area.width, area.height), region);
+        }
+    }
+
+    pub fn reader(&mut self, options: &Options) -> Result<super::pipewire::Reader, Error> {
+        super::pipewire::Reader::new(
+            self.source
+                .remote
+                .take()
+                .ok_or("PipeWire remote already in use")?,
+            self.source.node,
+            self.source.metadata,
+            options.extend.filter(|_| !super::kde()),
         )
     }
 }
 
-fn virtual_caps(size: super::Size) -> String {
-    // Mutter advertises a variable framerate (0/1) with a separate
-    // maximum. Let PipeWire negotiate it and pace frames in the host.
-    format!("video/x-raw,width={},height={}", size.width, size.height)
-}
-
 impl Drop for Portal {
     fn drop(&mut self) {
-        // Even dropping a proxy schedules D-Bus work.
-        if let Some(grant) = self.grant.take() {
-            self.runtime.block_on(async move {
-                let _ = tokio::time::timeout(Duration::from_secs(1), async {
-                    match &grant {
-                        Grant::Screen(s) => s.close().await,
-                        Grant::Controls(r) => r.session.close().await,
-                    }
-                })
-                .await;
-            });
-        }
+        self.runtime.block_on(self.grants.close());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gstreamer_app::gst;
 
     #[test]
-    fn virtual_display_accepts_variable_rate_but_keeps_the_requested_size() {
-        gst::init().unwrap();
-        let requested: gst::Caps = virtual_caps("960x540".parse().unwrap()).parse().unwrap();
-        let offered = |width: i32, fps: i32| {
-            gst::Caps::builder("video/x-raw")
-                .field("format", "BGRx")
-                .field("width", width)
-                .field("height", 540i32)
-                .field("framerate", gst::Fraction::new(fps, 1))
-                .build()
-        };
-        assert!(requested.can_intersect(&offered(960, 0)));
-        assert!(requested.can_intersect(&offered(960, 60)));
-        assert!(!requested.can_intersect(&offered(1280, 0)));
+    fn the_bus_survives_a_cancelled_picker() {
+        let bus = runtime().unwrap();
+        let waiting = std::future::pending::<Result<(), Error>>();
+        assert!(bus.block_on(wait_for(waiting, || false)).is_err());
+        let next = runtime().unwrap();
+        assert!(std::ptr::eq(bus, next));
+        assert_eq!(
+            next.block_on(wait_for(async { Ok(7) }, || true)).unwrap(),
+            7
+        );
     }
 }

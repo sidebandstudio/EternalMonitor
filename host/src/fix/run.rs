@@ -410,7 +410,7 @@ fn which(problem: Problem, facts: &Facts) -> Problem {
 /// first, then what changes the least.
 fn steps(problem: Problem, facts: &Facts) -> Vec<Step> {
     use Step::*;
-    match problem {
+    let mut order = match problem {
         Problem::Reach | Problem::Unsure => vec![Running, Apps, Network, Firewall],
         Problem::Cable => vec![Running, Plugged, OnCable],
         Problem::SecondScreen => vec![Running, Driver, StartAgain, SmallerSize, OtherCard],
@@ -427,7 +427,11 @@ fn steps(problem: Problem, facts: &Facts) -> Vec<Step> {
             OtherEncoder,
             OtherCard,
         ],
+    };
+    if facts.linux.is_some() {
+        order.retain(|step| *step != OtherCard);
     }
+    order
 }
 
 /// An iPad that shows none of its pictures needs them in another format next,
@@ -441,17 +445,20 @@ fn other_format_first(steps: &mut Vec<Step>, at: usize) {
     steps.extend(ahead.into_iter().filter(left));
 }
 
-fn title(step: Step, encoder: &str) -> Text {
+fn title(step: Step, encoder: &str, linux: bool) -> Text {
     say(match step {
         Step::Running => "EternalMonitor is running",
         Step::Apps => "The versions of both apps",
         Step::Network => "This PC is on a network",
+        Step::Firewall if linux => "Wi-Fi discovery",
         Step::Firewall => "Windows Firewall",
         Step::Plugged => "The cable is plugged in",
         Step::OnCable => "Your iPad on the cable",
+        Step::Driver if linux => "Virtual display",
         Step::Driver => "Second screen driver",
         Step::StartAgain => "Starting it again",
         Step::SmallerSize => "Starting it at a smaller size",
+        Step::Sharing if linux => "Desktop sharing",
         Step::Sharing => "Windows shares the screen",
         Step::Connection => "Connection to the iPad",
         Step::Restart => "Restarting the picture",
@@ -478,17 +485,19 @@ impl Run {
 
     /// The next line, for `steps[at]`.
     fn begin_line(&mut self, steps: &[Step], at: usize) {
-        let encoder = self.pc.look().encoder;
+        let facts = self.pc.look();
+        let linux = facts.linux.is_some();
+        let encoder = facts.encoder;
         let step = steps[at];
         self.show(|view| {
             view.phase = Phase::Checking;
             view.ahead = steps[at + 1..]
                 .iter()
-                .map(|&step| title(step, &encoder))
+                .map(|&step| title(step, &encoder, linux))
                 .collect();
             view.lines.push(Line {
                 step,
-                title: title(step, &encoder),
+                title: title(step, &encoder, linux),
                 note: None,
                 result: None,
             });
@@ -1008,7 +1017,7 @@ impl Run {
             view.phase = Phase::Checking;
             view.lines.push(Line {
                 step: Step::Sees,
-                title: title(Step::Sees, ""),
+                title: title(Step::Sees, "", false),
                 note: None,
                 result: Some((Mark::Open, say(sees.label()))),
             });
@@ -1021,6 +1030,9 @@ impl Run {
         self.problem = Problem::Picture;
         self.link.view.lock().problem = Problem::Picture;
         match sees {
+            Sees::Nothing if self.pc.look().linux.is_some() => {
+                vec![Step::OtherFormat, Step::OtherEncoder]
+            }
             Sees::Nothing => vec![Step::OtherFormat, Step::OtherEncoder, Step::OtherCard],
             _ => {
                 let mut steps = steps(Problem::Picture, &self.pc.look());
@@ -1236,6 +1248,32 @@ impl Run {
     }
 
     fn firewall(&mut self) -> Go<Found> {
+        if let Some(desktop) = self.look()?.linux {
+            if !desktop.advertising {
+                // Re-register the service on the current set of interfaces.
+                self.restart_stream();
+                self.wait(SOON, |f| {
+                    f.linux.is_some_and(|d| d.advertising) || f.ipad.is_some()
+                })?;
+            }
+            let facts = self.look()?;
+            if let Some(ipad) = facts.ipad {
+                return Ok(Found::Connected { usb: ipad.usb });
+            }
+            return Ok(if facts.linux.is_some_and(|d| d.advertising) {
+                you(
+                    "This PC is announcing itself",
+                    "Use the same Wi-Fi network, then try the QR code or address on the home page. If that also fails, check the streaming UDP port in your firewall and whether the router isolates devices.",
+                    Button::Home,
+                )
+            } else {
+                you(
+                    "Your iPad may not find this PC automatically",
+                    "Enter the address on the home page. For automatic discovery, check that the network allows multicast UDP on port 5353.",
+                    Button::Home,
+                )
+            });
+        }
         let (port, sure) = match self.read_firewall()? {
             Firewall::Unknown | Firewall::Unsure => return Ok(Found::Unknown),
             Firewall::Open => return Ok(Found::Fine(say("Lets your iPad in"))),
@@ -1321,6 +1359,18 @@ impl Run {
         if facts.cabled > 0 || facts.ipad.is_some_and(|ipad| ipad.usb) {
             return Ok(Found::Fine(say("Yes")));
         }
+        if let Some(desktop) = facts.linux {
+            return Ok(if desktop.usb {
+                you(
+                    "Linux doesn't see an iPad on a cable",
+                    "Connect the device with a data cable, unlock it and tap Trust if asked.",
+                    Button::Again,
+                )
+            } else {
+                you("The USB service isn't available",
+                    "Install and start usbmuxd, then reconnect your iPad. Wi-Fi works without this service.", Button::Again)
+            });
+        }
         Ok(you(
             "Windows doesn't see an iPad on a cable",
             "Plug it in and unlock it. If it is plugged in, try another cable: some only charge.",
@@ -1348,6 +1398,10 @@ impl Run {
                 say("Your cable is ready"),
                 say("If your iPad asks, tap Trust. Then open EternalMonitor on it."),
             )));
+        }
+        if facts.linux.is_some() {
+            return Ok(you("Linux can't reach your iPad over USB",
+                "Unlock the computer and the iPad. Check that usbmuxd sees the device, tap Trust and open EternalMonitor.", Button::Again));
         }
         if facts.cable == Say::GettingReady {
             return Ok(you(
@@ -1384,6 +1438,19 @@ impl Run {
                 "Connect your iPad first. The second screen starts with it.",
                 Button::Again,
             ));
+        }
+        if let Some(desktop) = facts.linux {
+            if desktop.wayland && facts.second.status == VddStatus::Attaching {
+                return Ok(you("Approve the new screen",
+                    "Choose Virtual Monitor or New Virtual Output in the desktop sharing dialog, then allow remote control if requested.", Button::Again));
+            }
+            return Ok(if desktop.sharing_failed {
+                Found::NoHelp(say("The desktop couldn't create the second screen"))
+            } else if facts.second.proven.is_some() {
+                Found::Fine(say("It is on"))
+            } else {
+                Found::Unknown
+            });
         }
         let second = facts.second;
         if lost_panel(&second) {
@@ -1452,7 +1519,7 @@ impl Run {
                 say("Move the pointer past the edge of this screen to get to it."),
             )));
         }
-        if second.problem == Some(VddProblem::NotExtended) {
+        if self.look()?.linux.is_none() && second.problem == Some(VddProblem::NotExtended) {
             self.note(say("Press Windows key + P now and choose Extend."));
         }
         let seen = self.second_screen_starts()?;
@@ -1837,6 +1904,19 @@ impl Run {
         let facts = self.look()?;
         if facts.ipad.is_none() {
             return Ok(Found::You(not_connected()));
+        }
+        if let Some(desktop) = facts.linux {
+            if desktop.sharing {
+                return Ok(Found::Fine(say("Yes")));
+            }
+            if desktop.wayland && !desktop.sharing_failed {
+                return Ok(you(
+                    "Approve screen sharing",
+                    "Choose the screen in the desktop sharing dialog and approve the request.",
+                    Button::Again,
+                ));
+            }
+            return Ok(Found::NoHelp(say("The desktop isn't sharing a picture")));
         }
         Ok(facts.block.map_or(Found::Fine(say("Yes")), blocked))
     }

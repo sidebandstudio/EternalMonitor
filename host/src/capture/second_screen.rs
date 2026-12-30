@@ -42,7 +42,9 @@ use tracing::warn;
 use crate::arrangement::Side;
 #[cfg(any(windows, test, debug_assertions))]
 use crate::arrangement::{NotMoved, Screen};
-use crate::control::{CaptureTarget, Presence, SharedControl, VddStatus};
+#[cfg(any(windows, test, debug_assertions))]
+use crate::control::CaptureTarget;
+use crate::control::{Presence, SharedControl, VddStatus};
 #[cfg(any(windows, test, debug_assertions))]
 use crate::display_scale::Scales;
 use crate::gpu_preference::AdapterId;
@@ -825,6 +827,11 @@ impl State {
 /// The transport's decision for this tick. Status before state, the order
 /// every caller locks them in.
 pub(crate) fn next_step(shared: &SharedControl, now: Instant) -> Step {
+    // Linux capture owns the portal session or RandR connector. Running
+    // the Windows worker as well marked a working display as a fallback.
+    if shared.linux_desktop() {
+        return Step::Nothing;
+    }
     note_cause(shared);
     // A tablet generation has no stream to move onto the display, even while
     // the restart that brings Second screen back is on its way.
@@ -883,6 +890,14 @@ pub(crate) fn proving(shared: &SharedControl) -> bool {
 /// while it is on.
 pub(crate) fn proven(shared: &SharedControl) -> Option<u64> {
     let active = *shared.vdd_status.lock() == VddStatus::Active;
+    // Linux declares Active only after a frame has arrived from the newly
+    // created output. Its capture thread has no Windows driver state.
+    #[cfg(target_os = "linux")]
+    if shared.linux.is_some() {
+        return (active && shared.capture_geometry.lock().is_some()).then(|| {
+            crate::supervisor::CURRENT_GENERATION.load(std::sync::atomic::Ordering::SeqCst)
+        });
+    }
     let state = shared.second_screen.lock();
     let (generation, _) = state.proven.as_ref().filter(|_| active)?;
     Some(*generation)
@@ -1088,7 +1103,7 @@ pub fn load_memory(shared: &SharedControl) {
 /// why the iPad gets the mirror, or tries again once the wait after a saved
 /// failure is over.
 pub(crate) fn note_connected(shared: &SharedControl, now: Instant) {
-    if shared.presence() == Presence::Buttons {
+    if shared.linux_desktop() || shared.presence() == Presence::Buttons {
         return;
     }
     note_cause(shared);
@@ -1834,6 +1849,9 @@ pub(super) fn request_release(shared: &SharedControl) {
 /// transport. Hand even a pending start to the same worker that owns it.
 /// A fresh Start can still claim the display before the worker turns it off.
 pub(crate) fn stream_stopped(shared: &SharedControl) {
+    if shared.linux_desktop() {
+        return;
+    }
     {
         let mut status = shared.vdd_status.lock();
         let mut state = shared.second_screen.lock();
@@ -1850,6 +1868,9 @@ pub(crate) fn stream_stopped(shared: &SharedControl) {
 
 /// Ask the worker to change the display. Returns at once.
 pub(crate) fn send(shared: &SharedControl, command: Command) {
+    if shared.linux_desktop() {
+        return;
+    }
     // End-to-end tests: the worker turns a fake display on and off.
     #[cfg(debug_assertions)]
     if let Some(display) = fake::installed(shared) {

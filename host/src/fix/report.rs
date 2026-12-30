@@ -207,7 +207,7 @@ mod tests {
             details: Details {
                 platform: Platform::Windows,
                 app_version: "0.4.0".into(),
-                windows: Some("Windows 11 24H2 (build 26100.2894)".into()),
+                os: Some("Windows 11 24H2 (build 26100.2894)".into()),
                 graphics: vec!["Test graphics".into()],
                 mode: "Second screen",
                 ipad: None,

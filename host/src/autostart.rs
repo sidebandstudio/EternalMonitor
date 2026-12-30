@@ -1,6 +1,8 @@
-//! Start-on-boot registry control and the LAN-IP fallback — the only Win32
-//! surface the GUI needs. Non-Windows builds get honest stubs so the rest of
-//! the GUI stays portable.
+//! Start at sign-in using a Windows Run entry or an XDG login entry.
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::{read_startup_registry, set_startup_registry};
 
 #[cfg(windows)]
 pub use windows_impl::{first_lan_ipv4, forget, read_startup_registry, set_startup_registry};
@@ -23,20 +25,18 @@ pub fn started_at_sign_in<T: AsRef<std::ffi::OsStr>>(args: impl IntoIterator<Ite
 pub fn refresh_at_launch(registry_on: bool, write: impl FnOnce() -> Result<(), String>) -> bool {
     if registry_on {
         if let Err(error) = write() {
-            tracing::warn!(error = %error, "Failed to refresh startup registry path on launch");
+            tracing::warn!(error = %error, "Failed to refresh sign-in path on launch");
         }
     }
     registry_on
 }
 
-/// Autostart is a Windows-only concept (HKCU Run key); the GUI hides the
-/// checkbox off-Windows and these stubs keep call sites compiling.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn read_startup_registry() -> bool {
     false
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn set_startup_registry(_enabled: bool) -> Result<(), String> {
     Err("Start on boot is only supported on Windows".to_string())
 }

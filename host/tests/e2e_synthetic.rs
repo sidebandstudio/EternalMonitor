@@ -1380,7 +1380,7 @@ struct FakeReceiver {
     msg_seq: u32,
     last_report: Instant,
     host_caps: u16,
-    advertised_fps: u16,
+    hello_ack: HelloAck,
 }
 
 impl FakeReceiver {
@@ -1513,7 +1513,7 @@ impl FakeReceiver {
             msg_seq: 1,
             last_report: Instant::now(),
             host_caps: ack.host_caps,
-            advertised_fps: ack.stream_config.fps,
+            hello_ack: ack,
         }
     }
 
@@ -2381,6 +2381,8 @@ fn a_session_ends_with_one_summary_naming_the_clients_nonce() {
     assert!(line.starts_with(&start), "{line}");
     let (os, hw) = if cfg!(target_os = "macos") {
         (" os=macos:", " hw=mac ")
+    } else if cfg!(target_os = "linux") {
+        (" os=linux:", " hw=pc ")
     } else {
         (" os=win:", " hw=pc ")
     };
@@ -3221,7 +3223,7 @@ fn videotoolbox_advertises_the_rate_it_encodes() {
     });
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut receiver = FakeReceiver::connect_full(listen_port, CAP_DECODE_H264, 0);
-        eprintln!("HELLO_ACK fps={}", receiver.advertised_fps);
+        eprintln!("HELLO_ACK fps={}", receiver.hello_ack.stream_config.fps);
         let mut announced: Vec<(&str, u16)> = Vec::new();
         let mut media_seen = 0u32;
         let mut first_media_after: Option<usize> = None;
@@ -3260,9 +3262,10 @@ fn videotoolbox_advertises_the_rate_it_encodes() {
         eprintln!("ADVERTISED {announced:?} first media after {first_media_after:?}");
         let before_media = &announced[..first_media_after.unwrap()];
         assert!(
-            receiver.advertised_fps == 60 || before_media.iter().any(|(_, fps)| *fps == 60),
+            receiver.hello_ack.stream_config.fps == 60
+                || before_media.iter().any(|(_, fps)| *fps == 60),
             "the planned 60 must be announced before media: ack {} then {before_media:?}",
-            receiver.advertised_fps
+            receiver.hello_ack.stream_config.fps
         );
         let last_heartbeat = announced
             .iter()
@@ -3525,7 +3528,7 @@ fn wait_for_tablet_mapping(receiver: &mut FakeReceiver) -> u16 {
     use eternal_wire::v2::control::{HOSTCAP_AUDIO, HOSTCAP_POINTER, HOSTCAP_TABLET};
     assert_ne!(receiver.host_caps & HOSTCAP_TABLET, 0);
     assert_eq!(receiver.host_caps & (HOSTCAP_AUDIO | HOSTCAP_POINTER), 0);
-    assert_eq!(receiver.advertised_fps, 0);
+    assert_eq!(receiver.hello_ack.stream_config.fps, 0);
     let mut datagram = [0; 2048];
     let deadline = Instant::now() + DEADLINE;
     loop {
@@ -3538,6 +3541,15 @@ fn wait_for_tablet_mapping(receiver: &mut FakeReceiver) -> u16 {
             .expect("unexpected media in tablet mode")
             .1
         {
+            // The receiver retries HELLO every 250 ms until the first reply.
+            // A delayed duplicate must match that reply, including the session,
+            // tablet capabilities and zero frame rate.
+            ControlMessage::HelloAck(ack) => {
+                assert!(
+                    ack == receiver.hello_ack,
+                    "tablet HELLO_ACK changed on retry"
+                );
+            }
             ControlMessage::Pong(_) => (),
             ControlMessage::Heartbeat(h) => {
                 let c = h.stream_config;
@@ -4332,7 +4344,7 @@ fn pairing_flow_end_to_end() {
             msg_seq: 1,
             last_report: Instant::now(),
             host_caps: paired.host_caps,
-            advertised_fps: paired.stream_config.fps,
+            hello_ack: paired.clone(),
         };
         let mut assembler = Reassembler::new();
         let origin = Instant::now();
@@ -4471,7 +4483,7 @@ fn preferred_fps_caps_the_host() {
     });
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut receiver = FakeReceiver::connect_preferred(port, CAP_DECODE_H264, 0, 30);
-        assert_eq!(receiver.advertised_fps, 30);
+        assert_eq!(receiver.hello_ack.stream_config.fps, 30);
         let mut assembler = Reassembler::new();
         let origin = Instant::now();
         let mut decoder = H264TestDecoder::new();
@@ -4538,7 +4550,7 @@ fn preferred_fps_caps_the_host() {
         assert_eq!(shared.effective_fps(), 120);
         shared.target_fps.store(30, Ordering::SeqCst);
         let mut receiver = FakeReceiver::connect_preferred(port, CAP_DECODE_H264, 0, 120);
-        assert_eq!(receiver.advertised_fps, 30);
+        assert_eq!(receiver.hello_ack.stream_config.fps, 30);
         receiver.send(&ControlMessage::Bye(ByeReason::UserDisconnect));
     }));
     shared.stop();
@@ -4604,7 +4616,7 @@ fn only_60_of_120_pictures_come(
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let caps = CAP_DECODE_H264 | if hevc { CAP_DECODE_HEVC } else { 0 };
         let mut receiver = FakeReceiver::connect_preferred(port, caps, 0, 120);
-        assert_eq!(receiver.advertised_fps, 120);
+        assert_eq!(receiver.hello_ack.stream_config.fps, 120);
         let mut buffer = [0; 2048];
         let mut told = 120;
         let mut frames = 0;

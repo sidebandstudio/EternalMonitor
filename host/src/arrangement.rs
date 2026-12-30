@@ -257,7 +257,7 @@ fn has_above_and_below(screens: &[Screen]) -> bool {
 /// Where the iPad's corner goes for `side`: against the PC screen that
 /// reaches furthest that way, centred on it, so the pointer can cross and
 /// no screen is covered.
-fn spot(screens: &[Screen], side: Side) -> Option<(i32, i32)> {
+pub(crate) fn spot(screens: &[Screen], side: Side) -> Option<(i32, i32)> {
     let ipad = screens.iter().find(|screen| screen.ipad)?;
     let own = screens.iter().filter(|screen| !screen.ipad);
     let edge = match side {
@@ -310,7 +310,7 @@ pub fn corner_for(screens: &[Screen], (width, height): (i32, i32)) -> Option<(i3
 /// they stand. Between two of them it stays against the primary's, and those
 /// beyond it follow its edge, as Windows allows neither a gap nor two
 /// screens on top of each other. `None` when that leaves either.
-fn resized(screens: &[Screen], (width, height): (i32, i32)) -> Option<Vec<Screen>> {
+pub(crate) fn resized(screens: &[Screen], (width, height): (i32, i32)) -> Option<Vec<Screen>> {
     let old = *screens.iter().find(|screen| screen.ipad)?;
     let mut ipad = Screen {
         width,
@@ -746,7 +746,7 @@ impl Desk {
         }
     }
 
-    fn moves(&self) -> u64 {
+    pub(crate) fn moves(&self) -> u64 {
         self.0.lock().moves
     }
 
@@ -785,6 +785,8 @@ impl Desk {
 /// Read the screens again, on a thread of their own: the answer can be held
 /// up while a display comes or goes.
 pub fn refresh(shared: &crate::control::SharedControl) {
+    #[cfg(target_os = "linux")]
+    crate::capture::linux::refresh(shared);
     // A window under test shows the screens it was given, not this Mac's:
     // only the app itself opens the desk.
     #[cfg(target_os = "macos")]

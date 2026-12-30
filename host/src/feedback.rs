@@ -43,7 +43,7 @@ pub struct Details {
     pub platform: Platform,
     pub app_version: String,
     /// For example "Windows 11 24H2 (build 26100.2894)".
-    pub windows: Option<String>,
+    pub os: Option<String>,
     pub graphics: Vec<String>,
     /// What the iPad is used as, in the app's English words.
     pub mode: &'static str,
@@ -68,8 +68,8 @@ impl Details {
             self.app_version,
             system(self.platform)
         )];
-        if let Some(windows) = &self.windows {
-            lines.push(format!("PC: {windows}"));
+        if let Some(os) = &self.os {
+            lines.push(format!("PC: {os}"));
         }
         if !self.graphics.is_empty() {
             lines.push(format!("Graphics: {}", self.graphics.join(", ")));
@@ -104,7 +104,11 @@ impl Details {
 
 /// What the app runs on, as its mail says it.
 fn system(platform: Platform) -> &'static str {
-    platform.says("Windows", "Mac")
+    match platform {
+        Platform::Windows => "Windows",
+        Platform::Mac => "Mac",
+        Platform::Linux => "Linux",
+    }
 }
 
 /// "EternalMonitor 0.3.2 for Windows: Problem", always with the kind and
@@ -342,7 +346,7 @@ mod tests {
         Details {
             platform: WINDOWS,
             app_version: "0.3.2".into(),
-            windows: Some("Windows 11 24H2 (build 26100.2894)".into()),
+            os: Some("Windows 11 24H2 (build 26100.2894)".into()),
             graphics: vec![
                 "NVIDIA GeForce RTX 5080".into(),
                 "AMD Radeon(TM) Graphics".into(),
@@ -420,10 +424,25 @@ mod tests {
     }
 
     #[test]
+    fn linux_feedback_identifies_the_right_system() {
+        let linux = Details {
+            platform: Platform::Linux,
+            os: Some("Linux 6.12.0 (Plasma/Wayland)".into()),
+            graphics: vec!["AMD Radeon".into()],
+            ..details()
+        };
+        let text = full_text(Platform::Linux, Kind::Problem, "Hi", Some(&linux));
+        assert!(text.contains(" for Linux: Problem\n"), "{text}");
+        assert!(text.contains("PC: Linux 6.12.0 (Plasma/Wayland)"), "{text}");
+        assert!(!text.contains("Windows"), "{text}");
+        assert!(linux.summary().contains(" for Linux · Linux 6.12.0"));
+    }
+
+    #[test]
     fn a_macs_mail_says_mac() {
         let mac = Details {
             platform: Platform::Mac,
-            windows: None,
+            os: None,
             graphics: vec!["Apple M4".into()],
             ..details()
         };
@@ -516,7 +535,7 @@ mod tests {
         let card = "NVIDIA GeForce RTX 5080 グラフィックス・アクセラレーター 拡張版 🙂🙂🙂";
         let mut huge = details();
         huge.graphics = vec![card.repeat(3); 4];
-        huge.windows = Some("Windows 11 ".to_string() + &"Ünïcödé ".repeat(40));
+        huge.os = Some("Windows 11 ".to_string() + &"Ünïcödé ".repeat(40));
         assert!(
             format!(
                 "mailto:x?body={}",

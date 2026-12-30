@@ -122,6 +122,10 @@ final class ControlChannel {
     private var lastKeyframeRequestUs: UInt64?
     /// A keyframe was assembled since the last keyframe request went out.
     private var keyframeSinceRequest = false
+    // A whole keyframe proves the path can carry video. Decoding and the
+    // main actor may both be behind the receive queue during a cold start.
+    private let receivedKeyframe = OSAllocatedUnfairLock(initialState: false)
+    var hasAssembledKeyframe: Bool { receivedKeyframe.withLock { $0 } }
 
     init(queue: DispatchQueue, nowUs: @escaping () -> UInt64 = ControlChannel.clientNowUs,
          send: @escaping (Data) -> Void) {
@@ -157,8 +161,8 @@ final class ControlChannel {
         var pairingCode: UInt32 = 0
     }
 
-    /// Begin the HELLO2 retry loop. `listenPort` is the ephemeral local port
-    /// the media stream should target.
+    /// Begin the HELLO2 retry loop. Zero requests media on the same return
+    /// path as the handshake. A separate listener can supply its own port.
     func startHandshake(listenPort: UInt16, identity: ClientIdentity) {
         queue.async { [self] in
             sessionId = 0
@@ -449,6 +453,7 @@ final class ControlChannel {
 
     /// A keyframe arrived whole: the next frame lost is a new loss.
     func noteKeyframeAssembled() {
+        receivedKeyframe.withLock { $0 = true }
         queue.async { [self] in keyframeSinceRequest = true }
     }
 
@@ -555,6 +560,7 @@ final class ControlChannel {
             hostCaps = 0
             estimator.reset()
             lastHeartbeatAtUs.withLock { $0 = 0 }
+            receivedKeyframe.withLock { $0 = false }
             clockSnapshot.withLock { $0 = ClockSnapshot() }
         }
     }

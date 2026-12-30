@@ -75,7 +75,7 @@ impl AnalyzerApp {
         step(ui, 2, now, title, |ui| self.obs_password(ui, &seen));
         step(ui, 3, now, tr("Choose your buttons"), |_| {});
         ui.add_space(4.0);
-        let versions = tr("Works with OBS 28 and later, on Windows and Mac.");
+        let versions = tr("Works with OBS 28 and later.");
         widgets::wrapped(ui, versions, muted);
     }
 

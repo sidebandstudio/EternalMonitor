@@ -217,6 +217,7 @@ final class ConnectionManager: ObservableObject {
     @Published var pcLocked = false
     /// The Mac isn't allowed to show its screen yet; its picture says so.
     @Published var macNeedsScreenRecording = false
+    @Published private(set) var linuxScreenNotice: UInt8?
     /// The PC has no display turned on, so there is nothing to capture and
     /// the picture is held. Its heartbeats say so until one comes back.
     @Published var pcNoDisplay = false
@@ -1060,15 +1061,20 @@ final class ConnectionManager: ObservableObject {
     }
     /// What the connected computer is. One that says nothing is an older PC.
     var sessionKind: Computer.Kind? {
-        hostInfo == nil ? nil : sessionHostIsMac ? .mac : .windows
+        guard let hostInfo else { return nil }
+        if hostInfo.more & HelloAck.moreLinux != 0 { return .linux }
+        return sessionHostIsMac ? .mac : .windows
     }
-    /// Touches control the computer. A Mac says when they can't.
+    /// Linux and macOS report live permissions for input and audio.
     var sessionHasControl: Bool {
-        sessionWantsInput && (!sessionHostIsMac || sessionHasKeyboard)
+        if sessionKind == .linux {
+            return sessionWantsInput && (sessionHasKeyboard || sessionHasPen) && linuxScreenNotice == nil
+        }
+        return sessionWantsInput && (!sessionHostIsMac || sessionHasKeyboard)
     }
     /// The computer's sound can come along. A Mac says when it can't.
     var sessionHasAudio: Bool {
-        !sessionHostIsMac || (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapAudio != 0
+        (!sessionHostIsMac && sessionKind != .linux) || (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapAudio != 0
     }
     var sessionHasPen: Bool {
         sessionWantsInput && (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapPen != 0
@@ -1309,7 +1315,7 @@ final class ConnectionManager: ObservableObject {
     /// picture's way.
     var screenIsSettled: Bool {
         (screen.hasHeard || !sessionChangesScreen) && modeOnItsWay == nil && !screen.isChanging(.mode) && !screen.isChanging(.turn)
-            && screenFailure == nil && !signalLost && !pcLocked && !pcNoDisplay && !macNeedsScreenRecording && pcGraphicsCard == nil
+            && screenFailure == nil && !signalLost && !pcLocked && !pcNoDisplay && !macNeedsScreenRecording && linuxScreenNotice == nil && pcGraphicsCard == nil
             && !secondScreenNeedsWindows11
     }
 
@@ -1933,6 +1939,7 @@ final class ConnectionManager: ObservableObject {
         signalLost = false
         pcLocked = false
         macNeedsScreenRecording = false
+        linuxScreenNotice = nil
         pcNoDisplay = false
         pcGraphicsCard = nil
         graphicsCardFreeAt = nil
@@ -2247,7 +2254,7 @@ final class ConnectionManager: ObservableObject {
                     self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds)
                 }
                 let seen = self.now()
-                self.keepAppleDevicesSighting(info.hostCaps & HelloAck.hostCapUSB == 0 && !self.sessionHostIsMac
+                self.keepAppleDevicesSighting(info.hostCaps & HelloAck.hostCapUSB == 0 && self.sessionKind == .windows
                     ? AppleDevicesSighting(target: pcTarget, at: seen,
                                            until: seen.addingTimeInterval(self.timing.appleDevicesNoteSeconds))
                     : nil)
@@ -2524,6 +2531,15 @@ final class ConnectionManager: ObservableObject {
                 } else {
                     self.clearRestartNotice()
                 }
+                let linuxNotice = self.sessionKind == .linux &&
+                    (heartbeat.notice == Heartbeat.noticeLinuxApproval || heartbeat.notice == Heartbeat.noticeLinuxStopped)
+                    ? heartbeat.notice : nil
+                if self.linuxScreenNotice != linuxNotice { self.linuxScreenNotice = linuxNotice }
+                // A desktop picker can stay open longer than the first-frame
+                // deadline. Only fresh approval heartbeats extend the wait.
+                if linuxNotice == Heartbeat.noticeLinuxApproval, self.state == .connecting {
+                    self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds)
+                }
                 let recordingOff = heartbeat.notice == Heartbeat.noticeScreenRecordingOff
                 if recordingOff != self.macNeedsScreenRecording {
                     self.macNeedsScreenRecording = recordingOff
@@ -2628,7 +2644,9 @@ final class ConnectionManager: ObservableObject {
         record(.info, "connection", "Client capabilities pixels=\(identity.screenPxW)x\(identity.screenPxH) refresh=\(identity.refreshHz) preferred_fps=\(identity.preferredFPS) decoder_caps=\(identity.decoderCaps) feature_caps=\(identity.featureCaps)")
         E2E.emit("E2E_HELLO w=\(identity.screenPxW) h=\(identity.screenPxH) refresh_hz=\(identity.refreshHz)")
         receiver.onListenerReady = { [weak self, weak channel] actualPort in
-            channel?.startHandshake(listenPort: actualPort, identity: identity)
+            // UDP uses one socket for control and media. A router can translate
+            // its port, so ask the host to reply to the port it actually sees.
+            channel?.startHandshake(listenPort: isUSB ? actualPort : 0, identity: identity)
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
                 self.debugState.listenerReadyPort = actualPort
@@ -3389,7 +3407,9 @@ final class ConnectionManager: ObservableObject {
     /// drops large datagrams often lets a frame's small last fragment by.
     private func advanceNoVideoFallback() {
         guard noVideoFallback != nil, state == .connecting, hostInfo != nil, !awaitingPairing, !waitingForStream,
-              let step = noVideoFallback?.next(at: ProcessInfo.processInfo.systemUptime) else { return }
+              linuxScreenNotice != Heartbeat.noticeLinuxApproval,
+              let step = noVideoFallback?.next(at: ProcessInfo.processInfo.systemUptime,
+                                               assembledKeyframe: controlChannel?.hasAssembledKeyframe == true) else { return }
         endNoVideoStep("no_video")
         switch step {
         case .smallerPackets(let size):
@@ -3420,7 +3440,8 @@ final class ConnectionManager: ObservableObject {
             self.mediaSizeKey = key
             // A picture came first, at the PC's size or after a step.
             guard self.state == .connecting else { return self.settleMediaSize() }
-            guard self.sessionMediaSize == nil, let size = NoVideoSizes.size(for: key, now: self.now()) else { return }
+            guard self.controlChannel?.hasAssembledKeyframe != true, self.sessionMediaSize == nil,
+                  let size = NoVideoSizes.size(for: key, now: self.now()) else { return }
             self.sessionMediaSize = size
             self.noVideoFallback?.skipSizes(downTo: size)
             self.controlChannel?.sendKeyframeRequest(streamEpoch: 0, lastCompleteSeq: 0, reason: .startup, maxMediaDgram: size)
@@ -4050,7 +4071,9 @@ final class ConnectionManager: ObservableObject {
     private func startOver() {
         let isUSB = mediaLink?.isUSB == true
         let target = lastTarget
-        disconnect()
+        // On a cable the PC must dial back before we can negotiate the new
+        // settings. Tell it to keep the same desktop for the replacement.
+        disconnect(isUSB ? .superseded : .userDisconnect)
         if !isUSB, let target { connect(host: target.host, port: target.port) }
     }
 
@@ -4064,10 +4087,7 @@ final class ConnectionManager: ObservableObject {
         } else if state != .disconnected {
             // Audio is negotiated in HELLO2. Enabling it after an audio-free
             // session needs a new handshake; USB's listener accepts the retry.
-            let isUSB = mediaLink?.isUSB == true
-            let target = lastTarget
-            disconnect()
-            if !isUSB, let target { connect(host: target.host, port: target.port) }
+            startOver()
         }
     }
 
@@ -4316,6 +4336,7 @@ final class ConnectionManager: ObservableObject {
         pictureRestoring = false
         pcLocked = false
         macNeedsScreenRecording = false
+        linuxScreenNotice = nil
         pcNoDisplay = false
         pcGraphicsCard = nil
         clearRestartNotice()

@@ -526,6 +526,17 @@ impl ResolutionMemory {
         self.put(device, size, How::Exact)
     }
 
+    /// An explicit per-device choice also overrides a desktop-wide preset
+    /// when the person picked the device's own first mode.
+    pub(crate) fn choose_panel(
+        &mut self,
+        device: u64,
+        modes: &[VddMode],
+        size: (u32, u32),
+    ) -> bool {
+        device != 0 && sizes(modes).contains(&size) && self.put(device, size, How::Exact)
+    }
+
     /// The scale the second screen of the iPad `device` was given in
     /// Windows' display settings, at the iPad's own pixels. `three`: the
     /// text sizes' scales there. Whether anything changed.

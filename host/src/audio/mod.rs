@@ -3,6 +3,8 @@
 pub mod encoder;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::run_router_if_requested;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(any(windows, test))]

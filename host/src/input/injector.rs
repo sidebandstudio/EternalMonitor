@@ -70,6 +70,9 @@ const START_WAIT: Duration = Duration::from_secs(1);
 
 /// What the injection thread drives: the input relay, or a test's fake.
 pub(crate) trait Sink {
+    /// Runs on this worker after the tablet gate has accepted a sample.
+    #[cfg(target_os = "linux")]
+    fn tablet(&mut self, _session_id: u32) {}
     fn relay(&mut self, session_id: u32, event: &InputEvent, output: CaptureGeometry, late: bool);
     /// Whether a tap of the Pencil stays where it began, from here on.
     fn clean_taps(&mut self, _on: bool) {}
@@ -561,7 +564,7 @@ impl InputThread {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn desktop(sink: super::linux::Desktop) -> Self {
+    pub(crate) fn desktop(sink: super::linux::Channel) -> Self {
         Self::with_sink(Limits::default(), move || sink)
     }
 
@@ -570,6 +573,14 @@ impl InputThread {
         let thread = Self::default();
         let _ = thread.shared.set(spawn(limits, sink));
         thread
+    }
+
+    /// Portal permissions arrive after HELLO, before the first tap.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn update_desktop(&self, sink: &super::linux::Channel) {
+        if let Some(shared) = self.shared.get() {
+            note_devices(shared, sink);
+        }
     }
 
     /// Input events queued so far, merged and dropped ones aside.
@@ -920,6 +931,10 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                     } else {
                         let stale = waited > shared.limits.stale_after;
                         backlog.stale += u64::from(stale && !late);
+                        #[cfg(target_os = "linux")]
+                        if monitors.is_some() {
+                            sink.tablet(session_id);
+                        }
                         sink.clean_taps(clean_taps);
                         sink.mark_pen(mark_pen);
                         sink.relay(session_id, &event, output, late || stale);

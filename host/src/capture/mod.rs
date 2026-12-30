@@ -854,6 +854,18 @@ pub fn connected_vdd_modes(
     }
     let modes =
         crate::vdd_settings::modes_for_client(info.screen_px.0, info.screen_px.1, info.refresh_hz);
+    #[cfg(target_os = "linux")]
+    let modes = if shared.linux_desktop() {
+        let mut listed = modes;
+        for preset in linux::presets() {
+            if !listed.contains(&preset) {
+                listed.push(preset);
+            }
+        }
+        listed
+    } else {
+        modes
+    };
     Some((info.device_id, turned_modes(shared, modes)))
 }
 
@@ -924,9 +936,25 @@ pub(crate) fn wanted_among(
 ) -> Option<Wanted> {
     use crate::vdd_settings::{requested_mode, sizes, text_sizes, Pick};
     let with = |chosen, scale| requested_mode(modes, chosen).map(|mode| Wanted { mode, scale });
+    #[cfg(target_os = "linux")]
+    if let Some(host) = &shared.linux {
+        let default = *host.default_size.lock();
+        if default.is_some()
+            && shared
+                .vdd_resolutions
+                .lock()
+                .choices
+                .chosen(device)
+                .is_none()
+        {
+            return with(default, Scale::Leave);
+        }
+    }
     if !shared.sharp_text.is_on() {
-        let chosen = shared.vdd_resolutions.lock().size_for(device, modes);
-        return with(chosen, Scale::Leave);
+        return with(
+            shared.vdd_resolutions.lock().size_for(device, modes),
+            Scale::Leave,
+        );
     }
     let own = sizes(modes).first().copied()?;
     let pick = shared.vdd_resolutions.lock().pick(device, modes);
@@ -1116,7 +1144,9 @@ pub fn pick_text_size(shared: &SharedControl, text: TextSize) {
     if let Some(own) = modes.first() {
         shared.sharp_text.picked((own.width, own.height));
     }
-    second_screen::settle_again(shared);
+    if !shared.linux_desktop() {
+        second_screen::settle_again(shared);
+    }
 }
 
 /// What a start does with a second screen still on from before.
@@ -1191,7 +1221,9 @@ pub fn choose_vdd_resolution(shared: &SharedControl, size: (u32, u32)) {
     };
     {
         let mut memory = shared.vdd_resolutions.lock();
-        let changed = if shared.sharp_text.is_on() {
+        let changed = if shared.linux_desktop() {
+            memory.choose_panel(device, &modes, size)
+        } else if shared.sharp_text.is_on() {
             memory.choose_exact(device, &modes, size)
         } else {
             memory.choose(device, &modes, size)
@@ -1204,7 +1236,12 @@ pub fn choose_vdd_resolution(shared: &SharedControl, size: (u32, u32)) {
             );
         }
     }
-    // On a Mac the display's owner sees the choice by itself.
+    // A size that failed before may be chosen again on the same connection.
+    #[cfg(target_os = "linux")]
+    if let Some(host) = &shared.linux {
+        host.request_size();
+        return;
+    }
     #[cfg(target_os = "macos")]
     if shared.this_mac {
         return;
@@ -2062,7 +2099,7 @@ fn run_platform_loop(
     frame_number: &mut u64,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     #[cfg(target_os = "linux")]
-    if let Some(screen) = &shared.linux_screen {
+    if let Some(screen) = &shared.linux {
         return linux::run(
             screen,
             slot,

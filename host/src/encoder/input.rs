@@ -50,6 +50,10 @@ pub(super) fn select_input(
     codec_name: &str,
     supported: &[Pixel],
 ) -> Result<Pixel, &'static str> {
+    #[cfg(target_os = "linux")]
+    if codec_name.ends_with("_vaapi") && supported.contains(&Pixel::VAAPI) {
+        return Ok(Pixel::NV12);
+    }
     if codec_name == "libx264" {
         return Ok(Pixel::YUV420P);
     }

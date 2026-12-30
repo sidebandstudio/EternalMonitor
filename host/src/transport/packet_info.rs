@@ -77,7 +77,39 @@ impl PacketInfo {
     }
 }
 
+/// Linux can cap even a requested 4 MiB socket buffer to a few hundred
+/// KiB. A burst of packets too large for our receive buffer must not crowd
+/// a valid HELLO or repair request out of that queue. Filter this socket
+/// only, without changing system socket limits or requiring privileges.
+#[cfg(target_os = "linux")]
+fn reject_oversize(socket: &socket2::Socket) -> io::Result<()> {
+    // A UDP socket filter sees the UDP header plus the payload. Load the
+    // length, branch past "accept" for an oversized packet, and drop it.
+    use libc::{sock_filter, BPF_JGT, BPF_JMP, BPF_K, BPF_LD, BPF_LEN, BPF_RET, BPF_W};
+    let statement = |code: u32, jt, k| sock_filter {
+        code: code as u16,
+        jt,
+        jf: 0,
+        k,
+    };
+    const HEADER: u32 = 8;
+    socket.attach_filter(&[
+        statement(BPF_LD | BPF_W | BPF_LEN, 0, 0),
+        statement(
+            BPF_JMP | BPF_JGT | BPF_K,
+            1,
+            HEADER + super::link::UDP_CAPACITY as u32,
+        ),
+        statement(BPF_RET | BPF_K, 0, u32::MAX),
+        statement(BPF_RET | BPF_K, 0, 0),
+    ])
+}
+
 pub(super) fn configure_before_bind(socket: &socket2::Socket, address: SocketAddr) {
+    #[cfg(target_os = "linux")]
+    if let Err(error) = reject_oversize(socket) {
+        tracing::debug!(%error, "Kernel cannot discard oversized stream packets before queueing");
+    }
     if !matches!(address, SocketAddr::V4(addr) if addr.ip().is_unspecified()) {
         return;
     }
@@ -524,6 +556,22 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_receives_the_full_buffer_but_never_an_oversized_prefix() {
+        use super::super::link::UDP_CAPACITY;
+        let host = crate::transport::bind_stream_socket(([127, 0, 0, 1], 0).into()).unwrap();
+        let client = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let address = host.local_addr().unwrap();
+        client.send_to(&[9; UDP_CAPACITY + 1], address).unwrap();
+        client.send_to(&[7; UDP_CAPACITY], address).unwrap();
+        let mut received = [0; UDP_CAPACITY];
+        host.set_nonblocking(false).unwrap();
+        host.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        assert_eq!(host.recv(&mut received).unwrap(), UDP_CAPACITY);
+        assert_eq!(received, [7; UDP_CAPACITY]);
+    }
     use crate::transport::link::{Link, UdpLink};
 
     #[tokio::test]

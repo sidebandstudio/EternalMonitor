@@ -357,7 +357,33 @@ struct Credentials {
     timestamps: HashMap<Id16, u64>,
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn update_linux_access(shared: &crate::control::SharedControl) {
+    if let Some(host) = &shared.linux {
+        if let Some(runtime) = shared.v3.lock().as_mut() {
+            runtime.host.creds.linux_access(host);
+        }
+        // Authorize the next handshake with the new policy. End a live
+        // stream before it can continue using the old input grant.
+        shared.disconnect_ipad();
+    }
+}
+
 impl Credentials {
+    #[cfg(target_os = "linux")]
+    fn linux_access(&mut self, linux: &crate::capture::linux::Host) {
+        let options = linux.permissions();
+        self.allowed_rights = RIGHT_SCREEN;
+        if options.input || options.pen || options.deck {
+            self.allowed_rights |= RIGHT_CONTROLS;
+        }
+        if options.camera {
+            self.allowed_rights |= RIGHT_CAMERA;
+        }
+        self.deck_enabled = options.deck;
+        self.input_enabled = options.input || options.pen;
+    }
+
     /// What the device may do. One that was paired while there were only the
     /// first two rights has the third with them.
     fn rights(&self, dev_id: &Id16) -> u8 {
@@ -1835,6 +1861,15 @@ impl V3Host {
         }
     }
 
+    /// Only the authenticated viewer may keep a desktop grant across two
+    /// handshakes. The device name and ID in a HELLO are client preferences.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn screen_owner(&self, session_id: u32) -> Option<Id16> {
+        self.streaming
+            .filter(|live| live.session_id == session_id)
+            .map(|live| live.dev_id)
+    }
+
     /// The one place that says whether a session may carry the camera: a live
     /// one, of a device that has the right to it. Its number for the camera's
     /// service stays the same when the device begins a new session.
@@ -2392,12 +2427,15 @@ pub fn remove_older(shared: &crate::control::SharedControl) -> Result<(), getran
 /// Whether iPads without v3 connect too; `None` with v3 off, and on a Mac,
 /// which never took them.
 pub fn takes_older(shared: &crate::control::SharedControl) -> Option<bool> {
-    let on = shared.v3.lock().is_some() && !cfg!(target_os = "macos");
+    let on = shared.v3.lock().is_some() && !cfg!(target_os = "macos") && !shared.linux_desktop();
     on.then(|| shared.session.lock().connections() == Connections::Both)
 }
 
 /// The switch for them in Settings. One that is connected stays so.
 pub fn take_older(shared: &crate::control::SharedControl, takes: bool) {
+    if shared.linux_desktop() {
+        return;
+    }
     let connections = if takes {
         Connections::Both
     } else {
@@ -2608,16 +2646,8 @@ fn turn_on(
         wall_us(),
     );
     #[cfg(target_os = "linux")]
-    if let Some(options) = &shared.linux {
-        host.creds.allowed_rights = RIGHT_SCREEN;
-        if options.input || options.pen || options.deck {
-            host.creds.allowed_rights |= RIGHT_CONTROLS;
-        }
-        if options.camera {
-            host.creds.allowed_rights |= RIGHT_CAMERA;
-        }
-        host.creds.deck_enabled = options.deck;
-        host.creds.input_enabled = options.input || options.pen;
+    if let Some(linux) = &shared.linux {
+        host.creds.linux_access(linux);
     }
     let older = {
         let mut pairing = shared.pairing.lock();

@@ -5,18 +5,16 @@ use super::{
     AudioResult,
 };
 use gstreamer_app::{gst, prelude::*, AppSink};
-use std::process::Command;
+mod route;
+pub use route::run_router_if_requested;
 
-fn monitor() -> AudioResult<String> {
-    let name = Command::new("pactl").arg("get-default-sink").output()?;
-    let sink = std::str::from_utf8(&name.stdout)?.trim();
-    if !name.status.success() || sink.is_empty() {
-        return Err("No default audio output".into());
-    }
-    let list = Command::new("pactl")
-        .args(["-f", "json", "list", "sinks"])
-        .output()?;
-    let sinks: Vec<serde_json::Value> = serde_json::from_slice(&list.stdout)?;
+use crate::control::SharedControl;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+fn monitor(sink: &str) -> AudioResult<String> {
+    let list = route::pactl(&["-f", "json", "list", "sinks"])?;
+    let sinks: Vec<serde_json::Value> = serde_json::from_str(&list)?;
     sinks
         .iter()
         .find(|s| s["name"] == sink)
@@ -26,16 +24,28 @@ fn monitor() -> AudioResult<String> {
         .ok_or_else(|| "The audio output has no monitor source".into())
 }
 
-pub(super) struct Output {
+// A default device can be advertised before it is enumerated. Only
+// accept the requested output's monitor, even during a device change.
+fn wait_for_monitor(sink: &str) -> AudioResult<String> {
+    let until = Instant::now() + Duration::from_secs(2);
+    loop {
+        match monitor(sink) {
+            Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(40)),
+            result => return result,
+        }
+    }
+}
+
+struct Capture {
     pipeline: gst::Pipeline,
     sink: AppSink,
     pub name: String,
 }
 
-impl Output {
-    pub fn open() -> AudioResult<Self> {
+impl Capture {
+    fn open(sink: &str) -> AudioResult<Self> {
         gst::init()?;
-        let name = monitor()?;
+        let name = wait_for_monitor(sink)?;
         let pipeline=gst::parse::launch("pulsesrc name=output buffer-time=40000 latency-time=10000 ! audioconvert ! audioresample ! audio/x-raw,format=F32LE,layout=interleaved,channels=2,rate=48000 ! appsink name=pcm max-buffers=4 drop=true sync=false")?
             .downcast::<gst::Pipeline>().map_err(|_|"Missing loopback pipeline")?;
         pipeline
@@ -51,6 +61,7 @@ impl Output {
             sink,
             name,
         };
+        tracing::debug!(monitor = %source.name, "Capturing the Linux output");
         source.pipeline.set_state(gst::State::Playing)?;
         Ok(source)
     }
@@ -89,9 +100,77 @@ impl Output {
     }
 }
 
-impl Drop for Output {
+impl Drop for Capture {
     fn drop(&mut self) {
         let _ = self.pipeline.set_state(gst::State::Null);
+    }
+}
+
+pub(super) struct Output {
+    pub name: String,
+    capture: Capture,
+    route: Option<route::Route>,
+    shared: SharedControl,
+    checked: Instant,
+}
+
+impl Output {
+    pub fn open(shared: SharedControl) -> AudioResult<Self> {
+        let sink = route::default_sink()?;
+        let capture = Capture::open(&sink)?;
+        Ok(Self {
+            name: sink,
+            capture,
+            route: None,
+            shared,
+            checked: Instant::now(),
+        })
+    }
+
+    fn change(&mut self, sink: String) -> AudioResult<()> {
+        let capture = Capture::open(&sink)?;
+        self.capture = capture;
+        self.name = sink;
+        self.checked = Instant::now();
+        Ok(())
+    }
+
+    pub fn read(&mut self) -> AudioResult<Option<PcmBlock>> {
+        // Never mute the speaker sink. Some Linux audio servers apply that
+        // mute to its monitor as well. Only move sound after this specific
+        // device has acknowledged it is playing audio.
+        if self.shared.sound_moves() != self.route.is_some() {
+            if self.route.take().is_some() {
+                self.change(route::default_sink()?)?;
+            } else {
+                let moved = (|| -> AudioResult<_> {
+                    let mut route = route::Route::start()?;
+                    let capture = Capture::open(&route.sink)?;
+                    route.activate()?;
+                    self.name = route.sink.clone();
+                    self.capture = capture;
+                    self.route = Some(route);
+                    self.checked = Instant::now();
+                    Ok(())
+                })();
+                if let Err(error) = moved {
+                    tracing::warn!(%error, "Could not move playback to the device");
+                    self.shared.computer_plays_too.store(true, Ordering::SeqCst);
+                }
+            }
+        } else if self.checked.elapsed() > Duration::from_secs(2) {
+            self.checked = Instant::now();
+            if let Ok(sink) = route::default_sink() {
+                if sink != self.name {
+                    // A manual speaker change wins. Never move it back.
+                    if self.route.take().is_some() {
+                        self.shared.computer_plays_too.store(true, Ordering::SeqCst);
+                    }
+                    self.change(sink)?;
+                }
+            }
+        }
+        self.capture.read()
     }
 }
 
@@ -102,12 +181,10 @@ mod tests {
     #[ignore = "requires a disposable PulseAudio null sink"]
     fn monitor_delivers_output() {
         assert_eq!(std::env::var("ETERNAL_TEST_AUDIO").as_deref(), Ok("null"));
-        let mut output = Output::open().unwrap();
+        let mut output = Capture::open(&route::default_sink().unwrap()).unwrap();
         assert!(output.name.ends_with(".monitor"));
-        let signal = gst::parse::launch(
-            "audiotestsrc is-live=true num-buffers=60 ! audioconvert ! pulsesink",
-        )
-        .unwrap();
+        let signal =
+            gst::parse::launch("audiotestsrc is-live=true ! audioconvert ! pulsesink").unwrap();
         signal.set_state(gst::State::Playing).unwrap();
         let heard = (0..150).any(|_| {
             output

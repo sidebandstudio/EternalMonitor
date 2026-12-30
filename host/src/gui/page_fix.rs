@@ -1048,6 +1048,10 @@ impl AnalyzerApp {
         match button {
             Button::Installer => ui.ctx().open_url(egui::OpenUrl::new_tab(INSTALLER_URL)),
             Button::Security => open_windows_page("windowsdefender://network"),
+            #[cfg(target_os = "linux")]
+            Button::Network if self.platform == super::Platform::Linux => {
+                super::linux::open_settings("network")
+            }
             Button::Network => open_windows_page("ms-settings:network"),
             Button::Update => self.update_this_pc(ui.ctx()),
             Button::SecondScreen | Button::Mirror => {

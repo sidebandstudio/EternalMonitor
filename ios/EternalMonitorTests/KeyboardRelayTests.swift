@@ -51,12 +51,14 @@ final class KeyboardRelayTests: XCTestCase {
             }
         }
         XCTAssertEqual(try titles(), ["Ctrl", "Control", "Alt", "Alt", "Win", "Windows"])
-        view.macKeys = true
+        view.keyboardKind = .mac
         XCTAssertEqual(try titles(), ["Ctrl", "Control", "Option", "Option", "Cmd", "Command"])
         let fresh = RelayKeyboardInputView()
-        fresh.macKeys = true
+        fresh.keyboardKind = .mac
         XCTAssertNotNil(fresh.inputAccessoryView)
-        view.macKeys = false
+        view.keyboardKind = .linux
+        XCTAssertEqual(try titles(), ["Ctrl", "Control", "Alt", "Alt", "Super", "Super"])
+        view.keyboardKind = .windows
         XCTAssertEqual(try titles(), ["Ctrl", "Control", "Alt", "Alt", "Win", "Windows"])
     }
 

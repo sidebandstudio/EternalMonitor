@@ -261,6 +261,22 @@ fn audio_row_says_why_while_another_app_has_the_output() {
 }
 
 #[test]
+fn a_linux_usb_service_outage_is_not_a_ready_cable() {
+    let summary = usb_summary(
+        Platform::Linux,
+        false,
+        0,
+        "Waiting for an iPad",
+        false,
+        &cable::View::default(),
+    );
+    assert_eq!(summary.badge, "Unavailable");
+    assert!(!summary.available);
+    assert!(summary.text.contains("usbmuxd"));
+    assert!(summary.text.contains("Wi-Fi"));
+}
+
+#[test]
 fn usb_row_says_how_the_cable_is_used() {
     let summary = |devices, state| {
         let cable = cable::View::default();

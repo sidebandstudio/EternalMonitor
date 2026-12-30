@@ -237,6 +237,10 @@ impl AnalyzerApp {
                         widgets::toggle(ui, &mut on, "Camera for video calls");
                     },
                 );
+                #[cfg(target_os = "linux")]
+                if camera.shown().problem == Some(Problem::PipeWire) {
+                    widgets::row_note(ui, tr("PipeWire could not start the camera. Check that PipeWire and pw-dump are available. EternalMonitor will retry."), TEXT_MUTED);
+                }
                 if on != self.settings_camera {
                     self.settings_camera = on;
                     self.persist_settings();
@@ -247,7 +251,7 @@ impl AnalyzerApp {
     }
 
     /// The device whose camera is on.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub(super) fn camera_on(&self) -> Option<String> {
         match self.control.shared.camera.get()?.shown().status {
             Status::On { device, .. } => Some(device),

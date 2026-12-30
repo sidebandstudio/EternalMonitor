@@ -188,8 +188,8 @@ impl Camera {
     }
 
     #[cfg(target_os = "linux")]
-    pub fn on_linux() -> std::io::Result<Self> {
-        Self::start(true, linux::make)
+    pub fn on_linux(enabled: bool) -> std::io::Result<Self> {
+        Self::start(enabled, linux::make)
     }
 
     /// The camera for the programs on this PC.

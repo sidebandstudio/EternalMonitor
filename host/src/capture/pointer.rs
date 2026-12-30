@@ -35,6 +35,61 @@ pub struct PointerImage {
     pub bytes: Vec<u8>,
 }
 
+/// A 12x19 white arrow with a black edge, as Windows' color pointer is.
+pub(super) fn arrow() -> PointerImage {
+    let (w, h) = (12u32, 19u32);
+    let mut raw = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..=y.min(w - 1) {
+            let edge = x == 0 || x == y.min(w - 1) || y == h - 1;
+            let v = if edge { 0 } else { 255 };
+            raw[((y * w + x) * 4) as usize..][..4].copy_from_slice(&[v, v, v, 255]);
+        }
+    }
+    convert_shape(SHAPE_COLOR, w, h, w * 4, (0, 0), &raw).expect("a valid arrow")
+}
+
+/// Draws a converted pointer image over a BGRA frame: "over" for its
+/// premultiplied pixels, then inverting where its mask says.
+pub fn draw_pointer(
+    buf: &mut [u8],
+    width: u32,
+    height: u32,
+    image: &PointerImage,
+    px: i32,
+    py: i32,
+) {
+    let (iw, ih) = (usize::from(image.width), usize::from(image.height));
+    let mask = (image.flags & eternal_wire::v2::control::POINTER_SHAPE_INVERT != 0)
+        .then(|| &image.bytes[iw * ih * 4..]);
+    for row in 0..ih {
+        let sy = py + row as i32;
+        if sy < 0 || sy >= height as i32 {
+            continue;
+        }
+        for col in 0..iw {
+            let sx = px + col as i32;
+            if sx < 0 || sx >= width as i32 {
+                continue;
+            }
+            let src = &image.bytes[(row * iw + col) * 4..][..4];
+            let at = (sy as usize * width as usize + sx as usize) * 4;
+            let dst = &mut buf[at..at + 3];
+            let keep = 255 - u32::from(src[3]);
+            for c in 0..3 {
+                dst[c] = (u32::from(src[c]) + u32::from(dst[c]) * keep / 255).min(255) as u8;
+            }
+            if mask
+                .is_some_and(|mask| mask[row * iw.div_ceil(8) + col / 8] & (0x80 >> (col % 8)) != 0)
+            {
+                for c in dst.iter_mut() {
+                    *c = !*c;
+                }
+            }
+        }
+    }
+}
+
 /// Converts a shape as `GetFramePointerShape` returns it. `height` is the
 /// buffer's: a monochrome shape stacks its AND mask over its XOR mask.
 ///
@@ -143,7 +198,7 @@ pub struct Shape {
     pub image: PointerImage,
 }
 
-/// Where Windows last put the pointer, in the captured output's pixels.
+/// The last pointer position, in the captured output's pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Position {
     pub visible: bool,
@@ -199,11 +254,11 @@ impl PointerFeed {
         self.changed.notify_one();
     }
 
-    /// Capture can't tell where Windows puts the pointer
+    /// Capture can't determine the pointer in the shared output
     /// (`capture::PointerPlace::Unknown`): it stays in the video, and no
     /// pointer messages go to the iPad but a hidden state to clear one it
     /// was drawing.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub(crate) fn set_withheld(&self, publisher: Publisher, withheld: bool) {
         let mut state = self.state.lock();
         publisher.publish(|_| state.withheld = withheld);

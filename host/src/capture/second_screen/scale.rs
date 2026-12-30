@@ -12,12 +12,16 @@
 //! that one. The note outlives an app that is ended by force: the next run
 //! finds it as soon as it has the display on.
 
+#[cfg(any(windows, test, debug_assertions))]
 use std::path::PathBuf;
 
+#[cfg(any(windows, test, debug_assertions))]
 use serde::{Deserialize, Serialize};
 
 use super::*;
-use crate::capture::{Scale, Wanted};
+#[cfg(any(windows, test, debug_assertions))]
+use crate::capture::Scale;
+use crate::capture::Wanted;
 use crate::display_scale::Scales;
 use crate::vdd_settings::TextSize;
 
@@ -43,7 +47,7 @@ pub(crate) struct Live {
 }
 
 impl Live {
-    fn of(size: (u32, u32), scales: &Scales) -> Self {
+    pub(crate) fn of(size: (u32, u32), scales: &Scales) -> Self {
         Self {
             size,
             now: scales.now,
@@ -72,6 +76,7 @@ impl Live {
 pub(super) const RECORD: &str = "vdd-scale.json";
 
 /// The app's own scale, in steps along Windows' scales.
+#[cfg(any(windows, test, debug_assertions))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Own {
     /// What the display had before the app's first change.
@@ -84,11 +89,14 @@ struct Own {
 pub(crate) struct Held {
     /// With the display it was set on. None: in an earlier run, or that
     /// display went away.
+    #[cfg(any(windows, test, debug_assertions))]
     own: Option<(Option<String>, Own)>,
+    #[cfg(any(windows, test, debug_assertions))]
     record: Option<PathBuf>,
     /// What the display was last brought to, and its scale then.
     settled: Option<(Wanted, u32)>,
     /// Another scale, seen once.
+    #[cfg(any(windows, test, debug_assertions))]
     seen: Option<u32>,
 }
 

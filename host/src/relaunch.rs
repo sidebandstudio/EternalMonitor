@@ -456,12 +456,42 @@ mod mac_impl {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+pub const LINUX_RESTART: &str = "--linux-restart";
+
+/// Wait here until the new executable has started and opened the same
+/// settings directory. Only then may the existing GUI shut down.
+#[cfg(target_os = "linux")]
+pub fn hand_over_now(_: Reason) -> Result<(), String> {
+    use std::io::Read;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::{net::UnixStream, process::CommandExt};
+    use std::process::Command;
+    let run = || -> std::io::Result<()> {
+        let (mut signal, child_end) = UnixStream::pair()?;
+        signal.set_read_timeout(Some(READY_TIMEOUT))?;
+        let mut child = Command::new(std::env::current_exe()?)
+            .arg(LINUX_RESTART)
+            .stdin(OwnedFd::from(child_end))
+            .process_group(0)
+            .spawn()?;
+        let mut byte = [0u8];
+        if signal.read_exact(&mut byte).is_ok() && byte == [1] {
+            return Ok(());
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        Err(std::io::Error::other("The new window did not start"))
+    };
+    run().map_err(|e| e.to_string())
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn hand_over_now(_reason: Reason) -> Result<(), String> {
     Err("restarting EternalMonitor needs Windows".into())
 }
 
-/// No restart copies outside Windows.
+/// On Linux the settings directory lock handles the restart.
 #[cfg(not(windows))]
 pub fn take_over_if_requested() -> Option<Option<crate::single_instance::Guard>> {
     None

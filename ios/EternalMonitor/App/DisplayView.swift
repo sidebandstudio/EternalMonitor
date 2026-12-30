@@ -44,6 +44,15 @@ struct DisplayView: View {
                 pcLockedPill
                     .transition(.opacity)
                     .allowsHitTesting(false)
+            } else if let notice = connectionManager.linuxScreenNotice {
+                // The host sends the instructions as video, including to older iPads.
+                Color.clear
+                    .allowsHitTesting(false)
+                    .accessibilityElement()
+                    .accessibilityLabel(notice == Heartbeat.noticeLinuxApproval
+                        ? L("Approve screen sharing on your Linux computer.")
+                        : L("Screen sharing stopped. Check EternalMonitor on your Linux computer."))
+                    .accessibilityIdentifier("display.linuxScreenNotice")
             } else if connectionManager.macNeedsScreenRecording {
                 // The picture itself says this.
                 Color.clear
@@ -75,8 +84,10 @@ struct DisplayView: View {
 
             VStack {
                 if connectionManager.sessionDrawingMode && !connectionManager.sessionHasPen
-                    && !connectionManager.macNeedsScreenRecording {
-                    Text(connectionManager.sessionHostIsMac
+                    && !connectionManager.macNeedsScreenRecording && connectionManager.linuxScreenNotice == nil {
+                    Text(connectionManager.sessionKind == .linux
+                        ? L("To draw with Apple Pencil, turn on pen input in EternalMonitor on Linux.")
+                        : connectionManager.sessionHostIsMac
                         ? L("Apple Pencil can't draw on this Mac yet. Turn on Accessibility for EternalMonitor on the Mac.")
                         : L("Apple Pencil can't draw on this PC. Update EternalMonitor on the PC; Windows 10 needs version 1809 or later."))
                         .font(.app(14, relativeTo: .footnote))

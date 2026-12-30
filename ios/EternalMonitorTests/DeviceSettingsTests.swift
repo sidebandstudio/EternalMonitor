@@ -11,13 +11,15 @@ final class DeviceSettingsTests: XCTestCase {
         let store = RecentConnectionStore.shared
         let saved = store.connections
         let keys = ["recentConnections", "lastHost", "lastPort", "allowUSB", "autoReconnect", "returnToLastPC", "controlPC",
-                    "keepScreenAwake", "tablet.tool", "tablet.scale", "targetFPS", "showHUD", "commandAsControl", "drawingMode",
+                    "keepScreenAwake", "tablet.tool", "tablet.scale", "targetFPS", "showHUD", "commandAsControl", "drawingMode", "onlyDeck",
                     DeviceSettings.fingersAreTouchKey,
                     DeviceName.key, ConnectionManager.settingsOnPCKey, DeviceSettings.untoldKey]
         let before = keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
         for key in keys { UserDefaults.standard.removeObject(forKey: key) }
         UserDefaults.standard.set(false, forKey: "allowUSB")
         UserDefaults.standard.set(false, forKey: "autoReconnect")
+        UserDefaults.standard.set(false, forKey: "onlyDeck")
+        UserDefaults.standard.set(false, forKey: "drawingMode")
         addTeardownBlock { @MainActor in
             store.connections = saved
             for (key, value) in before { UserDefaults.standard.set(value, forKey: key) }
@@ -152,6 +154,14 @@ final class DeviceSettingsTests: XCTestCase {
 
     nonisolated private static func value(_ kind: DeviceSettings.Kind, _ state: DeviceState) -> UInt8? {
         state.settings.first { $0.kind == kind.rawValue }?.value.first
+    }
+
+    func testWiFiAsksForMediaOnTheReturnPathEvenWithAnEphemeralLocalPort() async throws {
+        let host = FakeUDPHost()
+        let (manager, _) = try await stream(host)
+        defer { manager.cancel() }
+        XCTAssertGreaterThan(try XCTUnwrap(manager.debugState.listenerReadyPort), 0)
+        XCTAssertEqual(try XCTUnwrap(host.lastHello).listenPort, 0)
     }
 
     func testThePCTurnsTouchOnAndTheDeviceTakesItBack() async throws {

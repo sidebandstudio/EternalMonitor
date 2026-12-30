@@ -165,7 +165,7 @@ pub(super) fn make(on: bool) -> Result<Option<LinuxCamera>, Problem> {
     }
     LinuxCamera::open().map(Some).map_err(|e| {
         tracing::warn!(error=%e,"Cannot provide a PipeWire camera");
-        Problem::NotHere
+        Problem::PipeWire
     })
 }
 

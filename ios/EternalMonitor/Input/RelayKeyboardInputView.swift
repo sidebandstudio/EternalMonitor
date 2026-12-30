@@ -17,11 +17,11 @@ final class RelayKeyboardInputView: UIView, UIKeyInput {
     private var modifierButtons: [UInt16: UIButton] = [:]
     /// Every key with its name in English.
     private var keyNames: [(button: UIButton, name: String)] = []
-    /// Names Alt and Windows as a Mac's keyboard does. Same keys either way.
-    var macKeys = false {
+    /// The same USB usages are named by the computer receiving them.
+    var keyboardKind: Computer.Kind = .windows {
         didSet {
             for (usage, button) in modifierButtons {
-                let name = Self.modifierName(usage, mac: macKeys)
+                let name = Self.modifierName(usage, on: keyboardKind)
                 button.configuration?.title = name.title
                 button.accessibilityLabel = L(.init(name.label))
                 if let key = keyNames.firstIndex(where: { $0.button === button }) { keyNames[key].name = name.label }
@@ -29,10 +29,15 @@ final class RelayKeyboardInputView: UIView, UIKeyInput {
         }
     }
 
-    static func modifierName(_ usage: UInt16, mac: Bool) -> (title: String, label: String) {
+    static func modifierName(_ usage: UInt16, on kind: Computer.Kind) -> (title: String, label: String) {
         switch usage {
-        case 0xe2: mac ? ("Option", "Option") : ("Alt", "Alt")
-        case 0xe3: mac ? ("Cmd", "Command") : ("Win", "Windows")
+        case 0xe2: kind == .mac ? ("Option", "Option") : ("Alt", "Alt")
+        case 0xe3:
+            switch kind {
+            case .mac: ("Cmd", "Command")
+            case .linux: ("Super", "Super")
+            case .windows: ("Win", "Windows")
+            }
         default: ("Ctrl", "Control")
         }
     }
@@ -139,7 +144,7 @@ final class RelayKeyboardInputView: UIView, UIKeyInput {
             stack.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor, constant: -8)
         ])
         let modifiers = [0xe0, 0xe2, 0xe3].map { (usage: UInt16) -> (String, String, UInt16) in
-            let name = Self.modifierName(usage, mac: macKeys)
+            let name = Self.modifierName(usage, on: keyboardKind)
             return (name.title, name.label, usage)
         }
         let keys: [(String, String, UInt16)] = [

@@ -1,17 +1,18 @@
 import Foundation
 
 /// A computer as its owner knows it: what it is called, and whether it is a
-/// Windows PC or a Mac. Only for showing. It is found, paired and connected
+/// Windows PC, a Mac or a Linux computer. Only for showing. It is found, paired and connected
 /// to again by its network name.
 struct Computer: Codable, Equatable {
     enum Kind: String, Codable {
-        case windows, mac
+        case windows, mac, linux
 
         /// From what a computer announces. Anything else is unknown.
         init?(platform: String?) {
             switch platform {
             case "windows": self = .windows
             case "macos": self = .mac
+            case "linux": self = .linux
             default: return nil
             }
         }
@@ -20,14 +21,21 @@ struct Computer: Codable, Equatable {
             switch wire {
             case WireComputer.windows: self = .windows
             case WireComputer.mac: self = .mac
+            case WireComputer.linux: self = .linux
             default: return nil
             }
         }
 
-        var words: String { self == .windows ? L("Windows PC") : L("Mac") }
+        var words: String {
+            switch self {
+            case .windows: L("Windows PC")
+            case .mac: L("Mac")
+            case .linux: "Linux"
+            }
+        }
         /// The same at the start of a longer line, as `inText`.
         var inText: String { Computer.isolated(words) }
-        var symbol: String { self == .windows ? "display" : "laptopcomputer" }
+        var symbol: String { self == .mac ? "laptopcomputer" : "display" }
     }
 
     var name: String

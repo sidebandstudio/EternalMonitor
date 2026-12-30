@@ -1003,12 +1003,19 @@ fn a_reconnect_supersedes_and_cuts_over_once() {
     let mut pad = Pad::new(50_000);
     connect(&mut rig, &mut pad, 0x21);
     let first = pad.live().expect("live");
+    #[cfg(target_os = "linux")]
+    assert_eq!(rig.host.screen_owner(first), Some(id(0x21)));
     advance(&mut rig, &mut pad, Duration::from_millis(100));
 
     rig.actions.clear();
     connect(&mut rig, &mut pad, 0x21);
     let second = pad.live().expect("live again");
     assert_ne!(first, second);
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(rig.host.screen_owner(first), None);
+        assert_eq!(rig.host.screen_owner(second), Some(id(0x21)));
+    }
     assert_eq!(rig.session.v3_session_id(), Some(second));
     let cutovers = rig.actions.iter().filter(|a| a.new_target.is_some());
     assert_eq!(cutovers.count(), 1, "the relay lets go once");
@@ -2864,6 +2871,7 @@ async fn a_lost_packet_is_answered_while_its_frame_is_still_being_sent() {
     use eternal_wire::v2::control::{Nack, Ping, FEATURE_SUPPORTS_NACK};
     let mut link = Connected::with_features(FEATURE_SUPPORTS_NACK).await;
     let mut state = LoopState {
+        awaiting_keyframe: true,
         tablet_display: None,
         tablet_gate: Default::default(),
         retransmit_ring: Default::default(),
@@ -3160,6 +3168,11 @@ fn a_device_beside_the_screen_has_a_session_of_its_own() {
     let mut phone = companion(50_010);
     connect(&mut rig, &mut phone, 0xC1);
     assert!(phone.live().is_some());
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(rig.host.screen_owner(streaming), Some(id(0x21)));
+        assert_eq!(rig.host.screen_owner(phone.live().unwrap()), None);
+    }
     assert_eq!(rig.session.v3_session_id(), Some(streaming));
     ping(&mut rig, &mut phone);
     assert_eq!(phone.delivered(PacketType::Pong as u8), 1);

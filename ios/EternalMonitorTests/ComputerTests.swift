@@ -89,7 +89,9 @@ final class ComputerTests: XCTestCase {
         XCTAssertEqual(named.version, "0.4.0")
         XCTAssertEqual(named.pcName, "DESKTOP-7Q2", "it is found by the same name as before")
         XCTAssertEqual(host(["platform": "macos"]).kind, .mac)
-        XCTAssertNil(host(["platform": "linux"]).kind)
+        XCTAssertEqual(host(["platform": "linux"]).kind, .linux)
+        XCTAssertEqual(Computer.Kind(WireComputer.linux), .linux)
+        XCTAssertNil(host(["platform": "other"]).kind)
         XCTAssertNil(host([:]).kind)
         XCTAssertNil(host(["platform": "windows"]).givenName)
     }

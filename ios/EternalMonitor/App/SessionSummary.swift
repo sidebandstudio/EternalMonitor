@@ -3,12 +3,12 @@ import Foundation
 /// Why a connection attempt ended. It names the end in the support log and
 /// the attempt's summary, and picks the goodbye the PC gets.
 enum AttemptEnd: Equatable {
-    /// Disconnect or Cancel, or a setting that needs a new handshake.
+    /// Disconnect or Cancel, or new settings negotiated again over Wi-Fi.
     case userDisconnect
     /// The user turned USB connections off during a cable session.
     case usbTurnedOff
     case appBackground
-    /// The cable took over from Wi-Fi.
+    /// The cable took over from Wi-Fi or needs a replacement session.
     case superseded
     case pcGoodbye
     /// The PC turned the connection down.

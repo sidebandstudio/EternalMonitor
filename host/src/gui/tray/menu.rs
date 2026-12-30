@@ -220,6 +220,7 @@ impl TraySnapshot {
 /// goes down. The click itself arrives when the button is let go, and must
 /// not open it again: soon after, or after a while if the button went down
 /// `on_the_icon`.
+#[cfg(any(windows, test))]
 pub(super) fn reopens(since_closed: Option<std::time::Duration>, on_the_icon: bool) -> bool {
     let click = std::time::Duration::from_millis(if on_the_icon { 5000 } else { 300 });
     since_closed.is_none_or(|since| since > click)
@@ -227,6 +228,7 @@ pub(super) fn reopens(since_closed: Option<std::time::Duration>, on_the_icon: bo
 
 /// Work-area bounds in physical pixels `(left, top, right, bottom)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(any(windows, test))]
 pub(super) struct Bounds {
     pub left: i32,
     pub top: i32,
@@ -237,6 +239,7 @@ pub(super) struct Bounds {
 /// Where a window of `width` × `height` goes for `icon`: `margin` over it, or
 /// under it in the upper half of the screen, and inside `work`, which puts it
 /// beside a taskbar at the side.
+#[cfg(any(windows, test))]
 pub(super) fn place_popup(
     icon: Bounds,
     width: i32,

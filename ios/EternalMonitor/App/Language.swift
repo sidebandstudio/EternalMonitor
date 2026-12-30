@@ -111,7 +111,7 @@ func L(_ key: String.LocalizationValue, on kind: Computer.Kind?) -> String {
     let table = switch kind {
     case .windows: "Localizable"
     case .mac: "MacWords"
-    case nil: "ComputerWords"
+    case .linux, nil: "ComputerWords"
     }
     let store = LanguageStore.shared, sentence = LocalizedStringResource(key).key, missing = "\u{0}"
     guard store.bundle.localizedString(forKey: sentence, value: missing, table: table) != missing else { return L(key) }

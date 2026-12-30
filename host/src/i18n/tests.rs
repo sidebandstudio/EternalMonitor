@@ -172,6 +172,7 @@ fn the_source_and_the_english_file_agree() {
         "Needs attention",
         "App versions",
         "Windows Firewall",
+        "Local network",
         // The first name of a PC, which iPads show.
         "{name}'s PC",
         "{name}'s laptop",
@@ -510,6 +511,16 @@ fn cut_arabic_loses_the_end_of_its_sentence() {
 }
 
 #[test]
+fn plural_device_names_keep_both_plurals_and_leave_singulars_alone() {
+    for (lang, or) in [(Lang::En, "or"), (Lang::De, "oder"), (Lang::PtBr, "ou")] {
+        assert_eq!(
+            about_either(lang, "iPads / iPad"),
+            format!("iPhones {or} iPads / iPhone {or} iPad")
+        );
+    }
+}
+
+#[test]
 fn the_texts_are_about_the_device_there_is() {
     let english = strings(Lang::En);
     for (ipads, devices) in EVERY_DEVICE {
@@ -606,4 +617,27 @@ fn small_things_are_counted_in_every_language() {
             "22 мелочи"
         ]
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_prefers_message_locales_and_strips_encoding_and_modifiers() {
+    let choose = |env: &[(&str, &str)]| {
+        locale_tag(|name| {
+            env.iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| v.to_string())
+        })
+        .map_or(Lang::En, |tag| from_system_tag(&tag))
+    };
+    assert_eq!(
+        choose(&[("LANG", "ja_JP.UTF-8"), ("LC_MESSAGES", "fr_FR@euro")]),
+        Lang::Fr
+    );
+    assert_eq!(
+        choose(&[("LANGUAGE", "zh_CN:en"), ("LANG", "en_US.UTF-8")]),
+        Lang::ZhHans
+    );
+    assert_eq!(choose(&[("LC_ALL", "C"), ("LANGUAGE", "pt_BR")]), Lang::En);
+    assert_eq!(choose(&[("LC_ALL", ""), ("LANG", "ko_KR.UTF-8")]), Lang::Ko);
 }

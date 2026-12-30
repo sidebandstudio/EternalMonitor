@@ -558,9 +558,8 @@ impl TransportLinks {
         self.adopt(0, link);
     }
 
-    /// Tests: no cable events, as long as the result is held. The hub gives
-    /// them to the newest links of all tests that run, and reading fails for
-    /// the others.
+    /// Tests that supply their own tunnels can isolate their event queue
+    /// from the process-wide hub.
     #[cfg(test)]
     pub(crate) fn without_cables(&mut self) -> impl Sized {
         let (held, events) = mpsc::channel::<HubEvent>(1);
@@ -677,13 +676,17 @@ impl TransportLinks {
 
     pub async fn receive(&mut self) -> io::Result<LinkEvent> {
         loop {
+            // A newer pipeline (or standby) can take the USB subscription
+            // while this socket still serves Wi-Fi. A closed receiver is
+            // permanently ready. Disable that branch instead of turning
+            // every receive into an immediate error and starving UDP.
             #[cfg(not(feature = "browser-viewer"))]
             let event = tokio::select! {
                 received = self.udp.receive() => {
                     let (peer, bytes) = received?;
                     return Ok(LinkEvent::Datagram(peer, bytes));
                 }
-                event = self.events.recv() => event,
+                Some(event) = self.events.recv() => event,
             };
             // The same turns for Wi-Fi and USB, inside a select of their own.
             #[cfg(feature = "browser-viewer")]
@@ -691,7 +694,7 @@ impl TransportLinks {
                 let native = async {
                     tokio::select! {
                         received = self.udp.receive() => Err(received),
-                        event = self.events.recv() => Ok(event),
+                        Some(event) = self.events.recv() => Ok(event),
                     }
                 };
                 let native = tokio::select! {
@@ -707,14 +710,14 @@ impl TransportLinks {
                 }
             };
             match event {
-                Some(HubEvent::Connected { generation, link }) => {
+                HubEvent::Connected { generation, link } => {
                     self.adopt(generation, link);
                 }
-                Some(HubEvent::Datagram {
+                HubEvent::Datagram {
                     generation,
                     peer,
                     bytes,
-                }) => {
+                } => {
                     if self
                         .usb
                         .get(&peer.link)
@@ -723,7 +726,7 @@ impl TransportLinks {
                         return Ok(LinkEvent::Datagram(peer, bytes));
                     }
                 }
-                Some(HubEvent::Closed { generation, id }) => {
+                HubEvent::Closed { generation, id } => {
                     if self
                         .usb
                         .get(&id)
@@ -735,12 +738,6 @@ impl TransportLinks {
                         }
                         return Ok(LinkEvent::Closed(id));
                     }
-                }
-                None => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::BrokenPipe,
-                        "USB hub handed the tunnels to a newer pipeline",
-                    ))
                 }
             }
         }
@@ -1203,6 +1200,27 @@ async fn supervise_devices(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_usb_handoff_leaves_the_wifi_socket_asleep_until_a_packet_arrives() {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let dest = socket.local_addr().unwrap();
+        let mut links = TransportLinks::new(socket, &SharedControl::new(0, 5_000_000));
+        drop(links.without_cables());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(25), links.receive())
+                .await
+                .is_err()
+        );
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        client.send_to(b"still listening", dest).await.unwrap();
+        let received = tokio::time::timeout(Duration::from_secs(2), links.receive())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(received, LinkEvent::Datagram(peer, bytes)
+            if peer.link == LinkId::Udp && bytes.as_slice() == b"still listening"));
+    }
 
     #[test]
     fn only_debug_and_usb_direct_builds_read_the_direct_endpoint() {

@@ -1435,3 +1435,68 @@ fn every_sentence_has_a_translation_key() {
     }
     assert!(said > 80, "only {said} sentences were found");
 }
+
+#[test]
+fn linux_checks_discovery_and_never_attempts_windows_repairs() {
+    for advertising in [false, true] {
+        let pc = StandIn::new(Facts {
+            linux: Some(LinuxDesktop {
+                advertising,
+                ..Default::default()
+            }),
+            ..blocked()
+        });
+        let view = settled(&start(&pc, Problem::Reach));
+        let advice = advice(&view);
+        assert_eq!(advice.button, Button::Home);
+        let body = advice.body.english();
+        assert!(
+            body.contains(if advertising { "QR code" } else { "5353" }),
+            "{body}"
+        );
+        let world = pc.0.lock();
+        assert!(!world.acts.contains(&Act::ReadFirewall));
+        assert_eq!(world.acts.contains(&Act::RestartStream), !advertising);
+    }
+}
+
+#[test]
+fn linux_checks_usbmuxd_and_the_portal_before_retrying() {
+    let desktop = LinuxDesktop {
+        wayland: true,
+        ..Default::default()
+    };
+    let pc = StandIn::new(Facts {
+        linux: Some(desktop),
+        ipad: None,
+        ..healthy()
+    });
+    let view = settled(&start(&pc, Problem::Cable));
+    assert!(advice(&view).body.english().contains("usbmuxd"));
+    let mut facts = healthy();
+    facts.linux = Some(desktop);
+    facts.second.status = VddStatus::Attaching;
+    facts.second.proven = None;
+    let pc = StandIn::new(facts);
+    let view = settled(&start(&pc, Problem::SecondScreen));
+    assert!(
+        advice(&view).body.english().contains("New Virtual Output"),
+        "{view:?}"
+    );
+    assert!(!pc.0.lock().acts.contains(&Act::StartSecondScreen));
+}
+
+#[test]
+fn linux_retries_a_failed_second_screen_and_waits_for_the_ipad() {
+    let pc = StandIn::new(Facts {
+        linux: Some(LinuxDesktop {
+            wayland: true,
+            sharing_failed: true,
+            ..Default::default()
+        }),
+        ..no_second_screen()
+    });
+    let view = settled(&start(&pc, Problem::SecondScreen));
+    assert!(pc.0.lock().acts.contains(&Act::StartSecondScreen));
+    assert!(done(&view), "{view:?}");
+}

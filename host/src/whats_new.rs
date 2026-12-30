@@ -32,6 +32,7 @@ pub enum Kind {
 #[serde(rename_all = "lowercase")]
 enum App {
     Windows,
+    Linux,
     Mac,
     Ipad,
     Iphone,
@@ -84,6 +85,7 @@ impl Thing {
     fn is_for(&self, platform: Platform) -> bool {
         self.apps.contains(match platform {
             Platform::Windows => &App::Windows,
+            Platform::Linux => &App::Linux,
             Platform::Mac => &App::Mac,
         })
     }
@@ -229,7 +231,7 @@ mod tests {
 
     #[test]
     fn fixes_have_no_card_and_a_mac_hears_only_of_itself() {
-        for platform in [Platform::Windows, Platform::Mac] {
+        for platform in [Platform::Windows, Platform::Mac, Platform::Linux] {
             let page = latest_page("0.4.0", platform);
             assert!((1..=5).contains(&page.cards.len()));
             assert!(page.cards.iter().all(|thing| thing.kind != Kind::Fixed));
@@ -237,6 +239,22 @@ mod tests {
             for thing in page.cards {
                 assert_ne!(thing.scene, Some(Scene::Other), "{:?}", thing.title);
                 assert_ne!(thing.leads_to, Some(Try::Other), "{:?}", thing.title);
+            }
+        }
+        let linux = latest_page("0.4.0", Platform::Linux);
+        assert!(linux
+            .cards
+            .iter()
+            .any(|thing| thing.scene == Some(Scene::Cable)));
+        for thing in all("0.4.0", Platform::Linux)
+            .into_iter()
+            .flat_map(|release| release.things(Platform::Linux))
+        {
+            for line in thing.title.values().chain(thing.text.values()) {
+                assert!(
+                    !line.contains("Apple Devices") && !line.contains("Windows"),
+                    "{line}"
+                );
             }
         }
         let mac = latest_page("0.4.0", Platform::Mac);

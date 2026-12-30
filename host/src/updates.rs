@@ -604,6 +604,9 @@ pub fn fetch_manifest(endpoints: &Endpoints) -> Result<Release, UpdateError> {
     parse_manifest(&data, endpoints)
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
+
 const GITHUB_JSON: &str = "application/vnd.github+json";
 
 /// The newest Beta, offered only with a valid signed manifest.

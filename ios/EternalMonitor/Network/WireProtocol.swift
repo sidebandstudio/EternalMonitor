@@ -399,6 +399,7 @@ struct HelloAck: Equatable {
     var more: UInt32 = 0
     /// The PC takes `Fingers`, as a touchscreen's.
     static let moreTouch: UInt32 = 1 << 0
+    static let moreLinux: UInt32 = 1 << 1
 }
 
 struct Heartbeat: Equatable {
@@ -429,6 +430,8 @@ struct Heartbeat: Equatable {
     /// The Mac may not see its screen yet. The picture it sends says what to
     /// do; this is for who can't see it.
     static let noticeScreenRecordingOff: UInt8 = 7
+    static let noticeLinuxApproval: UInt8 = 8
+    static let noticeLinuxStopped: UInt8 = 9
     /// The video frames the PC sent this session, from a PC that offered
     /// `HelloAck.hostCapMediaSize` or sends `hostCaps`; nil from others.
     /// Appended after `notice`, which is then always written.
@@ -694,6 +697,7 @@ struct WireIdentity: Equatable {
 struct WireComputer: Equatable {
     static let windows: UInt8 = 1
     static let mac: UInt8 = 2
+    static let linux: UInt8 = 3
     static let maxNameLength = 160
 
     var kind: UInt8

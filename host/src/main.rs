@@ -28,33 +28,59 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(any(windows, target_os = "macos"))]
     eternal_host::audio::quiet::run_if_requested();
     #[cfg(target_os = "linux")]
-    let options = if capture::synthetic_requested() {
+    eternal_host::audio::run_router_if_requested();
+    #[cfg(target_os = "linux")]
+    let linux_cli = if capture::synthetic_requested() {
         None
     } else {
-        if std::env::args_os().nth(1).is_some_and(|arg| arg == "--gui") {
-            return gui::linux::run().map_err(Into::into);
+        let mut args = std::env::args().skip(1).peekable();
+        let single = args.len() == 1;
+        match args.peek().map(String::as_str) {
+            Some("--help" | "-h") => {
+                println!("{}", capture::linux::HELP);
+                return Ok(());
+            }
+            None => None,
+            Some(
+                "--gui"
+                | eternal_host::autostart::SIGN_IN_ARG
+                | eternal_host::relaunch::LINUX_RESTART,
+            ) if single => None,
+            _ => Some(capture::linux::Options::parse(args)?),
         }
-        let args = std::env::args().skip(1);
-        if std::env::args_os()
-            .nth(1)
-            .is_none_or(|arg| arg == "--help" || arg == "-h")
-        {
-            println!("{}", capture::linux::HELP);
-            return Ok(());
-        }
-        Some(capture::linux::Options::parse(args)?)
     };
     #[cfg(target_os = "linux")]
-    let mirror = options.is_some();
+    let (linux, command_line) = (!capture::synthetic_requested(), linux_cli.is_some());
     #[cfg(not(target_os = "linux"))]
-    let mirror = false;
-    let headless = mirror || std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1");
+    let (linux, command_line) = (false, false);
+    let headless = command_line || std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1");
     // Before anything below creates the settings folder or a file in it: a
     // folder that held nothing means a fresh install, which starts with its
     // own defaults. Upgrades keep what they have.
     eternal_host::settings::note_launch();
     #[cfg(target_os = "linux")]
-    let _mirror_lock = mirror.then(capture::linux::lock_settings).transpose()?;
+    let _linux_lock = if linux {
+        let show =
+            !headless && !eternal_host::autostart::started_at_sign_in(std::env::args_os().skip(1));
+        let restart =
+            std::env::args().nth(1).as_deref() == Some(eternal_host::relaunch::LINUX_RESTART);
+        let Some(lock) = capture::linux::lock_settings(show, restart)? else {
+            return Ok(());
+        };
+        // winit loads its X11 keyboard library only when creating the
+        // window and panics if the runtime package is absent. Check it
+        // before starting any services. A CLI or Wayland host needs no X11.
+        if !headless
+            && !capture::linux::wayland()
+            && std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty())
+            && xkbcommon_dl::x11::xkbcommon_x11_option().is_none()
+        {
+            return Err("Install libxkbcommon-x11 (libxkbcommon-x11-0 on Debian and Ubuntu) to open the X11 window.".into());
+        }
+        Some(lock)
+    } else {
+        None
+    };
     // Helper modes are dispatched first, before logging and before the
     // single-instance check below: a `--failure-reporter` copy outlives the
     // host it watches and must never be turned away as a second instance,
@@ -180,24 +206,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eternal_host::diagnostics::install_ffmpeg_logging();
     eternal_host::diagnostics::log_system_report();
 
-    let gpu_info = gpu::GpuInfo::detect();
-
-    // Best-effort capture source for the banner — reflects the default (primary). The
-    // authoritative per-run source (including a persisted/fallback selection) is logged
-    // inside the capture loop when the stream starts. Time-boxed with GPU
-    // detection: it would wait on the same driver.
-    let capture_summary = if mirror {
-        "Linux desktop".to_owned()
-    } else {
-        capture::listing::startup_display_label()
-    };
-
     // Load persisted settings BEFORE the first pipeline spawns, so generation
     // 0 already streams with the user's bitrate/fps/encoder/display/codec.
     // (Previously only the GUI applied them, seconds later — and headless
     // runs never did.) The GUI re-applies the same values at startup, which
     // is idempotent.
     let mut persisted = eternal_host::settings::SettingsFile::load();
+    #[cfg(target_os = "linux")]
+    if linux {
+        if let Some(id) = persisted.linux_graphics_card.as_deref() {
+            gpu::select_linux_card(id);
+        }
+    }
+    let gpu_info = gpu::GpuInfo::detect();
+
+    // Best-effort capture source for the banner — reflects the default (primary). The
+    // authoritative per-run source (including a persisted/fallback selection) is logged
+    // inside the capture loop when the stream starts. Time-boxed with GPU
+    // detection: it would wait on the same driver.
+    let capture_summary = if linux {
+        "Linux desktop".to_owned()
+    } else {
+        capture::listing::startup_display_label()
+    };
+
     if eternal_host::settings::fresh_install() {
         // Saved with the pairing token below.
         persisted.start_new_install(capture::second_screen::on_windows_11());
@@ -237,25 +269,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shared.use_this_mac();
     }
     #[cfg(target_os = "linux")]
-    let desktop = if let Some(options) = &options {
-        // Install before changing the X11 layout, including when a user
-        // closes the launcher while the host is still starting.
-        if options.extend.is_some() && !capture::linux::wayland() {
-            install_signals();
-        }
-        if !options.tablet && ffmpeg_next::encoder::find_by_name("libx264").is_none() {
+    if linux {
+        if !linux_cli.as_ref().is_some_and(|o| o.tablet)
+            && ffmpeg_next::encoder::find_by_name("libx264").is_none()
+        {
             return Err("Linux screen sharing requires FFmpeg with libx264".into());
         }
-        Some(
-            capture::linux::Mirror::start(&mut shared, options.clone())
-                .map_err(|e| e.to_string())?,
-        )
-    } else {
-        None
-    };
+        capture::linux::install(&mut shared, linux_cli.clone(), &persisted)
+            .map_err(|error| error.to_string())?;
+    }
     {
         let mut pairing = shared.pairing.lock();
-        pairing.configure(mirror || persisted.require_pairing, auth_token);
+        pairing.configure(linux || persisted.require_pairing, auth_token);
         pairing.log_code();
         pairing.log_if_off();
     }
@@ -264,7 +289,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .computer
         .suggest(eternal_host::i18n::resolve(persisted.language.as_deref()));
     // The tests that start this app with today's connection say 0.
-    let transport_v3 = mirror
+    let transport_v3 = linux
         || match std::env::var("ETERNAL_TRANSPORT_V3") {
             Ok(value) if value.trim() == "0" => false,
             _ => persisted.transport_v3,
@@ -279,7 +304,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         eternal_host::transport::v3::enable(&shared);
-        if mirror && !matches!(eternal_host::transport::v3::paired(&shared), Some(Ok(_))) {
+        if linux && headless && !matches!(eternal_host::transport::v3::paired(&shared), Some(Ok(_)))
+        {
             return Err("Could not open Linux pairings. Unlock the desktop's Secret Service and check the settings directory.".into());
         }
         if !headless {
@@ -317,7 +343,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::sync::atomic::Ordering::SeqCst,
     );
     #[cfg(target_os = "linux")]
-    if let Some(opts) = &options {
+    if let Some(opts) = &linux_cli {
         shared
             .target_fps
             .store(opts.fps, std::sync::atomic::Ordering::SeqCst);
@@ -365,10 +391,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .mark_pen
         .store(persisted.tablet_ring, std::sync::atomic::Ordering::SeqCst);
     // The Mac host has no tablet mode yet.
-    shared.tablet_requested.store(
-        persisted.tablet_mode && !this_mac && !mirror,
-        std::sync::atomic::Ordering::SeqCst,
-    );
+    shared.restore_tablet_mode(persisted.tablet_mode && !this_mac && !command_line);
     eternal_host::remote_config::load();
     #[cfg(windows)]
     eternal_host::capture::second_screen::load_memory(&shared);
@@ -376,8 +399,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eternal_host::capture::second_screen::check_windows(&shared);
     eternal_host::remote_config::log_launch();
     #[cfg(target_os = "linux")]
-    if options.as_ref().is_some_and(|o| o.camera) {
-        let _ = shared.camera.set(eternal_host::camera::Camera::on_linux()?);
+    if linux && linux_cli.as_ref().is_none_or(|o| o.camera) {
+        match eternal_host::camera::Camera::on_linux(command_line || persisted.camera_for_calls) {
+            Ok(camera) => drop(shared.camera.set(camera)),
+            Err(error) => tracing::warn!(%error, "The camera could not be started"),
+        }
     }
     #[cfg(windows)]
     if eternal_host::camera::IS_OFFERED && transport_v3 {
@@ -386,16 +412,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Err(error) => tracing::warn!(%error, "The camera could not be started"),
         }
     }
-    shared.hevc_enabled.store(
-        !mirror && overrides.hevc.value,
-        std::sync::atomic::Ordering::SeqCst,
-    );
+    shared
+        .hevc_enabled
+        .store(overrides.hevc.value, std::sync::atomic::Ordering::SeqCst);
     shared.audio_enabled.store(
-        !mirror && persisted.sound_on_device(this_mac),
+        persisted.sound_on_device(this_mac),
         std::sync::atomic::Ordering::SeqCst,
     );
     #[cfg(target_os = "linux")]
-    if let Some(opts) = &options {
+    if let Some(opts) = &linux_cli {
+        *shared.capture_target.lock() = opts.target();
         shared
             .hevc_enabled
             .store(opts.hevc, std::sync::atomic::Ordering::SeqCst);
@@ -568,6 +594,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 tracing::warn!("Supervisor did not shut down within 3s — forcing exit");
             }
 
+            #[cfg(target_os = "linux")]
+            capture::linux::finish(&quit_control.shared);
             // The stream has said goodbye to its client; a browser has it from
             // there. This gives the last words time to leave.
             #[cfg(feature = "browser-viewer")]
@@ -633,7 +661,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // clean teardown as a GUI quit — mDNS goodbye, VDD disable, bounded
     // supervisor join. (Previously a kill skipped all of that.)
     if headless {
-        if mirror {
+        if linux {
             let address = gui::shown_address(listen_ip, listen_port);
             eprintln!("Linux host ready at {address}. Choose this computer on your iPad or iPhone. Press Ctrl+C to stop.");
         } else {
@@ -654,40 +682,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut last_link = None;
         #[cfg(target_os = "linux")]
         let mut displayed_code = None;
-        #[cfg(target_os = "linux")]
-        let managed = std::env::var_os("ETERNAL_LINUX_WINDOW").is_some();
-        #[cfg(target_os = "linux")]
-        if managed {
-            std::thread::spawn(|| {
-                let _ = std::io::stdin().read_line(&mut String::new());
-                SHUTDOWN_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
-            });
-        }
         while !SHUTDOWN_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(250));
             #[cfg(target_os = "linux")]
-            if let Some(desktop) = &desktop {
+            if linux {
                 let code = gui_control.shared.pairing.lock().code();
-                if managed {
-                    let connected = gui_control.shared.client_connected();
-                    let sample = stats::PIPELINE_STATS.lock();
-                    let status = if connected {
-                        format!(
-                            "Connected · {:.0} fps · {:.1} Mbps",
-                            sample.transport_fps,
-                            sample.bitrate_bps as f64 / 1_000_000.
-                        )
-                    } else {
-                        "Waiting for a device".into()
-                    };
-                    eprintln!("EM_WINDOW {} {code:06} {status}", sample.listen_addr);
-                } else if displayed_code != Some(code) {
+                if displayed_code != Some(code) {
                     eprintln!("Pairing code {code:06}. Keep this private.");
                     displayed_code = Some(code);
-                }
-                if let Err(error) = desktop.check() {
-                    eprintln!("{error}");
-                    break;
                 }
             }
             #[cfg(all(debug_assertions, feature = "test-hooks"))]
@@ -748,10 +750,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         error!(error = %e, "GUI exited with error");
         window_error = Some(format!("Window error: {e}"));
     }
-
-    // The normal shutdown path calls process::exit, which skips destructors.
-    #[cfg(target_os = "linux")]
-    drop(desktop);
 
     // A launch from now on waits until this host is gone, however long that
     // takes. For an update it must not: the host started then would keep Setup

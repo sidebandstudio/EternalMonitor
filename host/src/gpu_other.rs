@@ -1,8 +1,20 @@
 //! Non-Windows GPU/encoder selection. There is no DXGI here; the "adapter" is
 //! whatever the OS gives us. macOS always encodes with VideoToolbox, directly
 //! (`encoder::videotoolbox`) unless FFmpeg's wrapper is asked for, and never
-//! falls back to libx264: the Mac build links an LGPL FFmpeg. Other systems
-//! (CI) try FFmpeg's VideoToolbox name, then libx264.
+//! falls back to libx264: the Mac build links an LGPL FFmpeg. Linux matches
+//! the installed codecs to the render devices without opening a driver at
+//! startup. The stream's bounded encoder-open lane handles driver failures.
+
+#[cfg(target_os = "linux")]
+#[path = "gpu_other/linux.rs"]
+pub(crate) mod linux;
+
+/// Apply a persisted Linux graphics card preference once, before either the
+/// window or encoder starts. An absent or unplugged card leaves both on Auto.
+#[cfg(target_os = "linux")]
+pub fn select_linux_card(id: &str) {
+    linux::select(id);
+}
 
 use tracing::{info, warn};
 
@@ -53,6 +65,15 @@ impl GpuInfo {
                 detection_stalled: false,
             };
         }
+        #[cfg(target_os = "linux")]
+        if let Some(info) = linux::detect() {
+            info!(
+                encoder = info.encoder_name,
+                adapter = info.name,
+                "Selected Linux encoder"
+            );
+            return info;
+        }
         let chain: &[(&str, &str)] = &[
             ("h264_videotoolbox", "H.264 (VideoToolbox)"),
             ("libx264", "H.264 (x264)"),
@@ -101,12 +122,24 @@ pub(crate) fn nvidia_adapters() -> Vec<crate::encoder::NvidiaAdapter> {
     Vec::new()
 }
 
-/// No hardware encoder fallback chain outside Windows.
 pub fn vendors_present() -> Option<Vec<GpuVendor>> {
-    None
+    #[cfg(target_os = "linux")]
+    {
+        linux::vendors()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
 }
 
-/// No graphics card names off Windows; a feedback email leaves the line out.
 pub fn adapter_names() -> Vec<String> {
-    Vec::new()
+    #[cfg(target_os = "linux")]
+    {
+        linux::names()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
 }
