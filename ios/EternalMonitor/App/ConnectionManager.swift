@@ -345,6 +345,11 @@ final class ConnectionManager: ObservableObject {
     private var audioPlayer: AudioPlayer?
     private var audioPreference: Bool?
     private var timeoutTask: Task<Void, Never>?
+    /// When `timeoutTask` fires, in system uptime.
+    private var timeoutDeadline: TimeInterval?
+    /// The look for the PC at another address that an unanswered attempt
+    /// started. It ends with that attempt.
+    private var movedLookup: Task<Void, Never>?
     private var statsFlushTask: Task<Void, Never>?
     /// Hot-path counters written on the link queue and drained at 4 Hz — the
     /// old per-datagram MainActor Task (~2 per datagram, ~2,800 hops/s at
@@ -443,6 +448,9 @@ final class ConnectionManager: ObservableObject {
         var slowPictureSeconds = 4.0
         /// The pause between two rounds of asking a PC that went away.
         var reconnectAskSeconds = 1.0
+        /// How long an attempt waits for its look for the PC at another
+        /// address, when that outlasts its own wait (see `MovedPC.lookupSeconds`).
+        var movedLookupSeconds = MovedPC.lookupSeconds
         /// A PC calls again a second after its link closed. Over a paused
         /// cable, a call after this long means that the cable went out and in
         /// again, or that someone asked for this iPad on the PC.
@@ -1640,10 +1648,13 @@ final class ConnectionManager: ObservableObject {
         return false
     }
 
-    private func ask(host: String, port: UInt16, token: Data, attempts: Int = 8) async -> MovedPC.Answer {
+    func ask(host: String, port: UInt16, token: Data, attempts: Int = 8,
+             while current: () -> Bool = { true }) async -> MovedPC.Answer {
         let key: ClientKey?
         do { key = try privateKey(token) } catch { return .unreadable }
         let answer = await MovedPC.ask(host: host, port: port, token: token, key: key, link: makeUDPLink(port), attempts: attempts)
+        // A reply can be waiting for the main actor when the attempt ends.
+        guard !Task.isCancelled, current() else { return .silent }
         let isLast = lastTarget.map { $0.host == host && $0.port == port } ?? false
         switch answer {
         case .same:
@@ -2189,6 +2200,7 @@ final class ConnectionManager: ObservableObject {
             let isSamePC = !isUSB && PairingStore.valid(pairingToken) && (pairing == pairingToken || connection?.isOffered == true)
             // Or it is one this iPad has a key for, met where an older pairing is saved.
             let isKnownPC = !isUSB && PairingStore.valid(pairingToken) && connection?.hadKey == true
+            let provenOldKey = connection?.provenOldKey
             if let pairing { info.authToken = isSamePC || isKnownPC ? pairingToken : pairing }
             let cameraWay = Self.cameraWay(in: connection)
             if let hostId = pairing.flatMap(PairingStore.privateHost) {
@@ -2278,7 +2290,7 @@ final class ConnectionManager: ObservableObject {
                     } catch { self.record(.warning, "pairing", "Pairing was not saved on this iPad. Pair again next time.") }
                 }
                 if let pairing {
-                    do { try self.pairingStore.moveOver(name: info.hostName, to: pairing) }
+                    do { try self.pairingStore.moveOver(name: info.hostName, from: provenOldKey, to: pairing) }
                     catch { self.record(.warning, "pairing", "The PC's older keys weren't replaced on this iPad") }
                 }
                 if pairing == nil, let pairing = PairingStore.valid(info.authToken) ? info.authToken : scanned ?? renamed {
@@ -2745,10 +2757,19 @@ final class ConnectionManager: ObservableObject {
                                            deliver: { [weak datagrams = link.datagrams] in datagrams?.deliver($0) },
                                            hasRoom: { [weak link] in link?.hasRoom ?? false })
         connection.onPaired = { [weak self, weak connection] hostName in
-            if let paired = connection?.hostId { KnownPCs.connectedPrivately(paired, names: [hostName]) }
-            guard let hostId, connection?.hostId == hostId else { return }
+            guard let paired = connection?.hostId else { return }
+            KnownPCs.connectedPrivately(paired, names: [hostName])
+            // The key is stored and the offer has proved the old key. Even
+            // if this link drops before session acceptance, those aliases
+            // should reconnect with the new key next time.
+            let old = connection?.provenOldKey
             Task { @MainActor in
-                guard let self, let pairing else { return }
+                guard let self else { return }
+                if let old {
+                    do { try self.pairingStore.moveOver(name: hostName, from: old, to: PairingStore.reference(paired)) }
+                    catch { self.record(.warning, "pairing", "The PC's older keys weren't replaced on this iPad") }
+                }
+                guard paired == hostId, let pairing else { return }
                 if self.scannedKey?.key == pairing { self.scannedKey?.scan = nil }
                 do { try self.pairingStore.save(token: pairing, hostName: hostName, address: pairingAddress) }
                 catch { self.record(.warning, "pairing", "Pairing was not saved on this iPad. Pair again next time.") }
@@ -3287,7 +3308,7 @@ final class ConnectionManager: ObservableObject {
         let deadline = ProcessInfo.processInfo.systemUptime + seconds
         var looked = false
         while true {
-            let answer = await ask(host: target.host, port: target.port, token: token, attempts: seconds > 0 ? 8 : 3)
+            let answer = await ask(host: target.host, port: target.port, token: token, attempts: seconds > 0 ? 8 : 3, while: current)
             if case .same = answer { return .same(host: target.host, port: target.port, move: nil) }
             if case .unreadable = answer { return .unreadable }
             guard current() else { return nil }
@@ -3310,14 +3331,32 @@ final class ConnectionManager: ObservableObject {
     /// the PC's new address, if it has one. Otherwise it goes on as before.
     private func lookForMovedPC(_ connectionID: UUID, host: String, port: UInt16) {
         guard attemptMove == nil else { return }
-        Task { @MainActor [weak self] in
+        movedLookup?.cancel()
+        // The search and a check of each address can outlast the attempt's
+        // own wait: it waits for them, and no longer. A look that moves
+        // nothing leaves that wait as it was.
+        let started = ProcessInfo.processInfo.systemUptime
+        let ownDeadline = timeoutTask?.isCancelled == false ? timeoutDeadline : nil
+        let extends = ownDeadline.map { $0 - started < timing.movedLookupSeconds } ?? false
+        if extends { armConnectTimeout(seconds: timing.movedLookupSeconds) }
+        let lookDeadline = extends ? timeoutDeadline : nil
+        movedLookup = Task { @MainActor [weak self] in
             let moved = await self?.movedPC(from: (host, port)) { [weak self] in
                 // The PC may have answered meanwhile, or the attempt ended.
-                guard let self else { return false }
+                guard let self, !Task.isCancelled else { return false }
                 return self.currentAttempt.withLock { $0 == connectionID } && self.state == .connecting
                     && self.hostInfo == nil && !self.awaitingPairing
             }
-            if let moved { self?.moveAttempt(moved.move, to: moved.host, moved.port, end: .pcMoved) }
+            // A lookup that was cancelled or replaced moves nothing.
+            guard let self, !Task.isCancelled, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
+            self.movedLookup = nil
+            if let moved {
+                self.moveAttempt(moved.move, to: moved.host, moved.port, end: .pcMoved)
+                return
+            }
+            if let ownDeadline, let lookDeadline, self.timeoutDeadline == lookDeadline, self.state == .connecting {
+                self.armConnectTimeout(seconds: max(0, ownDeadline - ProcessInfo.processInfo.systemUptime))
+            }
         }
     }
 
@@ -3337,26 +3376,33 @@ final class ConnectionManager: ObservableObject {
         record(.info, "connection", "Looking for the saved PC by name: no answer at its address")
         let found = await findPCs(MovedPC.serviceName(pcName: name))
         guard current() else { return nil }
-        guard let moved = MovedPC.newAddress(pcName: name, host: from.host, port: from.port, found: found,
-                                             homeAddress: homeAddress) else {
+        let candidates = MovedPC.newAddresses(pcName: name, host: from.host, port: from.port, found: found,
+                                              homeAddress: homeAddress)
+        guard !candidates.isEmpty else {
             record(.info, "connection", "The saved PC wasn't found at another address")
             return nil
         }
-        let route = await localRoute(moved.host, moved.port)
-        guard current() else { return nil }
-        guard let route, MovedPC.isLocal(moved.host, over: route) else {
-            record(.info, "connection", "The saved PC was found, but not on this iPad's local network: staying at the saved address")
-            return nil
+        // Bonjour can give a cached lease or a VPN beside the PC's address
+        // now. Each address is tried in turn; only the PC's proof counts.
+        for (index, moved) in candidates.enumerated() {
+            let next = index == candidates.count - 1 ? "staying at the saved address" : "trying its next address"
+            let route = await localRoute(moved.host, moved.port)
+            guard current() else { return nil }
+            guard let route, MovedPC.isLocal(moved.host, over: route) else {
+                record(.info, "connection", "The saved PC was found, but not on this iPad's local network: \(next)")
+                continue
+            }
+            record(.info, "connection", "Checking that the PC at \(moved.host):\(moved.port) is the saved one")
+            let proof = await ask(host: moved.host, port: moved.port, token: token, while: current)
+            guard !Task.isCancelled, current() else { return nil }
+            guard case .same = proof else {
+                record(.info, "connection", "The PC there didn't show it is the saved one: \(next)")
+                continue
+            }
+            record(.info, "connection", "It is the saved PC: connecting there")
+            return (moved.host, moved.port, Move(from: from, name: name, token: token))
         }
-        record(.info, "connection", "Checking that the PC at \(moved.host):\(moved.port) is the saved one")
-        let same = await proves(host: moved.host, port: moved.port, token: token)
-        guard current() else { return nil }
-        guard same else {
-            record(.info, "connection", "The PC there didn't show it is the saved one: staying at the saved address")
-            return nil
-        }
-        record(.info, "connection", "It is the saved PC: connecting there")
-        return (moved.host, moved.port, Move(from: from, name: name, token: token))
+        return nil
     }
 
     /// Ends the attempt with `end` and starts one at the PC's other address.
@@ -3904,6 +3950,7 @@ final class ConnectionManager: ObservableObject {
     /// if we're still `.connecting` when it fires, surface a diagnostic and disconnect.
     private func armConnectTimeout(seconds: Double) {
         timeoutTask?.cancel()
+        timeoutDeadline = ProcessInfo.processInfo.systemUptime + seconds
         timeoutTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(seconds))
             if !Task.isCancelled && self.state == .connecting {
@@ -4289,6 +4336,9 @@ final class ConnectionManager: ObservableObject {
         timeoutTask = nil
         statsFlushTask?.cancel()
         statsFlushTask = nil
+        // The PC's other address counts for this attempt only.
+        movedLookup?.cancel()
+        movedLookup = nil
         didExtendTimeout = false
 
         // Say goodbye first (fire-and-forget), then stop the socket, then shut

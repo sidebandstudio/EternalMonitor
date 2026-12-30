@@ -219,7 +219,7 @@ private final class UpdatedPC: OtherPC, @unchecked Sendable {
     private var pairing: TestPairing?
     private var session: (Sealer, Opener)?
 
-    init(host: Id16, key: ClientKey, token: Data, pairs: String, says: String? = nil, computer: String? = nil) {
+    init(host: Id16, key: ClientKey, token: Data, pairs: String, says: String? = nil, computer: String? = nil, acceptSession: Bool = true) {
         super.init()
         let port = port
         let invitation = Invitation(offerFrom: host, nonceR: id16(9), secret: [UInt8](repeating: 6, count: 32), hostVersion: "0.4.0", token: [UInt8](token))!
@@ -257,6 +257,7 @@ private final class UpdatedPC: OtherPC, @unchecked Sendable {
                 return [Data(try! pairing.done(SlotStatus(held: [(key.devId, .pending)])))]
             default:
                 if let made = try? TestResponder(msg1: bytes, kDev: key.kDev, hostId: host) {
+                    guard acceptSession else { return [] }
                     var accept = Accept()
                     accept.sessionId = 41
                     accept.heartbeatIntervalMs = 1000
@@ -430,25 +431,56 @@ final class OnlyPrivatelyTests: XCTestCase {
         }
     }
 
-    /// A PC that is private now is so at every address it was saved with, and
-    /// none of the older keys for its name counts any more.
-    func testAPCMovesOverAtEveryAddress() throws {
+    /// A PC that is private now, and showed the older key it was paired with,
+    /// is so at every address that key was saved with for its name. Another
+    /// key of that name may be another PC's: it stays, and so does a key saved
+    /// for another name.
+    func testAPCMovesOverAtEveryAddressItsKeyWasSavedWith() throws {
         let pairings = PairingStore(storage: storage)
         let old = Data(1...16), other = Data(17...32), new = PairingStore.reference(host)
         try pairings.save(token: old, hostName: "Test PC", address: "10.0.0.5:9876")
         try pairings.save(token: old, hostName: "Laptop", address: "10.0.0.6:9876")
         try pairings.save(token: other, hostName: "Test PC", address: "10.0.0.7:9876")
+        try pairings.save(token: old, hostName: "TEST PC (2)", address: "10.0.0.8:9876")
         try pairings.save(token: PairingStore.reference(id16(0xB1)), hostName: "Test PC", address: "10.0.0.9:9876")
-        try pairings.moveOver(name: "Test PC", to: new)
+        try pairings.moveOver(name: "Test PC", from: old, to: new)
         XCTAssertEqual(try pairings.token(address: "10.0.0.5:9876"), new)
         XCTAssertEqual(try pairings.token(address: "10.0.0.6:9876"), old)
-        XCTAssertEqual(try pairings.token(address: "10.0.0.7:9876"), new)
+        XCTAssertEqual(try pairings.token(address: "10.0.0.7:9876"), other, "nothing showed whose key that is")
+        XCTAssertEqual(try pairings.token(address: "10.0.0.8:9876"), new)
         XCTAssertEqual(try pairings.token(address: "10.0.0.9:9876"), PairingStore.reference(id16(0xB1)))
-        XCTAssertEqual(try pairings.known().privatePCs, [host: ["Test PC"], id16(0xB1): ["Test PC"]])
-        XCTAssertEqual(try pairings.known().oldKeys, [old: ["Laptop"]])
+        XCTAssertEqual(try pairings.known().privatePCs, [host: ["Test PC", "TEST PC (2)"], id16(0xB1): ["Test PC"]])
+        XCTAssertEqual(try pairings.known().oldKeys, [old: ["Laptop"], other: ["Test PC"]])
         XCTAssertEqual(Set(try pairings.privateHosts(names: ["TEST PC (2)"])), [host, id16(0xB1)])
+        // The name is private: the key that stays opens nothing unsealed under it.
+        let known = KnownPCs(pairings: try pairings.known(), recents: [])
+        XCTAssertEqual(known.opening(by: "Test PC", shown: other, to: .init(names: ["Test PC"], key: other), isUSB: false), .never)
+        XCTAssertEqual(known.kind(of: .init(names: ["Test PC"], key: other)), .isPrivate)
         try pairings.forget([host])
-        XCTAssertEqual(Set(storage.values.keys), ["Laptop|10.0.0.6:9876", "Test PC|10.0.0.9:9876"])
+        XCTAssertEqual(Set(storage.values.keys), ["Laptop|10.0.0.6:9876", "Test PC|10.0.0.7:9876", "Test PC|10.0.0.9:9876"])
+    }
+
+    /// A private PC that showed no older key, as one paired by its code or
+    /// met with its keys: the older keys of its name may be its own or
+    /// another PC's, and none is taken. Its name is private all the same.
+    func testWithoutAShownKeyNothingOfItsNameMovesOver() throws {
+        let pairings = PairingStore(storage: storage)
+        let one = Data(1...16), two = Data(17...32), new = PairingStore.reference(host)
+        try pairings.save(token: one, hostName: "Test PC", address: "10.0.0.5:9876")
+        try pairings.save(token: two, hostName: "Test PC", address: "10.0.0.7:9876")
+        try pairings.save(token: new, hostName: "Test PC", address: "10.0.0.9:9876")
+        let before = storage.values
+        let revision = pairings.revision
+        try pairings.moveOver(name: "Test PC", from: nil, to: new)
+        // Nor does a key that isn't an older one, or isn't any.
+        try pairings.moveOver(name: "Test PC", from: new, to: new)
+        try pairings.moveOver(name: "Test PC", from: Data(count: 16), to: new)
+        XCTAssertEqual(storage.values, before)
+        XCTAssertEqual(pairings.revision, revision + 3)
+        let known = KnownPCs(pairings: try pairings.known(), recents: [])
+        for key in [one, two] {
+            XCTAssertEqual(known.opening(by: "Test PC", shown: key, to: .init(names: ["Test PC"], key: key), isUSB: false), .never)
+        }
     }
 
     /// A PC this app doesn't know, whose cable was out and is in again: it
@@ -886,7 +918,8 @@ final class OnlyPrivatelyTests: XCTestCase {
     }
 
     /// The PC this iPad is paired with has another address: it shows its key
-    /// there and nobody types anything.
+    /// there and nobody types anything. An older key saved for its name stays,
+    /// as nothing showed whose it is, and opens nothing under that name.
     func testThePairedPCGoesOnAtAnotherAddress() async throws {
         let before = OtherPC(), pc = SealedPC(host: host, key: real)
         pc.start(); defer { pc.stop() }
@@ -898,7 +931,46 @@ final class OnlyPrivatelyTests: XCTestCase {
         XCTAssertNil(manager.pairingPrompt)
         XCTAssertEqual(hellos(pc), [])
         XCTAssertEqual(storage.values["Test PC|127.0.0.1:\(pc.port)"], PairingStore.reference(host))
-        XCTAssertEqual(storage.values["Test PC|10.0.0.7:9876"], PairingStore.reference(host), "no older key speaks for it any more")
+        XCTAssertEqual(storage.values["Test PC|10.0.0.7:9876"], Data(1...16), "it may be another PC's")
+        let known = KnownPCs(pairings: try PairingStore(storage: storage).known(), recents: [])
+        XCTAssertEqual(known.opening(by: "Test PC", shown: Data(1...16), to: .init(names: ["Test PC"], key: Data(1...16)), isUSB: false),
+                       .never, "no older key speaks for it any more")
+    }
+
+    /// A PC pairs with the offer made with its older key, which shows that it
+    /// has that key: wherever the key was saved for its name, it is private
+    /// now. Another older key of that name may be another PC's, and stays.
+    func testOnlyTheOlderKeyAPCShowedMovesOver() async throws {
+        let laptop = Data(33...48), another = Data(65...80), id = id16(0xEA)
+        let elsewhere = OtherPC(), pc = UpdatedPC(host: id, key: theirs, token: laptop, pairs: "Laptop")
+        pc.start(); defer { pc.stop() }
+        let manager = try app(for: elsewhere); defer { manager.cancel() }
+        storage.values["Laptop|127.0.0.1:\(pc.port)"] = laptop
+        storage.values["Laptop|10.0.0.5:9876"] = laptop
+        storage.values["Laptop|10.0.0.6:9876"] = another
+        manager.connect(host: "127.0.0.1", port: pc.port, name: "Laptop")
+        try await until("the session") { manager.hostInfo != nil }
+        XCTAssertNil(manager.problem)
+        XCTAssertEqual(storage.values["Laptop|127.0.0.1:\(pc.port)"], PairingStore.reference(id))
+        XCTAssertEqual(storage.values["Laptop|10.0.0.5:9876"], PairingStore.reference(id), "the key it showed, at another address")
+        XCTAssertEqual(storage.values["Laptop|10.0.0.6:9876"], another, "another key of its name")
+    }
+
+    func testAStoredUpgradeKeepsOnlyProvenAliasesEvenIfTheFirstSessionDrops() async throws {
+        let laptop = Data(33...48), other = Data(65...80), id = id16(0xEB)
+        let pc = UpdatedPC(host: id, key: theirs, token: laptop, pairs: "Laptop", acceptSession: false)
+        pc.start(); defer { pc.stop() }
+        let elsewhere = OtherPC()
+        let manager = try app(for: elsewhere); defer { manager.cancel() }
+        storage.values["Laptop|127.0.0.1:\(pc.port)"] = laptop
+        storage.values["Laptop|10.0.0.5:9876"] = laptop
+        storage.values["Laptop|10.0.0.6:9876"] = other
+        manager.connect(host: "127.0.0.1", port: pc.port, name: "Laptop")
+        try await until("the verified aliases are private") { self.storage.values["Laptop|10.0.0.5:9876"] == PairingStore.reference(id) }
+        manager.disconnect()
+        XCTAssertNil(manager.hostInfo)
+        XCTAssertEqual(storage.values["Laptop|127.0.0.1:\(pc.port)"], PairingStore.reference(id))
+        XCTAssertEqual(storage.values["Laptop|10.0.0.6:9876"], other)
     }
 
     /// The PC was set up again, or has an older version now. It isn't

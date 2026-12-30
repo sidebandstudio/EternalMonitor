@@ -281,6 +281,7 @@ final class PrivateConnectionTests: XCTestCase {
         _ = sent()
         queue.sync { connection.receive(offer(withToken: false)) }
         try pairAndConnect(invitation(), clientKey(1, 2))
+        XCTAssertNil(queue.sync { connection.provenOldKey }, "an offer without a token shows none")
     }
 
     func testTheAnswerToOneQuestionIsNoneToAnother() throws {
@@ -300,7 +301,10 @@ final class PrivateConnectionTests: XCTestCase {
         queue.sync { connection.receive(offer(withToken: false)) }
         XCTAssertEqual(sent(), [])
         queue.sync { connection.receive(offer(withToken: true)) }
+        XCTAssertNil(queue.sync { connection.provenOldKey }, "an offer alone shows nothing")
         try pairAndConnect(invitation(token: token), clientKey(1, 2))
+        // Pairing with the offer showed the PC has the token.
+        XCTAssertEqual(queue.sync { connection.provenOldKey }, token)
     }
 
     func testAnOfferFromAPCWithAKeyConnectsWithIt() throws {
@@ -313,6 +317,8 @@ final class PrivateConnectionTests: XCTestCase {
         try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), session.sealer)
         guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
         XCTAssertEqual(ack.sessionId, 41)
+        XCTAssertTrue(queue.sync { connection.isOffered })
+        XCTAssertNil(queue.sync { connection.provenOldKey }, "its key, not an older one, made the session")
     }
 
     /// Once this iPad was paired with a PC, no offer pairs it again unless the

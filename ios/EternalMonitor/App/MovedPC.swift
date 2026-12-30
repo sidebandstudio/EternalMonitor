@@ -29,11 +29,24 @@ enum MovedPC {
     /// resolved or not, makes it ambiguous.
     static func newAddress(pcName: String, host: String, port: UInt16, found: [DiscoveredHost],
                            homeAddress: (String) -> Bool = isHomeAddress) -> (host: String, port: UInt16)? {
+        newAddresses(pcName: pcName, host: host, port: port, found: found, homeAddress: homeAddress).first
+    }
+
+    /// How many of the PC's addresses a move tries, each with its proof.
+    static let candidatesTried = 3
+
+    /// As `newAddress`, with the service's other home network addresses
+    /// after it, best first: a cached lease or a VPN can answer beside the
+    /// PC's address now. Nothing says which is the PC; its proof does.
+    static func newAddresses(pcName: String, host: String, port: UInt16, found: [DiscoveredHost],
+                             homeAddress: (String) -> Bool = isHomeAddress) -> [(host: String, port: UInt16)] {
         let name = serviceName(pcName: pcName)
         let claims = found.filter { $0.name == name || $0.name.hasPrefix(name + " (") }
-        guard claims.count == 1, let pc = claims.first, pc.name == name, let address = pc.address,
-              homeAddress(address), address != host || pc.port != port else { return nil }
-        return (address, pc.port)
+        guard claims.count == 1, let pc = claims.first, pc.name == name, let address = pc.address else { return [] }
+        var seen = Set<String>()
+        return ([address] + pc.alternatives)
+            .filter { homeAddress($0) && ($0 != host || pc.port != port) && seen.insert($0).inserted }
+            .prefix(candidatesTried).map { (host: $0, port: pc.port) }
     }
 
     /// A home network address, which the router hands out and may hand to
@@ -45,12 +58,27 @@ enum MovedPC {
             || (bytes[0] == 169 && bytes[1] == 254)
     }
 
+    /// How long `find` looks with Bonjour.
+    static let findSeconds = 4.0
+    /// How long `route(to:port:)` waits for a path.
+    static let routeSeconds = 2.0
+    /// How long `ask` takes when nobody answers.
+    static func probeSeconds(attempts: Int = 8, interval: Double = 0.25) -> Double { interval * Double(attempts) + 0.5 }
+    /// The longest a move takes: the search, then for each address tried a
+    /// path that is never ready and a question nobody answers, with a
+    /// moment for the look's own steps.
+    static let lookupSeconds = findSeconds + 0.5 + Double(candidatesTried) * (routeSeconds + probeSeconds())
+
     /// Looks for EternalMonitor PCs for up to `seconds`, stopping soon after
-    /// the service `name` has an address. The wait after it lets a second
-    /// service with the same name show up. Services still resolving count.
+    /// the service `name` has an address from a full answer. A partial one
+    /// can be a cached lease or a VPN: the look goes on for the same
+    /// service's later address, or a second service of the name, until the
+    /// full answer or `seconds`. The wait after it lets a second service with
+    /// the same name show up. Services still resolving count.
+    /// `scanner`: tests give one that resolves `name` with fakes.
     @MainActor
-    static func find(_ name: String, seconds: Double = 4) async -> [DiscoveredHost] {
-        let scanner = NetworkScanner(resolvingOnly: name)
+    static func find(_ name: String, seconds: Double = findSeconds, using scanner: NetworkScanner? = nil) async -> [DiscoveredHost] {
+        let scanner = scanner ?? NetworkScanner(resolvingOnly: name)
         scanner.retriesWhenEmpty = false
         scanner.startScan()
         defer { scanner.stopScan() }
@@ -61,7 +89,7 @@ enum MovedPC {
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return [] }
             guard scanner.searchProblem == nil else { return [] }
             scanner.readPendingAddresses()
-            if scanner.hosts.contains(where: { $0.name == name && $0.address != nil }) {
+            if scanner.hasSettledAddress(name) {
                 if let foundAt {
                     if clock.now - foundAt >= .milliseconds(750) { break }
                 } else {
@@ -156,7 +184,7 @@ enum MovedPC {
                 default: break
                 }
             }
-            queue.asyncAfter(deadline: .now() + 2) { finish(nil) }
+            queue.asyncAfter(deadline: .now() + routeSeconds) { finish(nil) }
             connection.start(queue: queue)
         }
         guard let path else { return nil }
@@ -306,7 +334,7 @@ enum MovedPC {
                     }
                 }
                 // A link that never gets ready ends here too.
-                DispatchQueue.global().asyncAfter(deadline: .now() + interval * Double(attempts) + 0.5) { finish(.silent) }
+                DispatchQueue.global().asyncAfter(deadline: .now() + probeSeconds(attempts: attempts, interval: interval)) { finish(.silent) }
                 if Task.isCancelled || !link.start(host: host) { finish(.silent) }
             }
         } onCancel: {

@@ -113,6 +113,26 @@ final class MovedPCTests: XCTestCase {
         XCTAssertEqual(choose(others + [ours])?.host, "192.0.2.31")
     }
 
+    /// Each home network address the one service gave is a candidate, the
+    /// best first, for the PC's proof to decide: not the saved address, not
+    /// a VPN's, each once, and only so many.
+    func testEveryAddressOfTheOneServiceIsACandidateForItsProof() {
+        var pc = found("EternalMonitor (Studio PC)", "192.0.2.31")
+        pc.alternatives = ["192.0.2.20", "10.8.0.1", "192.0.2.35", "192.0.2.31", "198.51.100.4", "192.0.2.36"]
+        let tried = MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.20", port: 9876, found: [pc], homeAddress: Self.home)
+        XCTAssertEqual(tried.map { $0.host }, ["192.0.2.31", "192.0.2.35", "198.51.100.4"])
+        XCTAssertEqual(tried.map { $0.port }, [9876, 9876, 9876])
+        XCTAssertEqual(MovedPC.candidatesTried, 3)
+        // A cached lease answered first with the saved address: the next one is tried.
+        var stale = found("EternalMonitor (Studio PC)", "192.0.2.20")
+        stale.alternatives = ["192.0.2.35"]
+        XCTAssertEqual(MovedPC.newAddress(pcName: "Studio PC", host: "192.0.2.20", port: 9876, found: [stale],
+                                          homeAddress: Self.home)?.host, "192.0.2.35")
+        // Another service of the name: no address of either is tried.
+        XCTAssertTrue(MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.20", port: 9876,
+                                           found: [pc, found("EternalMonitor (Studio PC) (2)", nil)], homeAddress: Self.home).isEmpty)
+    }
+
     /// The real scanner: a second service still resolving when the lookup
     /// ends has no address yet, and still makes the choice ambiguous.
     func testAServiceStillResolvingCountsAsAClaim() async throws {
@@ -446,6 +466,173 @@ final class MovedPCTests: XCTestCase {
         XCTAssertTrue(setup.manager.diagnostics.contains { $0.message.hasPrefix("The PC's new address wasn't saved") })
     }
 
+    /// Bonjour's first address for the saved PC is a cached lease: nobody
+    /// there shows the pairing, and it gets nothing else. The service's next
+    /// address shows it, and the attempt moves there.
+    func testAnAddressThatDoesNotShowThePairingGivesWayToTheServicesNext() async throws {
+        let network = ScriptedNetwork(real: "192.0.2.35", token: Self.token)
+        RecentConnectionStore.shared.connections = [
+            RecentConnection(host: "192.0.2.20", port: 9876, lastUsed: .now, isUSB: false, name: "Test PC", found: true),
+        ]
+        let pairings = PairingStore(storage: MemoryPairingStorage())
+        try pairings.save(token: Self.token, hostName: "Test PC", address: "192.0.2.20:9876")
+        let manager = ConnectionManager(timing: .init(connectTimeoutSeconds: 60, reconnectGraceSeconds: 0.1,
+                                                      reconnectBackoffSeconds: { _ in 0.05 }), pairingStore: pairings)
+        defer { manager.cancel() }
+        manager.makeUDPLink = { ScriptedLink(network: network, port: $0) }
+        manager.homeAddress = { _ in true }
+        manager.logPath = { _, _ in nil }
+        manager.localRoute = { _, _ in MovedPC.Route(interface: "en0", direct: true, address: "192.0.2.7", netmask: "255.255.255.0") }
+        manager.findPCs = { _ in
+            var pc = DiscoveredHost(name: "EternalMonitor (Test PC)", address: "192.0.2.31", port: 9876)
+            pc.alternatives = ["192.0.2.35"]
+            return [pc]
+        }
+        // Every line logged: the new attempt clears Connection details.
+        var lines: [String] = []
+        let log = manager.$diagnostics.sink { if let line = $0.last?.message { lines.append(line) } }
+        defer { log.cancel() }
+        manager.connect(host: "192.0.2.20", port: 9876)
+        try await until("the attempt moved", seconds: 30) { network.heard("192.0.2.35").contains(.hello2) }
+        XCTAssertEqual(Set(network.heard("192.0.2.31")), [.identify], "an address that showed nothing gets nothing else")
+        XCTAssertEqual(network.heard("192.0.2.35").first, .identify, "the pairing only after the proof")
+        XCTAssertTrue(lines.contains("The PC there didn't show it is the saved one: trying its next address"), lines.joined(separator: "\n"))
+        XCTAssertTrue(lines.contains("It is the saved PC: connecting there"))
+    }
+
+    /// A saved PC "Test PC" at 192.0.2.20, where nothing answers, on a
+    /// scripted network; `found` is what Bonjour says.
+    private func scriptedManager(_ network: ScriptedNetwork, timing: ConnectionManager.Timing,
+                                 found: @escaping () async -> [DiscoveredHost]) throws -> ConnectionManager {
+        RecentConnectionStore.shared.connections = [
+            RecentConnection(host: "192.0.2.20", port: 9876, lastUsed: .now, isUSB: false, name: "Test PC", found: true),
+        ]
+        let pairings = PairingStore(storage: MemoryPairingStorage())
+        try pairings.save(token: Self.token, hostName: "Test PC", address: "192.0.2.20:9876")
+        let manager = ConnectionManager(timing: timing, pairingStore: pairings)
+        manager.makeUDPLink = { ScriptedLink(network: network, port: $0) }
+        manager.homeAddress = { _ in true }
+        manager.logPath = { _, _ in nil }
+        manager.localRoute = { _, _ in MovedPC.Route(interface: "en0", direct: true, address: "192.0.2.7", netmask: "255.255.255.0") }
+        manager.findPCs = { _ in await found() }
+        return manager
+    }
+
+    func testAValidAnswerAfterTheAttemptEndsDoesNotSaveItsProof() async throws {
+        let target = "192.0.2.83"
+        let address = PairingStore.address(host: target, port: 9876)
+        let network = ScriptedNetwork(real: target, token: Self.token)
+        let manager = try scriptedManager(network, timing: .init()) { [] }
+        defer { manager.cancel() }
+        let before = UserDefaults.standard.object(forKey: "provenPCs")
+        defer { UserDefaults.standard.set(before, forKey: "provenPCs") }
+        ProvenPCs.forgetAll()
+        let stale = await manager.ask(host: target, port: 9876, token: Self.token, while: { false })
+        guard case .silent = stale else { return XCTFail("A stale answer can't move the attempt") }
+        XCTAssertEqual(network.heard(target).first, .identify)
+        XCTAssertFalse(ProvenPCs.contains(address, pairing: Self.token))
+        let active = await manager.ask(host: target, port: 9876, token: Self.token, while: { true })
+        guard case .same = active else { return XCTFail("The same answer belongs to an active attempt") }
+        XCTAssertTrue(ProvenPCs.contains(address, pairing: Self.token))
+    }
+
+    /// With the app's own waits: a search as long as Bonjour's, then the
+    /// first two addresses it gave stay silent through their whole question.
+    /// The attempt waits for the third, which shows the pairing, and moves
+    /// there.
+    func testTheAttemptWaitsForEachAddressItsLookTriesWithTheAppsOwnTiming() async throws {
+        let network = ScriptedNetwork(real: "192.0.2.36", token: Self.token)
+        let timing = ConnectionManager.Timing(connectTimeoutSeconds: Double(ConnectionManager.connectionTimeoutSeconds))
+        XCTAssertEqual(timing.movedLookupSeconds, MovedPC.lookupSeconds)
+        XCTAssertGreaterThanOrEqual(MovedPC.lookupSeconds,
+                                    MovedPC.findSeconds + Double(MovedPC.candidatesTried) * (MovedPC.routeSeconds + MovedPC.probeSeconds()))
+        let manager = try scriptedManager(network, timing: timing) {
+            try? await Task.sleep(for: .seconds(MovedPC.findSeconds))
+            var pc = DiscoveredHost(name: "EternalMonitor (Test PC)", address: "192.0.2.31", port: 9876)
+            pc.alternatives = ["192.0.2.35", "192.0.2.36"]
+            return [pc]
+        }
+        defer { manager.cancel() }
+        var lines: [String] = []
+        let log = manager.$diagnostics.sink { if let line = $0.last?.message { lines.append(line) } }
+        defer { log.cancel() }
+        manager.connect(host: "192.0.2.20", port: 9876)
+        try await until("the attempt moved to the third address", seconds: 30) { network.heard("192.0.2.36").contains(.hello2) }
+        XCTAssertEqual(Set(network.heard("192.0.2.31")), [.identify])
+        XCTAssertEqual(Set(network.heard("192.0.2.35")), [.identify])
+        XCTAssertEqual(network.heard("192.0.2.36").first, .identify, "the pairing only after the proof")
+        XCTAssertFalse(lines.contains("Disconnect state=connecting reason=connectTimeout"), lines.joined(separator: "\n"))
+        XCTAssertTrue(lines.contains("Disconnect state=connecting reason=pcMoved"), lines.joined(separator: "\n"))
+    }
+
+    /// A look that doesn't end holds the attempt for the look's time only,
+    /// and is cancelled with it.
+    func testALookThatDoesNotEndHoldsTheAttemptForItsTimeOnly() async throws {
+        let network = ScriptedNetwork(real: "192.0.2.99", token: Self.token)
+        var cancelled: Bool?
+        let manager = try scriptedManager(network, timing: .init(connectTimeoutSeconds: 3, reconnectGraceSeconds: 0.1,
+                                                                 reconnectBackoffSeconds: { _ in 0.05 }, movedLookupSeconds: 3)) {
+            try? await Task.sleep(for: .seconds(60))
+            cancelled = Task.isCancelled
+            return []
+        }
+        defer { manager.cancel() }
+        let began = ContinuousClock.now
+        manager.connect(host: "192.0.2.20", port: 9876)
+        // HELLO2 goes unanswered for about 2 s; the look then has 3 s, past the attempt's own 3 s.
+        try await Task.sleep(for: .milliseconds(4000))
+        XCTAssertEqual(manager.state, .connecting, "the attempt waits for its look")
+        try await until("timed out", seconds: 10) { manager.state == .disconnected }
+        XCTAssertLessThan(began.duration(to: .now), .seconds(8), "and no longer than the look's time")
+        XCTAssertEqual(manager.problem, .noReply(usb: false))
+        try await until("the look was cancelled", seconds: 5) { cancelled != nil }
+        XCTAssertEqual(cancelled, true)
+    }
+
+    /// A look that finds nothing leaves the attempt's own wait as it was.
+    func testALookThatFindsNothingLeavesTheAttemptsOwnWait() async throws {
+        let network = ScriptedNetwork(real: "192.0.2.99", token: Self.token)
+        let manager = try scriptedManager(network, timing: .init(connectTimeoutSeconds: 4, reconnectGraceSeconds: 0.1,
+                                                                 reconnectBackoffSeconds: { _ in 0.05 }, movedLookupSeconds: 60)) { [] }
+        defer { manager.cancel() }
+        let began = ContinuousClock.now
+        manager.connect(host: "192.0.2.20", port: 9876)
+        try await until("timed out", seconds: 15) { manager.state == .disconnected }
+        XCTAssertLessThan(began.duration(to: .now), .seconds(6))
+        XCTAssertEqual(manager.problem, .noReply(usb: false))
+    }
+
+    /// The attempt ends while the iPad looks for the PC elsewhere: the look
+    /// is cancelled, and its answer, however late, moves nothing.
+    func testTheLookForTheMovedPCEndsWithItsAttempt() async throws {
+        let old = FakeUDPHost(), new = FakeUDPHost()
+        let setup = try setUp(old: old, new: new, token: Self.token, connectTimeout: 60)
+        defer { setup.manager.cancel() }
+        var release: CheckedContinuation<Void, Never>?
+        var cancelled: Bool?
+        var routes = 0
+        setup.manager.localRoute = { _, _ in
+            routes += 1
+            return MovedPC.Route(interface: "en0", direct: true, address: "127.0.0.1", netmask: "255.0.0.0")
+        }
+        setup.manager.findPCs = { _ in
+            await withCheckedContinuation { release = $0 }
+            cancelled = Task.isCancelled
+            return [DiscoveredHost(name: "EternalMonitor (Test PC)", address: "127.0.0.1", port: new.port)]
+        }
+        setup.manager.connect(host: "127.0.0.1", port: old.port)
+        try await until("looking", seconds: 15) { release != nil }
+        setup.manager.disconnect()
+        release?.resume()
+        try await until("the look answered", seconds: 5) { cancelled != nil }
+        XCTAssertEqual(cancelled, true, "the attempt's end cancels its look")
+        let types = await Task.detached { new.received(within: 1) }.value
+        XCTAssertEqual(types, [], "nothing goes to the address it found")
+        XCTAssertEqual(routes, 0)
+        XCTAssertEqual(setup.manager.state, .disconnected)
+        XCTAssertEqual(try setup.pairings.token(address: address(old)), Self.token)
+    }
+
     /// The PC showed it is the same at its new address, then didn't answer
     /// HELLO2 there either: the card says where the iPad found it.
     func testNoAnswerAtTheNewAddressSaysWhereItLooked() async throws {
@@ -484,5 +671,61 @@ private final class TwoAnswersLink: MediaLink {
                 proof: MovedPC.proof(token: token, nonce: request.nonce, port: 9876, addresses: addresses)))))
         }
     }
+    func stop() {}
+}
+
+/// Documentation addresses, where only the PC at `real` answers, and only
+/// the question who it is, with the proof of `token`. Notes what each
+/// address heard.
+private final class ScriptedNetwork: @unchecked Sendable {
+    let real: String
+    let token: Data
+    private let lock = NSLock()
+    private var heardBy: [String: [Wire.PacketType]] = [:]
+    init(real: String, token: Data) {
+        self.real = real
+        self.token = token
+    }
+
+    func note(_ data: Data, to host: String) {
+        guard let type = Wire.parseControl(data)?.message.packetType else { return }
+        lock.withLock { heardBy[host, default: []].append(type) }
+    }
+
+    func heard(_ host: String) -> [Wire.PacketType] { lock.withLock { heardBy[host] ?? [] } }
+}
+
+private final class ScriptedLink: MediaLink, @unchecked Sendable {
+    let datagrams = MediaDatagrams()
+    let controlQueue = DispatchQueue(label: "scripted-link")
+    var onConnectionEstablished: (() -> Void)?
+    var onError: ((LinkError) -> Void)?
+    var onListenerReady: ((UInt16) -> Void)?
+    var onClosed: (() -> Void)?
+    private let network: ScriptedNetwork
+    private let port: UInt16
+    private var host = ""
+    init(network: ScriptedNetwork, port: UInt16) {
+        self.network = network
+        self.port = port
+    }
+
+    func start(host: String) -> Bool {
+        self.host = host
+        controlQueue.async { [weak self] in self?.onListenerReady?(50000) }
+        return true
+    }
+
+    func send(_ data: Data) {
+        controlQueue.async { [self] in
+            network.note(data, to: host)
+            guard host == network.real, case .identify(let request)? = Wire.parseControl(data)?.message else { return }
+            let addresses = [Data(host.split(separator: ".").compactMap { UInt8($0) })]
+            onControlDatagram?(Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identity(WireIdentity(
+                nonce: request.nonce, port: port, addresses: addresses,
+                proof: MovedPC.proof(token: network.token, nonce: request.nonce, port: port, addresses: addresses)))))
+        }
+    }
+
     func stop() {}
 }
