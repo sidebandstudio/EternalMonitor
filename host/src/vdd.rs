@@ -223,6 +223,9 @@ pub fn recheck_tasks() {
 struct DriverTasks {
     serial: parking_lot::Mutex<()>,
     gate: parking_lot::Mutex<TaskGate>,
+    /// Paired by the driver turn, never carried across host restarts.
+    #[cfg(windows)]
+    before_enable: parking_lot::Mutex<Option<Vec<crate::refresh_rates::Monitor>>>,
     /// Disables running or waiting for their turn. A pipeline's own Disable
     /// does not queue behind one. The display worker keeps the cleanup
     /// pending without delaying the Mirror stream's first frame.
@@ -235,6 +238,8 @@ impl DriverTasks {
         Self {
             serial: parking_lot::Mutex::new(()),
             gate: parking_lot::Mutex::new(TaskGate::new()),
+            #[cfg(windows)]
+            before_enable: parking_lot::Mutex::new(None),
             disabling: std::sync::atomic::AtomicUsize::new(0),
         }
     }
@@ -626,6 +631,11 @@ fn run_on_turn(enabled: bool, purpose: Purpose, progress: &mut dyn FnMut()) -> T
             // Start-up, quit and panics: nothing streams it after.
             cleanup: !enabled && purpose == Purpose::Cleanup,
         };
+        let before = if enabled || TASKS.before_enable.lock().is_some() {
+            crate::refresh_rates::read_now()
+        } else {
+            None
+        };
         outcome = crate::display_guard::around(
             change,
             || run_task(if enabled { TASK_ENABLE } else { TASK_DISABLE }, progress),
@@ -633,7 +643,22 @@ fn run_on_turn(enabled: bool, purpose: Purpose, progress: &mut dyn FnMut()) -> T
             // Left on: the next turn off tries again.
             || TaskOutcome::Rejected,
         );
-        outcome == TaskOutcome::Done
+        if outcome != TaskOutcome::Done {
+            return false;
+        }
+        if enabled {
+            *TASKS.before_enable.lock() = before;
+        } else {
+            let original = TASKS.before_enable.lock().take();
+            if let (Some(original), Some(extended)) = (original, before) {
+                crate::refresh_rates::after_disable(
+                    &mut crate::refresh_rates::Windows,
+                    &original,
+                    &extended,
+                );
+            }
+        }
+        true
     });
     outcome
 }

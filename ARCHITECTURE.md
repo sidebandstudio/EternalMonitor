@@ -366,6 +366,15 @@ mirrors there until the user chooses it again. It also ships a UDP
 firewall rule. Runtime upgrade, task-ACL and
 uninstall checks remain hardware gates.
 
+The Windows host keeps a snapshot of the physical desktop in memory for
+one successful virtual display enable/disable cycle. On disable it waits
+for Windows to load the returning layout. If the same primary ran at the
+same rate before and during extension, but now runs slower on the original
+layout, the host tests the original rate and verifies the result before
+saving it. A temporary higher rate can be restored for the session only
+when the extended profile confirmed it and the old saved rate returned.
+This check shares the driver turn with the topology change.
+
 mDNS advertises `_eternaldisplay._udp` with version/protocol/platform metadata,
 refreshes without an unregister gap, and sends goodbye on exit. Manual IP and QR
 remain alternatives. Logs rotate through the current session and two prior files.
