@@ -1,7 +1,26 @@
 import asyncio
+import socket
 import unittest
 
-from usb_proxy import USBProxy
+from usb_proxy import USBProxy, fixture_ports
+
+
+class CablePorts(unittest.TestCase):
+    def test_app_and_takeover_use_separate_listeners(self):
+        app, proxy = fixture_ports(0)
+        self.assertNotEqual(app, proxy)
+        self.assertNotIn(9877, (app, proxy))
+        self.assertEqual(fixture_ports(app)[0], app)
+
+    def test_a_busy_or_standard_port_cannot_claim_another_simulator(self):
+        for port in (-1, 22, 9877, 65536):
+            with self.assertRaises(ValueError):
+                fixture_ports(port)
+        with socket.socket() as busy:
+            busy.bind(("127.0.0.1", 0))
+            busy.listen()
+            with self.assertRaises(OSError):
+                fixture_ports(busy.getsockname()[1])
 
 
 class CableFixture(unittest.IsolatedAsyncioTestCase):

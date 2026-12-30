@@ -82,7 +82,7 @@ else
             h264-udp-audio) audio=1 ;;
             h264-usb-audio) transport=usb; audio=1 ;;
             private-udp-loss3) private=1; drop=0.03; reorder=0.01; duration=20; repairs=1 ;;
-            private-usb) private=1; transport=usb; audio=1 ;;
+            private-usb) private=1; transport=usb; audio=1; duration=12 ;;
             private-usb-takeover) private=1; transport=takeover ;;
         esac
         [ "$scenario" != h264-udp-burst-bsd ] || backend=bsd

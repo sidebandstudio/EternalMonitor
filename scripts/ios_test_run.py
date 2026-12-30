@@ -5,7 +5,7 @@ import plistlib
 import tempfile
 
 
-def make_run(products, environment, *, screenshots=False):
+def make_run(products, environment, *, screenshots=False, ui_app=None):
     products = Path(products)
     # Xcode expands __TESTROOT__ relative to this folder. Never use a
     # concurrent test's run file (or a leftover from an interrupted test).
@@ -17,9 +17,20 @@ def make_run(products, environment, *, screenshots=False):
     for key in ("EM_PAIRING_CODE", "EM_PAIRING_HOST", "EM_PRIVATE", "EM_DECK_HOST",
                 "EM_INPUT_HOST_LOG", "EM_INPUT_HOST", "EM_LIFECYCLE_DIR",
                 "EM_INPUT_WIDTH", "EM_INPUT_HEIGHT", "EM_ROLE_DIR", "EM_ROLE_TABLE",
-                "EM_ROLE_WAY", "EM_ROLE_HOST", "EM_ROLE_USB_PORT"):
+                "EM_ROLE_WAY", "EM_ROLE_HOST", "EM_ROLE_USB_PORT", "EM_USB_CONSENT_PORT"):
         env.pop(key, None)
     env.update(environment)
+    if ui_app is not None:
+        # The cable consent test and the streaming run use the same Release
+        # app, including when the matrix has prebuilt Debug UI test runners.
+        target = data["EternalMonitorUITests"]
+        app = str(Path(ui_app).resolve(strict=True))
+        old = target["UITargetAppPath"]
+        target["UITargetAppPath"] = app
+        target["DependentProductPaths"] = [
+            app if path == old else path for path in target["DependentProductPaths"]
+            if not path.startswith(old + "/")
+        ]
     if screenshots:
         for target in ("EternalMonitorTests", "EternalMonitorUITests"):
             if target in data:

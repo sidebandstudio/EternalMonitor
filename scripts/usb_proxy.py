@@ -3,6 +3,17 @@
 import argparse
 import asyncio
 import signal
+import socket
+
+
+def fixture_ports(port):
+    """Pick different free loopback ports for the app and takeover proxy."""
+    if port != 0 and (not 1024 <= port <= 65535 or port == 9877):
+        raise ValueError("Choose a separate simulator USB port above 1023, excluding 9877")
+    with socket.socket() as app, socket.socket() as proxy:
+        app.bind(("127.0.0.1", port))
+        proxy.bind(("127.0.0.1", 0))
+        return app.getsockname()[1], proxy.getsockname()[1]
 
 
 class USBProxy:
@@ -73,7 +84,11 @@ async def main():
     parser.add_argument("--port", type=int, default=19873)
     parser.add_argument("--target", type=int, default=9877)
     parser.add_argument("--control-port", type=int)
+    parser.add_argument("--fixture-ports", type=int)
     args = parser.parse_args()
+    if args.fixture_ports is not None:
+        print(*fixture_ports(args.fixture_ports))
+        return
     proxy = USBProxy(args.port, args.target)
     control = None
     if args.control_port:

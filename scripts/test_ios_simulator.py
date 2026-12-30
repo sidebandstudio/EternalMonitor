@@ -11,6 +11,27 @@ from ios_test_run import make_run
 
 
 class SimulatorRunTests(unittest.TestCase):
+    def test_cable_consent_uses_only_the_release_target_and_a_private_port(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "Release app" / "EternalMonitor.app"
+            app.mkdir(parents=True)
+            old = "__TESTROOT__/Debug/EternalMonitor.app"
+            template = root / "Example.xctestrun"
+            template.write_bytes(plistlib.dumps({"EternalMonitorUITests": {
+                "UITargetAppPath": old,
+                "DependentProductPaths": [old, old + "/PlugIns/Unit.xctest", "runner"],
+                "EnvironmentVariables": {"EM_USB_CONSENT_PORT": "9877"},
+            }}))
+            env = {"EM_USB_CONSENT_PORT": "29871"}
+            cable = plistlib.loads(Path(make_run(root, env, ui_app=app)).read_bytes())["EternalMonitorUITests"]
+            self.assertEqual(cable["EnvironmentVariables"], env)
+            self.assertEqual(cable["UITargetAppPath"], str(app.resolve()))
+            self.assertEqual(cable["DependentProductPaths"], [str(app.resolve()), "runner"])
+            plain = plistlib.loads(Path(make_run(root, {})).read_bytes())["EternalMonitorUITests"]
+            self.assertEqual(plain["UITargetAppPath"], old)
+            self.assertNotIn("EM_USB_CONSENT_PORT", plain["EnvironmentVariables"])
+
     def test_parallel_runs_keep_the_shared_products_and_each_others_hosts_private(self):
         with tempfile.TemporaryDirectory() as tmp:
             products = Path(tmp) / "Build Products"
