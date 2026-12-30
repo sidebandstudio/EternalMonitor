@@ -263,6 +263,8 @@ scripts/setup.sh</code></pre></div>
 <div class="code"><pre tabindex="0"><code class="language-powershell">git clone https://github.com/sidebandstudio/EternalMonitor
 cd EternalMonitor
 scripts\setup.ps1</code></pre></div>
+<h2 id="test-a-change-with-em-dev"><a href="#test-a-change-with-em-dev">Test a change with EM Dev</a></h2>
+<p>The blue <strong class="key">EM Dev</strong> app keeps its own settings and pairings. Quit the installed desktop host first, including its tray icon. Use the <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/CONTRIBUTING.md#test-with-em-dev" target="_blank" rel="noopener">EM Dev guide</a> to run the Windows host, a Mac test pattern or an iPhone or iPad simulator. Include the revision from each app and what happened when you share a result.</p>
 <h2 id="build-on-windows"><a href="#build-on-windows">Build on Windows</a></h2>
 <p>You need Windows 10 version 1809 or later (64-bit) or Windows 11, Rust 1.98.0 (pinned by <code>rust-toolchain.toml</code>, MSVC toolchain), an FFmpeg <strong class="key">7.1 shared</strong> SDK and LLVM/libclang for bindgen.</p>
 <p>Point <code>FFMPEG_DIR</code> at your FFmpeg 7.1 shared SDK (the folder containing <code>bin\avcodec-*.dll</code>), then build and run:</p>
@@ -348,6 +350,7 @@ scripts/soak.sh 1800</code></pre></div>
       <nav class="here" aria-label="On this page">
         <ol>
           <li class="l2"><a href="#quick-setup">Quick setup</a></li>
+          <li class="l2"><a href="#test-a-change-with-em-dev">Test a change with EM Dev</a></li>
           <li class="l2"><a href="#build-on-windows">Build on Windows</a></li>
           <li class="l2"><a href="#build-on-macos">Build on macOS</a></li>
           <li class="l2"><a href="#build-the-ipad-app">Build the iPad app</a></li>

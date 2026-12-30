@@ -73,6 +73,8 @@ scripts/setup.sh    # Mac or Linux
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # Windows
 ```
 
+[EM Dev](../CONTRIBUTING.md#test-with-em-dev)에서 기존 설정을 유지한 채 변경 사항을 테스트하거나 [코드 없이 기여해 보세요](https://github.com/sidebandstudio/EternalMonitor/labels/no%20code%20needed).
+
 Windows, macOS, iPad 앱, 테스트, 환경 변수는 [빌드 가이드](https://eternalmonitor.dev/docs/build/)를 참고하세요. 작동 방식은 [ARCHITECTURE.md](../ARCHITECTURE.md)에 설명되어 있습니다.
 
 ## 함께하기
