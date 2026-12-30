@@ -2624,6 +2624,8 @@ fn a_goodbye_tells_the_ipad_the_hosts_own_reason() {
     connect(&mut rig, &mut pad, 0x21);
     let at = rig.at();
     assert!(rig.session.disconnect(at));
+    // A packet from the iPad may already be on its way.
+    ping(&mut rig, &mut pad);
     let sends = rig.tick(false);
     to_pad(&mut rig, &mut pad, sends);
     assert!(pad.saw(
@@ -3079,6 +3081,15 @@ fn a_silent_v3_ipad_gives_way_to_a_v2_one_and_hears_it_sealed() {
 
 #[test]
 fn a_mode_change_reaches_the_ipad_before_its_goodbye() {
+    mode_change_goodbye(false);
+}
+
+#[test]
+fn a_ping_in_flight_cannot_replace_a_mode_change_with_a_lost_signal() {
+    mode_change_goodbye(true);
+}
+
+fn mode_change_goodbye(ping_in_flight: bool) {
     use super::super::session::StreamStop;
     let mut rig = Rig::new(&world(&[(0x21, 2, None, true, 0)]));
     let mut pad = Pad::with_features(50_000, FEATURE_SCREEN_CONTROLS);
@@ -3086,6 +3097,9 @@ fn a_mode_change_reaches_the_ipad_before_its_goodbye() {
     let at = rig.at();
     rig.session
         .shut_down(at, StreamStop::ModeChange(Some(ScreenState::default())));
+    if ping_in_flight {
+        ping(&mut rig, &mut pad);
+    }
     let sends = rig.tick(false);
     to_pad(&mut rig, &mut pad, sends);
     let heard = |f: &dyn Fn(&ClientOutput) -> bool| pad.seen.iter().position(f);

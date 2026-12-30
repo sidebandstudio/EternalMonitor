@@ -120,8 +120,11 @@ jobs:
           sudo udevadm control --reload-rules
           sudo setfacl -m "u:$user:rw" /dev/uinput
           scripts/test-linux-mirror.sh --touch
+          scripts/test-linux-wayland.sh --pencil
       - name: Exercise the Wayland portals on a private GNOME Shell
         run: scripts/test-linux-wayland.sh
+      - name: Verify Linux sleep, wake and cancelled shutdown on a private bus
+        run: scripts/test-linux-power.sh
       - name: Stream sound and camera over a private PipeWire graph
         run: scripts/test-linux-media.sh
       - name: Test browser viewing on Linux

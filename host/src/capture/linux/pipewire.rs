@@ -20,7 +20,7 @@ use pw::{
         },
         pod::{self, serialize::PodSerializer, Object, Pod, Property, Value},
         sys,
-        utils::{Direction, Id, Rectangle, SpaTypes},
+        utils::{Direction, Fraction, Id, Rectangle, SpaTypes},
     },
     stream::{Stream, StreamFlags, StreamListener, StreamRc, StreamState},
 };
@@ -39,7 +39,7 @@ fn pod(bytes: &[u8]) -> Result<&Pod, Error> {
     Pod::from_bytes(bytes).ok_or_else(|| "Invalid PipeWire parameters".into())
 }
 
-fn offer(size: Option<Size>) -> Result<Vec<u8>, Error> {
+fn offer(size: Option<Size>, max_fps: Option<u32>) -> Result<Vec<u8>, Error> {
     // Non-modifier formats request CPU-readable frames. Don't fixate
     // framerate: Mutter may offer a variable rate with a separate maximum.
     let mut format = pod::object!(
@@ -67,6 +67,17 @@ fn offer(size: Option<Size>) -> Result<Vec<u8>, Error> {
                 height: s.height.into(),
             }),
         ));
+        // Mutter creates its virtual monitor at the negotiated maximum.
+        // Keep the actual rate variable so idle frames need not be sent.
+        if let Some(fps) = max_fps {
+            format.properties.push(Property::new(
+                Key::VideoMaxFramerate.as_raw(),
+                Value::Fraction(Fraction {
+                    num: fps.clamp(1, 120),
+                    denom: 1,
+                }),
+            ));
+        }
     }
     encode(format)
 }
@@ -219,13 +230,39 @@ fn turned_picture((w, h, pixels): &Picture, wanted: Size) -> bool {
             .any(|&b| b != 0)
 }
 
-// Iterate in the capture thread so quit, reconnect and resize don't have
-// to interrupt another thread blocked on a quiet desktop.
+/// PipeWire 1.0 can invoke a callback immediately on the data thread if
+/// nobody has entered the main loop. Loop::iterate enters and leaves on
+/// every call, so it cannot protect the Rc and RefCell between polls.
+/// Own the loop continuously, including while the monitor is resized.
+struct CaptureLoop(MainLoopRc);
+
+impl CaptureLoop {
+    fn new() -> Result<Self, Error> {
+        let main = MainLoopRc::new(None)?;
+        // SAFETY: Drop pairs this with leave, including on setup errors.
+        // MainLoopRc keeps both calls and every iteration on this thread.
+        unsafe { main.loop_().enter() };
+        Ok(Self(main))
+    }
+
+    fn iterate(&self, timeout: Duration) -> i32 {
+        // SAFETY: the guard is entered until after the stream is dropped.
+        unsafe { self.0.loop_().iterate_unguarded(Timeout::Finite(timeout)) }
+    }
+}
+
+impl Drop for CaptureLoop {
+    fn drop(&mut self) {
+        // SAFETY: new entered this loop once on the same thread.
+        unsafe { self.0.loop_().leave() };
+    }
+}
+
 pub(super) struct Reader {
     // Drop the listener before its stream and the stream before its loop.
     _listener: StreamListener<Rc<RefCell<State>>>,
     stream: StreamRc,
-    main: MainLoopRc,
+    main: CaptureLoop,
     state: Rc<RefCell<State>>,
 }
 
@@ -235,9 +272,10 @@ impl Reader {
         node: u32,
         metadata: bool,
         size: Option<Size>,
+        fps: u32,
     ) -> Result<Self, Error> {
-        let main = MainLoopRc::new(None)?;
-        let core = ContextRc::new(&main, None)?.connect_fd_rc(remote, None)?;
+        let main = CaptureLoop::new()?;
+        let core = ContextRc::new(&main.0, None)?.connect_fd_rc(remote, None)?;
         let state = Rc::new(RefCell::new(State::default()));
         let stream = StreamRc::new(
             core,
@@ -267,7 +305,7 @@ impl Reader {
                 }
             })
             .register()?;
-        let params = offer(size)?;
+        let params = offer(size, super::gnome().then_some(fps))?;
         stream.connect(
             Direction::Input,
             Some(node),
@@ -326,8 +364,8 @@ impl Reader {
         }
     }
 
-    fn iterate(&self, timeout: Duration) -> Result<(), Error> {
-        let result = self.main.loop_().iterate(Timeout::Finite(timeout));
+    pub(super) fn iterate(&self, timeout: Duration) -> Result<(), Error> {
+        let result = self.main.iterate(timeout);
         if result < 0 && result != -libc::EINTR {
             return Err(std::io::Error::from_raw_os_error(-result).into());
         }
@@ -370,8 +408,8 @@ impl Reader {
         state.cursor.publish(publisher, size, marking)
     }
 
-    pub fn resize(&self, size: Size) -> Result<(), Error> {
-        let params = offer(Some(size))?;
+    pub fn resize(&self, size: Size, fps: u32) -> Result<(), Error> {
+        let params = offer(Some(size), super::gnome().then_some(fps))?;
         self.stream.update_params(&mut [pod(&params)?])?;
         Ok(())
     }
@@ -400,11 +438,18 @@ mod tests {
     #[test]
     fn only_virtual_nodes_request_a_size_and_neither_requires_fixed_fps() {
         for size in [None, Some("960x540".parse().unwrap())] {
-            let bytes = offer(size).unwrap();
-            let pod = pod(&bytes).unwrap().as_object().unwrap();
-            let prop = |k: Key| pod.find_prop(Id(k.as_raw()));
-            assert!(prop(Key::VideoFramerate).is_none());
-            assert_eq!(prop(Key::VideoSize).is_some(), size.is_some());
+            for max in [None, Some(30), Some(60), Some(90), Some(120)] {
+                let bytes = offer(size, max).unwrap();
+                let pod = pod(&bytes).unwrap().as_object().unwrap();
+                let prop = |k: Key| pod.find_prop(Id(k.as_raw()));
+                assert!(prop(Key::VideoFramerate).is_none());
+                assert_eq!(prop(Key::VideoSize).is_some(), size.is_some());
+                let rate = prop(Key::VideoMaxFramerate).map(|p| {
+                    let fraction = p.value().get_fraction().unwrap();
+                    (fraction.num, fraction.denom)
+                });
+                assert_eq!(rate, size.and(max).map(|hz| (hz, 1)));
+            }
         }
         assert!(pod(&cursor_param().unwrap()).is_ok());
     }

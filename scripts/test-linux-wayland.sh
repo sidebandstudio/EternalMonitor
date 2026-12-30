@@ -2,6 +2,11 @@
 # Opt-in test with a fresh headless GNOME Shell. Only the private bus and
 # the compositor started here may receive the portal approvals.
 set -euo pipefail
+case "${1:-}" in
+    '') export EM_WAYLAND_TEST=wayland_moves_resizes_closes_and_reopens ;;
+    --pencil) export EM_WAYLAND_TEST=pencil_reaches_the_shared_wayland_monitor_without_keyboard_access ;;
+    *) echo "Usage: $0 [--pencil]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 remove_work() {
@@ -24,9 +29,24 @@ unset GNOME_KEYRING_CONTROL DBUS_SESSION_BUS_ADDRESS PIPEWIRE_REMOTE ETERNAL_CAP
 mkdir -pm 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/xdg-desktop-portal"
 printf '[preferred]\ndefault=gnome\n' >"$XDG_CONFIG_HOME/xdg-desktop-portal/portals.conf"
 dbus-run-session -- bash -euo pipefail <<'TEST'
+shell=
 cleanup() {
+    local result=$? ended=0
+    trap - EXIT
+    # Shut down the compositor while its bus, portals and PipeWire are
+    # still alive. A crash after the last assertion must fail the test.
+    if [[ -n $shell ]]; then
+        kill -TERM "$shell" 2>/dev/null || result=1
+        wait "$shell" || ended=$?
+        if (( ended != 0 && ended != 143 )); then
+            echo "GNOME Shell exited with status $ended" >&2
+            tail -40 "$HOME/shell.log" >&2
+            result=1
+        fi
+    fi
     jobs -pr | xargs -r kill 2>/dev/null || true
     wait || true
+    exit "$result"
 }
 trap cleanup EXIT
 gsettings set org.gnome.desktop.session idle-delay 'uint32 0'
@@ -34,7 +54,10 @@ gsettings set org.gnome.desktop.interface toolkit-accessibility true
 pipewire >"$HOME/pipewire.log" 2>&1 &
 for i in {1..80}; do [[ -S "$XDG_RUNTIME_DIR/pipewire-0" ]] && break; sleep .1; done
 wireplumber >"$HOME/wireplumber.log" 2>&1 &
-gnome-shell --no-x11 --headless --wayland --virtual-monitor 1024x600 >"$HOME/shell.log" 2>&1 &
+# Only the GTK portal needs the test's AT-SPI driver. Registering the
+# private shell as well can crash ATK 2.56 when its object leases expire
+# after a monitor is removed. Keep accessibility on for the actual chooser.
+NO_AT_BRIDGE=1 gnome-shell --no-x11 --headless --wayland --virtual-monitor 1024x600 >"$HOME/shell.log" 2>&1 &
 shell=$!
 export WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland
 dbus-update-activation-environment WAYLAND_DISPLAY GDK_BACKEND
@@ -54,7 +77,7 @@ gdbus wait --session --timeout 45 org.freedesktop.impl.portal.desktop.gnome
 gdbus wait --session --timeout 45 org.freedesktop.portal.Desktop
 [[ "$(owner org.freedesktop.impl.portal.desktop.gnome)" == "u $backend" ]]
 # Use GTK accessibility actions in this test session, never global input.
-python3 - "$backend" <<'PY' &
+python3 - "$backend" "$EM_WAYLAND_TEST" <<'PY' &
 import pyatspi as at
 from gi.repository import GLib
 import sys
@@ -66,7 +89,7 @@ def children(node):
         if child is not None:
             yield from children(child)
 
-keyboard_pending = True
+keyboard_pending = sys.argv[2] == "wayland_moves_resizes_closes_and_reopens"
 
 def approve():
     global keyboard_pending
@@ -113,5 +136,6 @@ while True:
     time.sleep(.2)
 PY
 scripts/linux-cargo.sh test --locked -p eternal-host --lib -- --ignored \
-    wayland_moves_resizes_closes_and_reopens --nocapture
+    --exact "capture::linux::tests::$EM_WAYLAND_TEST" --nocapture | tee "$HOME/result"
+grep -q '^test result: ok. 1 passed;' "$HOME/result"
 TEST

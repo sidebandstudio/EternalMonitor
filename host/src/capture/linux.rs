@@ -456,6 +456,20 @@ impl Video {
         }
     }
 
+    // During format negotiation PipeWire must be able to process Start
+    // before the producer signals the first frame. Sleeping between polls
+    // can lose that wakeup on PipeWire 1.0, even with a static desktop.
+    fn wait_for_change(&self) -> Result<(), Error> {
+        let wait = Duration::from_millis(20);
+        match self {
+            Self::Wayland(reader) => reader.iterate(wait),
+            Self::X11(..) => {
+                std::thread::sleep(wait);
+                Ok(())
+            }
+        }
+    }
+
     fn next(&self) -> Result<Option<Picture>, Error> {
         match self {
             Self::X11(_, sink) => sink
@@ -631,7 +645,7 @@ impl Mirror {
             if Instant::now() >= until {
                 return Err("The desktop did not deliver a picture in eight seconds".into());
             }
-            std::thread::sleep(Duration::from_millis(20));
+            mirror.video.wait_for_change()?;
         };
         if let Some(display) = &mirror.x11 {
             let rect = display.rect();
@@ -705,7 +719,7 @@ impl Mirror {
                 let change = gnome()
                     .then(|| gnome::ModeChange::watch(self.wayland_display.as_ref()))
                     .transpose()?;
-                reader.resize(size)?;
+                reader.resize(size, fps)?;
                 self.mode_change = change;
                 return Ok(size);
             }
@@ -1525,7 +1539,7 @@ mod tests {
             Ok(if plasma { "kde-vm" } else { "gnome-headless" })
         );
         let mut shared = SharedControl::new(0, 5_000_000);
-        let options = Options {
+        let mut options = Options {
             input: true,
             extend: Some("2360x1240".parse().unwrap()),
             ..Default::default()
@@ -1566,12 +1580,21 @@ mod tests {
         }
         assert!(keys.target().is_none());
         for round in 0..2 {
+            if gnome() && round == 1 {
+                options.fps = 120;
+            }
             eprintln!("Requesting virtual output {round}");
             let deadline = Instant::now() + Duration::from_secs(30);
             let mut display =
                 Mirror::open(host, &options, None, None, || Instant::now() < deadline).unwrap();
             let area = display.geometry().unwrap();
             assert_eq!((area.width, area.height), (2360, 1240));
+            if gnome() {
+                let screen = &display.wayland_display.as_ref().unwrap().name;
+                let hz = gnome::refresh_rate(screen).unwrap();
+                eprintln!("GNOME created the virtual monitor at {hz} Hz");
+                assert_eq!(hz.round() as u32, options.fps);
+            }
             let portal = display.portal.as_ref().unwrap();
             let remote = portal.controls().unwrap().upgrade().unwrap();
             assert!(remote.eis.get().is_some());
@@ -1633,7 +1656,8 @@ mod tests {
             // immediately on the first new frame, before Mutter's idle pass.
             if round == 0 || gnome() {
                 let size: Size = "1640x2360".parse().unwrap();
-                assert_eq!(display.resize(size, 60, || true).unwrap(), size);
+                let fps = if gnome() { 90 } else { 60 };
+                assert_eq!(display.resize(size, fps, || true).unwrap(), size);
                 let until = Instant::now() + Duration::from_secs(6);
                 loop {
                     display.check().unwrap();
@@ -1655,6 +1679,12 @@ mod tests {
                             display.finish_resize().unwrap();
                             let panel = display.wayland_display.as_ref().unwrap();
                             let actual = desktop_layout().unwrap();
+                            if gnome() {
+                                assert_eq!(
+                                    gnome::refresh_rate(&panel.name).unwrap().round() as u32,
+                                    fps
+                                );
+                            }
                             assert!(actual.matches(&panel.layout));
                             assert_eq!(actual.screen(&panel.name).unwrap().left, 0);
                             assert_eq!(
@@ -1665,67 +1695,141 @@ mod tests {
                         break;
                     }
                     assert!(Instant::now() < until, "Still {:?}", now);
-                    std::thread::sleep(Duration::from_millis(50));
+                    display.video.wait_for_change().unwrap();
                 }
             }
             host.input.detach();
             drop(display);
-            let until = Instant::now() + Duration::from_secs(4);
-            while !desktop_layout().unwrap().matches(&original) {
-                assert!(Instant::now() < until, "The extra monitor was not removed");
-                std::thread::sleep(Duration::from_millis(50));
+            wait_for_original(&original);
+        }
+    }
+
+    fn wait_for_original(original: &layout::Layout) {
+        let until = Instant::now() + Duration::from_secs(4);
+        while !desktop_layout().unwrap().matches(original) {
+            assert!(Instant::now() < until, "The extra monitor was not removed");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn movement(event_id: u32, x_norm: u16, y_norm: u16) -> eternal_wire::v2::control::InputEvent {
+        eternal_wire::v2::control::InputEvent {
+            input_ver: 1,
+            kind: crate::input::KIND_MOUSE_ABS,
+            phase: crate::input::PHASE_MOVED,
+            buttons: 0,
+            event_id,
+            x_norm,
+            y_norm,
+            pressure_x1000: 0,
+            scroll_dx: 0,
+            scroll_dy: 0,
+            keycode: 0,
+            modifiers: 0,
+            client_time_us: 0,
+            tilt_x: 0,
+            tilt_y: 0,
+        }
+    }
+
+    fn wait_for_cursor(
+        display: &Mirror,
+        area: CaptureGeometry,
+        event: &eternal_wire::v2::control::InputEvent,
+    ) {
+        let Video::Wayland(reader) = &display.video else {
+            panic!("Not a Wayland screen")
+        };
+        let (x, y) = crate::input::norm_to_output_pixel(event.x_norm, event.y_norm, area);
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            reader.next().unwrap();
+            let at = reader.hotspot();
+            if at.is_some_and(|(a, b)| x.abs_diff(a) <= 1 && y.abs_diff(b) <= 1) {
+                eprintln!("PipeWire pointer {at:?}, requested {x},{y}");
+                break;
             }
+            assert!(
+                Instant::now() < until,
+                "Pointer is at {at:?}, expected {x},{y}"
+            );
         }
     }
 
     fn moves_on_the_second_screen(display: &Mirror, host: &Host, area: CaptureGeometry) {
-        use crate::input::{Sink, KIND_MOUSE_ABS, PHASE_MOVED};
-        use eternal_wire::v2::control::InputEvent;
-        let Video::Wayland(reader) = &display.video else {
-            panic!("Not a Wayland screen")
-        };
+        use crate::input::Sink;
         let mut input = host.input.clone();
         for (event_id, x_norm, y_norm) in [(1, 49152, 32768), (2, 0, u16::MAX), (3, 32768, 32768)] {
-            let (x, y) = crate::input::norm_to_output_pixel(x_norm, y_norm, area);
-            input.relay(
-                5,
-                &InputEvent {
-                    input_ver: 1,
-                    kind: KIND_MOUSE_ABS,
-                    phase: PHASE_MOVED,
-                    buttons: 0,
-                    event_id,
-                    x_norm,
-                    y_norm,
-                    pressure_x1000: 0,
-                    scroll_dx: 0,
-                    scroll_dy: 0,
-                    keycode: 0,
-                    modifiers: 0,
-                    client_time_us: 0,
-                    tilt_x: 0,
-                    tilt_y: 0,
-                },
-                area,
-                false,
-            );
-            let until = Instant::now() + Duration::from_secs(3);
-            loop {
-                reader.next().unwrap();
-                let at = reader.hotspot();
-                if at.is_some_and(|(a, b)| x.abs_diff(a) <= 1 && y.abs_diff(b) <= 1) {
-                    eprintln!("PipeWire pointer {at:?}, requested {x},{y}");
-                    break;
-                }
-                assert!(
-                    Instant::now() < until,
-                    "Pointer is at {at:?}, expected {x},{y}"
-                );
-            }
+            let event = movement(event_id, x_norm, y_norm);
+            input.relay(5, &event, area, false);
+            wait_for_cursor(display, area, &event);
             if gnome() && event_id == 2 {
                 check_crossing(display, host, area);
             }
         }
+    }
+
+    #[test]
+    #[ignore = "Needs a disposable Wayland desktop and uinput. See scripts/test-linux-wayland.sh --pencil"]
+    fn pencil_reaches_the_shared_wayland_monitor_without_keyboard_access() {
+        use crate::input::{Sink, KIND_PENCIL, PHASE_BEGAN, PHASE_MOVED};
+        let plasma = kde();
+        assert_eq!(
+            std::env::var("ETERNAL_TEST_DESKTOP").as_deref(),
+            Ok(if plasma { "kde-vm" } else { "gnome-headless" })
+        );
+        // Include Plasma versions that only offer one fixed virtual mode.
+        let size = if plasma { "1920x1080" } else { "2360x1240" };
+        let options = Options {
+            pen: true,
+            input: false,
+            extend: Some(size.parse().unwrap()),
+            ..Default::default()
+        };
+        let mut shared = SharedControl::new(0, 5_000_000);
+        install(&mut shared, Some(options.clone()), &Default::default()).unwrap();
+        let host = shared.linux.as_ref().unwrap();
+        let original = desktop_layout().unwrap();
+        assert_eq!(original.0.len(), 1);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let display =
+            Mirror::open(host, &options, None, None, || Instant::now() < deadline).unwrap();
+        let area = display.geometry().unwrap();
+        assert_eq!(
+            (area.width, area.height),
+            if plasma { (1920, 1080) } else { (2360, 1240) }
+        );
+        let portal = display.portal.as_ref().unwrap();
+        let grant = portal.controls().unwrap().upgrade().unwrap();
+        assert!(!grant.keyboard && !grant.touch);
+        drop(grant);
+        let mut input = host.input.clone();
+        input.attach(5, &options, portal.controls(), None).unwrap();
+        display.retarget(&input, area);
+        assert_eq!(desktop_layout().unwrap().0.len(), 2);
+        // Hover, put the tip down, then drag. Check both the ring and
+        // the compositor's cursor. A tablet event can move just one.
+        for (event_id, phase, x, y) in [
+            (1, PHASE_MOVED, 0, u16::MAX),
+            (2, PHASE_BEGAN, u16::MAX, u16::MAX),
+            (3, PHASE_MOVED, 32768, 32768),
+        ] {
+            let mut event = movement(event_id, x, y);
+            event.kind = KIND_PENCIL;
+            event.phase = phase;
+            if event_id != 1 {
+                event.buttons = 1;
+                event.pressure_x1000 = 600;
+            }
+            input.relay(5, &event, area, false);
+            let (mx, my, _) = input.marker().unwrap();
+            assert_eq!((mx, my), (x, y));
+            wait_for_cursor(&display, area, &event);
+        }
+        input.detach();
+        assert!(input.marker().is_none());
+        drop(display);
+        wait_for_original(&original);
     }
 
     fn check_crossing(display: &Mirror, host: &Host, area: CaptureGeometry) {

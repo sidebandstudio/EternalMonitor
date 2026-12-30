@@ -534,6 +534,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mdns = discovery::advertise_service(listen_port, computer, on_browse);
     #[cfg(target_os = "macos")]
     let mdns = eternal_host::local_network::announce(gui_control.shared.clone(), listen_port);
+    #[cfg(target_os = "linux")]
+    let _power = linux.then(|| eternal_host::power::linux::watch(gui_control.shared.clone()));
 
     #[cfg(feature = "browser-viewer")]
     let browser_viewer =

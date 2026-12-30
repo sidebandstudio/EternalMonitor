@@ -1826,10 +1826,12 @@ impl V3Host {
             .goodbye
             .take()
             .and_then(|goodbye| self.seal_goodbye(at, goodbye));
-        // [`Session`] ended the stream on its own (liveness, an update, a
-        // lost link): the v3 session ends with it.
+        // A packet can arrive after Session::shut_down or disconnect, before
+        // the next tick or the departing transport takes the goodbye. Keep
+        // the session until it seals the reason and any change of mode.
+        // Only an end without a goodbye needs our liveness fallback.
         if let Some(streaming) = self.streaming {
-            if session.v3_session_id() != Some(streaming.session_id) {
+            if session.v3_session_id() != Some(streaming.session_id) && !session.goodbye_pending() {
                 self.streaming = None;
                 for output in self
                     .sessions
@@ -2517,12 +2519,14 @@ pub fn is_from_companion(
 
 /// The goodbye an update left for a stopped stream, sealed in v3 mode.
 pub fn take_goodbye(shared: &crate::control::SharedControl, now: Instant) -> Option<Goodbye> {
-    let goodbye = shared.session.lock().take_goodbye();
+    // As in tick_with, take and seal under the same locks. No other
+    // packet can see an empty queue before the goodbye is sealed.
     let mut v3 = shared.v3.lock();
+    let mut session = shared.session.lock();
+    let goodbye = session.take_goodbye();
     let Some(runtime) = v3.as_mut() else {
         return goodbye;
     };
-    let session = shared.session.lock();
     let mut actions = Actions {
         goodbye,
         ..Actions::default()

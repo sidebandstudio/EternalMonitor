@@ -442,6 +442,7 @@ impl Portal {
             self.source.node,
             self.source.metadata,
             options.extend.filter(|_| !super::kde()),
+            options.fps,
         )
     }
 }

@@ -158,6 +158,10 @@ button again after approval. Set up OBS in the host. The camera appears
 as a PipeWire video source in compatible applications and requires approval
 on the iOS device.
 
+On desktops with logind, the host requests a brief delay to tell a connected
+device when the computer goes to sleep or shuts down. Waking the computer
+or cancelling shutdown lets it accept connections again.
+
 ## Terminal and maintenance
 
 The app also runs without a window. Choose one mode and explicitly enable
@@ -206,6 +210,12 @@ Use disposable test sessions for desktop integration tests. The
   the previous permissions. Never run this step on an active desktop.
 - `scripts/test-linux-wayland.sh` exercises the portals on a private
   headless GNOME Shell, including a second connection after teardown.
+  In a disposable VM with access to `/dev/uinput`, run it again with
+  `--pencil` to check hover and drawing on the second screen. The test
+  reads back both the ring position and the compositor's cursor with
+  general mouse, touch and keyboard control turned off.
+- `scripts/test-linux-power.sh` tests sleep, wake, shutdown and cancellation
+  on a private D-Bus with a simulated logind. The computer stays awake.
 - `scripts/test-linux-media.sh` uses a separate PipeWire graph. Run it in
   a test VM without physical audio devices to check audio, volume, mute,
   camera delivery and viewer disconnect.

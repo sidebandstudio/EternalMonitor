@@ -1,5 +1,5 @@
-//! Windows putting the PC to sleep, shutting it down or signing the user
-//! out while an iPad streams, and a Mac going to sleep.
+//! Power events while an iPad streams. Windows and Linux report sleep
+//! and shutdown, Windows also reports sign-out, and macOS reports sleep.
 //!
 //! The host said goodbye only when its window closed. A PC that slept or
 //! shut down mid-stream went silent instead: the iPad showed a lost signal,
@@ -20,6 +20,9 @@ use tracing::{debug, info, warn};
 
 use crate::control::SharedControl;
 use crate::transport::session::{PowerDown, PowerEvent, SessionEnd};
+
+#[cfg(target_os = "linux")]
+pub mod linux;
 
 /// Longest a suspend message waits for the goodbye to leave.
 pub const SLEEP_WAIT: Duration = Duration::from_millis(500);

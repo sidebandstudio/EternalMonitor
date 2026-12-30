@@ -21,6 +21,10 @@ use tokio::sync::mpsc;
 mod free_port;
 use free_port::on_a_free_port;
 
+#[cfg(target_os = "linux")]
+#[path = "support/logind.rs"]
+mod logind;
+
 /// The tests share the environment and the session log; one at a time.
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

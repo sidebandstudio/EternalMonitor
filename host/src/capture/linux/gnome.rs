@@ -203,6 +203,17 @@ fn active<'a>(state: &'a State, spec: &Spec) -> Result<&'a Mode, Error> {
         .ok_or_else(|| "GNOME monitor has no current mode".into())
 }
 
+#[cfg(test)]
+pub(super) fn refresh_rate(name: &str) -> Result<f64, Error> {
+    let state = state()?;
+    let (spec, _, _) = state
+        .1
+        .iter()
+        .find(|(spec, _, _)| spec.0 == name)
+        .ok_or("Missing monitor")?;
+    Ok(active(&state, spec)?.3)
+}
+
 fn percent(scale: f64) -> u32 {
     (100. * scale).round() as u32
 }
