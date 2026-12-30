@@ -722,6 +722,9 @@ pub async fn start_sender(
     let beat = std::sync::Arc::clone(&shared.transport_beat);
     let _beat_ends = BeatEnds(&beat);
     beat.listening(local_addr);
+    // The standby responder takes this job when the stream stops.
+    let power = std::sync::Arc::clone(&shared.power);
+    let _sends_goodbyes = power.sender();
     let mut waiting = WaitingControl::default();
     let mut received = 0;
     let mut dgram_scratch = [0u8; MAX_DGRAM_SIZE];

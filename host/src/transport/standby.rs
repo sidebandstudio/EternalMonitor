@@ -120,10 +120,22 @@ async fn serve(
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut network_check = tokio::time::interval(NETWORK_CHECK);
     network_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // A session kept across a restart is ended here when the computer goes
+    // down: its goodbye is sent here too, and waited for.
+    let _sends_goodbyes = shared.power.sender();
     loop {
         tokio::select! {
             biased;
             _ = &mut *stopped => return false,
+            // The computer is going down and left a goodbye: send it now,
+            // not at the next check, while the computer still waits.
+            _ = shared.power.woken() => {
+                let goodbye = super::v3::take_goodbye(shared, super::now());
+                if let Some(goodbye) = goodbye {
+                    super::say_goodbye(links, goodbye).await;
+                    shared.power.said();
+                }
+            }
             _ = network_check.tick() => {
                 // Every network listens on 0.0.0.0, so a change to or from
                 // it shows here too.
@@ -146,6 +158,7 @@ async fn serve(
                 let goodbye = super::v3::take_goodbye(shared, super::now());
                 if let Some(goodbye) = goodbye {
                     super::say_goodbye(links, goodbye).await;
+                    shared.power.said();
                 }
             }
             event = links.receive() => match event {
@@ -239,6 +252,7 @@ async fn carry_out(
     super::hear_device(shared, actions.device_state);
     if let Some(goodbye) = actions.goodbye {
         super::say_goodbye(links, goodbye).await;
+        shared.power.said();
     }
 }
 

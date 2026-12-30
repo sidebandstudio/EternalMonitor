@@ -2635,6 +2635,68 @@ fn a_goodbye_tells_the_ipad_the_hosts_own_reason() {
     assert!(rig.host.table().live_session(&id(0x21)).is_none());
 }
 
+/// Disconnect leaves the iPad's goodbye for the next tick. Another iPad
+/// whose HELLO commits first must not turn it into a lost signal.
+#[test]
+fn a_new_ipad_admitted_before_the_tick_keeps_the_disconnects_reason() {
+    use eternal_wire::v2::control::FEATURE_SCREEN_CONTROLS;
+    let mut rig = Rig::new(&world(&[
+        (0x11, 1, None, true, 0),
+        (0x21, 2, None, true, 0),
+    ]));
+    let mut first = Pad::with_features(50_000, FEATURE_SCREEN_CONTROLS);
+    connect(&mut rig, &mut first, 0x11);
+    let old = first.live().expect("live");
+    let at = rig.at();
+    assert!(rig.session.disconnect(at));
+
+    let mut second = Pad::new(50_001);
+    second.addr = SocketAddr::from(([10, 0, 0, 6], 50_001));
+    let clock = Pad::clock(&rig);
+    let hello = ClientKey {
+        dev_id: id(0x21),
+        k_dev: key(0x21),
+    };
+    let mut to_host: VecDeque<Vec<u8>> = VecDeque::new();
+    let mut for_first = Vec::new();
+    let absorb = |pad: &mut Pad, outputs: Vec<ClientOutput>, to_host: &mut VecDeque<_>| {
+        for output in outputs {
+            match output {
+                ClientOutput::Send(datagram) => to_host.push_back(datagram),
+                other => pad.seen.push(other),
+            }
+        }
+    };
+    let outputs = second.client.connect(rig.now, hello, clock);
+    absorb(&mut second, outputs, &mut to_host);
+    while let Some(datagram) = to_host.pop_front() {
+        for (to, reply) in rig.receive(second.addr, &datagram) {
+            if to.addr == Some(first.addr) {
+                for_first.push((to, reply));
+                continue;
+            }
+            let clock = Pad::clock(&rig);
+            let outputs = second.client.handle_datagram(rig.now, &reply, clock);
+            absorb(&mut second, outputs, &mut to_host);
+        }
+    }
+    assert!(second.live().is_some(), "the second iPad streams");
+    for_first.extend(rig.tick(false));
+    to_pad(&mut rig, &mut first, for_first);
+    let closed: Vec<_> = first
+        .seen
+        .iter()
+        .filter_map(|o| match o {
+            ClientOutput::Closed { session_id, reason } if *session_id == old => Some(*reason),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        closed,
+        [ClientClose::HostBye(ByeReason::HostDisconnected as u8)]
+    );
+}
+
 /// While the PC can't serve a client, a v3 one isn't let in either.
 #[test]
 fn no_session_starts_while_the_stream_is_closed_to_clients() {

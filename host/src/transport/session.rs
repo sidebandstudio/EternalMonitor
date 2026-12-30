@@ -1461,6 +1461,11 @@ impl Session {
             .is_some_and(|(_, since)| now.saturating_duration_since(since) < POWER_DOWN_HOLD)
     }
 
+    /// The goodbye waiting for the transport, if any.
+    pub(super) fn pending_goodbye(&self) -> Option<&Goodbye> {
+        self.goodbye.as_ref()
+    }
+
     /// A goodbye waits for the transport.
     pub fn goodbye_pending(&self) -> bool {
         self.goodbye.is_some()

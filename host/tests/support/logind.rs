@@ -101,13 +101,48 @@ fn run(context: &MainContext, address: &str) {
     let mut rig = Rig::start(FEATURE_POWER_BYE | FEATURE_SUPPORTS_NACK);
     let watch = power::linux::watch(rig.shared.clone());
     let mut delay = acquire();
+
+    // A busy session holds logind up no longer than the goodbye's own wait,
+    // and the sleep it missed changes nothing once the session frees.
+    let busy = rig.shared.session.lock();
+    let started = Instant::now();
+    send("PrepareForSleep", true);
+    assert_eq!(delay.read(&mut [0]).unwrap(), 0, "logind may proceed");
+    let waited = started.elapsed();
+    drop(busy);
+    assert!(
+        waited < SLEEP_WAIT + Duration::from_millis(400),
+        "{waited:?}"
+    );
+    send("PrepareForSleep", false);
+    delay = acquire();
+    let heard = rig.goodbyes(Duration::from_millis(300));
+    assert!(heard.is_empty(), "{heard:?}");
+    assert!(rig.shared.client_connected(), "nothing changed late");
+
     for (nonce, signal, reason) in [
         (2, "PrepareForSleep", ByeReason::HostSleeping),
         (3, "PrepareForShutdown", ByeReason::HostPoweringOff),
     ] {
+        // Hold delivery up on purpose. A task which lets logind proceed
+        // before it even obtains the session must fail while it's blocked.
+        let busy = rig.shared.session.lock();
+        delay
+            .set_read_timeout(Some(Duration::from_millis(75)))
+            .unwrap();
         send(signal, true);
+        let pending = delay.read(&mut [0]).unwrap_err();
+        assert!(matches!(
+            pending.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ));
+        drop(busy);
+        delay
+            .set_read_timeout(Some(Duration::from_secs(4)))
+            .unwrap();
         assert_eq!(delay.read(&mut [0]).unwrap(), 0, "logind may proceed");
-        assert_eq!(rig.goodbyes(Duration::from_millis(500)), [reason; 3]);
+        // Already sent when logind was let go.
+        assert_eq!(rig.goodbyes_now(), [reason; 3]);
         assert!(!rig.shared.client_connected());
         assert_eq!(rig.ask(100 + nonce, Duration::from_millis(300)), None);
         send(signal, false);

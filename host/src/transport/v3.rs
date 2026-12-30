@@ -1244,17 +1244,28 @@ impl V3Host {
                         &mut self.companion
                     };
                     if let Some(other) = served.take_if(|s| s.dev_id != dev_id) {
-                        // The same iPad under another of its records is
-                        // superseded; another iPad's session on hold gives
-                        // up the stream.
-                        let (close, end) = if self.same_slot(&other.dev_id, &dev_id) {
-                            (CloseReason::Superseded, EndReason::Superseded)
-                        } else {
-                            (CloseReason::Liveness, EndReason::Liveness)
-                        };
                         let at = self.at(now);
-                        queue.extend(self.sessions.end(at, &other.dev_id, close));
-                        actions.merge(session.end_v3(other.session_id, end, now));
+                        // The host ended it already (Disconnect, a stop)
+                        // and its reason waits for the next tick: the iPad
+                        // hears that reason, not a lost signal.
+                        let said = screen && actions.goodbye.is_none();
+                        let said = said
+                            .then(|| self.seal_waiting_goodbye(session, other, at))
+                            .flatten();
+                        if said.is_some() {
+                            actions.goodbye = said;
+                        } else {
+                            // The same iPad under another of its records is
+                            // superseded; another iPad's session on hold
+                            // gives up the stream.
+                            let (close, end) = if self.same_slot(&other.dev_id, &dev_id) {
+                                (CloseReason::Superseded, EndReason::Superseded)
+                            } else {
+                                (CloseReason::Liveness, EndReason::Liveness)
+                            };
+                            queue.extend(self.sessions.end(at, &other.dev_id, close));
+                            actions.merge(session.end_v3(other.session_id, end, now));
+                        }
                     }
                     let entry = self.creds.timestamps.entry(dev_id).or_insert(0);
                     *entry = (*entry).max(timestamp_us);
@@ -1929,9 +1940,34 @@ impl V3Host {
         })
     }
 
+    /// The goodbye [`Session`] left for `old`, the screen session a commit
+    /// replaces before any tick sealed it, sealed now with its own reason.
+    /// `None`, and nothing taken, when the goodbye waiting is another's.
+    fn seal_waiting_goodbye(
+        &mut self,
+        session: &mut Session,
+        old: Live,
+        at: Duration,
+    ) -> Option<Goodbye> {
+        let (_, session_id, _) = split_control(&session.pending_goodbye()?.bye)?;
+        if session_id != old.session_id {
+            return None;
+        }
+        let goodbye = session.take_goodbye()?;
+        let replacing = self.streaming.replace(old);
+        let sealed = self.seal_goodbye(at, goodbye);
+        self.streaming = replacing;
+        sealed
+    }
+
     /// [`Session`]'s goodbye: a v3 session's ends it in the session table.
     fn seal_goodbye(&mut self, at: Duration, goodbye: Goodbye) -> Option<Goodbye> {
-        let (_, session_id, _) = split_control(&goodbye.bye)?;
+        let Some((_, session_id, _)) = split_control(&goodbye.bye) else {
+            // Sealed already, for a session a commit replaced
+            // ([`Self::seal_waiting_goodbye`]).
+            let sealed = goodbye.bye.get(3) == Some(&eternal_wire::v3::SEALED_TYPE);
+            return sealed.then_some(goodbye);
+        };
         if session_id & SESSION_ID_FLAG == 0 {
             return Some(goodbye);
         }
