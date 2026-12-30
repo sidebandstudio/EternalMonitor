@@ -2582,6 +2582,51 @@ fn an_ipad_that_moved_is_on_the_list_and_can_be_removed() {
     );
 }
 
+#[test]
+fn wake_information_only_reaches_a_device_that_asked_inside_its_private_session() {
+    use crate::power::wake::packet;
+    use eternal_wire::v2::control::{Wake, FEATURE_WAKE};
+    let facts = Wake {
+        armed: true,
+        sleep: true,
+        prefix: 24,
+        ipv4: [10, 0, 0, 2],
+        mac: [2, 17, 34, 51, 68, 85],
+    };
+    for features in [0, FEATURE_WAKE] {
+        let world = world(&[(0x21, 2, None, true, 0)]);
+        let (store, _, _live) = world.open();
+        let start = Instant::now();
+        let (writer, snapshot, _go, _thread) = panicking_writer(&world, 0);
+        drop(store);
+        let shared = runtime_with(writer, snapshot, start);
+        let mut pad = Pad::with_features(50_000, features);
+        connect_shared(&shared, &mut pad, start);
+        for cards in [&[facts][..], &[]] {
+            let queued = packet(
+                &mut shared.session.lock(),
+                cards.first().copied().unwrap_or_default(),
+            );
+            if features == 0 {
+                assert!(queued.is_none());
+                continue;
+            }
+            let (to, bytes) = queued.unwrap();
+            assert_eq!(to, pad.peer());
+            let Seal::Sealed(record) = seal(&shared.v3, &bytes, start) else {
+                panic!("private session")
+            };
+            let delivered = pad
+                .client
+                .handle_datagram(Duration::ZERO, &record, WALL_S * 1_000_000);
+            let expected = cards.first().copied().unwrap_or_default();
+            let clear = encode_control(0, 0, &ControlMessage::Wake(expected));
+            assert!(delivered.iter().any(|message| matches!(message,
+                ClientOutput::Deliver{inner_type,body,..} if *inner_type == PacketType::Wake as u8 && body[..] == clear[CONTROL_HEADER_SIZE..])));
+        }
+    }
+}
+
 /// Any other v2 message the host has for the iPad goes sealed, too, and
 /// nowhere once its session is over.
 #[test]
@@ -3890,4 +3935,86 @@ async fn a_devices_first_packets_go_before_others() {
         assert_eq!(from.addr, device.local_addr().ok(), "{what}");
         assert_eq!(first, datagram, "{what}");
     }
+}
+
+/// The scripts override APPDATA. On Windows that alone doesn't move the
+/// database out of LOCALAPPDATA. Run in a child so other tests in this process
+/// keep their own environment.
+#[cfg(all(feature = "test-hooks", any(windows, target_os = "macos")))]
+#[test]
+fn a_temporary_keyring_never_opens_the_installed_database() {
+    use std::{env, fs, process};
+
+    const CHILD: &str = "EM_TEST_PAIRING_SANDBOX";
+    if let Some(root) = env::var_os(CHILD) {
+        let root = std::path::PathBuf::from(root);
+        let settings = crate::settings::app_data_dir().unwrap();
+        assert!(settings.starts_with(&root));
+        let list = settings.join(crate::ipads::RECORD);
+        #[cfg(feature = "browser-viewer")]
+        let browsers = settings.join("browser-pairings");
+        fs::create_dir_all(&settings).unwrap();
+        fs::write(&list, b"saved devices").unwrap();
+        let local = if cfg!(windows) {
+            root.join("local").join(settings.file_name().unwrap())
+        } else {
+            settings
+        };
+        let db = local.join("credentials");
+        fs::create_dir_all(&db).unwrap();
+        let existing = [
+            ("host-id", vec![7u8; 16]),
+            ("older-apps", b"turned away".to_vec()),
+            ("credentials-1.db", b"installed database".to_vec()),
+        ];
+        for (name, bytes) in &existing {
+            fs::write(db.join(name), bytes).unwrap();
+        }
+        let shared = crate::control::SharedControl::new(0, 10_000_000);
+        shared.pairing.lock().ipads = crate::ipads::Ipads::open(list.clone(), true, 1, 2);
+        enable(&shared);
+        assert!(paired(&shared).unwrap().unwrap().is_empty());
+        #[cfg(feature = "browser-viewer")]
+        {
+            fs::write(&browsers, b"saved browsers").unwrap();
+            let door = shared.pairing.lock().browser_door();
+            door.open_book();
+            assert!(door.saved().is_empty());
+            assert!(door.remove(None));
+            assert_eq!(fs::read(browsers).unwrap(), b"saved browsers");
+        }
+        start_over(&shared).unwrap();
+        assert!(paired(&shared).unwrap().unwrap().is_empty());
+        for saver in shared.pairing.lock().ipads.savers() {
+            assert!(saver.flush(Duration::from_secs(5)));
+        }
+        assert_eq!(fs::read(list).unwrap(), b"saved devices");
+        for (name, bytes) in &existing {
+            assert_eq!(&fs::read(db.join(name)).unwrap(), bytes);
+        }
+        assert_eq!(fs::read_dir(&db).unwrap().count(), existing.len());
+        assert!(store_dir().is_none());
+        return;
+    }
+
+    let root = env::temp_dir().join(format!("em-pairings-{}", process::id()));
+    fs::create_dir(&root).unwrap();
+    let result = process::Command::new(env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "transport::v3::tests::a_temporary_keyring_never_opens_the_installed_database",
+        ])
+        .env(CHILD, &root)
+        .env("ETERNAL_KEYRING_IN_MEMORY", "1")
+        .env("APPDATA", root.join("roaming"))
+        .env("LOCALAPPDATA", root.join("local"))
+        .output()
+        .unwrap();
+    fs::remove_dir_all(root).unwrap();
+    let output = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success() && output.contains("1 passed"),
+        "{output}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
 }

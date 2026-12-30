@@ -622,6 +622,27 @@ final class PCReturnTests: XCTestCase {
 
     /// The PC wasn't listed: the no-reply's line says so, as does the line
     /// when the watch ends, each with the route to the address tried.
+    func testAStaleRouteCannotChangeTheNextTimeoutHint() async throws {
+        let setup = try paired()
+        defer { setup.manager.cancel() }
+        setup.browser.current = [setup.listing]
+        var pending: CheckedContinuation<MovedPC.Path?, Never>?
+        setup.manager.logPath = { _, _ in
+            guard setup.manager.problem == .noReply(usb: false), pending == nil else { return nil }
+            return await withCheckedContinuation { pending = $0 }
+        }
+        defer { setup.manager.logPath = { _, _ in nil } }
+        setup.manager.connect(host: "127.0.0.1", port: setup.host.port)
+        try await until("timeout route", seconds: 12) { pending != nil }
+        setup.manager.problem = nil
+        setup.manager.problem = .noReply(usb: false)
+        let route = MovedPC.Route(interface: "en0", direct: true, address: "127.0.0.7", netmask: "255.0.0.0")
+        pending?.resume(returning: .init(kind: "wifi", route: route))
+        try await until("old timeout logged", seconds: 5) { !setup.facts("timeout").isEmpty }
+        XCTAssertNil(setup.manager.connectionHelp)
+        XCTAssertNil(setup.manager.feedbackContext.help)
+    }
+
     func testTheNoReplyRecordsThatThePCWasNotListed() async throws {
         let setup = try await noReply()
         defer { setup.manager.cancel() }

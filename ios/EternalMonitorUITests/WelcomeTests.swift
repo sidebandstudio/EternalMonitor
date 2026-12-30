@@ -52,7 +52,7 @@ final class WelcomeTests: UITestCase {
     func testTheComputersAppIsOneTapAway() {
         let app = XCUIApplication()
         forgetPairings(app)
-        // The download link belongs to the empty search, even on a LAN with live hosts.
+        // The download is offered again only when the search finds no PC.
         app.launchEnvironment["EM_UI_PREVIEW"] = "none"
         launchFresh(app)
         let getApp = app.buttons["welcome.getApp"]
@@ -62,6 +62,7 @@ final class WelcomeTests: UITestCase {
         XCTAssertTrue(address.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(address.label, "eternalmonitor.dev")
         XCTAssertTrue(app.buttons["getApp.share"].isHittable)
+        XCTAssertEqual(app.buttons["getApp.share"].label, "Share the download link")
         capture("get-app", app)
         app.buttons["connect.back"].tap()
         XCTAssertTrue(getApp.waitForExistence(timeout: 5))

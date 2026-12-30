@@ -729,7 +729,10 @@ begin
     end;
     shBlocked: begin
       Title := T('BlockedTitle');
-      Text := T('BlockedLine');
+      if Problem = 'ProblemRestart' then
+        Text := T(Problem)
+      else
+        Text := T('BlockedLine');
       MainText := T('CloseButton');
     end;
   end;
@@ -1459,8 +1462,11 @@ begin
     exit;
   { Before anything happened there is nothing to ask. }
   Confirm := False;
-  if CurPageID = wpInstalling then
+  if CurPageID = wpInstalling then begin
     Cancel := MsgBox(T('StopQuestion'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+    if Cancel then
+      Log('EM cancelled by user.');
+  end;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);

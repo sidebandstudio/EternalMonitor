@@ -8,7 +8,7 @@ import XCTest
 final class EveryRoleTests: UITestCase {
     private struct Table: Decodable {
         struct Device: Decodable { let name: String, settings: [[String: Bool]] }
-        struct Help: Decodable { let turn_on: String, becomes: String }
+        struct Help: Decodable { let turn_on: String, label: String, becomes: String }
         struct Row: Decodable {
             let computer: String, device: String, connected: Bool, picture: Bool, buttons: Bool, extra_monitor: Bool
             let says: String?, helps: Help?
@@ -313,24 +313,17 @@ final class EveryRoleTests: UITestCase {
         button.tap()
     }
 
-    /// Follows the sentence of the combination that is refused, word by word:
-    /// the switch it names is in Settings, and then the device connects.
+    /// The primary choice grants touch access and reconnects directly.
+    /// A later step switches the PC to Mirror and retries with touch off.
     private func doWhatItSays() throws {
         let refused = try row("look", "tablet"), help = try XCTUnwrap(refused.helps)
-        let named = try XCTUnwrap(refused.says?.split(separator: "\"").dropFirst().first).description
-        try tap("settings.button")
-        let row = app.switches[help.turn_on]
-        guard app.buttons["settings.done"].waitForExistence(timeout: 10), app.swipeUp(toReveal: row) else {
-            throw Trouble(words: "Settings has no \(help.turn_on)")
+        let enable = app.buttons[help.turn_on]
+        guard enable.exists, enable.label == help.label else {
+            throw Trouble(words: "No button to grant touch access: \(help.label)")
         }
-        guard row.label.hasPrefix(named) else { throw Trouble(words: "the sentence says \(named), the switch \(row.label)") }
-        guard row.value as? String == "0" else { throw Trouble(words: "\(named) is on already") }
-        // The switch itself is at the end of its row.
-        row.switches.firstMatch.exists ? row.switches.firstMatch.tap() : row.tap()
-        let on = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: row)
-        guard XCTWaiter().wait(for: [on], timeout: 5) == .completed else { throw Trouble(words: "\(named) stayed off") }
-        app.buttons["settings.done"].tap()
-        try tap("connect.retry")
+        XCTAssertTrue(app.buttons["connect.retry"].exists)
+        XCTAssertEqual(help.becomes, "screen")
+        try tap(help.turn_on)
     }
 
     // MARK: - On the PC

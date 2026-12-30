@@ -6,8 +6,8 @@ use eframe::egui::{self, vec2, Align2, Sense, Ui};
 use super::theme::*;
 use super::widgets::{self, Tone};
 use super::{AnalyzerApp, Platform};
-use crate::i18n::{tr, trf};
-use crate::updates::{CheckStatus, WEBSITE_BETA};
+use crate::i18n::tr;
+use crate::updates::WEBSITE_BETA;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -126,15 +126,9 @@ impl AnalyzerApp {
         if self.platform == Platform::Linux {
             return self.linux_release_note();
         }
-        let found = self.updates.available_version();
-        Some(match (self.updates.check_status(), &found) {
-            (CheckStatus::Checking, _) => tr("Checking").to_string(),
-            (_, Some(version)) => trf("Version {version} is ready.", &[("version", version)]),
-            (CheckStatus::UpToDate, None) => tr("You have the latest version.").to_string(),
-            (CheckStatus::Failed, None) => {
-                tr("Can't check for updates. Is this PC online?").to_string()
-            }
-            _ => return None,
-        })
+        super::update_banner::check_description(
+            self.updates.check_status(),
+            self.updates.available_version().as_deref(),
+        )
     }
 }

@@ -81,7 +81,7 @@ impl Releases {
         match &self.result {
             Some(Ok(Some(_))) => CheckStatus::Available,
             Some(Ok(None)) => CheckStatus::UpToDate,
-            Some(Err(_)) => CheckStatus::Failed,
+            Some(Err(error)) => CheckStatus::Failed(super::CheckProblem::of(error)),
             None => CheckStatus::NotChecked,
         }
     }
@@ -153,6 +153,16 @@ mod tests {
         );
         assert!(latest("0.4.0", release("0.3.9"), Some(offline())).is_err());
     }
+    #[test]
+    fn the_release_check_keeps_the_reason_for_a_failure() {
+        let reason = super::super::CheckProblem::Certificate;
+        let releases = Releases {
+            result: Some(Err(UpdateError::Request(reason))),
+            ..Default::default()
+        };
+        assert_eq!(releases.status(), CheckStatus::Failed(reason));
+    }
+
     #[test]
     fn dismissing_an_offer_leaves_the_release_in_settings() {
         let mut releases = Releases {

@@ -286,7 +286,7 @@ impl AnalyzerApp {
         Some(match self.linux_releases.status() {
             CheckStatus::Checking => tr("Checking").into(),
             CheckStatus::UpToDate => tr("You have the latest version.").into(),
-            CheckStatus::Failed => tr("Can't check for updates. Is this PC online?").into(),
+            CheckStatus::Failed(reason) => reason.advice().into(),
             CheckStatus::Available => trf(
                 "Version {version} is ready.",
                 &[("version", self.linux_releases.version()?)],

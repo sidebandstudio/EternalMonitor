@@ -30,6 +30,13 @@ impl AnalyzerApp {
         }
         let devices = tr("Your iPads");
         widgets::group(ui, devices, |ui| self.ipad_rows(ui));
+        #[cfg(feature = "browser-viewer")]
+        widgets::group(ui, tr("Browser"), |ui| self.browser_row(ui));
+        #[cfg(feature = "browser-viewer")]
+        {
+            let door = self.control.shared.pairing.lock().browser_door();
+            super::saved_browsers::show(ui, door);
+        }
         if !crate::build_identity::DEVELOPER {
             widgets::group(ui, tr("Try the Beta"), |ui| self.beta_rows(ui));
         }

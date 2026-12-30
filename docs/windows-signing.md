@@ -7,9 +7,9 @@ unsigned installer, as it always has, and puts a warning on the run.
 
 ## What gets signed
 
-Inno Setup signs five files while it compiles: `EternalMonitor-Setup.exe`, the
-uninstaller it writes, `EternalMonitor-host.exe`, `EternalMonitor-updater.exe` and
-`EternalMonitor-camera.dll`.
+Inno Setup signs six files while it compiles: `EternalMonitor-Setup.exe`, the
+uninstaller it writes, `EternalMonitor-host.exe`, `EternalMonitor-updater.exe`,
+`EternalMonitor-vdd.exe` and `EternalMonitor-camera.dll`.
 `SignTool=eternal` in `installer/EternalMonitor.iss` turns this on, and
 `scripts/build-installer.ps1 -SignCommand` supplies the command.
 
@@ -19,7 +19,7 @@ publishers built them. We didn't build them, so they don't carry our signature.
 Every signature gets a timestamp from Microsoft's timestamp server. Artifact
 Signing certificates expire after three days, and the timestamp is what keeps a
 signature valid after that. The workflow's "Check the Authenticode signatures"
-step fails the run if Setup, either exe or the DLL isn't validly signed and timestamped.
+step fails the run if Setup, an exe or the DLL isn't validly signed and timestamped.
 
 Signing doesn't remove the SmartScreen "Windows protected your PC" prompt on
 day one. SmartScreen builds reputation for the publisher name as people download

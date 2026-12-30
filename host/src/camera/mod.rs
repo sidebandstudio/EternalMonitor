@@ -14,6 +14,7 @@
 pub mod fit;
 #[cfg(target_os = "linux")]
 mod linux;
+mod pacing;
 pub mod pc_camera;
 pub mod receiver;
 pub mod wishes;
@@ -41,6 +42,22 @@ use wishes::{Device, Other, Status, Wishes};
 /// Whether this app offers the camera at all. Off, nothing starts it, no
 /// program sees one, and the window says nothing about it.
 pub const IS_OFFERED: bool = true;
+
+// One virtual camera service per host. Keep only delivery timestamps and size.
+#[cfg(windows)]
+static DELIVERY: Mutex<VecDeque<(Instant, usize)>> = Mutex::new(VecDeque::new());
+
+#[cfg(windows)]
+pub(crate) fn delivered() -> Option<(u32, u32, usize)> {
+    let recent = lock(&DELIVERY);
+    let size = SIZES[recent.back()?.1];
+    let fps = recent
+        .iter()
+        .rev()
+        .take_while(|(at, _)| at.elapsed() < Duration::from_secs(1))
+        .count();
+    (fps > 0).then_some((size.width, size.height, fps))
+}
 
 /// The most pieces of pictures that wait. A device never sends as much in
 /// [`TOO_FAR_BEHIND`].
@@ -310,6 +327,8 @@ struct Service<P, M> {
     /// For how long there was none since, while this app ran.
     dark_for: Duration,
     tick_at: Instant,
+    pace: pacing::Pacer,
+    decoding: Video,
     picture: Video,
     fit: Fit,
 }
@@ -347,6 +366,8 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
             picture_at: now,
             dark_for: Duration::ZERO,
             tick_at: now,
+            pace: pacing::Pacer::default(),
+            decoding: Video::empty(),
             picture: Video::empty(),
             fit: Fit::default(),
         }
@@ -390,6 +411,12 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
                 Err(TryRecvError::Disconnected) => break,
                 Err(TryRecvError::Empty) => {}
             }
+            // Stop and permission changes above take priority over a queued
+            // picture. Never sleep in the decoder or on the network thread.
+            if self.pace.take(Instant::now()) {
+                self.present();
+                continue;
+            }
             let piece = lock(&self.pieces).pop_front();
             if let Some((device, came, kind, body)) = piece {
                 self.piece(device, came, kind, &body);
@@ -398,6 +425,21 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
             let mut next = self.look_at.min(self.tell_at);
             if self.on.is_some() {
                 next = next.min(self.tick_at);
+            }
+            if let Some(due) = self.pace.due {
+                next = next.min(due);
+                // On Windows a channel timeout can take a whole 15.6 ms
+                // clock tick. Sleep on the thread's high-resolution timer
+                // only with an early picture and no work queued. Recheck
+                // control events and repairs at least every TICK.
+                #[cfg(windows)]
+                {
+                    let remaining = next.saturating_duration_since(Instant::now());
+                    if !remaining.is_zero() {
+                        std::thread::sleep(remaining.min(TICK));
+                    }
+                    continue;
+                }
             }
             match inbox.recv_timeout(next.saturating_duration_since(Instant::now())) {
                 Ok(event) => self.on(event, Instant::now()),
@@ -470,6 +512,9 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
         } else {
             Takers::Others
         };
+        if self.takers != Takers::LetIn {
+            self.pace = pacing::Pacer::default();
+        }
         if changed || ended {
             self.changed(now);
         }
@@ -556,6 +601,7 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
             return;
         };
         if came.elapsed() >= TOO_FAR_BEHIND {
+            self.pace = pacing::Pacer::default();
             let mut pieces = lock(&self.pieces);
             receiver.start_over(pieces.len() as u32 + 1);
             pieces.clear();
@@ -569,11 +615,14 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
     /// Follows the wishes: takes the pictures of the one that said yes, or
     /// nobody's, and tells every device at once.
     fn changed(&mut self, now: Instant) {
+        self.pace = pacing::Pacer::default();
         let camera = self.wishes.camera();
         let on = camera.map(|(device, _)| device);
         if on != self.on {
             self.log_end();
             self.on = on;
+            #[cfg(windows)]
+            lock(&DELIVERY).clear();
             self.receiver = camera.and_then(|(_, epoch)| {
                 Receiver::new(epoch, now)
                     .inspect_err(|error| warn!(%error, "The camera's pictures can't be decoded"))
@@ -581,6 +630,7 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
             });
             (self.picture_at, self.dark_for) = (now, Duration::ZERO);
             // Nor does the last picture stay in this app's memory.
+            self.decoding = Video::empty();
             self.picture = Video::empty();
             self.fit = Fit::default();
             self.says = false;
@@ -653,34 +703,56 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
         }
     }
 
-    /// Shows the picture that `step` gives at `at`, and passes on what it asks
-    /// for.
+    /// Schedule only complete pictures. Repairs and feedback go out immediately.
     fn receive(&mut self, at: Instant, step: impl FnOnce(&mut Receiver, &mut Video) -> bool) {
         let Some(receiver) = &mut self.receiver else {
             return;
         };
-        let shown = step(receiver, &mut self.picture);
+        let epoch = receiver.epoch();
+        let shown = step(receiver, &mut self.decoding);
+        if receiver.epoch() != epoch {
+            self.pace = pacing::Pacer::default();
+        }
         if let Some(send) = self.on.and_then(|device| self.devices.get(&device)) {
             for (kind, body) in receiver.messages() {
                 send(kind, &body);
             }
         }
-        let (Some(size), Some(programs), true) = (self.wishes.size(), &mut self.programs, shown)
-        else {
+        if !shown || self.wishes.size().is_none() || self.programs.is_none() {
             return;
         };
         if at.elapsed() >= OVERDUE && self.picture_at.elapsed() < OVERDUE {
             return;
         }
         (self.picture_at, self.dark_for) = (Instant::now(), Duration::ZERO);
-        // One of the programs has no yes.
-        if self.takers != Takers::LetIn {
+        std::mem::swap(&mut self.picture, &mut self.decoding);
+        if self.takers == Takers::LetIn {
+            self.pace.ready(self.picture_at);
+        }
+    }
+
+    fn present(&mut self) {
+        let (Some(size), Some(programs)) = (self.wishes.size(), &mut self.programs) else {
+            return;
+        };
+        // Re-check consent at publication, including after a stalled worker.
+        if self.takers != Takers::LetIn || self.on.is_none() || self.picture_at.elapsed() >= OVERDUE
+        {
             return;
         }
         let (picture, fit) = (&self.picture, &mut self.fit);
         programs.show(size, &mut |to| {
             if let Err(error) = fit.draw(picture, SIZES[size], to) {
                 warn!(%error, "A picture of the camera could not be drawn");
+            } else {
+                #[cfg(windows)]
+                {
+                    let mut frames = lock(&DELIVERY);
+                    if frames.len() == 90 {
+                        frames.pop_front();
+                    }
+                    frames.push_back((Instant::now(), size));
+                }
             }
         });
     }

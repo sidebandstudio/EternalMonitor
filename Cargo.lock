@@ -1786,6 +1786,7 @@ dependencies = [
  "ring",
  "rqrr",
  "rustix 1.1.4",
+ "rustls",
  "semver",
  "serde",
  "serde_json",
@@ -1820,6 +1821,13 @@ name = "eternal-updater"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "windows 0.58.0",
+]
+
+[[package]]
+name = "eternal-vdd"
+version = "0.1.0"
+dependencies = [
  "windows 0.58.0",
 ]
 

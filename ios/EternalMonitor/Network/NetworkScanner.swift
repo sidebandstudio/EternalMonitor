@@ -7,7 +7,20 @@ struct DiscoveredHost: Identifiable, Equatable {
     /// The PC's IPv4 address. The host listens on IPv4 only, and Bonjour's
     /// IPv6 answers are often link-local without their interface scope, so
     /// an IPv6-only answer leaves this nil until IPv4 resolves.
-    let address: String?
+    private(set) var address: String?
+    /// More IPv4 answers for this service, with local addresses first.
+    var alternatives: [String] = []
+
+    var endpoints: [DiscoveredHost] {
+        guard let address else { return [] }
+        return ([address] + alternatives).map { ip in
+            var endpoint = self
+            endpoint.address = ip
+            endpoint.alternatives = []
+            return endpoint
+        }
+    }
+
     let port: UInt16
     /// The PC's own name, without what every service name starts with.
     var pcName: String {
@@ -26,10 +39,6 @@ struct DiscoveredHost: Identifiable, Equatable {
     /// older ones say only what they are.
     var givenName: String?
     var kind: Computer.Kind?
-    /// The service's other IPv4 addresses, best first: a cached lease or a
-    /// VPN can answer beside the PC's address now. Only a saved PC's move
-    /// tries them, each with the PC's proof.
-    var alternatives: [String] = []
     /// The computer as this service announces it, or nil when it says nothing.
     var announced: Computer? {
         kind == nil && givenName == nil ? nil : Computer(name: Computer.clean(givenName) ?? pcName, kind: kind)

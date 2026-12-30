@@ -182,6 +182,7 @@ fn log_stream_summary(shared: &SharedControl) {
         sent = sample.transport_packets_sent, capture_fps = sample.capture_fps,
         encode_fps = sample.encode_fps, send_fps = sample.transport_fps,
         encode_us = sample.encode_time_us, convert_us = sample.convert_time_us,
+        capture_to_packet_us = sample.capture_to_packet_us,
         codec = %sample.codec_name,
         cpu_fallback = sample.using_software_fallback,
         resolution = ?sample.capture_resolution, bitrate = sample.bitrate_bps,
@@ -375,6 +376,8 @@ static SESSION_FALLBACK: parking_lot::Mutex<SessionFallback> =
 
 /// `session_id` started: fallbacks logged from now on are its own.
 pub fn note_session_start(session_id: u32, shared: &SharedControl) {
+    #[cfg(windows)]
+    crate::vdd::session_started();
     // The slot is the process's, so a test that starts a session would
     // replace another test's.
     #[cfg(test)]

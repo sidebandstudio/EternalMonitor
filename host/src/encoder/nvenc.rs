@@ -107,6 +107,26 @@ impl Direct3d {
     }
 }
 
+/// Release the previous session once the new open is under way. If the
+/// card refused a second session, retry once with the slot free and on
+/// the original deadline. A parked or stalled open still owns the lane.
+pub(super) fn at_new_size<T, P>(
+    prior: Option<P>,
+    name: &str,
+    by: Instant,
+    mut open: impl FnMut(super::Opening) -> Result<T, Box<dyn std::error::Error + Send + Sync>>,
+) -> Result<T, Box<dyn std::error::Error + Send + Sync>> {
+    if prior.is_some() && name.ends_with("_nvenc") {
+        let result = open(super::Opening::Replacing(by));
+        match result {
+            Err(error) if !super::is_open_stall(error.as_ref()) => {}
+            other => return other,
+        }
+    }
+    drop(prior);
+    open(super::first_open(name, by))
+}
+
 /// Opens NVENC on Direct3D, or on CUDA where that fails.
 pub(super) fn open(
     name: &str,
@@ -119,7 +139,15 @@ pub(super) fn open(
                 return Err(ffmpeg_next::Error::External);
             }
             crate::diagnostics::while_probing(|| {
-                open_on_direct3d(context()?, options(name), card())
+                let encoder = context()?;
+                let options = session_options(
+                    name,
+                    encoder.format(),
+                    (encoder.width(), encoder.height()),
+                    encoder.frame_rate(),
+                    std::env::var("ETERNAL_NVENC_PRESET").ok().as_deref(),
+                );
+                open_on_direct3d(encoder, options, card())
             })
         },
         || {
@@ -139,7 +167,31 @@ pub(super) fn fault_after() -> Option<u64> {
     fault()?.trim().parse().ok()
 }
 
-/// What a session on Direct3D opens with.
+/// P3 preserves more text detail at the same bitrate in the H.264 desktop
+/// path. At larger sizes or higher rates its cost can exceed one frame.
+/// Keep the fast preset for those, unknown frame rates and fallback paths.
+fn session_options<'a>(
+    name: &'a str,
+    format: ffmpeg_next::format::Pixel,
+    (width, height): (u32, u32),
+    rate: ffmpeg_next::Rational,
+    preset: Option<&str>,
+) -> ffmpeg_next::Dictionary<'a> {
+    let mut options = options(name);
+    if name == "h264_nvenc"
+        && format == ffmpeg_next::format::Pixel::BGRA
+        && (1..=4_000_000).contains(&(u64::from(width) * u64::from(height)))
+        && rate.numerator() > 0
+        && rate.denominator() > 0
+        && i64::from(rate.numerator()) <= 60 * i64::from(rate.denominator())
+        && !preset.is_some_and(|value| value.trim().eq_ignore_ascii_case("p1"))
+    {
+        options.set("preset", "p3");
+    }
+    options
+}
+
+/// Base options for sessions and probes on Direct3D.
 pub(super) fn options(name: &str) -> ffmpeg_next::Dictionary<'_> {
     let mut options = super::encoder_options(name);
     // Each picture is out before the next goes in (no delay, no B-frames), so
@@ -200,6 +252,35 @@ pub(super) fn on_direct3d(encoder: &Encoder) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_resize_releases_the_old_session_before_retrying_a_full_card() {
+        use super::super::Opening;
+        use std::sync::Arc;
+        let by = Instant::now() + SLOW;
+        for limit in [1, 2] {
+            let slot = Arc::new(());
+            let previous = Arc::downgrade(&slot);
+            let mut tries = 0;
+            let opened = at_new_size(Some(slot), "h264_nvenc", by, |how| {
+                tries += 1;
+                if tries == 1 {
+                    assert_eq!(how, Opening::Replacing(by));
+                    assert!(previous.upgrade().is_some());
+                    if limit == 1 {
+                        return Err("no free session".into());
+                    }
+                } else {
+                    assert_eq!(how, Opening::Probe(by));
+                    assert!(previous.upgrade().is_none());
+                }
+                Ok(())
+            });
+            opened.unwrap();
+            assert_eq!(tries, if limit == 1 { 2 } else { 1 });
+            assert!(previous.upgrade().is_none());
+        }
+    }
+
     fn opens(way: &Direct3d, direct3d: Result<(), &str>, cuda: Result<(), &str>) -> String {
         match way.open(
             "h264_nvenc",
@@ -240,6 +321,45 @@ mod tests {
         assert_eq!(opens(&way, Ok(()), Ok(())), "CUDA");
         drop(hangs);
         assert_eq!(opens(&way, Ok(()), Ok(())), "Direct3D");
+    }
+
+    #[test]
+    fn desktop_preset_changes_only_quality_on_direct3d() {
+        use ffmpeg_next::{format::Pixel, Rational};
+        let name = "h264_nvenc";
+        for (size, rate) in [
+            ((1920, 1080), Rational(60, 1)),
+            ((2360, 1640), Rational(60_000, 1001)),
+            ((2000, 2000), Rational(30, 1)),
+        ] {
+            let actual = session_options(name, Pixel::BGRA, size, rate, None);
+            assert_eq!(actual.get("preset"), Some("p3"));
+            for (key, value) in options(name).iter() {
+                if key != "preset" {
+                    assert_eq!(actual.get(key), Some(value), "{key}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fast_preset_for_other_paths_tight_frame_budgets_and_opt_out() {
+        use ffmpeg_next::{format::Pixel, Rational};
+        let h264 = "h264_nvenc";
+        let size = (2360, 1640);
+        let fps = Rational(60, 1);
+        for (name, format, size, rate, preset) in [
+            ("hevc_nvenc", Pixel::BGRA, size, fps, None),
+            (h264, Pixel::YUV420P, size, fps, None),
+            (h264, Pixel::BGRA, (2732, 2048), fps, None),
+            (h264, Pixel::BGRA, size, Rational(120, 1), None),
+            (h264, Pixel::BGRA, size, Rational(0, 1), None),
+            (h264, Pixel::BGRA, size, Rational(60, 0), None),
+            (h264, Pixel::BGRA, size, fps, Some("P1")),
+        ] {
+            let actual = session_options(name, format, size, rate, preset);
+            assert_eq!(actual.get("preset"), Some("p1"));
+        }
     }
 
     #[test]

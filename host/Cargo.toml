@@ -31,6 +31,8 @@ plist = "1"
 quick-xml = "0.41"
 semver = "1"
 ureq = { version = "3.4.2", default-features = false, features = ["rustls", "json"] }
+# Identify certificate errors reported by ureq without enabling any additional TLS features.
+rustls = { version = "0.23", default-features = false }
 # SHA-256 of downloaded updates (already used by rustls)
 ring = "0.17"
 # What OBS wants its password in (already used by ureq)
@@ -66,7 +68,7 @@ str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"], 
 developer = []
 # View and control this PC from a browser on the network (src/browser).
 # Shipped builds leave it out.
-browser-viewer = ["dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:str0m"]
+browser-viewer = ["eternal-wire/browser-viewer", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:str0m"]
 # Lets a release build obey ETERNAL_SIMULATE_STARTUP_FAILURE, for native
 # failure-path checks. Debug builds always do; shipped builds never do.
 fault-injection = ["windows/Win32_Graphics_Direct3D12"]
@@ -270,6 +272,7 @@ features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Ole",
+    "Win32_System_TaskScheduler",
     "Win32_System_Threading",
     "Win32_System_Time",
     "Win32_System_LibraryLoader",
@@ -277,6 +280,8 @@ features = [
     "Win32_System_Performance",
     "Win32_System_Pipes",
     "Win32_System_Power",
+    "Win32_System_Rpc",
+    "Win32_System_Wmi",
     "Win32_System_ProcessStatus",
     "Win32_Storage_FileSystem",
     "Win32_Devices_FunctionDiscovery",
@@ -286,6 +291,7 @@ features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D_Fxc",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Dwm",
@@ -299,6 +305,7 @@ features = [
     "Win32_NetworkManagement_Ndis",
     "Win32_NetworkManagement_NetManagement",
     "Win32_NetworkManagement_WindowsFirewall",
+    "Win32_Networking_NetworkListManager",
     "Win32_Networking_WinSock",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Input_Pointer",

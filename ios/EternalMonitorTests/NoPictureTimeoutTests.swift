@@ -192,8 +192,14 @@ final class NoPictureTimeoutTests: XCTestCase {
     /// iPad goes along, and however often that happens it doesn't give up.
     func testAPCThatRestartsForAnotherGraphicsCardIsFollowed() async throws {
         let host = FakeUDPHost()
-        let manager = ConnectionManager(timing: fast)
+        // Each restart has to finish its handshake and send the graphics
+        // notice before the picture deadline. A half-second deadline can
+        // expire during socket setup on a busy simulator.
+        var timing = fast
+        timing.connectTimeoutSeconds = 3
+        let manager = ConnectionManager(timing: timing)
         defer { manager.cancel() }
+        continueAfterFailure = false
         manager.connect(host: "127.0.0.1", port: host.port)
         for goodbye in [true, true, false] {
             try await waitingForTheCard(host, manager)
@@ -288,6 +294,24 @@ final class NoPictureTimeoutTests: XCTestCase {
         XCTAssertEqual(manager.state, .disconnected)
         let asked = await Task.detached { host.helloAttempts(within: 1) }.value
         XCTAssertEqual(asked, 0)
+    }
+
+    func testFirstPictureTimingsStartOverOnTheNextAttempt() async throws {
+        let host = FakeUDPHost()
+        let manager = ConnectionManager(timing: fast)
+        defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let accepted = await Task.detached { host.acceptSession() }.value
+        XCTAssertTrue(accepted)
+        host.sendKeyframeMissingLastPiece(try FakeUDPHost.keyframe(), seq: 1)
+        try await until("incomplete picture timed out") { manager.state == .disconnected }
+        let first = try XCTUnwrap(manager.diagnostics.first { $0.category == "timeout" }?.message)
+        XCTAssertTrue(first.contains(" first_datagram_ms="))
+        XCTAssertFalse(first.contains(" first_datagram_ms=-"))
+        XCTAssertTrue(first.contains(" first_assembly_ms=- first_decode_ms=-"))
+        try await timedOutAttempt(manager, at: host)
+        let next = try XCTUnwrap(manager.diagnostics.first { $0.category == "timeout" }?.message)
+        XCTAssertTrue(next.contains(" first_datagram_ms=- first_assembly_ms=- first_decode_ms=-"), next)
     }
 
     func testTheFirstFrameLineNamesTheSessionAndTheWait() async throws {

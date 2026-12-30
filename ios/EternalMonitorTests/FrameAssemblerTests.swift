@@ -72,6 +72,68 @@ final class FrameAssemblerTests: XCTestCase {
         }
     }
 
+    func testRedundantRepairsAreSeparateFromDeliveredRepairsAndDrops() {
+        enableRepair()
+        add(seq: 1, index: 0, count: 3, byte: 1)
+        add(seq: 1, index: 0, count: 3, byte: 1, retransmit: true)
+        add(seq: 1, index: 2, count: 3, byte: 3, retransmit: true)
+        add(seq: 1, index: 2, count: 3, byte: 3)
+        add(seq: 1, index: 1, count: 3, byte: 2)
+        add(seq: 2, index: 0, count: 2, byte: 4)
+        add(seq: 3, index: 0, count: 1, byte: 6, keyframe: true)
+        // One delivered and one abandoned. The latter is not a duplicate.
+        add(seq: 1, index: 0, count: 3, byte: 1, retransmit: true)
+        add(seq: 2, index: 1, count: 2, byte: 5, retransmit: true)
+        add(seq: 1, index: 2, count: 3, byte: 3)
+        add(seq: 1, index: 1, count: 3, byte: 2)
+        add(seq: 1, index: 0, count: 2, byte: 1, retransmit: true)
+        let counts = assembler.counters.withLock { $0 }
+        XCTAssertEqual(counts.fragsRepaired, 1)
+        XCTAssertEqual(counts.framesDropped, 1)
+        XCTAssertEqual(counts.fragsLost, 1)
+        XCTAssertEqual(completed, [Data([1, 2, 3]), Data([6])])
+        // A new epoch can reuse the numbers. Old replies stay out of its totals.
+        add(seq: 1, index: 0, count: 3, epoch: 2, byte: 1)
+        add(seq: 1, index: 2, count: 3, epoch: 1, byte: 3, retransmit: true)
+        add(seq: 1, index: 2, count: 3, epoch: 2, byte: 3)
+        let extra = assembler.extraRepairs.withLock { $0 }
+        XCTAssertEqual(extra.alreadyPresent, 1)
+        XCTAssertEqual(extra.afterDelivery, 1)
+        XCTAssertEqual(extra.originalAfterRepair, 2)
+    }
+
+    func testAnArrivingPieceIsExcludedFromTheFirstRequestAndRetry() {
+        for fps in [60, 120] {
+            enableRepair()
+            assembler.framePeriodUs = 1_000_000 / UInt64(fps)
+            assembler.rttUs = { 5_000 }
+            add(seq: 1, index: 0, count: 4, byte: 0)
+            now = assembler.framePeriodUs
+            add(seq: 1, index: 1, count: 4, byte: 1)
+            XCTAssertEqual(nacks.map(\.missing), [[2, 3]])
+            now += 10_000
+            add(seq: 1, index: 2, count: 4, byte: 2, retransmit: true)
+            XCTAssertEqual(nacks.map(\.missing), [[2, 3], [3]])
+            now += 5_000
+            add(seq: 1, index: 3, count: 4, byte: 3, retransmit: true)
+            XCTAssertEqual(completed.last, Data([0, 1, 2, 3]))
+            XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 0)
+        }
+    }
+
+    func testAFrameCompletedAtItsRetryNeedsNoOtherRequest() {
+        for key in [false, true] {
+            enableRepair()
+            assembler.rttUs = { 10_000 }
+            add(seq: 1, index: 0, count: 3, byte: 0, keyframe: key)
+            add(seq: 1, index: 2, count: 3, byte: 2, keyframe: key)
+            now = 15_000
+            add(seq: 1, index: 1, count: 3, byte: 1, retransmit: true, keyframe: key)
+            XCTAssertEqual(nacks.map(\.missing), [[1]])
+            XCTAssertEqual(completed.last, Data([0, 1, 2]))
+        }
+    }
+
     func testFirstGapRequestsOnlyProvenMissingIndices() {
         enableRepair()
         add(seq: 1, index: 2, count: 100, byte: 3)

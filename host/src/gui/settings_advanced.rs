@@ -14,7 +14,7 @@ use super::theme::*;
 use super::widgets::{self, Tone};
 use super::{
     friendly_codec, AnalyzerApp, ClientSnapshot, Copied, Page, Platform, StatsSnapshot,
-    StreamState, CAPTURE_VIRTUAL_SENTINEL, ENCODER_CHOICES,
+    StreamState, ENCODER_CHOICES,
 };
 use crate::encoder::input::EncoderInput;
 use crate::fix::Problem;
@@ -54,7 +54,20 @@ impl AnalyzerApp {
                 if self.advanced_open {
                     self.refresh_gpu_facts();
                     self.listen_choices = crate::network::listen_choices();
+                    self.listen_listed_for.clone_from(&snap.listen_addr);
+                    // The selected adapter may have disappeared or changed
+                    // addresses while Advanced was closed. Keep the copy
+                    // action and the QR code in step with this list.
+                    let choice = self.control.shared.listen_on.lock().clone();
+                    if choice != ListenOn::All {
+                        self.refresh_listen_addr(&choice);
+                    }
                 }
+            } else if self.advanced_open && self.listen_listed_for != snap.listen_addr {
+                // Standby and the stream publish each new bind. Update the
+                // list once per change, not on every frame.
+                self.listen_choices = crate::network::listen_choices();
+                self.listen_listed_for.clone_from(&snap.listen_addr);
             }
             widgets::fold(ui, "advanced", self.advanced_open, |ui| {
                 widgets::rule(ui);
@@ -68,10 +81,11 @@ impl AnalyzerApp {
                     self.second_screen_size_row(ui);
                     widgets::rule(ui);
                     self.orientation_row(ui);
-                    if !self.tablet_mode() {
-                        widgets::rule(ui);
-                        self.monitor_row(ui);
-                    }
+                }
+                #[cfg(target_os = "linux")]
+                if self.platform == Platform::Linux && crate::capture::linux::wayland() {
+                    widgets::rule(ui);
+                    self.choose_wayland_monitor(ui);
                 }
                 section(ui, tr("Video"));
                 self.video_format_row(ui);
@@ -160,6 +174,10 @@ impl AnalyzerApp {
             },
         );
         if clicked {
+            #[cfg(windows)]
+            {
+                self.monitor.from_home = false;
+            }
             self.page = Page::Performance;
         }
     }
@@ -340,89 +358,28 @@ impl AnalyzerApp {
         }
     }
 
-    /// The monitor Mirror shows. A graphics tablet has its own choice, on the
-    /// home page.
-    fn monitor_row(&mut self, ui: &mut Ui) {
-        #[cfg(target_os = "linux")]
-        if self.platform == Platform::Linux && crate::capture::linux::wayland() {
-            let mut choose = false;
-            let presence = self.control.shared.presence();
-            let live = matches!(presence, crate::control::Presence::Watching { .. })
-                && self.screen_mode() == super::ScreenMode::Mirror;
-            widgets::setting_row(
-                ui,
-                tr("Mirror this monitor"),
-                tr("Choose a screen in the Wayland sharing dialog when your device connects."),
-                120.,
-                |ui| {
-                    ui.add_enabled_ui(live, |ui| {
-                        choose =
-                            widgets::button(ui, Tone::Secondary, None, tr("Choose…")).clicked();
-                    });
-                },
-            );
-            if let Some(why) = wayland_choose_note(presence, live) {
-                widgets::row_note(ui, why, TEXT_MUTED);
-            }
-            if choose {
-                self.restart_stream();
-            }
-            return;
+    #[cfg(target_os = "linux")]
+    fn choose_wayland_monitor(&mut self, ui: &mut Ui) {
+        let mut choose = false;
+        let presence = self.control.shared.presence();
+        let live = matches!(presence, crate::control::Presence::Watching { .. })
+            && self.screen_mode() == super::ScreenMode::Mirror;
+        widgets::setting_row(
+            ui,
+            tr("Mirror this monitor"),
+            tr("Choose a screen in the Wayland sharing dialog when your device connects."),
+            120.,
+            |ui| {
+                ui.add_enabled_ui(live, |ui| {
+                    choose = widgets::button(ui, Tone::Secondary, None, tr("Choose…")).clicked();
+                });
+            },
+        );
+        if let Some(why) = wayland_choose_note(presence, live) {
+            widgets::row_note(ui, why, TEXT_MUTED);
         }
-        let title = tr("Mirror this monitor");
-        let text = tr("What the iPad shows with Mirror.");
-        let current = self.mirror_display.clone();
-        let second = self.control.shared.vdd_output.lock().clone();
-        let outputs: Vec<_> = self
-            .available_outputs
-            .iter()
-            .filter(|output| Some(&output.device_name) != second.as_ref())
-            .map(|output| {
-                (
-                    output.device_name.clone(),
-                    super::format_output_label(output),
-                )
-            })
-            .collect();
-        let label = |name: &str| {
-            if name.is_empty() {
-                return tr("Main display").to_string();
-            }
-            outputs
-                .iter()
-                .find(|(output, _)| output == name)
-                .map_or_else(
-                    || {
-                        let short = name.rsplit('\\').next().unwrap_or(name);
-                        trf("{display} (not connected)", &[("display", short)])
-                    },
-                    |(_, label)| label.clone(),
-                )
-        };
-        let mut options = vec![String::new()];
-        options.extend(outputs.iter().map(|(name, _)| name.clone()));
-        let (mut refresh, mut picked) = (false, None);
-        widgets::setting_row(ui, title, text, CHOICE + 34.0, |ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            picked = combo(ui, title, &label(&current), |ui| {
-                pick(
-                    ui,
-                    |option| *option == current,
-                    &options,
-                    |_| true,
-                    |name| label(name),
-                )
-            });
-            refresh = widgets::icon_button(ui, Icon::Refresh, tr("Refresh displays")).clicked();
-        });
-        if refresh {
-            self.refresh_outputs();
-        }
-        match picked {
-            Some(display) if display != CAPTURE_VIRTUAL_SENTINEL => {
-                self.set_mirror_display(display);
-            }
-            _ => {}
+        if choose {
+            self.restart_stream();
         }
     }
 
@@ -727,10 +684,18 @@ impl AnalyzerApp {
     /// This PC's address and code, and the cable.
     fn connection_rows(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
         let platform = self.platform;
-        let online = snap.online();
+        let choice = self.control.shared.listen_on.lock().clone();
+        let reachable = self.listen_choices.ip(&choice).is_some();
+        let online = reachable && snap.online();
         let copied = self.recently_copied(Copied::Address);
-        let address = if online {
-            match home_address(&self.address_hint, &snap.listen_addr) {
+        let address = if !reachable {
+            tr("Not connected").to_string()
+        } else if online {
+            let automatic = choice == ListenOn::All;
+            match automatic
+                .then(|| home_address(&self.address_hint, &snap.listen_addr))
+                .flatten()
+            {
                 Some(home) => trf(
                     "If it doesn't connect and both are on the same network, use {address}.",
                     &[("address", &home.to_string())],
