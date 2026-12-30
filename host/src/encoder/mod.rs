@@ -1120,6 +1120,13 @@ fn run_encode_loop(
                         "Frame encoded"
                     );
 
+                    #[cfg(windows)]
+                    if is_keyframe
+                        && encoder.opened_encoder.ends_with("_nvenc")
+                        && tx.capacity() > 0
+                    {
+                        *shared.desktop_key_picture.lock() = Some(timestamp);
+                    }
                     if returned && sequence < raw_frame.frame_number {
                         // The card keeps a picture back and returned with an
                         // older one. On a still desktop nothing else would

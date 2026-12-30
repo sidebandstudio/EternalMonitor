@@ -52,9 +52,9 @@ extension View {
         sheet(item: request) { request in
             switch request.route {
             case .mail:
-                MailComposer(request: request, closed: closed).ignoresSafeArea()
+                MailComposer(request: request, closed: closed).ignoresSafeArea().belowMicrophone()
             case .copy:
-                FeedbackCopySheet(request: request).appLanguage()
+                FeedbackCopySheet(request: request).belowMicrophone().appLanguage()
             }
         }
     }

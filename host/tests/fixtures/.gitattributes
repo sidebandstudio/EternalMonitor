@@ -1,0 +1,2 @@
+# Keep the vendor's XML byte for byte, including CRLF and spaces in comments.
+vdd_settings-26.12.3.xml -text -whitespace

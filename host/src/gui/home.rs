@@ -398,6 +398,8 @@ impl AnalyzerApp {
                 self.feedback_ask_card(ui, client);
             }
             self.camera_card(ui);
+            #[cfg(windows)]
+            self.microphone_card(ui);
         }
         // Without it a first start can stand still here.
         self.older_ipad_card(ui, &stage);

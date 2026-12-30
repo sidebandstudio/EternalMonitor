@@ -1,20 +1,24 @@
 import SwiftUI
 
-/// Shows the camera's question, its red edge and Stop in a window of their
-/// own, over sheets and all else in the app. iPadOS draws only the keyboard
-/// over it: Stop and the edge stay above that, and it goes away while the
-/// question is there. The window exists only while there is something to show,
+/// Shows the camera's question, status and Stop over sheets and the rest
+/// of the app. Stop stays above the keyboard, which hides for the question.
+/// The window exists only while there is something to show,
 /// and touches beside its controls go to the window below.
 struct CameraLayer: ViewModifier {
     @ObservedObject var model: CameraModel
+    @ObservedObject var microphone: MicCapture
     /// The PC's screen is on this device. Else the camera has it all.
     let overPicture: Bool
     @State private var notice: CameraNotice?
+    @State private var stopHeight: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
-            .background(CameraWindowHolder(isShown: hasItAll || model.phase.isFilming || notice != nil, hasItAll: hasItAll,
-                                           overlay: CameraOverlay(model: model, overPicture: overPicture, notice: $notice))
+            .environment(\.micStopRoom, microphone.phase == .off ? 0 : stopHeight)
+            .background(CameraWindowHolder(isShown: hasItAll || model.phase.isFilming || notice != nil || microphone.phase != .off,
+                                           hasItAll: hasItAll,
+                                           overlay: CameraOverlay(model: model, microphone: microphone, overPicture: overPicture,
+                                                                  notice: $notice, stopHeight: $stopHeight))
                 .accessibilityHidden(true))
             .onChange(of: model.phase) { old, new in
                 notice = CameraNotice(from: old, to: new, overPicture: overPicture)

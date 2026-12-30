@@ -3,6 +3,9 @@
 //! lives here; the portable loop policy (pacing, target resolution, virtual
 //! display reconciliation) stays in the parent module.
 
+mod hdr;
+mod settle;
+
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -135,6 +138,7 @@ const IDLE_TEARDOWN_DELAY: Duration = Duration::from_secs(5);
 enum ActiveExit {
     Stop,
     Idle,
+    HdrUnavailable(windows::core::Error),
 }
 
 /// Enumerate adapters, select the output to duplicate, create duplication,
@@ -155,7 +159,7 @@ pub fn run_capture_loop(
     if reconcile_virtual_display(&requested_target, Publisher::new(&shared, generation)).is_none() {
         return Ok(());
     }
-    loop {
+    capture_until_stop(|allow_hdr| {
         while super::capture_is_current(&shared, generation)
             && !client_connected(&shared)
             && shared.vdd_output.lock().is_none()
@@ -164,17 +168,37 @@ pub fn run_capture_loop(
             std::thread::sleep(Duration::from_millis(50));
         }
         if !super::capture_is_current(&shared, generation) {
-            return Ok(());
+            return Ok(ActiveExit::Stop);
         }
-        match run_active_capture_loop(
+        run_active_capture_loop(
             slot,
             shared.clone(),
             generation,
             frame_number,
             &requested_target,
-        )? {
+            allow_hdr,
+        )
+    })
+}
+
+type CaptureError = Box<dyn std::error::Error + Send + Sync>;
+
+fn capture_until_stop(
+    mut capture: impl FnMut(bool) -> Result<ActiveExit, CaptureError>,
+) -> Result<(), CaptureError> {
+    let mut allow_hdr = true;
+    loop {
+        match capture(allow_hdr)? {
             ActiveExit::Stop => return Ok(()),
+            ActiveExit::HdrUnavailable(error) if !allow_hdr => return Err(error.into()),
+            // The frame has been released and the active loop has dropped
+            // the duplication and its device. Keep the slot and session alive.
+            ActiveExit::HdrUnavailable(error) => {
+                warn!(%error, "HDR surfaces unavailable; reopening with standard duplication");
+                allow_hdr = false;
+            }
             ActiveExit::Idle => {
+                allow_hdr = true;
                 info!("Released idle DXGI capture device (no client connected)");
             }
         }
@@ -187,6 +211,7 @@ fn run_active_capture_loop(
     generation: u64,
     frame_number: &mut u64,
     requested_target: &CaptureTarget,
+    allow_hdr: bool,
 ) -> Result<ActiveExit, Box<dyn std::error::Error + Send + Sync>> {
     let publisher = Publisher::new(&shared, generation);
     // The capture adapter FOLLOWS the chosen output (which may differ from the
@@ -294,25 +319,35 @@ fn run_active_capture_loop(
     let device_context: ID3D11DeviceContext = unsafe { device.GetImmediateContext()? };
 
     // --- Duplicate the output ---
-    let output1: IDXGIOutput1 = output.cast()?;
+    let mut output1: IDXGIOutput1 = output.cast()?;
+    // Do not retry HDR on ACCESS_LOST after falling back to standard duplication.
+    let try_hdr = allow_hdr && !second_screen;
     // `None` only between releasing a lost duplication and creating its
     // replacement inside the ACCESS_LOST handler.
-    let mut duplication: Option<IDXGIOutputDuplication> = Some({
+    let (first, mut mapper) = {
         let _call = super::second_screen::driver_call(&shared, generation);
-        duplicate_output(&output1, &device, super::hold_watchdog(&shared, generation))?
-            .inspect_err(|error| {
-                if error.code() == DXGI_ERROR_UNSUPPORTED {
-                    let card = mirror_card.as_ref().map(|card| card.id);
-                    check_gpu(&output1, &shared, generation, card);
-                }
-            })
-            .map_err(blocked_or_error)?
-    });
+        duplicate_output(
+            &output1,
+            &device,
+            try_hdr,
+            super::hold_watchdog(&shared, generation),
+        )?
+        .inspect_err(|error| {
+            if error.code() == DXGI_ERROR_UNSUPPORTED {
+                let card = mirror_card.as_ref().map(|card| card.id);
+                check_gpu(&output1, &shared, generation, card);
+            }
+        })
+        .map_err(blocked_or_error)?
+    };
+    let mut duplication = Some(first);
     if !super::capture_is_current(&shared, generation) {
         // Let go of the display at once: Windows allows one duplication of
         // it, and the next pipeline wants it.
         return Ok(ActiveExit::Stop);
     }
+    *shared.display_monitor.lock() = None;
+    let mut last_white = None;
     info!("Desktop duplication active");
     note_gpu_outcome(&shared, Outcome::Worked);
     if !second_screen {
@@ -364,15 +399,7 @@ fn run_active_capture_loop(
     publish_capture_geometry(&output1, publisher);
 
     // --- Create staging texture for CPU readback (reused every frame) ---
-    let mut staging_texture: ID3D11Texture2D = unsafe {
-        let mut tex = None;
-        device.CreateTexture2D(
-            &make_staging_desc(tex_width, tex_height),
-            None,
-            Some(&mut tex),
-        )?;
-        tex.expect("CreateTexture2D returned None")
-    };
+    let mut staging_texture = create_staging(&device, tex_width, tex_height)?;
     info!("Staging texture created for CPU readback");
 
     let mut row_bytes = (frame_width * 4) as usize;
@@ -388,6 +415,7 @@ fn run_active_capture_loop(
     let mut dirty_rect_buf: Vec<RECT> = Vec::with_capacity(64);
     // Time of the last frame handed downstream — drives the idle keepalive (T1d).
     let mut last_send = Instant::now();
+    let mut published = false;
     let mut last_look: Option<Instant> = None;
 
     // Desktop Duplication never bakes the mouse cursor into the desktop image — it sends
@@ -501,6 +529,10 @@ fn run_active_capture_loop(
         // it when the connected client's answer differs from the cache's.
         place = place_of(&cursor);
         let draws_pointer = pointer_apart(shared.client_draws_pointer(), place);
+        if !client_connected(&shared) || !picture.real() || last_frame_has_pointer == draws_pointer
+        {
+            published = false;
+        }
         if picture.seen_image && last_frame_has_pointer == draws_pointer {
             let mut pixel_buf = frame_buffer(frame_bytes);
             // A lost duplication goes to the handler below, which keeps the
@@ -730,12 +762,13 @@ fn run_active_capture_loop(
                         }
                         if skip == Acquired::PointerOnly
                             && client_connected(&shared)
-                            && keepalive_due(
+                            && keepalive_allowed(picture.real(), second_screen)
+                            && (keepalive_due(
                                 last_send.elapsed(),
                                 shared.force_next_idr.load(Ordering::SeqCst),
                                 picture.real(),
-                            )
-                            && keepalive_allowed(picture.real(), second_screen)
+                            ) || (picture.real()
+                                && settle::due(last_send, &shared.desktop_key_picture)))
                         {
                             resend_last_frame(
                                 slot,
@@ -749,123 +782,133 @@ fn run_active_capture_loop(
                         continue;
                     }
                 }
-                let desktop_texture = desktop_resource
-                    .as_ref()
-                    .map(|resource| resource.cast::<ID3D11Texture2D>());
-                // The staging texture's size is inferred from the mode and
-                // the rotation; the acquired image's own decides.
-                if let Some(Ok(texture)) = &desktop_texture {
-                    let mut desc = D3D11_TEXTURE2D_DESC::default();
-                    unsafe { texture.GetDesc(&mut desc) };
-                    let image = (desc.Width, desc.Height);
-                    if image != (tex_width, tex_height) && image.0 != 0 && image.1 != 0 {
-                        let upright = rotation.upright(image);
-                        warn!(
-                            staging = %format_args!("{tex_width}x{tex_height}"),
-                            image = %format_args!("{}x{}", image.0, image.1),
-                            upright = %format_args!("{}x{}", upright.0, upright.1),
-                            ?rotation,
-                            "The duplicated image is not the size its mode gave — rebuilding staging resources at its size"
-                        );
-                        (tex_width, tex_height) = image;
-                        (frame_width, frame_height) = upright;
-                        row_bytes = (frame_width * 4) as usize;
-                        frame_bytes = row_bytes * frame_height as usize;
-                        spare = None;
-                        last_frame = Arc::new(frame_buffer(frame_bytes));
-                        picture.resized();
-                        start_picture.duplicated(Instant::now());
-                        if second_screen {
-                            super::note_vdd_size(publisher, &chosen.device_name, upright);
-                        }
-                        staging_texture = unsafe {
-                            let mut tex = None;
-                            device.CreateTexture2D(
-                                &make_staging_desc(tex_width, tex_height),
-                                None,
-                                Some(&mut tex),
-                            )?;
-                            tex.expect("CreateTexture2D returned None")
+                // Release after the GPU copy, before mapping the staging texture.
+                // Resize, cast and HDR failures all leave through the same release.
+                let staged = stage_and_release(
+                    || {
+                        let Some(resource) = desktop_resource.as_ref() else {
+                            return Ok(None);
                         };
-                    }
-                }
-                let seen_image = &mut picture.seen_image;
-                let frame_data = read_back_image(&shared, generation, seen_image, || {
-                    windows::core::Result::Ok(if let Some(desktop_texture) = desktop_texture {
-                        match desktop_texture {
-                            Ok(desktop_texture) => {
-                                unsafe {
-                                    device_context.CopyResource(&staging_texture, &desktop_texture);
-                                }
-
-                                // Release acquired frame — staging texture has its own copy
-                                unsafe {
-                                    dupl.ReleaseFrame()?;
-                                }
-
-                                let mut pixel_buf = match spare
-                                    .take()
-                                    .and_then(|arc| Arc::try_unwrap(arc).ok())
-                                {
-                                    Some(buf) if buf.len() == frame_bytes + FRAME_PADDING => buf,
-                                    _ => frame_buffer(frame_bytes),
-                                };
-
-                                copy_staging(
-                                    &device_context,
-                                    &staging_texture,
-                                    (tex_width, tex_height),
-                                    rotation,
-                                    row_bytes,
-                                    &mut pixel_buf,
-                                )?;
-
-                                // Composite the mouse cursor into the BGRA frame.
-                                if composite_pointer(
-                                    draws_pointer,
-                                    place,
-                                    cursor_visible,
-                                    cursor.has_shape,
-                                ) {
-                                    draw_cursor(
-                                        &mut pixel_buf,
-                                        frame_width,
-                                        frame_height,
-                                        row_bytes,
-                                        &cursor,
-                                        cursor_x,
-                                        cursor_y,
-                                    );
-                                }
-
-                                Some(Arc::new(pixel_buf))
+                        let texture = match resource.cast::<ID3D11Texture2D>() {
+                            Ok(texture) => texture,
+                            Err(error) => {
+                                warn!(%error, "Failed to cast IDXGIResource to ID3D11Texture2D");
+                                return Ok(None);
                             }
-                            Err(e) => {
-                                warn!(error = %e, "Failed to cast IDXGIResource to ID3D11Texture2D");
-                                unsafe {
-                                    dupl.ReleaseFrame()?;
-                                }
-                                None
+                        };
+                        // The acquired image is authoritative if its dimensions
+                        // differ from the mode and rotation reported by DXGI.
+                        let mut desc = D3D11_TEXTURE2D_DESC::default();
+                        unsafe { texture.GetDesc(&mut desc) };
+                        let image = (desc.Width, desc.Height);
+                        if image != (tex_width, tex_height) && image.0 != 0 && image.1 != 0 {
+                            let upright = rotation.upright(image);
+                            warn!(
+                                staging = %format_args!("{tex_width}x{tex_height}"),
+                                image = %format_args!("{}x{}", image.0, image.1),
+                                upright = %format_args!("{}x{}", upright.0, upright.1),
+                                ?rotation,
+                                "The duplicated image is not the size its mode gave — rebuilding staging resources at its size"
+                            );
+                            // Commit the new geometry only after the BGRA allocation succeeds.
+                            staging_texture = create_staging(&device, image.0, image.1)?;
+                            (tex_width, tex_height) = image;
+                            (frame_width, frame_height) = upright;
+                            row_bytes = (frame_width * 4) as usize;
+                            frame_bytes = row_bytes * frame_height as usize;
+                            spare = None;
+                            published = false;
+                            last_frame = Arc::new(frame_buffer(frame_bytes));
+                            picture.resized();
+                            start_picture.duplicated(Instant::now());
+                            if second_screen {
+                                super::note_vdd_size(publisher, &chosen.device_name, upright);
                             }
                         }
-                    } else {
-                        unsafe {
-                            dupl.ReleaseFrame()?;
+                        hdr::stage(
+                            &mut mapper,
+                            &device,
+                            &device_context,
+                            &texture,
+                            &staging_texture,
+                        )
+                        .map(Some)
+                    },
+                    || unsafe { dupl.ReleaseFrame() },
+                );
+                let frame_data =
+                    read_back_image(&shared, generation, &mut picture.seen_image, || {
+                        let Some(white) = staged? else {
+                            return Ok(None);
+                        };
+                        if last_white != Some(white)
+                            && super::capture_is_current(&shared, generation)
+                        {
+                            *shared.display_monitor.lock() =
+                                Some((generation, second_screen, white));
+                            last_white = Some(white);
                         }
-                        None
-                    })
-                });
+                        let mut pixel_buf =
+                            match spare.take().and_then(|arc| Arc::try_unwrap(arc).ok()) {
+                                Some(buf) if buf.len() == frame_bytes + FRAME_PADDING => buf,
+                                _ => frame_buffer(frame_bytes),
+                            };
+                        copy_staging(
+                            &device_context,
+                            &staging_texture,
+                            (tex_width, tex_height),
+                            rotation,
+                            row_bytes,
+                            &mut pixel_buf,
+                        )?;
+                        if composite_pointer(draws_pointer, place, cursor_visible, cursor.has_shape)
+                        {
+                            draw_cursor(
+                                &mut pixel_buf,
+                                frame_width,
+                                frame_height,
+                                row_bytes,
+                                &cursor,
+                                cursor_x,
+                                cursor_y,
+                            );
+                        }
+                        Ok(Some(Arc::new(pixel_buf)))
+                    });
                 let frame_data = match frame_data {
                     Ok(frame_data) => frame_data,
-                    Err(error) => {
+                    Err(hdr::ReadError::Surfaces(error)) => {
+                        return Ok(ActiveExit::HdrUnavailable(error));
+                    }
+                    Err(hdr::ReadError::Frame(error)) => {
                         lost_after_acquire = Some(access_lost_or(error)?);
                         continue;
                     }
                 };
 
-                if let Some(data) = frame_data {
+                'readback: {
+                    let Some(data) = frame_data else {
+                        break 'readback;
+                    };
                     picture.cached();
-                    if idle.on_frame(client_connected(&shared), now) == FrameUse::Publish {
+                    let watching = client_connected(&shared);
+                    if idle.on_frame(watching, now) == FrameUse::Publish {
+                        let duplicate =
+                            watching && published && settle::unchanged(&data, &last_frame);
+                        if duplicate {
+                            if settle::skip_duplicate(
+                                last_send,
+                                shared.force_next_idr.load(Ordering::SeqCst),
+                                &shared.desktop_key_picture,
+                            ) {
+                                // Reuse the readback buffer, but still pay this
+                                // round's frame budget at the common pace.wait.
+                                spare = Some(data);
+                                break 'readback;
+                            }
+                        } else if watching {
+                            published = true;
+                        }
                         if !super::note_frame(publisher, (frame_width, frame_height)) {
                             return Ok(ActiveExit::Stop);
                         }
@@ -875,7 +918,7 @@ fn run_active_capture_loop(
                             data: Arc::clone(&data),
                             width: frame_width,
                             height: frame_height,
-                            cached: false,
+                            cached: duplicate,
                         });
                         last_send = now;
                     } else if super::capture_is_current(&shared, generation) {
@@ -904,12 +947,13 @@ fn run_active_capture_loop(
                 // black before the first real frame, which is still a valid keyframe). A
                 // pending keyframe request is answered without waiting for the keepalive.
                 if client_connected(&shared)
-                    && keepalive_due(
+                    && keepalive_allowed(picture.real(), second_screen)
+                    && (keepalive_due(
                         last_send.elapsed(),
                         shared.force_next_idr.load(Ordering::SeqCst),
                         picture.real(),
-                    )
-                    && keepalive_allowed(picture.real(), second_screen)
+                    ) || (picture.real()
+                        && settle::due(last_send, &shared.desktop_key_picture)))
                 {
                     resend_last_frame(
                         slot,
@@ -975,6 +1019,9 @@ fn run_active_capture_loop(
                 // Release the lost duplication before asking for a new one:
                 // Windows refuses a second duplication of the same output.
                 duplication = None;
+                drop(mapper.take());
+                last_white = None;
+                *shared.display_monitor.lock() = None;
                 let mut last_code = e.code();
                 // Set while the last try was a driver call that did not
                 // return in time. The last try decides, as for errors.
@@ -1039,7 +1086,11 @@ fn run_active_capture_loop(
                         );
                     };
                     let call = super::second_screen::driver_call(&shared, generation);
-                    let retried = duplicate_output(&output1, &device, poll);
+                    let retried = if try_hdr {
+                        reopen_mirror(publisher, &chosen, &device, &mut output1, poll)
+                    } else {
+                        duplicate_output(&output1, &device, false, poll)
+                    };
                     drop(call);
                     let retried = match retried {
                         Ok(retried) => {
@@ -1055,8 +1106,9 @@ fn run_active_capture_loop(
                         }
                     };
                     match retried {
-                        Ok(d) => {
-                            duplication = Some(d);
+                        Ok((new_duplication, new_mapper)) => {
+                            duplication = Some(new_duplication);
+                            mapper = new_mapper;
                             picture.recreated(Instant::now());
                             start_picture.duplicated(Instant::now());
                             super::second_screen::note_recovery(
@@ -1065,6 +1117,7 @@ fn run_active_capture_loop(
                                 Instant::now(),
                             );
                         }
+                        Err(error) if device_lost(&error) => return Err(error.into()),
                         Err(retry_error) => {
                             debug!(error = %retry_error, "DuplicateOutput retry failed");
                             last_code = retry_error.code();
@@ -1136,15 +1189,7 @@ fn run_active_capture_loop(
                         // The size the app shows; nothing else is done.
                         super::note_vdd_size(publisher, &chosen.device_name, (new_w, new_h));
                     }
-                    staging_texture = unsafe {
-                        let mut tex = None;
-                        device.CreateTexture2D(
-                            &make_staging_desc(tex_width, tex_height),
-                            None,
-                            Some(&mut tex),
-                        )?;
-                        tex.expect("CreateTexture2D returned None")
-                    };
+                    staging_texture = create_staging(&device, tex_width, tex_height)?;
                 }
                 // A resolution/topology change usually moves the output's
                 // desktop rect too — keep the input mapping in sync.
@@ -1209,14 +1254,52 @@ fn create_device(
 fn duplicate_output(
     output: &IDXGIOutput1,
     device: &ID3D11Device,
+    try_hdr: bool,
     progress: impl FnMut(),
-) -> Result<windows::core::Result<IDXGIOutputDuplication>, Stall> {
+) -> Result<windows::core::Result<hdr::Capture>, Stall> {
     let (output, device) = (output.clone(), device.clone());
     crate::stall::run(
         Call::DuplicateOutput,
-        move || unsafe { output.DuplicateOutput(&device) },
+        move || hdr::open(&output, &device, try_hdr),
         progress,
     )
+}
+
+/// A live HDR switch invalidates the duplication but can leave GetDesc1 on
+/// the old output reporting its previous color space. Refresh the mirror
+/// from a new factory on each retry, under the same driver deadline. Never
+/// substitute another display or use the old device on a different GPU.
+fn reopen_mirror(
+    publisher: Publisher,
+    chosen: &OutputInfo,
+    device: &ID3D11Device,
+    output: &mut IDXGIOutput1,
+    progress: impl FnMut(),
+) -> Result<windows::core::Result<hdr::Capture>, Stall> {
+    let (shared, generation) = (publisher.shared.clone(), publisher.generation);
+    let (name, adapter_id) = (chosen.device_name.clone(), chosen.adapter_id);
+    let device = device.clone();
+    let result = crate::stall::run(
+        Call::DuplicateOutput,
+        move || -> windows::core::Result<_> {
+            let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };
+            let publisher = Publisher::new(&shared, generation);
+            let (listed, _) = super::listing::listed(publisher, &factory);
+            let fresh: IDXGIOutput1 = listed
+                .into_iter()
+                .find(|o| o.info.device_name == name && o.info.adapter_id == adapter_id)
+                .ok_or(DXGI_ERROR_NOT_FOUND)?
+                .output
+                .cast()?;
+            let capture = hdr::open(&fresh, &device, true)?;
+            Ok((fresh, capture))
+        },
+        progress,
+    )?;
+    Ok(result.map(|(fresh, capture)| {
+        *output = fresh;
+        capture
+    }))
 }
 
 /// Hand the last captured image downstream again, so the encoder emits a
@@ -1298,6 +1381,45 @@ fn no_output_listed(adapters: u32) -> CaptureUnavailable {
         block: CaptureBlock::opening(step, DXGI_ERROR_NOT_FOUND.0)
             .expect("DXGI_ERROR_NOT_FOUND is a blocked state"),
         detail,
+    }
+}
+
+/// Reopening duplication on a lost device cannot work. Leave these failures
+/// to the outer capture stage, which can replace the D3D device itself.
+fn device_lost(error: &windows::core::Error) -> bool {
+    use windows::Win32::Graphics::Dxgi::{
+        DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
+        DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+    };
+    matches!(
+        error.code(),
+        DXGI_ERROR_DEVICE_HUNG
+            | DXGI_ERROR_DEVICE_REMOVED
+            | DXGI_ERROR_DEVICE_RESET
+            | DXGI_ERROR_DRIVER_INTERNAL_ERROR
+    )
+}
+
+/// A successful acquire owns exactly one frame, even when a resize or
+/// conversion fails. None skips readback after release. Some(0) is a regular
+/// BGRA frame, and a positive value is the HDR desktop's SDR white in nits.
+fn stage_and_release(
+    stage: impl FnOnce() -> Result<Option<u32>, hdr::ReadError>,
+    release: impl FnOnce() -> windows::core::Result<()>,
+) -> Result<Option<u32>, hdr::ReadError> {
+    use hdr::ReadError::{Frame, Surfaces};
+    let staged = stage();
+    let released = release();
+    match (staged, released) {
+        // A lost device takes precedence over a secondary ReleaseFrame error.
+        (Err(Frame(e) | Surfaces(e)), _) if device_lost(&e) => Err(Frame(e)),
+        // A failing release normally wins. If the duplication is already
+        // gone, preserve the reason for reopening it (e.g. use BGRA next).
+        (_, Err(e)) if e.code() != DXGI_ERROR_ACCESS_LOST => Err(Frame(e)),
+        (Err(Surfaces(e)), _) if e.code() == DXGI_ERROR_ACCESS_LOST => Err(Frame(e)),
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(e)) => Err(Frame(e)),
+        (Ok(staged), Ok(())) => Ok(staged),
     }
 }
 
@@ -1590,6 +1712,18 @@ fn copy_staging(
     Ok(())
 }
 
+fn create_staging(
+    device: &ID3D11Device,
+    width: u32,
+    height: u32,
+) -> windows::core::Result<ID3D11Texture2D> {
+    let mut texture = None;
+    unsafe {
+        device.CreateTexture2D(&make_staging_desc(width, height), None, Some(&mut texture))?;
+    }
+    texture.ok_or_else(|| windows::Win32::Foundation::E_UNEXPECTED.into())
+}
+
 fn make_staging_desc(width: u32, height: u32) -> D3D11_TEXTURE2D_DESC {
     D3D11_TEXTURE2D_DESC {
         Width: width,
@@ -1847,6 +1981,130 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hdr_allocation_failure_reopens_once_and_idle_allows_a_new_attempt() {
+        let mut attempts = Vec::new();
+        capture_until_stop(|allow_hdr| {
+            attempts.push(allow_hdr);
+            Ok(match attempts.len() {
+                1 => ActiveExit::HdrUnavailable(windows::Win32::Foundation::E_OUTOFMEMORY.into()),
+                2 => ActiveExit::Idle,
+                _ => ActiveExit::Stop,
+            })
+        })
+        .unwrap();
+        assert_eq!(attempts, [true, false, true]);
+    }
+
+    #[test]
+    fn standard_capture_failure_does_not_loop_back_to_hdr() {
+        let mut attempts = Vec::new();
+        let error = capture_until_stop(|allow_hdr| {
+            attempts.push(allow_hdr);
+            assert!(attempts.len() <= 2);
+            if allow_hdr {
+                return Ok(ActiveExit::HdrUnavailable(
+                    windows::Win32::Foundation::E_OUTOFMEMORY.into(),
+                ));
+            }
+            Err("standard duplication failed".into())
+        })
+        .unwrap_err();
+        assert_eq!(attempts, [true, false]);
+        assert_eq!(error.to_string(), "standard duplication failed");
+    }
+
+    #[test]
+    fn staging_releases_even_on_a_missing_frame_or_failed_resize() {
+        use hdr::ReadError::Frame;
+        use windows::Win32::Foundation::E_OUTOFMEMORY;
+        for staged in [
+            Ok(Some(0)),
+            Ok(Some(180)),
+            Ok(None),
+            Err(Frame(E_OUTOFMEMORY.into())),
+        ] {
+            let mut releases = 0;
+            let expected = staged.as_ref().ok().copied();
+            let result = stage_and_release(
+                || staged,
+                || {
+                    releases += 1;
+                    Ok(())
+                },
+            );
+            assert_eq!(releases, 1);
+            match result {
+                Ok(copied) => assert_eq!(Some(copied), expected),
+                Err(Frame(e)) => {
+                    assert_eq!(expected, None);
+                    assert_eq!(e.code(), E_OUTOFMEMORY);
+                }
+                Err(_) => panic!("the shared BGRA texture is required for both paths"),
+            }
+        }
+    }
+
+    #[test]
+    fn only_an_optional_surface_failure_reopens_in_bgra() {
+        use hdr::ReadError::{Frame, Surfaces};
+        use windows::Win32::Foundation::{E_FAIL, E_OUTOFMEMORY};
+        for release in [Ok(()), Err(DXGI_ERROR_ACCESS_LOST.into())] {
+            let result = stage_and_release(|| Err(Surfaces(E_OUTOFMEMORY.into())), || release);
+            assert!(matches!(result, Err(Surfaces(e)) if e.code() == E_OUTOFMEMORY));
+        }
+        let result = stage_and_release(
+            || Err(Surfaces(E_OUTOFMEMORY.into())),
+            || Err(E_FAIL.into()),
+        );
+        assert!(matches!(result, Err(Frame(e)) if e.code() == E_FAIL));
+        for staged in [Ok(Some(180)), Err(Surfaces(DXGI_ERROR_ACCESS_LOST.into()))] {
+            let result = stage_and_release(|| staged, || Err(DXGI_ERROR_ACCESS_LOST.into()));
+            assert!(matches!(result, Err(Frame(e)) if e.code() == DXGI_ERROR_ACCESS_LOST));
+        }
+    }
+
+    #[test]
+    fn a_lost_device_is_not_retried_on_the_same_device() {
+        use hdr::ReadError::{Frame, Surfaces};
+        use windows::Win32::Foundation::E_OUTOFMEMORY;
+        use windows::Win32::Graphics::Dxgi::{
+            DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
+            DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+        };
+        for code in [
+            DXGI_ERROR_DEVICE_HUNG,
+            DXGI_ERROR_DEVICE_REMOVED,
+            DXGI_ERROR_DEVICE_RESET,
+            DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+        ] {
+            for (stage, release) in [
+                (
+                    Err(Surfaces(code.into())),
+                    Err(DXGI_ERROR_ACCESS_LOST.into()),
+                ),
+                (Err(Frame(code.into())), Ok(())),
+                (Err(Surfaces(E_OUTOFMEMORY.into())), Err(code.into())),
+                (Ok(Some(0)), Err(code.into())),
+            ] {
+                let mut releases = 0;
+                let result = stage_and_release(
+                    || stage,
+                    || {
+                        releases += 1;
+                        release
+                    },
+                );
+                assert_eq!(releases, 1);
+                let Err(Frame(error)) = result else {
+                    panic!("losing the device must restart the outer capture stage")
+                };
+                assert_eq!(error.code(), code);
+                assert!(access_lost_or(error).is_err());
+            }
+        }
+    }
+
+    #[test]
     fn smoother_learns_how_many_pictures_the_captured_screen_shows() {
         use windows::Win32::Graphics::Dxgi::Common::DXGI_RATIONAL;
         let shared = SharedControl::new(0, 15_000_000);
@@ -1999,7 +2257,7 @@ mod tests {
                 .expect("a device on the screen's card");
             let context = unsafe { device.GetImmediateContext() }.unwrap();
             let output: IDXGIOutput1 = listed.output.cast().expect("IDXGIOutput1");
-            let Ok(Ok(duplication)) = duplicate_output(&output, &device, || {}) else {
+            let Ok(Ok((duplication, _))) = duplicate_output(&output, &device, false, || {}) else {
                 eprintln!("{name}: not duplicated here (another session or card); skipped");
                 continue;
             };
