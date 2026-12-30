@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def main():
     out = Path(os.environ['EM_OUTPUT_DIR'])
     test_root = Path(os.environ['EM_UI_EVIDENCE_DIR'])
-    env = dict(os.environ, DEVELOPER_DIR='/Applications/Xcode.app/Contents/Developer',
+    env = dict(os.environ, DEVELOPER_DIR=os.environ.get('DEVELOPER_DIR') or '/Applications/Xcode.app/Contents/Developer',
                EM_TEST_STAMP=datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
     stamp = env['EM_TEST_STAMP']
     errors = []

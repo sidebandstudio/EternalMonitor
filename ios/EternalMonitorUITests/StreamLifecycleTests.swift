@@ -12,7 +12,7 @@ final class StreamLifecycleTests: UITestCase {
             "-playPCaudio", "NO", "-autoReconnect", "YES", "-autoResumeOnForeground", "YES", "-targetFPS", "60", "-pictureFit", "fit"]
         app.launchEnvironment["EM_AUTOCONNECT"] = ProcessInfo.processInfo.environment["EM_INPUT_HOST"] ?? "127.0.0.1:19875"
         app.launchEnvironment["EM_E2E_LOG"] = "1"
-        launchCleanly(app)
+        launchScreen(app)
         waitUntilOnAir(app, timeout: 15)
         return app
     }
@@ -32,11 +32,11 @@ final class StreamLifecycleTests: UITestCase {
         capture("signal-lost", app: app)
         try Data().write(to: directory.appendingPathComponent("start.request"))
         waitUntilOnAir(app, timeout: 15)
+        capturePattern("stream-resumed", app: app, started: started)
         let elapsed = ProcessInfo.processInfo.systemUptime - started
         XCTAssertLessThan(elapsed, 15, "Host restart must recover within fifteen seconds")
         XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("restarted.json").path))
         print("E2E_LIFECYCLE_RESUMED elapsed=\(elapsed)")
-        capture("stream-resumed", app: app)
         disconnect(app)
     }
 
@@ -60,9 +60,9 @@ final class StreamLifecycleTests: UITestCase {
             let started = ProcessInfo.processInfo.systemUptime
             app.activate()
             waitUntilOnAir(app, timeout: 15)
+            capturePattern(cycle == 3 ? "background-resumed" : nil, app: app, started: started)
             print("E2E_LIFECYCLE_FOREGROUND elapsed=\(ProcessInfo.processInfo.systemUptime - started) cycle=\(cycle)")
         }
-        capture("background-resumed", app: app)
         disconnect(app)
     }
 
@@ -71,11 +71,11 @@ final class StreamLifecycleTests: UITestCase {
     func testOpeningTheAppAgainReturnsToThePC() {
         let app = launch()
         app.launchEnvironment["EM_AUTOCONNECT"] = nil
-        launchCleanly(app, returning: true)
+        launchScreen(app, returning: true)
         waitUntilOnAir(app, timeout: 20)
-        capture("returned", app: app)
+        capturePattern("returned", app: app, started: ProcessInfo.processInfo.systemUptime)
         disconnect(app)
-        launchCleanly(app, returning: true)
+        launchScreen(app, returning: true)
         XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 15))
         XCTAssertFalse(app.controlsHandle.waitForExistence(timeout: 3), "Disconnect stays disconnected")
     }
@@ -107,10 +107,46 @@ final class StreamLifecycleTests: UITestCase {
     }
 
     private func capture(_ name: String, app: XCUIApplication) {
-        // The handle comes with the first decoded frame. Its view can still
-        // be fading in, which darkens the pattern in an immediate screenshot.
+        // Let the reconnecting card finish appearing over the held frame.
         Thread.sleep(forTimeInterval: 1)
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attach(app.screenshot(), named: name)
+    }
+
+    // The handle can appear while the picture is still dimmed. Count the
+    // recovery only when the moving amber stripe is visible. The external
+    // pixel check gets the same full-resolution frame that we timed here.
+    private func capturePattern(_ name: String?, app: XCUIApplication, started: TimeInterval) {
+        var frame = app.screenshot()
+        var visible = Self.hasStripe(frame.image)
+        while !visible && ProcessInfo.processInfo.systemUptime - started < 15 {
+            Thread.sleep(forTimeInterval: 0.15)
+            frame = app.screenshot()
+            visible = Self.hasStripe(frame.image)
+        }
+        let elapsed = ProcessInfo.processInfo.systemUptime - started
+        if let name { attach(frame, named: name) }
+        else if !visible || elapsed >= 15 { attach(frame, named: "slow-resume") }
+        XCTAssertTrue(visible, "The picture remained dim or the test pattern never returned")
+        XCTAssertLessThan(elapsed, 15, "The picture must be visible within fifteen seconds")
+    }
+
+    private static func hasStripe(_ image: UIImage) -> Bool {
+        let side = 128
+        guard let original = image.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
+                                      bytesPerRow: side * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return false }
+        context.draw(original, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        var amber = 0
+        for i in stride(from: 0, to: side * side * 4, by: 4) {
+            if bytes[i] > 200, bytes[i + 1] > 80, bytes[i + 1] < 170, bytes[i + 2] < 90 { amber += 1 }
+        }
+        return amber * 1000 >= side * side
+    }
+
+    private func attach(_ frame: XCUIScreenshot, named name: String) {
+        let attachment = XCTAttachment(screenshot: frame)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)

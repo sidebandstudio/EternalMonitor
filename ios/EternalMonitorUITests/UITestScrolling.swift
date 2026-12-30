@@ -133,7 +133,7 @@ extension XCUIApplication {
     /// Whether `element` keeps the same frame across two polls and can be
     /// tapped, within `timeout`. A row that briefly leaves the list is waited
     /// for, not swiped past.
-    private static func settled(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+    static func settled(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         var last: CGRect?
         while Date() < deadline {

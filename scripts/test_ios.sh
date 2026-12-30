@@ -27,7 +27,9 @@ USB_HOST_PID=""
 PAIR_HOST_PID=""
 PAIR_HOST_LOG="$ROOT/build/ios-ui-pairing-host-$STAMP.log"
 USB_PROXY_PID=""
+RUNFILE=""
 cleanup() {
+    [ -z "$RUNFILE" ] || rm -f "$RUNFILE"
     [ -n "$HOST_PID" ] && kill "$HOST_PID" 2>/dev/null || true
     [ -n "$HOST_PID" ] && wait "$HOST_PID" 2>/dev/null || true
     [ -n "$PAIR_HOST_PID" ] && kill "$PAIR_HOST_PID" 2>/dev/null || true
@@ -46,6 +48,7 @@ for argument in "$@"; do
         -only-testing:EternalMonitorTests*|-only-testing:EternalMonitorUITests/ConnectScreenTests*|-only-testing:EternalMonitorUITests/SettingsTests*|-only-testing:EternalMonitorUITests/WelcomeTests*|-only-testing:EternalMonitorUITests/WhatsNewUITests*|-only-testing:EternalMonitorUITests/UpdateBannerTests*|-only-testing:EternalMonitorUITests/DisplayStateTests*|-only-testing:EternalMonitorUITests/ControlPanelTests*|-only-testing:EternalMonitorUITests/PairingLandscapeTests*|-only-testing:EternalMonitorUITests/LowScreenTests*|-only-testing:EternalMonitorUITests/DeckScreenTests*|-only-testing:EternalMonitorUITests/TourTests*|-only-testing:EternalMonitorUITests/CameraScreenTests*) SELECTED=1 ;;
         -only-testing:EternalMonitorUITests/StreamLifecycleTests*) SELECTED=1; NEED_STREAM=1; NEED_LIFECYCLE=1 ;;
         -only-testing:EternalMonitorUITests/PairingFlowTests*) SELECTED=1; NEED_PAIRING=1 ;;
+        -only-testing:EternalMonitorUITests/DeckRealPCTests*) SELECTED=1 ;;
         -only-testing:EternalMonitorUITests/DuoFoldTests*) SELECTED=1; NEED_STREAM=1; NEED_PAIRING=1 ;;
         -only-testing:EternalMonitorUITests/USBStreamTests*) SELECTED=1; NEED_STREAM=1; NEED_USB=1 ;;
         -only-testing:EternalMonitorUITests) SELECTED=0; break ;;
@@ -95,7 +98,11 @@ if [ "${EM_BUILD_ONLY:-0}" = 1 ]; then
     echo "Built for testing: $PRODUCTS"
     exit 0
 fi
-if [ "$NEED_STREAM" = 1 ] || [ "$NEED_PAIRING" = 1 ]; then
+# On a remote desktop run the actual PC is already serving the tests.
+# Only build the local host if this selection starts a local fixture.
+if [ "$NEED_USB" = 1 ] ||
+   { [ "$NEED_STREAM" = 1 ] && [ -z "${EM_INPUT_HOST:-}" ]; } ||
+   { [ "$NEED_PAIRING" = 1 ] && [ -z "${EM_PAIRING_HOST:-}" ]; }; then
     export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-/opt/homebrew/opt/ffmpeg@7/lib/pkgconfig}"
     if [ "${EM_PREBUILT:-0}" != 1 ]; then
         "$ROOT/scripts/build_test_host.sh"
@@ -147,14 +154,13 @@ PYPAIR
 fi
 # Pass the startup code to the XCTest runner, not the application. This is
 # read from the real host log; there is no fixed code or app-side bypass.
-RUNFILE=$(python3 - "$PRODUCTS" "$PAIR_HOST_LOG" "$NEED_STREAM" "$ROOT/build/ios-ui-host-$STAMP.log" "$NEED_PAIRING" <<'PYRUN'
-import os,pathlib,plistlib,re,sys,time
-products=pathlib.Path(sys.argv[1])
-runfile=max(products.glob('*.xctestrun'),key=lambda p:p.stat().st_mtime)
-data=plistlib.loads(runfile.read_bytes())
-env=data['EternalMonitorUITests'].setdefault('EnvironmentVariables',{})
-for key in ['EM_PAIRING_CODE','EM_PAIRING_HOST','EM_PRIVATE','EM_INPUT_HOST_LOG','EM_INPUT_HOST','EM_LIFECYCLE_DIR','EM_INPUT_WIDTH','EM_INPUT_HEIGHT']:
-    env.pop(key,None)
+RUNFILE=$(PYTHONPATH="$ROOT/scripts" python3 - "$PRODUCTS" "$PAIR_HOST_LOG" "$NEED_STREAM" "$ROOT/build/ios-ui-host-$STAMP.log" "$NEED_PAIRING" <<'PYRUN'
+import os,pathlib,re,sys,time
+from ios_test_run import make_run
+env={}
+if os.environ.get('EM_DECK_HOST'):
+    env['EM_DECK_HOST']=os.environ['EM_DECK_HOST']
+    if os.environ.get('EM_PAIRING_CODE'): env['EM_PAIRING_CODE']=os.environ['EM_PAIRING_CODE']
 for key in ['EM_INPUT_WIDTH','EM_INPUT_HEIGHT']:
     if os.environ.get(key): env[key]=os.environ[key]
 if os.environ.get('EM_LIFECYCLE_DIR'): env['EM_LIFECYCLE_DIR']=os.environ['EM_LIFECYCLE_DIR']
@@ -174,13 +180,7 @@ if sys.argv[5]=='1':
     if not code: sys.exit('No pairing code in the host log')
     env.update(EM_PAIRING_CODE=code, EM_PAIRING_HOST=os.environ.get('EM_PAIRING_HOST','127.0.0.1:19878'),
                EM_PRIVATE=os.environ.get('EM_PRIVATE','0'))
-if os.environ.get('GITHUB_ACTIONS')=='true':
-    # Otherwise Xcode films every test and throws the film away if it passes.
-    # Of one that fails, pictures of its steps are left.
-    for name in ['EternalMonitorTests','EternalMonitorUITests']:
-        data[name]['PreferredScreenCaptureFormat']='screenshots'
-runfile.write_bytes(plistlib.dumps(data))
-print(runfile)
+print(make_run(sys.argv[1], env, screenshots=os.environ.get("GITHUB_ACTIONS") == "true"))
 PYRUN
 )
 status=0

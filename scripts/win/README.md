@@ -5,6 +5,25 @@ files, and logs stay under `D:\AgentWork`. `remote.sh sync <branch>` copies
 the scripts and updates the clean PC checkout. It refuses to overwrite
 uncommitted work.
 
+For a different test PC, set both `EM_WIN_SSH` (an SSH host alias) and
+`EM_WIN_ADDRESS` (the IPv4 address that the receiving app can reach). All
+SSH commands and file transfers use the alias. Both `e2e_real.py` and
+`soak.sh --real` validate the pair before starting a host. For example,
+with a configured test alias and the corresponding LAN address, run
+
+```sh
+export EM_WIN_SSH=test-laptop EM_WIN_ADDRESS=192.0.2.8 EM_WIN_GPU=amf
+scripts/win/remote.sh stream-target
+python3 scripts/e2e_real.py --rows R-amf-h264 R-amf-h264-loss3 R-amf-burst R-reconnect
+```
+
+Replace that documentation address with the test PC's address. Use
+`EM_WIN_ROOT`, `EM_WIN_REPO` and `EM_WIN_FFMPEG_BIN` for alternate Windows
+paths. The parent of the runner root supplies the build's LLVM, cargo,
+rustup and temp directories. Use `EM_SIZE` for that desktop's pixel dimensions. The default GPU
+is `nvenc`. A row that explicitly names a GPU always exercises that GPU.
+The normal console idle check still applies.
+
 SSH and file copies allow ten seconds to connect and detect an unresponsive
 connection with three ten-second keepalive intervals. A lost SSH connection
 does not prove that its remote command stopped. Check the tracked process and

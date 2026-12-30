@@ -56,7 +56,7 @@ final class KeyboardRelayTests: UITestCase {
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "YES", "-playPCaudio", "NO"]
         app.launchEnvironment["EM_AUTOCONNECT"] = environment["EM_INPUT_HOST"] ?? "127.0.0.1:19875"
         app.launchEnvironment["EM_E2E_LOG"] = "1"
-        launchCleanly(app)
+        launchScreen(app)
         XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 30), "The stream did not start")
         func typeOnThePicture() {
             // The iPhone Duo's simulator passes on no hardware keys.
@@ -85,7 +85,10 @@ final class KeyboardRelayTests: UITestCase {
         let log = String(decoding: try Data(contentsOf: URL(fileURLWithPath: path)).dropFirst(before), as: UTF8.self)
         XCTAssertFalse(log.contains("Input injection"), log)
         // The picture has them again after that.
-        app.buttons["help.cancel"].tap()
+        // The sheet moves when hardware input gives way to the onscreen keyboard.
+        let cancel = app.buttons["help.cancel"]
+        XCTAssertTrue(XCUIApplication.settled(cancel))
+        cancel.tap()
         XCTAssertTrue(comment.waitForNonExistence(timeout: 5))
         typeOnThePicture()
     }
@@ -95,7 +98,7 @@ final class KeyboardRelayTests: UITestCase {
     /// the signal was lost. Adds the run's screenshots to `shots`.
     private func relayKeys(app: XCUIApplication, hostLog path: String,
                            shots: inout [(name: String, screenshot: XCUIScreenshot)]) -> Int? {
-        launchCleanly(app)
+        launchScreen(app)
         // The app is fresh, so any lost signal it counts is this run's.
         // A failed check only fails the test if the signal was not lost.
         func check(_ passed: Bool, _ message: @autoclosure () -> String, line: UInt = #line) -> Bool {

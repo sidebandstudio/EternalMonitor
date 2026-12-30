@@ -1,5 +1,6 @@
 """Drive the reference PC using SSH and the console-session PowerShell runner."""
 import base64
+import ipaddress
 import json
 import os
 import pathlib
@@ -9,10 +10,34 @@ import sys
 
 # EM_WIN_ROOT moves the runner's files, e.g. off a failing data drive.
 ROOT = os.environ.get("EM_WIN_ROOT", r"D:\AgentWork\em-v030")
-REPO = r"D:\AgentWork\Eternal-Monitor"
+REPO = os.environ.get("EM_WIN_REPO", r"D:\AgentWork\Eternal-Monitor")
+FFMPEG_BIN = os.environ.get("EM_WIN_FFMPEG_BIN", r"D:\AgentWork\sdk\ffmpeg-7.1.1-full_build-shared\bin")
 EVIDENCE = pathlib.Path(os.environ.get("EM_EVIDENCE_DIR", "/Users/aldo/Desktop/EternalMonitor-Handoff/evidence"))
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"]
+
+
+def ssh_host():
+    """Never silently control the reference PC while testing another receiver address."""
+    host = os.environ.get("EM_WIN_SSH", "windows")
+    if ("EM_WIN_ADDRESS" in os.environ) != ("EM_WIN_SSH" in os.environ):
+        raise ValueError("Set EM_WIN_SSH together with EM_WIN_ADDRESS")
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", host):
+        raise ValueError("EM_WIN_SSH must be an SSH host alias")
+    return host
+
+
+def stream_target():
+    """Check both endpoints before issuing a console command or touching state."""
+    ssh_host()
+    try:
+        address = str(ipaddress.IPv4Address(os.environ.get("EM_WIN_ADDRESS", "100.81.59.48")))
+    except ipaddress.AddressValueError as error:
+        raise ValueError("EM_WIN_ADDRESS must be the IPv4 address reachable by the receiver") from error
+    gpu = os.environ.get("EM_WIN_GPU", "nvenc")
+    if gpu not in ("nvenc", "amf"):
+        raise ValueError("EM_WIN_GPU must be nvenc or amf")
+    return address, gpu
 
 
 def quote(value):
@@ -22,7 +47,7 @@ def quote(value):
 def ps(command):
     encoded = base64.b64encode(("$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; "
                                "$OutputEncoding=[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); " + command).encode("utf-16-le")).decode()
-    subprocess.run(["ssh", *SSH_OPTIONS, "windows",
+    subprocess.run(["ssh", *SSH_OPTIONS, ssh_host(),
                     "powershell -NoProfile -OutputFormat Text -ExecutionPolicy Bypass -EncodedCommand " + encoded], check=True)
 
 
@@ -46,24 +71,27 @@ def session(command, detach=False, idle=False, timeout=600, run_level="Highest")
 
 def pull(remote, destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["scp", *SSH_OPTIONS, "windows:" + remote.replace("\\", "/"), str(destination)], check=True)
+    subprocess.run(["scp", *SSH_OPTIONS, ssh_host() + ":" + remote.replace("\\", "/"), str(destination)], check=True)
     print(destination.resolve(), file=sys.stderr)
 
 
 def main(args):
     if not args:
-        raise ValueError("Usage: remote.sh idle|sync|build|run-host|stop-host|shot|log|session-log|probe-log|pattern|probe|tone|firewall")
+        raise ValueError("Usage: remote.sh stream-target|idle|sync|build|run-host|stop-host|shot|log|session-log|probe-log|pattern|probe|tone|firewall")
     action, *args = args
     print("Windows: " + action + " " + " ".join(args), file=sys.stderr, flush=True)
-    if action == "idle" and not args:
+    if action == "stream-target" and not args:
+        print(*stream_target())
+    elif action == "idle" and not args:
         session("Write-Output 'Console input-idle check passed'", idle=True, timeout=30)
     elif action == "sync" and len(args) == 1:
         ps("New-Item -ItemType Directory -Force " + quote(ROOT + r"\scripts") + " | Out-Null")
         sources = sorted(pathlib.Path(__file__).parent.glob("*.ps1"))
-        subprocess.run(["scp", *SSH_OPTIONS, *map(str, sources), "windows:" + ROOT.replace("\\", "/") + "/scripts/"], check=True)
-        ps(script("Sync-Repo", "-Branch " + quote(args[0])))
+        subprocess.run(["scp", *SSH_OPTIONS, *map(str, sources), ssh_host() + ":" + ROOT.replace("\\", "/") + "/scripts/"], check=True)
+        ps(script("Sync-Repo", "-Branch " + quote(args[0]) + " -Repository " + quote(REPO)))
     elif action == "build" and all(a == "--release" for a in args):
-        ps(script("Build-Host", "-Test -Lint" + (" -Release" if args else "")))
+        paths = " -Repository " + quote(REPO) + " -RunnerRoot " + quote(ROOT) + " -FFmpegBin " + quote(FFMPEG_BIN)
+        ps(script("Build-Host", "-Test -Lint" + paths + (" -Release" if args else "")))
     elif action == "run-host":
         environment = {"APPDATA": ROOT + r"\state", "ETERNAL_HEADLESS": "1", "ETERNAL_FPS": "60",
                        "ETERNAL_TRANSPORT_V3": "0"}
@@ -87,7 +115,7 @@ def main(args):
         command += "; New-Item -ItemType Directory -Force " + quote(settings_dir) + " | Out-Null"
         command += "; [System.IO.File]::WriteAllText(" + quote(settings_dir + r"\settings.json")
         command += "," + quote(settings) + ",(New-Object System.Text.UTF8Encoding($false)))"
-        command += "; $env:PATH=" + quote(r"D:\AgentWork\sdk\ffmpeg-7.1.1-full_build-shared\bin;") + "+$env:PATH"
+        command += "; $env:PATH=" + quote(FFMPEG_BIN + ";") + "+$env:PATH"
         executable = REPO + r"\target\release\eternal-host.exe"
         if os.environ.get("EM_INSTALLED_HOST") == "1":
             executable = os.environ.get("EM_INSTALLED_HOST_PATH", ROOT + r"\installed\EternalMonitor-host.exe")
@@ -152,7 +180,7 @@ def main(args):
         ps("if (Test-Path " + quote(path) + ") { Get-Content " + quote(path) + " -Encoding UTF8 }")
     elif action == "stderr" and not args:
         ps("Get-Content " + quote(ROOT + r"\host.stderr.log") + " -Encoding UTF8")
-    elif action == "gui" and len(args) in (2, 3) and args[0] in ("Home", "Settings", "Performance"):
+    elif action == "gui" and len(args) in (2, 3) and args[0] in ("Home", "Device", "Settings", "Performance"):
         if len(args) == 3 and args[2] != '--connected':
             raise ValueError('The optional GUI flag is --connected')
         if not re.fullmatch(r"[A-Za-z0-9_-]+", args[1]):
@@ -171,7 +199,7 @@ def main(args):
         if not re.fullmatch(r"[A-Za-z0-9_-]+", args[1]):
             raise ValueError("Diagnostic row name is invalid")
         remote_path = ROOT + r"\state\EternalMonitor\diagnostics\amf-first-120-packets." + args[0]
-        ps("& " + quote(r"D:\AgentWork\sdk\ffmpeg-7.1.1-full_build-shared\bin\ffmpeg.exe") +
+        ps("& " + quote(FFMPEG_BIN + r"\ffmpeg.exe") +
            " -hide_banner -v error -xerror -f " + args[0] + " -i " + quote(remote_path) +
            " -f null NUL; if ($LASTEXITCODE -ne 0) { throw 'AMF diagnostic decode failed' }; "
            "if ((Get-Item " + quote(remote_path) + ").Length -eq 0) { throw 'AMF capture is empty' }; "
@@ -184,12 +212,13 @@ def main(args):
            "$info=$line | ConvertFrom-Json; if ($info.event -ne 'Ready') { throw 'Probe is not ready' }; "
            "Get-Process -Id $info.pid -ErrorAction Stop | Out-Null; Write-Output $line")
     elif action == "probe-arm" and not args:
-        # The host's window (non-headless runs) and VDD task can take focus. Arm only
-        # after capture opens; no test input runs until the probe confirms focus.
+        # Capture starts on the viewer's first request. The viewer runs only
+        # after the probe confirms focus, so wait for the host's listener here.
+        # InputGestureTests waits separately for the live picture before tapping.
         log = quote(ROOT + r"\input-probe.log")
         ps("$deadline=(Get-Date).AddSeconds(30); while (!(Select-String -Path " +
-           quote(ROOT + r"\host.log") + " -Pattern 'Desktop duplication active' -Quiet)) { "
-           "if ((Get-Date) -gt $deadline) { throw 'Capture did not open before input arming' }; Start-Sleep -Milliseconds 100 }; "
+           quote(ROOT + r"\host.log") + " -Pattern 'UDP transport ready' -Quiet)) { "
+           "if ((Get-Date) -gt $deadline) { throw 'Host did not start listening before input arming' }; Start-Sleep -Milliseconds 100 }; "
            "New-Item -ItemType File -Force " + quote(ROOT + r"\probe.arm") + " | Out-Null; "
            "$deadline=(Get-Date).AddSeconds(10); while (!(Select-String -Path " + log +
            " -Pattern '\"event\":\"Armed\"' -Quiet)) { "

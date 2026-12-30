@@ -1,6 +1,9 @@
-param([Parameter(Mandatory=$true)][string]$Branch)
+param(
+    [Parameter(Mandatory=$true)][string]$Branch,
+    [string]$Repository = 'D:\AgentWork\Eternal-Monitor'
+)
 $ErrorActionPreference = 'Stop'
-Set-Location 'D:\AgentWork\Eternal-Monitor'
+Set-Location -LiteralPath $Repository
 git check-ref-format --branch $Branch
 if ($LASTEXITCODE -ne 0) { throw 'Invalid branch name' }
 $dirty = git status --porcelain

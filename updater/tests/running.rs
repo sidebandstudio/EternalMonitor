@@ -13,28 +13,19 @@ fn processes_running_the_app_are_found_by_file_identity() {
     let dir = std::env::temp_dir().join(format!("eternal-running-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let system = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap())
-        .join("System32")
-        .join("PING.EXE");
-    // Stands in for the installed app: a copy, so its file differs from the
-    // original that also runs below.
-    let app = dir.join("EternalMonitor-host.exe");
-    std::fs::copy(&system, &app).unwrap();
-    let pinging = |exe: &std::path::Path| {
-        Command::new(exe)
-            .args(["-n", "4", "127.0.0.1"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap()
-    };
-    let mut original = pinging(&system);
-    let mut copy = pinging(&app);
+    // Keep both images running through enumeration even on a busy PC. A
+    // fixed number of pings could finish before the process list was read.
+    let system = std::path::PathBuf::from(std::env::var("ComSpec").unwrap());
+    let app = app(&dir);
+    let mut original = start(&system, &["/d", "/q"]);
+    let mut copy = start(&app, &["/d", "/q"]);
     let found = win::processes_running(&app).unwrap();
     assert_eq!(found.len(), 1, "only the copy runs the app's file");
+    assert_eq!(win::pid(&found[0]), copy.id());
     assert!(win::wait(&found[0], Some(Duration::from_millis(100))).is_none());
     drop(found);
-    let _ = copy.wait();
+    drop(copy.stdin.take());
+    copy.wait().unwrap();
     let start = Instant::now();
     while !win::processes_running(&app).unwrap().is_empty() {
         assert!(

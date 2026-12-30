@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Home','Performance','Settings')][string]$View = 'Home',
+    [ValidateSet('Home','Device','Performance','Settings')][string]$View = 'Home',
     [Parameter(Mandatory=$true)][string]$Path,
     [switch]$Connected,
     [switch]$TestAutostart
@@ -72,12 +72,21 @@ function Open-HostAdvanced {
     $toggle = $advanced.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
     if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { $toggle.Toggle() }
 }
+# Upgrading an existing profile can leave What's New over every page.
+# Only dismiss that specific card in this test's tracked window.
+if ((Find-HostElement 'All changes' $null) -and
+    (Find-HostElement 'Done' ([System.Windows.Automation.ControlType]::Button))) {
+    Invoke-HostControl 'Done'
+    Start-Sleep -Milliseconds 300
+}
 # From whichever page is open: Back leads home, and Settings, Advanced to Performance.
 while (Find-HostElement 'Back' ([System.Windows.Automation.ControlType]::Button)) {
     Invoke-HostControl 'Back'
     Start-Sleep -Milliseconds 300
 }
-if ($View -ne 'Home') {
+if ($View -eq 'Device') {
+    Invoke-HostControl 'iPad settings'
+} elseif ($View -ne 'Home') {
     Invoke-HostControl 'Settings'
     Open-HostAdvanced
 }
@@ -100,8 +109,15 @@ if ($View -eq 'Performance' -and $Connected) {
         if (!($english -contains $label)) { throw "Connected client evidence absent: $label" }
     }
 }
+if ($View -eq 'Device') {
+    # R-gui streams without pairing. The iPad only shares its own
+    # settings once paired. Picture is the host's quality selector.
+    foreach ($label in @('Picture','Automatic','Sharper','Smoother')) {
+        if (!($english -contains $label)) { throw "iPad settings control absent: $label" }
+    }
+}
 if ($View -eq 'Settings') {
-    foreach ($label in @('Sharper','Forget all iPads','Address','Pairing code','USB connection','PC audio')) {
+    foreach ($label in @('Second screen size','Forget all iPads','Address','Pairing code','USB connection','PC audio')) {
         if (!($english -contains $label)) { throw "Settings content absent: $label" }
     }
 }

@@ -86,6 +86,15 @@ extension XCTestCase {
             && missedExit.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
+    /// A previous launch can leave this simulator in buttons-only or
+    /// drawing mode. Ask for video explicitly for the stream fixtures.
+    func launchScreen(_ app: XCUIApplication, returning: Bool = false) {
+        for key in ["-onlyDeck", "-drawingMode"] where !app.launchArguments.contains(key) {
+            app.launchArguments += [key, "NO"]
+        }
+        launchCleanly(app, returning: returning)
+    }
+
     /// Launches `app` with nothing left for XCTest to terminate first. If
     /// XCTest still misses an exit, that one failure is expected and the app
     /// is launched once more. A crash of the app reports a different issue,

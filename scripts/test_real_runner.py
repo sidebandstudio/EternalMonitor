@@ -18,6 +18,65 @@ class RealRunnerCleanupTests(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
 
+    def test_invalid_destination_fails_before_running_any_console_command(self):
+        for env in ({'EM_WIN_SSH': 'test-pc'}, {'EM_WIN_ADDRESS': '192.0.2.8'},
+                    {'EM_WIN_ADDRESS': '192.0.2.8:8', 'EM_WIN_SSH': 'test-pc'},
+                    {'EM_WIN_GPU': 'no-such-gpu'}):
+            with self.subTest(env=env), patch.dict(os.environ, env, clear=True), \
+                    patch.object(e2e_real, 'remote') as remote, \
+                    patch('sys.argv', ['e2e_real.py', '--rows', 'R-baseline']), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+                e2e_real.main()
+            self.assertEqual(caught.exception.code, 2)
+            remote.assert_not_called()
+
+    def test_amd_reference_target_selects_its_encoder_and_receiver_address(self):
+        rows = ['R-baseline', 'R-amf-h264-loss3', 'R-amf-burst', 'R-nvenc-h264']
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = []
+
+            def remote(*args, **kwargs):
+                if args[0] == 'run-host':
+                    runs.append((args, kwargs['env']))
+                    raise subprocess.CalledProcessError(1, ['run-host'])
+                if args[0] == 'host-info':
+                    return 'null'
+                return ''
+
+            env = {'EM_WIN_SSH': 'test-pc', 'EM_WIN_ADDRESS': '192.0.2.8', 'EM_WIN_GPU': 'amf',
+                   'EM_EVIDENCE_DIR': tmp, 'EM_SIM_UDID': 'SIM-TEST'}
+            with patch.dict(os.environ, env, clear=True), \
+                    patch.object(e2e_real, 'remote', side_effect=remote), \
+                    patch.object(e2e_real, 'run'), \
+                    patch.object(e2e_real.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                # Each simulated startup failure must stop that run immediately.
+                for row in rows:
+                    with patch('sys.argv', ['e2e_real.py', '--rows', row]):
+                        self.assertEqual(e2e_real.main(), 1)
+            self.assertEqual(len(runs), len(rows))
+            for args, env in runs[:3]:
+                self.assertEqual(env['EM_REMOTE_HOST'], '192.0.2.8')
+                self.assertIn('ETERNAL_ENCODER=h264_amf', args)
+            self.assertIn('ETERNAL_DROP=0.03', runs[1][0])
+            self.assertEqual(runs[1][1]['EM_REQUIRE_REPAIRS'], '1')
+            self.assertEqual(runs[2][1]['EM_BITRATE_MBPS'], '40')
+            self.assertIn('ETERNAL_ENCODER=h264_nvenc', runs[3][0])
+
+    def test_early_gui_failure_survives_missing_or_partial_stream_results(self):
+        for partial in (None, '{'):
+            with self.subTest(partial=partial), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'R-gui' / 'result.json'
+                path.parent.mkdir()
+                if partial is not None:
+                    path.write_text(partial)
+                e2e_real.fail(path, 'No Home controls')
+                e2e_real.fail(path, 'Cleanup also failed')
+                self.assertEqual(json.loads(path.read_text()), {
+                    'scenario': 'R-gui', 'status': 'FAIL',
+                    'errors': ['No Home controls', 'Cleanup also failed'],
+                })
+
     def test_vdd_checks_measured_stream_before_separate_host_exit_session(self):
         after_measurement = False
         states = iter((True, False, True))

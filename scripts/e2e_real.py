@@ -10,13 +10,14 @@ import shutil
 import time
 
 import ios_simulator
+from win.remote import stream_target
 from real_checks import check_stream, check_vdd_mode, clean
 
 ROOT = Path(__file__).resolve().parent.parent
 REMOTE = ROOT / 'scripts/win/remote.sh'
 SCENARIOS = ('R-baseline', 'R-nvenc-h264', 'R-nvenc-hevc', 'R-amf-h264', 'R-amf-hevc',
              'R-nvenc-h264-loss3', 'R-nvenc-burst', 'R-audio', 'R-pairing', 'R-vdd', 'R-reconnect', 'R-gui', 'R-input')
-PERFORMANCE_SCENARIOS = ('R-yuv-nvenc', 'R-yuv-amf', 'R-bgra-nvenc', 'R-bgra-amf', 'R-fps120', 'R-autostart')
+PERFORMANCE_SCENARIOS = ('R-amf-h264-loss3', 'R-amf-burst', 'R-yuv-nvenc', 'R-yuv-amf', 'R-bgra-nvenc', 'R-bgra-amf', 'R-fps120', 'R-autostart')
 # Input runs last: its SendInput events reset Windows' two-minute idle gate.
 
 
@@ -38,7 +39,12 @@ def save(path, result):
 
 
 def fail(path, reason):
-    result = json.loads(path.read_text())
+    # The streaming runner clears its previous result on startup. An
+    # inspection can fail before the runner writes the new one.
+    try:
+        result = json.loads(path.read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        result = {'scenario': path.parent.name}
     result['status'] = 'FAIL'
     result.setdefault('errors', []).append(reason)
     save(path, result)
@@ -50,7 +56,7 @@ def verify_vdd_host_exit(row, env):
     container = run(['xcrun','simctl','get_app_container',udid,'com.eternal.monitor','data'], env=env).strip()
     milestone = Path(container) / 'tmp/eternal-e2e.log'
     milestone.unlink(missing_ok=True)
-    launch_env = dict(env, SIMCTL_CHILD_EM_AUTOCONNECT='100.81.59.48:19876', SIMCTL_CHILD_EM_E2E_LOG='1')
+    launch_env = dict(env, SIMCTL_CHILD_EM_AUTOCONNECT=env['EM_REMOTE_HOST'] + ':' + env['EM_PORT'], SIMCTL_CHILD_EM_E2E_LOG='1')
     run(['xcrun','simctl','launch',udid,'com.eternal.monitor','-didSeeOnboarding','YES',
          '-allowUSB','NO','-playPCaudio','NO'], env=launch_env)
     try:
@@ -90,6 +96,10 @@ def main():
     if args.list:
         print('\n'.join(args.rows))
         return 0
+    try:
+        address, default_gpu = stream_target()
+    except ValueError as error:
+        parser.error(str(error))
     size = os.environ.get('EM_SIZE', '1920x1080')
     if not re.fullmatch(r'[1-9][0-9]*x[1-9][0-9]*', size):
         parser.error('EM_SIZE must be the primary display width and height, for example 3440x1440')
@@ -128,13 +138,13 @@ def main():
         measurement_host_log = None
         env = dict(os.environ, EM_SCENARIO=scenario, EM_OUTPUT_DIR=str(row),
                    EM_EVIDENCE_DIR=str(evidence), EM_UI_EVIDENCE_DIR=str(row / 'ui'),
-                   DEVELOPER_DIR='/Applications/Xcode.app/Contents/Developer',
-                   EM_SCREENSHOT=str(row / 'simulator.png'), EM_REMOTE_HOST='100.81.59.48',
+                   DEVELOPER_DIR=os.environ.get('DEVELOPER_DIR') or '/Applications/Xcode.app/Contents/Developer',
+                   EM_SCREENSHOT=str(row / 'simulator.png'), EM_REMOTE_HOST=address,
                    EM_PORT='19876', EM_SIZE=size, EM_DURATION='20', EM_TIMEOUT='180',
                    EM_SKIP_BUILD=skip_build, EM_REQUIRE_PAIRING='0', EM_AUDIO='0', EM_BITRATE_MBPS='15',
                    EM_REQUIRE_REPAIRS='0')
         hevc = scenario.endswith('hevc')
-        family = 'amf' if scenario.startswith('R-amf') or scenario.endswith('-amf') else 'nvenc'
+        family = next((gpu for gpu in ('amf', 'nvenc') if gpu in scenario.split('-')), default_gpu)
         encoder = ('hevc_' if hevc else 'h264_') + family
         host_fps = 120 if scenario == 'R-fps120' else 60
         host_args = ['ETERNAL_HEADLESS=1', 'ETERNAL_ENCODER=h264_' + family,
@@ -150,10 +160,10 @@ def main():
                 env.update(EM_DURATION='600', EM_TIMEOUT='720')
         if scenario == 'R-fps120':
             env.update(EM_TARGET_FPS='120', EM_DURATION='60', EM_MIN_FPS='0')
-        if scenario == 'R-nvenc-h264-loss3':
+        if scenario.endswith('-h264-loss3'):
             env['EM_REQUIRE_REPAIRS'] = '1'
             host_args += ['ETERNAL_DROP=0.03', 'ETERNAL_REORDER=0.01']
-        if scenario == 'R-nvenc-burst':
+        if scenario.endswith('-burst'):
             env['EM_BITRATE_MBPS'] = '40'
             host_args += ['ETERNAL_ABR=0', 'ETERNAL_FORCE_IDR_PERIOD=60']
         if family == 'amf':
@@ -163,7 +173,7 @@ def main():
         if scenario in ('R-audio', 'R-pairing', 'R-gui', 'R-autostart'):
             host_args[0] = 'ETERNAL_HEADLESS=0'
         if scenario == 'R-gui':
-            env['EM_DURATION'] = '40'
+            env['EM_DURATION'] = '60'
         if scenario == 'R-vdd':
             env.update(EM_CAPTURE_DISPLAY='virtual', EM_SIZE='2420x1668')
         if scenario == 'R-pairing':
@@ -204,7 +214,7 @@ def main():
                 lifecycle.mkdir(exist_ok=True)
                 for name in ('stop.request', 'start.request', 'started.json', 'stopped.json', 'restarted.json', 'error.txt'):
                     (lifecycle / name).unlink(missing_ok=True)
-                env.update(EM_LIFECYCLE_DIR=str(lifecycle), EM_INPUT_HOST='100.81.59.48:19876',
+                env.update(EM_LIFECYCLE_DIR=str(lifecycle), EM_INPUT_HOST=address + ':19876',
                            EM_INPUT_HOST_LOG=str(row / 'live-host.log'))
                 controller_log = (row / 'controller.log').open('w')
                 controller = subprocess.Popen(['python3', str(ROOT / 'scripts/remote_lifecycle.py'),
@@ -225,7 +235,7 @@ def main():
                     if time.monotonic() >= deadline:
                         raise ValueError('No startup pairing code in the real host log')
                     time.sleep(.2)
-                env.update(EM_PAIRING_CODE=match[1], EM_PAIRING_HOST='100.81.59.48:19876')
+                env.update(EM_PAIRING_CODE=match[1], EM_PAIRING_HOST=address + ':19876')
                 remote('gui', 'Home', scenario + '-pairing', output=row / 'pairing-card.json')
                 run([str(ROOT / 'scripts/pixels.sh'), str(evidence / 'windows' / (scenario + '-pairing.png')),
                      '--assert-ui'], output=row / 'pairing-pixels.json')
@@ -256,7 +266,7 @@ def main():
                                      '--assert-ui'], output=row / 'autostart-pixels.json')
                                 gui_checked = True
                             if scenario in ('R-audio', 'R-gui') and not gui_checked and milestones.count('E2E_STATS') >= 4:
-                                for view in (('Home', 'Settings', 'Performance') if scenario == 'R-gui' else ('Home',)):
+                                for view in (('Home', 'Device', 'Settings', 'Performance') if scenario == 'R-gui' else ('Home',)):
                                     name = scenario + '-' + view.lower()
                                     remote('gui', view, name, '--connected', output=row / (view.lower() + '-controls.json'))
                                     run([str(ROOT / 'scripts/pixels.sh'), str(evidence / 'windows' / (name + '.png')),
@@ -339,10 +349,7 @@ def main():
                 failed = True
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             failed = True
-            result = json.loads(result_path.read_text())
-            result.update(status='FAIL', scenario=scenario)
-            result.setdefault('errors', []).append(str(error))
-            save(result_path, result)
+            fail(result_path, str(error))
             print(f'FAIL: {scenario}: {error}', flush=True)
         finally:
             if controller is not None:

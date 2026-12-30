@@ -1,10 +1,46 @@
 import json
 import os
 from pathlib import Path
+import plistlib
 import subprocess
 import sys
 import tempfile
 import unittest
+
+from ios_test_run import make_run
+
+
+class SimulatorRunTests(unittest.TestCase):
+    def test_parallel_runs_keep_the_shared_products_and_each_others_hosts_private(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            products = Path(tmp) / "Build Products"
+            products.mkdir()
+            template = products / "Example.xctestrun"
+            original = plistlib.dumps({
+                "EternalMonitorTests": {},
+                "EternalMonitorUITests": {"EnvironmentVariables": {
+                    "EM_PAIRING_CODE": "stale", "EM_LIFECYCLE_DIR": "/old",
+                    "EM_ROLE_HOST": "old", "EM_ROLE_USB_PORT": "19871", "OTHER": "kept",
+                }},
+            })
+            template.write_bytes(original)
+            deck = Path(make_run(products, {"EM_DECK_HOST": "desktop", "EM_PAIRING_CODE": "private"}))
+            # A run being written by another process must not become our template.
+            (products / ".em-incomplete.xctestrun").touch()
+            roles = Path(make_run(products, {"EM_ROLE_HOST": "other"}, screenshots=True))
+            self.assertNotEqual(deck, roles)
+            self.assertEqual(deck.parent.resolve(), products.resolve())
+            self.assertEqual(deck.stat().st_mode & 0o077, 0)
+            self.assertEqual(template.read_bytes(), original)
+            first = plistlib.loads(deck.read_bytes())["EternalMonitorUITests"]
+            self.assertEqual(first["EnvironmentVariables"], {
+                "OTHER": "kept", "EM_DECK_HOST": "desktop", "EM_PAIRING_CODE": "private",
+            })
+            second = plistlib.loads(roles.read_bytes())
+            self.assertEqual(second["EternalMonitorUITests"]["EnvironmentVariables"],
+                             {"OTHER": "kept", "EM_ROLE_HOST": "other"})
+            for target in second.values():
+                self.assertEqual(target["PreferredScreenCaptureFormat"], "screenshots")
 
 
 class SimulatorSelectionTests(unittest.TestCase):
@@ -14,7 +50,7 @@ class SimulatorSelectionTests(unittest.TestCase):
             scripts = root / "scripts"
             scripts.mkdir()
             script = scripts / "test_ios.sh"
-            for name in ("test_ios.sh", "ios_simulator.py"):
+            for name in ("test_ios.sh", "ios_simulator.py", "ios_test_run.py"):
                 (scripts / name).write_bytes(Path(__file__).with_name(name).read_bytes())
             (root / "ios").mkdir()
             (root / "python3").symlink_to(sys.executable)

@@ -128,10 +128,11 @@ class RealSoakRunner(unittest.TestCase):
                 # The host session rotated once: its start is in part 1.
                 "win/remote.sh": f"""echo "remote $*" >> {events}
 case "$*" in
+    "stream-target") echo '192.0.2.8 amf' ;;
     "session-log 1") printf '%s' '{START}' ;;
     "session-log 0") printf '%s' '{SUMMARY.format("shutdown")}' ;;
 esac""",
-                "e2e_ios.sh": f"""echo "e2e_ios stop_remote_host=$EM_STOP_REMOTE_HOST" >> {events}
+                "e2e_ios.sh": f"""echo "e2e_ios stop_remote_host=$EM_STOP_REMOTE_HOST address=$EM_REMOTE_HOST" >> {events}
 echo '{samples}' > "$EM_OUTPUT_DIR/resources.jsonl"
 echo '{{"status": "PASS"}}' > "$EM_OUTPUT_DIR/result.json"
 """,
@@ -144,9 +145,10 @@ echo '{{"status": "PASS"}}' > "$EM_OUTPUT_DIR/result.json"
                                     text=True, timeout=60, env=dict(os.environ, EM_OUTPUT_DIR=str(out)))
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(events.read_text().splitlines(), [
-                "remote idle", "remote pattern start", "remote run-host ETERNAL_HEADLESS=1 ETERNAL_ENCODER=h264_nvenc "
+                "remote stream-target", "remote idle", "remote pattern start",
+                "remote run-host ETERNAL_HEADLESS=1 ETERNAL_ENCODER=h264_amf "
                 "ETERNAL_HEVC=0 ETERNAL_FPS=60 ETERNAL_MAX_DGRAM=1200 ETERNAL_E2E_LOG=1 ETERNAL_USB_DIRECT=127.0.0.1:0",
-                "e2e_ios stop_remote_host=1", "remote stop-host", "remote log",
+                "e2e_ios stop_remote_host=1 address=192.0.2.8", "remote stop-host", "remote log",
                 "remote session-log 2", "remote session-log 1", "remote session-log 0", "remote pattern stop"])
             host = json.loads((out / "report.json").read_text())["host_log"]
             self.assertEqual((host["session_summaries"], host["liveness_expiries"]), (1, 0))

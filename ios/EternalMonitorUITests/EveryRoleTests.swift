@@ -33,6 +33,7 @@ final class EveryRoleTests: UITestCase {
     private var folder: URL!
     private var way = ""
     private var address = ""
+    private var usbPort = "0"
 
     override func setUpWithError() throws {
         let environment = ProcessInfo.processInfo.environment
@@ -41,6 +42,7 @@ final class EveryRoleTests: UITestCase {
             throw XCTSkip("scripts/e2e_every_role.sh runs it")
         }
         (self.folder, self.way, self.address) = (URL(fileURLWithPath: folder), way, address)
+        if way == "cable" { usbPort = try XCTUnwrap(environment["EM_ROLE_USB_PORT"]) }
         self.table = try JSONDecoder().decode(Table.self, from: Data(contentsOf: URL(fileURLWithPath: table)))
         continueAfterFailure = true
     }
@@ -138,8 +140,17 @@ final class EveryRoleTests: UITestCase {
         for (side, device, computer, change) in steps {
             let row = try row(device, computer), before = Date()
             do {
+                let previous = try pc()
                 try change()
                 try check(row)
+                // Drawing mode renegotiates the session. Removing the output
+                // even for that handshake moves the user's windows off it.
+                if previous.extra_monitor && row.extra_monitor {
+                    let after = try pc()
+                    if after.monitor_switches != previous.monitor_switches {
+                        throw Trouble(words: "the second screen disappeared during the change")
+                    }
+                }
                 say("by the \(side)", row, before, nil)
             } catch let trouble as Trouble {
                 say("by the \(side)", row, before, trouble.words)
@@ -225,7 +236,7 @@ final class EveryRoleTests: UITestCase {
                                "-tourWaits", "NO"] + settings.flatMap { ["-\($0.key)", $0.value ? "YES" : "NO"] }
         app.launchEnvironment["EM_E2E_LOG"] = "1"
         app.launchEnvironment["EM_AUTOCONNECT"] = way == "cable" ? "" : link ?? address
-        app.launchEnvironment["EM_USB_PORT"] = way == "cable" ? "9877" : "0"
+        app.launchEnvironment["EM_USB_PORT"] = usbPort
         launchCleanly(app)
     }
 
@@ -252,11 +263,18 @@ final class EveryRoleTests: UITestCase {
 
     /// A screen with touch on, whatever an earlier try left behind.
     private func comeToTheStart() throws {
-        let either = NSPredicate { _, _ in self.app.controlsHandle.exists || self.app.buttons["deck.screen"].exists }
-        guard XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: either, object: nil)], timeout: 40) == .completed else {
-            throw Trouble(words: "it didn't connect; \(try pc().inShort)")
+        // Immediately after the cable pairing relaunch, XCTest can run the
+        // whole predicate wait without querying either element. Read the
+        // controls directly, as we do for every subsequent transition.
+        let deadline = ProcessInfo.processInfo.systemUptime + 40
+        let screen = app.controlsHandle, back = app.buttons["deck.screen"]
+        while !screen.exists && !back.exists {
+            guard ProcessInfo.processInfo.systemUptime < deadline else {
+                throw Trouble(words: "it didn't connect; \(try pc().inShort)")
+            }
+            Thread.sleep(forTimeInterval: 0.25)
         }
-        if app.buttons["deck.screen"].exists { try showTheScreen() }
+        if back.exists { try showTheScreen() }
         try click("device", "drawing off")
         try click("device", "touch on")
         try check(row("screen", "mirror"))
