@@ -77,6 +77,9 @@ impl AnalyzerApp {
         });
         ui.add_space(GAP - 10.0);
 
+        #[cfg(windows)]
+        self.microphone_performance(ui);
+
         if self.tablet_mode() {
             let monitors = self.monitor_choices(self.screen_mode());
             let monitor = match monitors.chosen() {

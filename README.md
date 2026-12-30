@@ -75,6 +75,69 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # Windows
 
 See the [build guide](https://eternalmonitor.dev/docs/build/) for Windows, macOS, the iPad app, tests and environment variables. [ARCHITECTURE.md](ARCHITECTURE.md) explains how it works.
 
+### Try the microphone on Windows (experimental)
+
+This source build can send microphone audio to an existing **Steam Streaming
+Microphone** input. It needs both the Windows and iOS changes. The camera can
+stay off. Once the driver is installed, Steam can be closed. EternalMonitor
+does not install the driver or change your default devices.
+
+1. On x64 Windows, open **Sound** > **More sound settings**. Check that
+   **Steam Streaming Microphone** is enabled on both the **Playback** and
+   **Recording** tabs. Build the host and place the x64 PortAudio v19
+   runtime with WDM-KS support beside the host executable as
+   `libportaudio64bit.dll`. Restart the host. Without the DLL the host does
+   not offer microphone sharing or show its setup controls.
+2. Connect the iPad to the PC as a screen using the paired private connection.
+   Open the controls at the top of the picture. Tap **Microphone**, then
+   **Share this time** or **Share automatically with this PC**. Allow the
+   system microphone request. Automatic sharing is off by default and applies
+   only to that paired PC. It is saved only after recording starts successfully.
+   The camera has its own permission and Stop button.
+3. Select **Steam Streaming Microphone** in your call. Other apps with access
+   to this input may hear you. Headphones help avoid echo. The iPad meter
+   shows your input before Windows processes it.
+4. To end sharing, tap **Microphone on · Stop** on the iPad or **Stop** on
+   Windows. Your screen stays connected. To start again now, open
+   **Microphone** on the iPad and tap **Share this time**.
+
+After Stop, switching cables or changing Drawing mode keeps the microphone
+off. If you chose automatic sharing, it can start again the next time you
+disconnect and reconnect to that PC. To revoke that choice, open
+**Microphone** and tap **Turn off automatic sharing**.
+
+- **Mute on PC** silences the virtual input while the iPad keeps sending
+  audio. Press **Ctrl+Shift+M** with the Windows app in front to toggle mute.
+  It stays muted across reconnects until you unmute or quit the Windows app.
+- **Pause microphone** in **Settings → Advanced → Performance** blocks sharing
+  until you choose **Continue**. Start sharing again on the iPad.
+- The iPad uses voice processing to reduce echo and noise when available.
+  For original audio, turn off **Use voice processing** before you share.
+  If voice processing is unavailable, the iPad can use original audio.
+
+If a call is silent, check the app's selected input, its mute switch and
+desktop app access under **Privacy & security → Microphone**. On the PC,
+**Settings → Advanced → Performance → Check microphone** checks the library
+and both Steam devices without starting capture. If you see **Unavailable**, check
+the DLL and both Steam endpoints, close other programs writing to the virtual
+device, then choose **Try again**. If the audio driver stopped responding,
+restart the host.
+
+The Windows host adjusts speech gain automatically and uses about 2 ms of
+lookahead to limit sudden peaks. It reads the Steam microphone's recording
+level without changing it. If Windows cannot report that level, the host
+reserves extra headroom and the microphone may sound quieter. A call app's
+own gain control can still change the level after this step.
+
+For a local test build, the following commands copy the non-ASIO PortAudio DLL
+from the Windows x64 sounddevice wheel. Run them in PowerShell from the repo
+root after a release build. The host itself does not need Python.
+
+```powershell
+py -m pip install --only-binary=:all: --no-deps --target build/portaudio sounddevice==0.5.6
+Copy-Item build/portaudio/_sounddevice_data/portaudio-binaries/libportaudio64bit.dll target/release/
+```
+
 ## Join in
 
 You don't need code experience to help. Start with a typo in the docs, a translation, a device report or a [good first issue](https://github.com/sidebandstudio/EternalMonitor/labels/good%20first%20issue). Read [CONTRIBUTING.md](CONTRIBUTING.md) to get started.

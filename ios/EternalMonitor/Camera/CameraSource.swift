@@ -73,7 +73,7 @@ final class DeviceCamera: NSObject, CameraSource, AVCaptureVideoDataOutputSample
         guard let device = Self.device(side), let input = try? AVCaptureDeviceInput(device: device) else { return false }
         let preset: AVCaptureSession.Preset = lines > 720 ? .hd1920x1080 : .hd1280x720
         capture.beginConfiguration()
-        // No sound is sent, and the app's own sound stays as it is.
+        // This camera is video-only. Leave the separate audio engines alone.
         capture.automaticallyConfiguresApplicationAudioSession = false
         if (capture.inputs.first as? AVCaptureDeviceInput)?.device != device {
             capture.inputs.forEach(capture.removeInput)

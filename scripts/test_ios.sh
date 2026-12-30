@@ -219,6 +219,7 @@ plain=set()
 red={}
 compact=set()
 camera_pairs={
+    'CameraScreenTests/testCameraStopLeavesTheMicrophoneAlone()': {'microphone-camera-both'},
     'CameraScreenTests/testATapStartsTheCameraAndStopEndsIt()': {'camera-sideways'},
     'CameraScreenTests/testAnotherProgramAsksWhileTheCameraIsOn()': {'camera-over-other-stays','camera-other-stays'},
 }
