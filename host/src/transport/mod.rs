@@ -608,11 +608,7 @@ pub async fn start_sender(
         );
     }
     let bind_addr = SocketAddr::from((bind_ip, listen_port));
-    let socket = match take_stream_socket(&shared, bind_addr) {
-        Some(socket) => socket,
-        None => bind_stream_socket(bind_addr)?,
-    };
-    let socket = UdpSocket::from_std(socket)?;
+    let socket = open_stream_socket(&shared, bind_addr)?;
 
     // Never 0 — the receiver treats epoch 0 as invalid. (Wrap after 2^32 runs is
     // harmless: a fresh session id accompanies any host relaunch.)
@@ -623,8 +619,6 @@ pub async fn start_sender(
     *NEWEST.lock() = (generation, stream_epoch);
 
     let local_addr = socket.local_addr()?;
-    #[cfg(target_os = "linux")]
-    shared.computer.listening(bind_ip);
     if bind_ip.is_unspecified() {
         // Lists the home network addresses before anyone asks for them.
         crate::network::home_addresses();
@@ -1255,6 +1249,21 @@ pub fn bind_stream_socket(bind_addr: SocketAddr) -> std::io::Result<std::net::Ud
     packet_info::configure_before_bind(&raw, bind_addr);
     raw.bind(&bind_addr.into())?;
     Ok(raw.into())
+}
+
+/// Both the stream and standby follow the selected adapter. Announce a
+/// change only after the new socket is ready to answer devices.
+fn open_stream_socket(shared: &SharedControl, bind_addr: SocketAddr) -> std::io::Result<UdpSocket> {
+    let socket = match take_stream_socket(shared, bind_addr) {
+        Some(socket) => socket,
+        None => bind_stream_socket(bind_addr)?,
+    };
+    let socket = UdpSocket::from_std(socket)?;
+    #[cfg(target_os = "linux")]
+    if let IpAddr::V4(ip) = bind_addr.ip() {
+        shared.computer.listening(ip);
+    }
+    Ok(socket)
 }
 
 /// The stream socket the last owner of the port left, if it is bound to
@@ -2226,6 +2235,25 @@ async fn execute_actions(
 #[cfg(test)]
 mod tests {
     use crate::control::CaptureTarget;
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn standby_announces_only_a_successful_change_of_address() {
+        let shared = SharedControl::new(0, 10_000_000);
+        let first = open_stream_socket(&shared, ([127, 0, 0, 2], 0).into()).unwrap();
+        let old = first.local_addr().unwrap();
+        assert_eq!(shared.computer.bound(), old.ip());
+        park_stream_socket(&shared, first);
+        let standby = open_stream_socket(&shared, old).unwrap();
+        assert_eq!(standby.local_addr().unwrap(), old);
+        let busy = std::net::UdpSocket::bind("127.0.0.3:0").unwrap();
+        let next = busy.local_addr().unwrap();
+        assert!(open_stream_socket(&shared, next).is_err());
+        assert_eq!(shared.computer.bound(), old.ip());
+        drop(busy);
+        let rebound = open_stream_socket(&shared, next).unwrap();
+        assert_eq!(shared.computer.bound(), rebound.local_addr().unwrap().ip());
+    }
 
     #[test]
     fn a_new_session_starts_with_a_keyframe_captured_after_it_began() {

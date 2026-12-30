@@ -27,7 +27,6 @@ use std::time::{Duration, Instant};
 
 use eternal_wire::v2::control::{parse_control, ControlMessage};
 use eternal_wire::v2::{classify, Classified};
-use tokio::net::UdpSocket;
 use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
 
@@ -180,11 +179,7 @@ async fn open(listen_port: u16, shared: &SharedControl) -> (TransportLinks, Sock
         let listen_on = shared.listen_on.lock().clone();
         let ip = crate::network::listen_ip_now(&listen_on);
         let bind_addr = SocketAddr::from((ip, listen_port));
-        let socket = match super::take_stream_socket(shared, bind_addr) {
-            Some(socket) => Ok(socket),
-            None => super::bind_stream_socket(bind_addr),
-        };
-        match socket.and_then(UdpSocket::from_std) {
+        match super::open_stream_socket(shared, bind_addr) {
             Ok(socket) => {
                 if logged {
                     info!(%bind_addr, "Answering iPads while the stream is off");
