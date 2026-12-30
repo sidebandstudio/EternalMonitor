@@ -1,5 +1,7 @@
 # Set up EternalMonitor
 
+For Linux, see [Install and use the Linux desktop app](LINUX.md). The steps below cover Windows.
+
 EternalMonitor turns your iPad into a screen for your Windows PC. You can
 mirror your PC's screen, or add the iPad as a second screen next to your
 monitor. Touch, Apple Pencil and a keyboard on the iPad control the PC.

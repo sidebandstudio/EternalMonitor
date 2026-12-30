@@ -61,9 +61,9 @@ EternalMonitor is free forever. No subscription, no paid tier, no trial, no ads 
 
 ## Build from source
 
-The [Linux host preview](LINUX.md) includes mirroring, a second screen and drawing tablet mode. Build it from source and check the requirements for your desktop.
+For the [Linux desktop app](LINUX.md), install the display and media dependencies first. The guide covers Wi-Fi and USB pairing, second screens, Apple Pencil, Deck and camera support on Wayland and X11.
 
-One command sets up your build.
+Install the build tools for your platform.
 
 ```bash
 scripts/setup.sh    # Mac or Linux

@@ -1,8 +1,9 @@
 ## Unreleased
 
-- The [Linux host preview](LINUX.md) adds a control window, second screen,
-  drawing tablet, input, audio, Deck and a PipeWire camera. Build from source.
-  Check the display driver and desktop requirements before testing.
+- The [Linux preview](LINUX.md) now opens the full desktop window. Pair over
+  Wi-Fi or USB, arrange a second screen, pick an iPad resolution and change
+  Pencil, audio, Deck and camera settings. The host waits for a connected
+  viewer before creating a virtual display. Build and install from source.
 
 ## EternalMonitor v0.4.0
 

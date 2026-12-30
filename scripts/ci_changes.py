@@ -4,11 +4,11 @@
   ci_changes.py            what the pull request's merge commit changes
   ci_changes.py --all      everything: a push, or anything that is not a pull request
 
-  rust     the workspace's tests on Windows and macOS
+  rust     the workspace's tests on Windows, macOS and Linux
   ios      the app's tests that need no PC program
   stream   the app and the PC program together
 
-The Linux job always runs. A file no rule names counts for every group, and so
+The basic Linux checks always run. A file no rule names counts for every group, and so
 does a diff that cannot be read. scripts/test_ci_changes.py checks the rules
 against what the sources really include.
 """
@@ -40,6 +40,11 @@ RULES = [
     ('ROADMAP.md', ''),
     ('SECURITY.md', ''),
     ('SETUP.md', ''),
+    ('LINUX.md', ''),
+    ('scripts/linux-*', 'rust'),
+    ('scripts/install-linux.py', 'rust'),
+    ('scripts/test-linux-*', 'rust'),
+    ('scripts/test_linux_install.py', 'rust'),
     # Workflows with their own trigger. ci.yml itself affects everything.
     ('.github/workflows/beta-installer.yml', ''),
     ('.github/workflows/nightly.yml', ''),

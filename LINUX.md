@@ -1,171 +1,250 @@
-# Linux host preview
+# EternalMonitor on Linux
 
-Run EternalMonitor from source on the Linux computer you want to share.
-Use EternalMonitor 0.4 or later on your iPad or iPhone. Linux support is
-experimental. In particular, second screens and remote input depend on the
-desktop and display driver.
+This source preview runs the desktop app on Linux. Use EternalMonitor 0.4 or
+later on your iPad or iPhone. You can pair, choose a screen, change picture
+and audio settings, arrange your displays, set up Deck and OBS, use an iOS
+camera, check performance and troubleshoot from the same window.
 
-## Build and start
+## Build and install
 
-Check out the [Linux preview](https://github.com/sidebandstudio/EternalMonitor/pull/489).
-If you already have the branch, pull the latest changes instead.
+Start in a graphical session as your regular user. This branch is under
+development. If you already have it, update your checkout.
 
 ```sh
 git clone --depth 1 --branch feat/488-linux-host https://github.com/sidebandstudio/EternalMonitor.git
 cd EternalMonitor
 ```
 
-On CachyOS or Arch, install the development packages and desktop tools.
+On Ubuntu 24.04 or Debian 13, install the host dependencies.
+
+```sh
+sudo apt install build-essential curl pkg-config python3 libclang-dev nasm \
+    libx264-dev libx265-dev libopus-dev libsecret-1-dev libxkbcommon-dev libxkbcommon-x11-0 \
+    libwayland-dev libgdk-pixbuf-2.0-dev librsvg2-common fontconfig \
+    fonts-noto-core fonts-noto-cjk libpipewire-0.3-dev libgstreamer-plugins-base1.0-dev \
+    gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pipewire \
+    gstreamer1.0-pulseaudio pipewire-bin pulseaudio-utils x11-xserver-utils \
+    xcvt playerctl usbmuxd desktop-file-utils
+```
+
+On Arch or CachyOS, use these packages.
 
 ```sh
 sudo pacman -S --needed base-devel clang curl nasm python x264 x265 opus libsecret \
     gst-plugins-base gst-plugins-good gst-plugin-pipewire libpulse pipewire \
-    xorg-xrandr libxcvt libxkbcommon playerctl usbmuxd
+    xorg-xrandr libxcvt libxkbcommon libxkbcommon-x11 wayland gdk-pixbuf2 librsvg fontconfig \
+    noto-fonts noto-fonts-cjk playerctl usbmuxd desktop-file-utils
 ```
 
-On Ubuntu 24.04, use the following packages.
+- Unlock a Secret Service keyring, such as GNOME Keyring or KWallet with Secret
+  Service enabled. The host needs it to protect pairings.
+- On Wayland, run PipeWire and the ScreenCast and RemoteDesktop portals for
+  your session. Use `xdg-desktop-portal-kde` with Plasma and
+  `xdg-desktop-portal-gnome` with GNOME. Plasma also needs `kscreen-doctor`.
+- For hardware encoding, install your GPU driver and the appropriate development
+  headers before building. On Ubuntu, `libffmpeg-nvenc-dev` supplies NVIDIA
+  headers, `libva-dev` and `libdrm-dev` enable VA-API, and `libvpl-dev`
+  adds Intel Quick Sync. AMD can use VA-API or an AMF-enabled build. The
+  available choices depend on the build and the cards the user can access.
+
+Run the toolchain setup, then build the optimized app. If setup installed
+Rust, open a new terminal in the repository between these commands.
 
 ```sh
-sudo apt install build-essential curl pkg-config libclang-dev nasm libx264-dev libx265-dev \
-    libopus-dev libsecret-1-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base \
-    gstreamer1.0-plugins-good gstreamer1.0-pipewire gstreamer1.0-pulseaudio \
-    pipewire-bin pulseaudio-utils x11-xserver-utils xcvt libxkbcommon-dev playerctl usbmuxd
+scripts/setup.sh
+python3 scripts/install-linux.py
 ```
 
-Run `scripts/setup.sh` as your usual user. If setup installed Rust, open a
-new terminal in the repository. Start the window from your desktop session.
+Open **EternalMonitor** in Applications. The installer prints the executable
+path. It installs for this user under `$XDG_DATA_HOME` (usually
+`~/.local/share`). For a quick development run, use
+`scripts/linux-cargo.sh run --locked -p eternal-host -- --gui`.
 
-```sh
-scripts/linux-cargo.sh run --locked -p eternal-host -- --gui
-```
+The build uses FFmpeg 7.1 from your system when available. Otherwise it
+verifies the pinned source archive and builds the required shared libraries
+under `target/`. The installer copies these libraries alongside the app.
+H.264 software encoding needs libx264. H.265 software encoding needs libx265.
 
-The helper uses FFmpeg 7.1 if available. Otherwise it checks the SHA-256
-of a pinned source archive and builds FFmpeg under `target/`. It includes
-software H.264 and, if the x265 development package is present, H.265.
-The first build takes several minutes. The system FFmpeg stays in place.
+## Connect a device
 
-## Connect
+1. Choose which permissions to grant in **Desktop access**. You can turn on
+   **Touch, mouse and keyboard**, **Apple Pencil**, and **Deck** independently.
+   Changing these grants disconnects the current device. Reconnect to use them.
+2. Open the app on the iPad and choose the computer. Scan the QR code or
+   enter the pairing code as prompted. The Linux host uses encrypted
+   connections. A locked or unavailable keyring blocks new sessions.
+3. Choose **Mirror**, **Second screen** or **Graphics tablet**. On Wayland,
+   approve the desktop prompt. The iPad shows instructions while it waits.
+   A second screen appears only when a connected device needs a picture.
+   The host removes it on disconnect, when you switch away, or when you stop
+   streaming. In **Graphics tablet** the iPad sends pen input without video.
+   On X11, **Mirror** starts with the primary monitor. Choose another
+   monitor in the window to share it instead. The command line's `--mirror`
+   shares the entire X11 desktop unless you specify `--output NAME`.
+4. Use **Settings** to change desktop access, audio, startup and tray behavior.
+   If the desktop has no StatusNotifier tray, use the normal window controls.
+   **Help → Fix a problem** and **Help → Check connection** provide diagnostics.
 
-1. Unlock the desktop's Secret Service keyring, such as GNOME Keyring or
-   KWallet with Secret Service enabled. On Wayland, run PipeWire and your
-   desktop's ScreenCast portal, such as `xdg-desktop-portal-kde` on Plasma.
-2. Choose **Mirror**, **Second screen** or **Drawing tablet**. Select only
-   the controls you want to give paired devices. Click **Start session**.
-   Approve any desktop prompts. Minimize the host window after pairing.
-3. Put both devices on the same trusted network. Open EternalMonitor on
-   the iPad or iPhone, select your computer and enter its six-digit code.
-   If discovery fails, use the computer's LAN IPv4 address. Wi-Fi uses
-   UDP port 9876. For USB, unlock the device, trust the computer and
-   check that the system's `usbmuxd` service sees it. A new pairing over
-   USB requires an unlocked Linux desktop. If your desktop does not report
-   its lock state, pair over Wi-Fi first, then connect the cable.
-4. Choose **End session** to stop. If you started a session from the
-   terminal, press **Ctrl+C**. End sharing before changing monitor layouts.
+### If the cable works but Wi-Fi doesn't
 
-Pairings use the encrypted transport and Secret Service. Settings live
-under `$XDG_CONFIG_HOME/EternalMonitor` (default `~/.config/EternalMonitor`).
-An unavailable keyring prevents sharing.
+Use **Settings → Advanced → Address** to find the computer's LAN address.
+Enter that address on the iPad. The following checks separate discovery
+problems from a connection or permission problem.
 
-## Choose what to share
+- **The address works but the name is missing.** Check that both devices use
+  the same local network and that multicast DNS reaches the iPad (UDP 5353).
+  Check the selected network adapter, particularly with a VPN or a virtual
+  network. Check Local Network permission for EternalMonitor on the iPad.
+- **The address also fails.** Check the host's listening address and UDP port
+  (9876 by default), your LAN firewall rules and guest Wi-Fi isolation.
+  Keep access limited to your trusted network. No internet port forwarding
+  is needed. If the pairing window reports a keyring problem, unlock the
+  desktop keyring and reopen the host.
+- **The computer connects but the picture waits.** Look on the Linux desktop
+  for the sharing or input dialog. If sharing was refused, follow the
+  instructions in the host and retry. Use the matching iOS build when
+  possible. It receives video on the same Wi-Fi connection used to pair,
+  even if the router changes the device's source port. With an older app
+  the host can switch to that return address during startup if the app
+  reports no video and requests progressively smaller packets.
+- **USB** uses `usbmuxd`. Unlock both devices, connect a data cable, tap
+  **Trust** if asked and open the iOS app. When Linux cannot confirm the
+  desktop is unlocked, pair over Wi-Fi before using the cable.
 
-| Mode | Wayland | X11 |
+## Displays and input
+
+Choose **Settings → Advanced → Second screen size** to match the iPad or
+choose a preset, including 2360 × 1640 and 2360 × 1240. You can set a default
+before connecting. The host remembers changes for each connected device.
+Use the home page to turn or move a live second screen. Text size uses
+display scaling where the session supports it, or a different resolution.
+
+| Desktop | Mirror and second screen | Pointer and touch |
 | --- | --- | --- |
-| Mirror | Select one monitor in the desktop picker. | A blank monitor field shares **all monitors**. Enter a name from `xrandr --listmonitors` to share one. |
-| Second screen | Requires the portal's Virtual source type. The compositor controls the layout and supported sizes. | The host places the new display to the right. Interactive use needs a free `VIRTUAL` or `DUMMY` output. Choose a width divisible by eight. |
-| Drawing tablet | Map the virtual pen in the desktop's tablet settings. | Map the virtual pen with the desktop's tablet settings or XInput. |
+| Plasma Wayland | Share one monitor or choose **New Virtual Output**. With a single fixed mode, the host tries to rotate that output. If Plasma supplies empty frames after rotation, the host restores the working orientation and reports the actual size. You can retry without reconnecting. | Grant remote input. **Ease cursor crossing** uses a temporary KWin script during second screen sessions. |
+| GNOME Wayland | Select **Virtual Monitor** to extend. Use **Allow Remote Interaction** for input. The host uses Mutter's display configuration for supported sizes and positions. | Native touches need a touchscreen grant. A virtual monitor described only by mapping ID also needs portal EIS support. |
+| Other Wayland | The portal must offer the requested source. The compositor controls display placement and mode changes. | The compositor and portal decide which input types are allowed. |
+| X11 | Mirror shares the primary monitor by default. Choose a specific monitor in Advanced. Interactive extension needs a spare `VIRTUAL` or `DUMMY` output. A logical RandR monitor alone may only support viewing. | Pointer and keyboard use XTest. Direct multi-touch needs a working XInput touchscreen and access to `/dev/uinput`. |
 
-On GNOME, select **Virtual Monitor** in the picker. Turn on **Allow
-Remote Interaction** if you chose input. For a virtual screen that supplies
-a mapping ID without a size, the host uses the portal's EIS connection
-to match the pointer to that screen. This requires a RemoteDesktop portal
-with EIS support.
+**Ease cursor crossing** in **Desktop access** lets the mouse cross from
+the long edge of the iPad to the nearest part of the smaller screen. It is
+available on X11 and supported Plasma sessions. GNOME can help when
+leaving the iPad if you grant pointer access and the compositor shares
+cursor positions. Moving onto the iPad from the other screen is up to GNOME.
+A held drag or Pencil stroke stays on the iPad.
 
-A Wayland refusal or unsupported virtual display ends setup. On X11 with
-no spare virtual output, viewing can use a logical RandR monitor. Some
-desktops ignore that monitor or confine the pointer to the original
-display. If an extension fails, try an existing output in Mirror mode.
-The host restores the layout it created on normal exit. If the process was
-killed or the layout was edited separately, check Display Settings.
+On X11, **Touch, mouse and keyboard** lets you draw with the pointer in
+**Graphics tablet** mode even without a virtual pen. On Wayland the tablet
+pointer needs access to `/dev/uinput`. With **Apple Pencil** disabled,
+tablet mode uses ordinary pointer input and creates no pressure device.
 
-The terminal offers the same options. For example, to start an interactive
-second screen with sound, run
+For pressure, tilt and hover, your user needs permission to create a pen via
+`/dev/uinput`. Use a restricted device policy. Keep the host running as your
+regular user. If necessary, map the tablet to the correct display in the
+desktop's tablet settings. Turn **Show a ring where the Pencil is** on or off
+in **Desktop access**. If a desktop cannot place an overlay in tablet mode,
+the drawing app may still show its own pen cursor.
 
-```sh
-scripts/linux-cargo.sh run --locked -p eternal-host -- --extend --size 1920x1080 --input --sound
-```
+On multi-GPU systems, **Settings → Advanced → Graphics card** lets you
+choose a Linux graphics card. Restart the app to apply the change. This
+sets a preference for drawing the window and automatic video encoding.
+VA-API uses the selected card's render node. An explicit encoder choice
+takes priority, and an unavailable card or driver triggers a fallback.
 
-| Option | What it enables |
-| --- | --- |
-| `--mirror` or `--mirror --output NAME` | Desktop or selected X11 monitor. |
-| `--extend --size WIDTHxHEIGHT` | A separate display. Default 1920×1080. |
-| `--tablet` | Pen only, without capturing or streaming the screen. |
-| `--fps 30`, `60`, `90` or `120` | Requested frame rate. Default 60. |
-| `--hevc` | Prefer H.265 when the host and client support it. |
-| `--input` | Pointer and keyboard through XTest or the Wayland RemoteDesktop portal. Native multi-touch needs a portal granting touchscreen access. |
-| `--pen` | Pencil pressure and tilt through a virtual Linux pen. Both pen modes need permission to open `/dev/uinput`. Use a restricted local device policy and run as your normal user. |
-| `--sound` | Stereo computer output via PulseAudio or PipeWire-Pulse. |
-| `--deck` | Deck controls for volume, media players and desktop applications. Shortcuts also require input. For OBS Studio, select Deck and **Set up OBS** before starting a session. The desktop keyring stores the OBS connection. |
-| `--camera` | A PipeWire video source named EternalMonitor for apps that accept it. Approve the camera on the iOS device. Viewer discovery and automatic linking vary by desktop. |
+Audio uses PulseAudio or PipeWire-Pulse. Deck uses `pactl` and `playerctl`
+for sound and playback. Shortcuts also require input permission. A Wayland
+keyboard permission prompt can appear when using Deck alone. Press the
+button again after approval. Set up OBS in the host. The camera appears
+as a PipeWire video source in compatible applications and requires approval
+on the iOS device.
 
-## Test on hardware
+## Terminal and maintenance
 
-Please report the distro, desktop, Wayland or X11, GPU, display sizes,
-device model, OS versions and the first failing step on
-[issue #488](https://github.com/sidebandstudio/EternalMonitor/issues/488).
-Keep codes, QR images, private content and raw logs out of the report.
-
-- Pair over Wi-Fi, leave a still picture for a minute, reconnect, then
-  restart the host. Verify that the device stays paired.
-- In Second screen, move a window between displays. Check that each
-  displays different content. Try the four corners, drag, scroll and type.
-  Disconnect during a drag, reconnect, stop and check the original layout.
-- Try audio sync, a higher frame rate and HEVC. Test cable takeover, unplug
-  and reconnect. Check the network indicator in the app.
-- Draw in a pressure-sensitive app. Test tilt, hover, lift and the tablet
-  mode with video off. Check Deck volume, mute, playback and shortcuts.
-- Select EternalMonitor in a PipeWire camera client. Check refusal,
-  approval, a second viewer, stopping the camera and closing the viewer.
-- On Wayland also try cancelling the chooser and stopping the share from
-  the desktop. Report unavailable portal options separately.
-
-## Automated tests
-
-Run `scripts/linux-cargo.sh test --workspace --locked --no-fail-fast`
-with x265 installed. The two busy-port tests queue thousands of datagrams
-before reading. They need a Linux receive buffer limit of at least 4 MiB
-in the test VM. The optional browser tests use
-`scripts/linux-cargo.sh test --locked -p eternal-host --features browser-viewer --lib browser::`.
-
-On Ubuntu, install `xvfb xauth x11-xserver-utils dbus-x11 gnome-keyring`.
-Run `scripts/test-linux-mirror.sh` for the isolated Xvfb test. It uses a
-private home, session bus and keyring. A reference client pairs, decodes
-encrypted video, checks a color change and reopens the saved pairing.
-
-For extension, use a disposable Linux VM with `xserver-xorg-core` and
-`xserver-xorg-video-dummy`. Inside that VM only, run
+The app also runs without a window. Choose one mode and explicitly enable
+the features you need. Start it in your unlocked desktop session. Press
+**Ctrl+C** to stop.
 
 ```sh
-sudo install -m 644 scripts/linux-test-dummy.conf /etc/X11/linux-test-dummy.conf
-scripts/test-linux-mirror.sh --extended
+scripts/linux-cargo.sh run --release --locked -p eternal-host -- --extend --size 2360x1640 --input --pen --sound --ease-crossing
 ```
 
-This starts a private dummy Xorg display on `:149`. The test keeps the
-primary white, draws on the extension, checks the decoded frames, sends
-encrypted keyboard and pointer input, then verifies key release and layout
-restoration. Virtual tests cannot confirm physical cable, stylus, graphics
-driver or desktop portal behavior.
+Use `--mirror` (optionally `--output NAME` on X11), `--extend` (default
+1920 × 1080) or `--tablet`. Run the installed executable with `--help` for
+all options, including `--fps`, `--hevc`, `--camera` and `--deck`.
 
-In a disposable VM without physical audio devices, install `pipewire`,
-`pipewire-pulse`, `wireplumber` and `dbus-x11`. Run
-`scripts/test-linux-media.sh` to check output capture, Deck volume and
-mute, and a PipeWire viewer linked with `pw-link`. This test checks frame
-delivery and disconnects. It does not cover a particular conferencing
-app's camera picker.
+Release checks link to available releases. For a source installation, update
+the checkout and rerun `python3 scripts/install-linux.py`. Quit the host and
+run `python3 scripts/install-linux.py --uninstall` to remove the installed
+files, launcher and managed login entry. This keeps the keyring and preferences
+under `$XDG_CONFIG_HOME/EternalMonitor` (usually `~/.config/EternalMonitor`).
 
-If your test user already has access to `/dev/uinput` in the VM, verify
-that drawing tablet mode creates a pen without capturing the screen.
+## Test the host
 
 ```sh
-ETERNAL_TEST_TABLET=uinput scripts/linux-cargo.sh test --locked -p eternal-host \
-    --lib tablet_has_a_pen_and_no_screen -- --ignored
+ETERNAL_TEST_ALL_FONTS=1 scripts/linux-cargo.sh test --workspace --locked --no-fail-fast
+scripts/linux-cargo.sh test --locked -p eternal-host --lib -- --ignored every_language_font_draws_its_strings approval_and_error_frames_fit_each_language
+scripts/linux-cargo.sh test --locked -p eternal-host --features browser-viewer --lib browser::
+python3 -B -m unittest discover -s scripts -p 'test_linux_install.py'
 ```
+
+Use disposable test sessions for desktop integration tests. The
+[Linux CI setup](.github/actions/linux-host/action.yml) lists the required packages.
+
+- `scripts/test-linux-mirror.sh` uses Xvfb, a private bus and keyring.
+  A reference client pairs, decodes video, checks a color change and
+  verifies the saved pairing. Run it again with `--translated-port` to
+  test an older client whose local UDP port differs from the return port.
+- For a private Xorg dummy display on `:149`, first run
+  `sudo install -m 644 scripts/linux-test-dummy.conf /etc/X11/linux-test-dummy.conf`
+  in the test VM. Run `scripts/test-linux-mirror.sh --extended` to move and
+  rotate the screen, cross uneven edges, send input, verify separate content
+  and check cleanup. To test direct multi-touch, follow the **Test direct
+  multitouch** step in [the Linux workflow](.github/workflows/ci.yml) inside
+  a disposable VM. Set `RUNNER_TEMP` to a private temporary directory.
+  That step enables hotplug for the test X server, grants temporary access
+  to `/dev/uinput` and the test touchscreen, runs `--touch`, then restores
+  the previous permissions. Never run this step on an active desktop.
+- `scripts/test-linux-wayland.sh` exercises the portals on a private
+  headless GNOME Shell, including a second connection after teardown.
+- `scripts/test-linux-media.sh` uses a separate PipeWire graph. Run it in
+  a test VM without physical audio devices to check audio, volume, mute,
+  camera delivery and viewer disconnect.
+
+### Test all iPad roles against the Linux desktop
+
+Use a disposable Xorg session with a spare output, a working input device
+and a blank desktop. Enable touch, Pencil and Deck in the app in that
+session, then quit it. Use a fresh test profile for each run. The following
+build accepts test clicks and writes a pairing link into a private directory.
+Keep that directory and the host logs private.
+
+```sh
+umask 077
+export ETERNAL_E2E_DIR="$(mktemp -d)"
+export ETERNAL_E2E_REAL_DISPLAY=1 ETERNAL_HEADLESS=1 ETERNAL_KEYRING_IN_MEMORY=1
+scripts/linux-cargo.sh run --locked -p eternal-host --bin eternal-host \
+  --features test-hooks,usb-direct -- --gui
+```
+
+On the Mac running iOS Simulator, set `EM_SIM_UDID` to the simulator ID.
+Set `EM_ROLE_HOST` to the Linux machine's reachable `address:port` and
+`EM_ROLE_DIR` to the local path to the same private directory. A private
+mount or SSH file relay must carry `now.json` from Linux and `click.json`
+back, preserving atomic replacements. Run `scripts/e2e_every_role.sh wifi`.
+For a simulated cable, forward a Linux loopback port to the simulator's
+TCP port 19871 (or `EM_ROLE_USB_PORT`), set `ETERNAL_USB_DIRECT` to the Linux loopback address and port
+before starting a fresh host, and run `scripts/e2e_every_role.sh cable`.
+Delete the private directories after stopping the test host.
+
+The test reads the actual output list on Linux. It expects the original
+monitors to stay connected and at most one extra output to appear. It
+checks the received frame count and the output state on connection and
+after changes from both ends. Without the two `EM_ROLE_` variables the
+script runs its usual local test with a simulated display driver.
+
+For hardware testing, compare discovery and a direct address, reconnect
+over Wi-Fi, connect and unplug a cable, move a window between displays and
+try all four corners with a finger and Pencil. Check pressure, hover, lift
+and palm rejection in a drawing app. Disconnect in mid-drag and verify that
+the original display layout returns. Keep pairing codes, QR images and
+private content out of shared evidence.

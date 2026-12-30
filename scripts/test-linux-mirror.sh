@@ -5,10 +5,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
     "") export ETERNAL_TEST_DESKTOP=xvfb ;;
+    --translated-port) export ETERNAL_TEST_DESKTOP=xvfb-translated ;;
     --extended)
         cmp scripts/linux-test-dummy.conf /etc/X11/linux-test-dummy.conf
         export ETERNAL_TEST_DESKTOP=xorg ;;
-    *) echo "Usage: $0 [--extended]" >&2; exit 2 ;;
+    --touch)
+        # A disposable VM only. This variant needs device hotplug to let
+        # XInput see the test touchscreen. Never enable it on a live desk.
+        sed 's/"AutoAddDevices" "false"/"AutoAddDevices" "true"/' scripts/linux-test-dummy.conf \
+            | cmp - /etc/X11/linux-test-touch.conf
+        [[ -w /dev/uinput ]] || { echo "The test user needs /dev/uinput" >&2; exit 1; }
+        export ETERNAL_TEST_DESKTOP=xorg-touch ;;
+    *) echo "Usage: $0 [--translated-port|--extended|--touch]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -19,16 +27,18 @@ mkdir -m 700 "$XDG_RUNTIME_DIR"
 unset DISPLAY XAUTHORITY APPDATA WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS
 unset GNOME_KEYRING_CONTROL ETERNAL_KEYRING_IN_MEMORY ETERNAL_CAPTURE
 server=(xvfb-run -a -s '-screen 0 960x540x24 -noreset -nolisten tcp')
-if [[ $ETERNAL_TEST_DESKTOP == xorg ]]; then
+if [[ $ETERNAL_TEST_DESKTOP == xorg* ]]; then
     server=()
 fi
 dbus-run-session -- "${server[@]}" bash -euc '
-    if [[ $ETERNAL_TEST_DESKTOP == xorg ]]; then
+    if [[ $ETERNAL_TEST_DESKTOP == xorg* ]]; then
         export XAUTHORITY="$HOME/.Xauthority"
         export DISPLAY=:149
         touch "$XAUTHORITY"
         xauth add "$DISPLAY" . "$(mcookie)"
-        /usr/lib/xorg/Xorg "$DISPLAY" -config linux-test-dummy.conf -noreset \
+        config=linux-test-dummy.conf
+        if [[ $ETERNAL_TEST_DESKTOP == xorg-touch ]]; then config=linux-test-touch.conf; fi
+        /usr/lib/xorg/Xorg "$DISPLAY" -config "$config" -noreset \
             -nolisten tcp -auth "$XAUTHORITY" -logfile "$HOME/Xorg.log" &
         server=$!
         trap "kill $server 2>/dev/null || true; wait $server || true" EXIT
@@ -40,6 +50,16 @@ dbus-run-session -- "${server[@]}" bash -euc '
         kill -0 "$server"
         xrandr --listmonitors | grep -q " DUMMY0$"
         xrandr --fb 1280x720
+        if [[ $ETERNAL_TEST_DESKTOP == xorg-touch ]]; then
+            scripts/linux-cargo.sh test --locked -p eternal-host --lib -- --ignored --nocapture \
+                direct_multitouch_reaches_the_second_screen_and_lifts_on_disconnect \
+                pencil_moves_the_pointer_from_the_main_monitor_to_the_ipad --test-threads=1
+            exit
+        fi
+        scripts/linux-cargo.sh test --locked -p eternal-host --lib -- --ignored \
+            xorg_moves_rotates_crosses_and_removes_the_own_screen \
+            xorg_tablet_points_and_releases_without_a_native_pen \
+            xorg_releases_held_keys_and_buttons_before_closing_the_input_client --test-threads=1
     fi
     printf %s disposable | gnome-keyring-daemon --unlock --components=secrets
     gnome-keyring-daemon --start --components=secrets

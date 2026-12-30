@@ -13,6 +13,8 @@ on:
     paths:
       - .github/workflows/rust-cache.yml
       - .github/actions/ffmpeg/**
+      - .github/actions/linux-host/**
+      - scripts/linux-cargo.sh
       - scripts/ci_ffmpeg.sh
       - "**/Cargo.toml"
       - Cargo.lock
@@ -43,6 +45,23 @@ jobs:
         with:
           shared-key: linux
       - run: cargo test -p eternal-wire -p eternal-credstore --locked --no-run
+
+  linux-host:
+    name: Linux desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: 4
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+      LIBCLANG_PATH: /usr/lib/llvm-18/lib
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/linux-host
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-host
+      - run: scripts/linux-cargo.sh test --locked -p eternal-host --lib --test gui_linux --no-run
 
   windows:
     name: Windows

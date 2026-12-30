@@ -1,0 +1,17 @@
+name: Linux desktop and test dependencies
+description: Install the Ubuntu dependencies for the desktop host and its private test sessions.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          build-essential clang libclang-dev pkg-config nasm libx264-dev libx265-dev libopus-dev \
+          libffmpeg-nvenc-dev libva-dev libdrm-dev libvpl-dev libsecret-1-dev libxkbcommon-dev libxkbcommon-x11-0 \
+          libwayland-dev libgdk-pixbuf-2.0-dev librsvg2-common fontconfig fonts-noto-core fonts-noto-cjk \
+          libpipewire-0.3-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+          gstreamer1.0-pipewire gstreamer1.0-pulseaudio libgl1-mesa-dri pipewire-bin pipewire-pulse \
+          pulseaudio-utils wireplumber gnome-keyring dbus-x11 gnome-shell python3-pyatspi \
+          xdg-desktop-portal-gnome xdg-desktop-portal xvfb xauth x11-xserver-utils xcvt \
+          xserver-xorg-core xserver-xorg-video-dummy xserver-xorg-input-libinput acl desktop-file-utils

@@ -66,6 +66,77 @@ jobs:
       - name: Test pure crates
         run: cargo test -p eternal-wire -p eternal-credstore --locked
 
+  linux-host:
+    name: Linux host and desktop sessions
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      CARGO_BUILD_JOBS: 4
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+      LIBCLANG_PATH: /usr/lib/llvm-18/lib
+      ETERNAL_TEST_ALL_FONTS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/linux-host
+      - run: sudo install -m 644 scripts/linux-test-dummy.conf /etc/X11/linux-test-dummy.conf
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-host
+          save-if: false
+      - name: Check the host and run workspace tests
+        run: |
+          cargo fmt --check -p eternal-host
+          scripts/linux-cargo.sh clippy --locked -p eternal-host --all-targets -- -D warnings
+          scripts/linux-cargo.sh test --locked --workspace --no-fail-fast -- --test-threads=4
+          scripts/linux-cargo.sh test --locked -p eternal-host --lib -- --ignored every_language_font_draws_its_strings approval_and_error_frames_fit_each_language
+      - name: Mirror, extend, rotate and disconnect on X11
+        run: |
+          scripts/test-linux-mirror.sh
+          scripts/test-linux-mirror.sh --translated-port
+          scripts/test-linux-mirror.sh --extended
+      - name: Test Pencil targeting, direct multitouch and contact release on the second screen
+        # Use the disposable runner only. No input-group membership or access
+        # to other users' event devices is needed.
+        run: |
+          sudo modprobe uinput || test -c /dev/uinput
+          sudo install -d /run/udev/rules.d
+          rule=/run/udev/rules.d/91-eternal-test-touch.rules
+          config=/etc/X11/linux-test-touch.conf
+          user=$(id -un)
+          getfacl -p /dev/uinput > "$RUNNER_TEMP/uinput.acl"
+          cleanup() {
+            sudo rm -f "$rule" "$config"
+            sudo udevadm control --reload-rules
+            sudo setfacl --restore="$RUNNER_TEMP/uinput.acl"
+          }
+          trap cleanup EXIT
+          sed 's/"AutoAddDevices" "false"/"AutoAddDevices" "true"/' scripts/linux-test-dummy.conf \
+            | sudo tee "$config" >/dev/null
+          printf 'SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="EternalMonitor Touchscreen *", OWNER="%s", MODE="0600"\n' "$user" \
+            | sudo tee "$rule" >/dev/null
+          sudo udevadm control --reload-rules
+          sudo setfacl -m "u:$user:rw" /dev/uinput
+          scripts/test-linux-mirror.sh --touch
+      - name: Exercise the Wayland portals on a private GNOME Shell
+        run: scripts/test-linux-wayland.sh
+      - name: Stream sound and camera over a private PipeWire graph
+        run: scripts/test-linux-media.sh
+      - name: Test browser viewing on Linux
+        run: |
+          scripts/linux-cargo.sh test --locked -p eternal-host --features browser-viewer --lib browser::
+          scripts/linux-cargo.sh test --locked -p eternal-host --features browser-viewer --test browser_viewer -- --test-threads=2
+      - name: Install, update and remove the release build
+        run: |
+          export XDG_DATA_HOME="$RUNNER_TEMP/Apps with spaces" XDG_CONFIG_HOME="$RUNNER_TEMP/config"
+          python3 scripts/install-linux.py
+          python3 scripts/install-linux.py
+          "$XDG_DATA_HOME/com.eternal.monitor/bin/eternal-host" --help
+          python3 scripts/install-linux.py --uninstall
+          test ! -e "$XDG_DATA_HOME/com.eternal.monitor"
+
   rust-windows:
     name: Rust (windows, ${{ matrix.part }})
     needs: changes
