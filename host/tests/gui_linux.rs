@@ -116,6 +116,7 @@ fn permissions_and_full_settings_fit_the_linux_window_in_every_language() {
         assert_eq!(SettingsFile::load().linux_access, Some(access));
         nothing_is_covered(&first, WIDTH, "Home");
     }
+    exercise_linux_controls(access);
     // An ordinary X11 pointer can be a tablet without native pressure.
     // Restoring the last mode must also respect a later withdrawal of access.
     for (granted, expected) in [
@@ -254,6 +255,90 @@ fn permissions_and_full_settings_fit_the_linux_window_in_every_language() {
         reset_stats();
     }
     std::fs::remove_dir_all(work).unwrap();
+}
+
+/// From the real Home cards, change desktop access and inspect the saved
+/// choices. The live portal and input devices are tested separately.
+fn exercise_linux_controls(access: Access) {
+    let mut blocked = show(
+        SettingsFile {
+            capture_display: Some(eternal_host::control::CAPTURE_VIRTUAL_SENTINEL.into()),
+            ..settings("en", Some(Access::default()))
+        },
+        900.,
+    );
+    blocked.get_by_label("Graphics tablet").click();
+    blocked.run_steps(12);
+    blocked.get_by_label_contains("Turn on Touch, mouse and keyboard");
+    assert_eq!(SettingsFile::load().linux_access, Some(Access::default()));
+    click(&mut blocked, "Touch, mouse and keyboard", Role::CheckBox);
+    assert!(SettingsFile::load().linux_access.unwrap().input);
+    assert!(blocked
+        .query_by_label_contains("Turn on Touch, mouse and keyboard")
+        .is_none());
+    drop(blocked);
+    reset_stats();
+
+    let mut h = show(settings("en", Some(access)), 3900.);
+    click(&mut h, "Settings", Role::Button);
+    h.run_steps(12);
+    for on in [false, true] {
+        click(
+            &mut h,
+            "Keep running when I close the window",
+            Role::CheckBox,
+        );
+        assert_eq!(SettingsFile::load().keep_running_in_tray, on);
+        click(&mut h, "Deck", Role::CheckBox);
+        assert_eq!(SettingsFile::load().linux_access.unwrap().deck, on);
+    }
+
+    if h.query_by_label_contains("Linux couldn't open /dev/uinput")
+        .is_some()
+    {
+        assert!(h.query(id("Show a ring where the Pencil is")).is_none());
+        assert!(
+            std::env::var_os("ETERNAL_TEST_LINUX_PEN").is_none(),
+            "the test host needs access to /dev/uinput"
+        );
+    } else {
+        click(&mut h, "Apple Pencil", Role::CheckBox);
+        assert!(SettingsFile::load().linux_access.unwrap().pen);
+        let before = SettingsFile::load().tablet_ring;
+        click(&mut h, "Show a ring where the Pencil is", Role::CheckBox);
+        assert_ne!(SettingsFile::load().tablet_ring, before);
+        click(&mut h, "Apple Pencil", Role::CheckBox);
+        assert_eq!(SettingsFile::load().linux_access, Some(access));
+        assert!(h.query(id("Show a ring where the Pencil is")).is_none());
+    }
+    for lang in [Lang::Fr, Lang::En] {
+        click(&mut h, "Language", Role::ComboBox);
+        click(&mut h, lang.native_name(), Role::Button);
+        h.run_steps(12);
+        assert_eq!(SettingsFile::load().language.as_deref(), Some(lang.code()));
+        assert_eq!(eternal_host::i18n::active(), lang);
+    }
+    click(&mut h, "Check connection", Role::Button);
+    h.run_steps(20);
+    click(&mut h, "Firewall on this PC", Role::Button);
+    h.run_steps(20);
+    h.get_by_label("sudo ufw status");
+    let address = id("linux-firewall-address").role(Role::TextInput);
+    h.get(address).click();
+    h.run_steps(2);
+    h.get(id("linux-firewall-address").role(Role::TextInput))
+        .type_text("192.168.100.100");
+    h.run_steps(8);
+    // No streaming listener in the harness. Undo must work even here.
+    h.get_by_label_contains(
+        "sudo ufw delete allow in proto udp from 192.168.100.100 to any port 9876",
+    );
+    assert!(h.query_by_label_contains("sudo ufw allow in").is_none());
+    h.get(id("linux-firewall-address").role(Role::TextInput))
+        .type_text("/24");
+    h.run_steps(8);
+    h.get_by_label_contains("Enter one private IPv4 address");
+    assert!(h.query_by_label_contains("sudo ufw delete allow").is_none());
 }
 
 fn reset_stats() {

@@ -888,8 +888,7 @@
    "id": "rates",
    "kind": "fixed",
    "for": [
-    "windows",
-    "linux"
+    "windows"
    ],
    "title": {
     "en": "Your monitors keep their own refresh rate",

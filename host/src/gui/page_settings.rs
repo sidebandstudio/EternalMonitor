@@ -91,6 +91,16 @@ impl AnalyzerApp {
                 #[cfg(windows)]
                 self.tray.set_enabled(keep_running);
             }
+            // The switch does nothing without a tray, and the desktop can
+            // add or remove one at any time.
+            #[cfg(target_os = "linux")]
+            if self.platform == Platform::Linux && keep_running && self.tray.missing() {
+                widgets::row_note(
+                    ui,
+                    tr("Your desktop has no system tray right now, so closing the window quits EternalMonitor."),
+                    WARNING,
+                );
+            }
             widgets::rule(ui);
         }
         // The Mac host has no updates yet.

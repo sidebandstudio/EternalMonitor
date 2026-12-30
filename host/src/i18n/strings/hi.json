@@ -1456,5 +1456,15 @@
   "Copy command": "कमांड कॉपी करें",
   "The rule follows the IP address. Your router may give it to a different device later.": "नियम आईपी पते पर लागू होता है। आपका राउटर बाद में यह पता किसी दूसरे डिवाइस को दे सकता है।",
   "Original UDP port": "मूल यूडीपी पोर्ट",
-  "Enter a port number from 1 to 65535.": "1 से 65535 के बीच पोर्ट नंबर दर्ज करें।"
+  "Enter a port number from 1 to 65535.": "1 से 65535 के बीच पोर्ट नंबर दर्ज करें।",
+  "Turn on Deck below to use it.": "इस्तेमाल करने के लिए नीचे Deck चालू करें।",
+  "Graphics tablet needs /dev/uinput on Wayland. Allow access for your user and reopen EternalMonitor.": "Wayland पर ग्राफ़िक्स टैबलेट के लिए /dev/uinput चाहिए। अपने खाते को ऐक्सेस दें और EternalMonitor दोबारा खोलें।",
+  "Turn on Touch, mouse and keyboard below to use Graphics tablet.": "ग्राफ़िक्स टैबलेट इस्तेमाल करने के लिए नीचे “टच, माउस और कीबोर्ड” चालू करें।",
+  "Switch to Mirror to choose a screen.": "स्क्रीन चुनने के लिए मिरर पर जाएँ।",
+  "Connect your device to choose a screen.": "स्क्रीन चुनने के लिए अपना डिवाइस कनेक्ट करें।",
+  "Your desktop has no system tray right now, so closing the window quits EternalMonitor.": "आपके डेस्कटॉप पर अभी सिस्टम ट्रे नहीं है, इसलिए विंडो बंद करने पर EternalMonitor बंद हो जाएगा।",
+  "Your iPad stays connected. Click the EternalMonitor icon in the system tray to come back.": "आपका iPad कनेक्टेड रहता है। वापस आने के लिए सिस्टम ट्रे में EternalMonitor के आइकन पर क्लिक करें।",
+  "Click the EternalMonitor icon in the system tray to come back.": "वापस आने के लिए सिस्टम ट्रे में EternalMonitor के आइकन पर क्लिक करें।",
+  "Your iPad shows no picture until you try again.": "जब तक आप फिर से कोशिश नहीं करते, आपका iPad कोई तस्वीर नहीं दिखाएगा।",
+  "Turn it on in Settings first": "पहले सेटिंग्स में चालू करें"
 }

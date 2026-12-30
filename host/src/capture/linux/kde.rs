@@ -186,9 +186,7 @@ pub(super) fn identify(before: &Layout, mapping: Option<&str>) -> Result<Display
             return Ok(Display { name, layout });
         }
         if Instant::now() >= until {
-            return Err(
-                "Select New Virtual Output in KDE's sharing dialog for Second Screen.".into(),
-            );
+            return Err(super::CHOOSE_KDE_VIRTUAL.into());
         }
         std::thread::sleep(Duration::from_millis(50));
     }

@@ -1870,3 +1870,114 @@ fn a_fold_moves_only_what_is_under_it_and_turns_around_where_it_is() {
         [300.0, 300.0, 0.0, 0.0]
     );
 }
+
+/// Restoring a monitor's refresh rate after the second screen is a Windows
+/// fix. Linux lists only what changed on Linux.
+#[test]
+fn only_windows_hears_of_its_refresh_rate_fix() {
+    let rates = "Your monitors keep their own refresh rate";
+    let lists = |platform| {
+        crate::whats_new::latest_page("0.4.0", platform)
+            .fixes
+            .iter()
+            .any(|thing| thing.title["en"] == rates)
+    };
+    assert!(lists(Platform::Windows));
+    assert!(!lists(Platform::Linux));
+    assert!(!lists(Platform::Mac));
+}
+
+/// Windows and the Mac mirror while the second screen is down. Linux shares
+/// nothing, and the home page and the tray say so.
+#[test]
+fn a_second_screen_that_didnt_start_is_said_as_it_is_on_each_platform() {
+    use super::home::after_second_screen_failed;
+    assert_eq!(
+        after_second_screen_failed(Platform::Linux),
+        (false, "Screen sharing stopped")
+    );
+    for platform in [Platform::Windows, Platform::Mac] {
+        assert_eq!(
+            after_second_screen_failed(platform),
+            (true, "Mirroring for now")
+        );
+    }
+}
+
+/// A device that shows only its buttons is connected: it switches to Mirror,
+/// and isn't told to connect.
+#[test]
+fn the_wayland_monitor_choice_says_what_it_waits_for() {
+    use super::settings_advanced::wayland_choose_note;
+    use crate::control::Presence;
+    let switch = Some("Switch to Mirror to choose a screen.");
+    assert_eq!(
+        wayland_choose_note(Presence::Nobody, false),
+        Some("Connect your device to choose a screen.")
+    );
+    assert_eq!(wayland_choose_note(Presence::Buttons, false), switch);
+    for heard in [true, false] {
+        assert_eq!(
+            wayland_choose_note(Presence::Watching { heard }, false),
+            switch
+        );
+        assert_eq!(
+            wayland_choose_note(Presence::Watching { heard }, true),
+            None
+        );
+    }
+}
+
+/// Deck that waits for desktop access says where to allow it, and never what
+/// it does, which no device was told of yet.
+#[test]
+fn a_deck_card_that_waits_for_access_points_to_settings() {
+    use super::home::deck_card_body;
+    assert_eq!(
+        deck_card_body(Platform::Linux, true),
+        "Turn it on in Settings first"
+    );
+    assert_eq!(
+        deck_card_body(Platform::Linux, false),
+        "Big buttons for your PC"
+    );
+    assert_eq!(
+        deck_card_body(Platform::Windows, false),
+        "Big buttons for your PC"
+    );
+    assert_eq!(
+        deck_card_body(Platform::Mac, false),
+        "Big buttons for your Mac"
+    );
+}
+
+/// What blocked Linux choices, a missing tray, the first close to the tray and
+/// a stopped second screen say is translated in every language.
+#[test]
+fn linux_explanations_are_translated_in_every_language() {
+    use crate::i18n::{self, Lang};
+    let keys = [
+        "Turn on Deck below to use it.",
+        "Graphics tablet needs /dev/uinput on Wayland. Allow access for your user and reopen EternalMonitor.",
+        "Turn on Touch, mouse and keyboard below to use Graphics tablet.",
+        "Switch to Mirror to choose a screen.",
+        "Connect your device to choose a screen.",
+        "Your desktop has no system tray right now, so closing the window quits EternalMonitor.",
+        "Your iPad stays connected. Click the EternalMonitor icon in the system tray to come back.",
+        "Click the EternalMonitor icon in the system tray to come back.",
+        "Your iPad shows no picture until you try again.",
+        "Turn it on in Settings first",
+        "Screen sharing stopped",
+        "Still running",
+    ];
+    assert_eq!(Lang::ALL.len(), 11);
+    for lang in Lang::ALL {
+        i18n::activate(lang);
+        for key in keys {
+            let shown = i18n::tr(key);
+            assert!(!shown.trim().is_empty(), "{}: {key:?}", lang.code());
+            assert_eq!(shown == key, lang == Lang::En, "{}: {key:?}", lang.code());
+        }
+    }
+    i18n::activate(Lang::En);
+}

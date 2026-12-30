@@ -179,7 +179,7 @@ impl Grants {
             let selection = portal.start(session, None).await?.response()?;
             let chosen = if separate {
                 let [selected] = selection.streams() else {
-                    return Err("Choose just New Virtual Output in KDE.".into());
+                    return Err(super::CHOOSE_KDE_VIRTUAL.into());
                 };
                 selected
             } else {

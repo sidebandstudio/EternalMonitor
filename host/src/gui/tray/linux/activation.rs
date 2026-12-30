@@ -1,6 +1,7 @@
 //! Only the compositor can restore a minimized Wayland toplevel. Use the
 //! token the desktop gave the user's click, while the frame is still borrowed.
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+use tokio::sync::oneshot;
 use wayland_client::{
     backend::{Backend, ObjectId},
     globals::{registry_queue_init, GlobalListContents},
@@ -22,6 +23,99 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Registry {
     }
 }
 wayland_client::delegate_noop!(Registry: XdgActivationV1);
+
+/// Some shells won't raise a minimized window without a recent user action.
+/// The notification supplies a fresh activation token when the tray has
+/// disappeared or the desktop did not provide one for the tray click.
+pub(super) fn offer(ctx: &eframe::egui::Context) -> oneshot::Receiver<String> {
+    use crate::i18n::tr;
+    let (send, receive) = oneshot::channel();
+    if let Ok(runtime) = crate::capture::linux::portal::runtime() {
+        let ctx = ctx.clone();
+        let title = tr("Still running");
+        let open = tr("Open");
+        runtime.spawn(async move {
+            if let Err(error) = notify(send, ctx, title, open).await {
+                tracing::debug!(%error, "Could not offer a window activation");
+            }
+        });
+    }
+    receive
+}
+
+async fn notify(
+    mut send: oneshot::Sender<String>,
+    ctx: eframe::egui::Context,
+    title: &str,
+    open: &str,
+) -> ashpd::zbus::Result<()> {
+    use ashpd::zbus::{zvariant::Value, Connection, Proxy};
+    use futures_util::StreamExt;
+    use std::{collections::HashMap, time::Duration};
+
+    const SERVICE: &str = "org.freedesktop.Notifications";
+    let bus = Connection::session().await?;
+    let proxy = Proxy::new(&bus, SERVICE, "/org/freedesktop/Notifications", SERVICE).await?;
+    // Subscribe before Notify. The token precedes ActionInvoked on this bus.
+    let mut signals = proxy.receive_all_signals().await?;
+    if send.is_closed() {
+        return Ok(());
+    }
+    let hints = HashMap::<&str, Value<'_>>::new();
+    let id: u32 = proxy
+        .call(
+            "Notify",
+            &(
+                "EternalMonitor",
+                0u32,
+                "",
+                "EternalMonitor",
+                title,
+                vec!["default", open],
+                hints,
+                30_000i32,
+            ),
+        )
+        .await?;
+    let mut token = None;
+    let timeout = tokio::time::sleep(Duration::from_secs(30));
+    tokio::pin!(timeout);
+    loop {
+        let message = tokio::select! {
+            _ = send.closed() => break,
+            _ = &mut timeout => break,
+            Some(message) = signals.next() => message,
+        };
+        let header = message.header();
+        let member = header.member().map(|s| s.as_str());
+        if member == Some("NotificationClosed") {
+            if let Ok((closed, _)) = message.body().deserialize::<(u32, u32)>() {
+                if closed == id {
+                    return Ok(());
+                }
+            }
+            continue;
+        }
+        let Ok((which, value)) = message.body().deserialize::<(u32, String)>() else {
+            continue;
+        };
+        if which != id {
+            continue;
+        }
+        match member {
+            Some("ActivationToken") => token = Some(value),
+            Some("ActionInvoked") if value == "default" => {
+                if send.send(token.unwrap_or_default()).is_ok() {
+                    ctx.request_repaint();
+                }
+                break;
+            }
+            _ => {}
+        }
+    }
+    let _ = proxy.call_noreply("CloseNotification", &(id,)).await;
+    Ok(())
+}
 
 pub(super) fn activate(frame: &eframe::Frame, token: &str) {
     if token.is_empty() || token.contains('\0') {

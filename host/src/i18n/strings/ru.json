@@ -1456,5 +1456,15 @@
   "Copy command": "Копировать команду",
   "The rule follows the IP address. Your router may give it to a different device later.": "Правило действует для IP-адреса. Позже роутер может назначить его другому устройству.",
   "Original UDP port": "Исходный порт UDP",
-  "Enter a port number from 1 to 65535.": "Введите номер порта от 1 до 65535."
+  "Enter a port number from 1 to 65535.": "Введите номер порта от 1 до 65535.",
+  "Turn on Deck below to use it.": "Включите Deck ниже, чтобы им пользоваться.",
+  "Graphics tablet needs /dev/uinput on Wayland. Allow access for your user and reopen EternalMonitor.": "В Wayland планшету нужен /dev/uinput. Разрешите доступ своей учетной записи и снова откройте EternalMonitor.",
+  "Turn on Touch, mouse and keyboard below to use Graphics tablet.": "Чтобы использовать планшет, включите ниже «Сенсорное управление, мышь и клавиатура».",
+  "Switch to Mirror to choose a screen.": "Переключитесь на «Повтор экрана», чтобы выбрать экран.",
+  "Connect your device to choose a screen.": "Подключите устройство, чтобы выбрать экран.",
+  "Your desktop has no system tray right now, so closing the window quits EternalMonitor.": "Сейчас на рабочем столе нет системного лотка, поэтому закрытие окна завершит EternalMonitor.",
+  "Your iPad stays connected. Click the EternalMonitor icon in the system tray to come back.": "iPad остаётся подключённым. Чтобы вернуться, нажмите значок EternalMonitor в системном лотке.",
+  "Click the EternalMonitor icon in the system tray to come back.": "Чтобы вернуться, нажмите значок EternalMonitor в системном лотке.",
+  "Your iPad shows no picture until you try again.": "Пока вы не повторите попытку, iPad не показывает изображение.",
+  "Turn it on in Settings first": "Сначала включите в Настройках"
 }

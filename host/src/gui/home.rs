@@ -336,6 +336,29 @@ fn mirror_text(platform: Platform, pc: (u32, u32), ipad: (u16, u16), fills: bool
     }
 }
 
+/// While the second screen didn't start, Windows and the Mac mirror the main
+/// screen, and Linux shares nothing until it is tried again: whether the
+/// device mirrors, and what the home page says about it.
+pub(super) fn after_second_screen_failed(platform: Platform) -> (bool, &'static str) {
+    match platform {
+        Platform::Linux => (false, tr("Screen sharing stopped")),
+        Platform::Windows | Platform::Mac => (true, tr("Mirroring for now")),
+    }
+}
+
+/// Under Deck on the home page: what it is, or, while desktop access keeps it
+/// from every device, where to allow it.
+pub(super) fn deck_card_body(platform: Platform, waits: bool) -> &'static str {
+    if waits {
+        tr("Turn it on in Settings first")
+    } else {
+        platform.says(
+            tr("Big buttons for your PC"),
+            tr("Big buttons for your Mac"),
+        )
+    }
+}
+
 /// How the device is used.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Way {
@@ -698,6 +721,7 @@ impl AnalyzerApp {
             && mode == ScreenMode::Second
             && self.second_screen_problem().is_some();
         let extended = denied.is_none() && mode == ScreenMode::Second && !failed;
+        let (mirrors, failed_status) = after_second_screen_failed(platform);
         let expected = self.expected_ipad().cloned();
         let disconnected = *stage == Stage::Waiting && self.disconnected(snap);
         let small = scale == desk::SMALL_DESK;
@@ -719,6 +743,7 @@ impl AnalyzerApp {
             Stage::Live if only_deck => Shows::Buttons,
             Stage::Live if denied.is_some() => Shows::Dark,
             Stage::Live if mode == ScreenMode::Tablet => Shows::Drawing,
+            Stage::Live if failed && !mirrors => Shows::Dark,
             Stage::Live if extended => Shows::Second {
                 zoom: crate::capture::vdd_resolution_menu(&shared)
                     .map_or(1.0, |menu| 1.0 + 0.5 * (menu.zoom() - 1.0).clamp(0.0, 1.2)),
@@ -763,7 +788,7 @@ impl AnalyzerApp {
             }
             Stage::Live if only_deck => (tr("Connected over Wi-Fi"), ACCENT, Dot::Live),
             Stage::Live if denied.is_some() => (tr("Screen Recording is off"), WARNING, Dot::Idle),
-            Stage::Live if failed => (tr("Mirroring for now"), WARNING, Dot::Idle),
+            Stage::Live if failed => (failed_status, WARNING, Dot::Idle),
             Stage::Live if monitor_gone => (tr("Monitor not connected"), WARNING, Dot::Idle),
             Stage::Live if state == StreamState::Paused => (tr("Paused"), WARNING, Dot::Idle),
             Stage::Live if freezing => (tr("Picture keeps freezing"), WARNING, Dot::Idle),
@@ -1417,6 +1442,12 @@ impl AnalyzerApp {
             tr("More room for your windows")
         };
         let full = self.control.shared.deck.fills_the_device();
+        // Linux tells no device of Deck before desktop access allows it: its
+        // card opens Settings, which says what to turn on, and is never lit.
+        #[cfg(target_os = "linux")]
+        let waits = full.is_none() && self.linux_deck_waits_for_access();
+        #[cfg(not(target_os = "linux"))]
+        let waits = false;
         let now = match full {
             Some(true) => Way::Deck,
             _ => Way::Mode(mode),
@@ -1439,14 +1470,7 @@ impl AnalyzerApp {
             tr("Graphics tablet"),
             tr("Draw here, watch your PC"),
         );
-        let deck = card(
-            Way::Deck,
-            tr("Deck"),
-            self.platform.says(
-                tr("Big buttons for your PC"),
-                tr("Big buttons for your Mac"),
-            ),
-        );
+        let deck = card(Way::Deck, tr("Deck"), deck_card_body(self.platform, waits));
         fn row<const N: usize>(ui: &mut Ui, cards: [(Way, Card<'_>); N]) -> Option<Way> {
             let ways = cards.each_ref().map(|(way, _)| *way);
             let cards = cards.map(|(_, card)| card);
@@ -1464,7 +1488,7 @@ impl AnalyzerApp {
             clicked.map(|n| ways[n])
         }
         // The Mac host has no graphics tablet mode yet.
-        let chosen = match (self.platform, full.is_some()) {
+        let chosen = match (self.platform, full.is_some() || waits) {
             (Platform::Windows | Platform::Linux, true) => row(ui, [second, mirror, tablet, deck]),
             (Platform::Windows | Platform::Linux, false) => row(ui, [second, mirror, tablet]),
             (Platform::Mac, true) => row(ui, [second, mirror, deck]),
@@ -1477,11 +1501,12 @@ impl AnalyzerApp {
 
     /// One of those cards was clicked.
     pub(super) fn choose_way(&mut self, chosen: Way, running: bool) {
+        // Desktop access, in Settings, says what the choice needs.
         #[cfg(target_os = "linux")]
-        if let Some(linux) = &self.control.shared.linux {
-            if matches!(chosen, Way::Mode(ScreenMode::Tablet)) && !linux.input.tablet_allowed()
-                || matches!(chosen, Way::Deck) && !linux.permissions().deck
-            {
+        {
+            let blocked = self.linux_blocks(chosen);
+            self.linux_blocked = blocked.then_some(chosen);
+            if blocked {
                 self.page = Page::Settings;
                 return;
             }
@@ -1844,6 +1869,10 @@ impl AnalyzerApp {
         };
         let failure = crate::capture::second_screen::notice_failure(&self.control.shared);
         let explained = self.home.explain || notice.must_read(failure);
+        #[cfg(target_os = "linux")]
+        let choose_virtual = notice.body == crate::capture::linux::CHOOSE_KDE_VIRTUAL;
+        #[cfg(not(target_os = "linux"))]
+        let choose_virtual = false;
         // One that turns the PC's own screen off is only started again by
         // whoever has read that.
         let warned = matches!(failure, Some("panel_lost" | "panel_lost_before"));
@@ -1852,8 +1881,10 @@ impl AnalyzerApp {
         problem_card(
             ui,
             tr("The second screen didn't start"),
-            if self.platform == Platform::Linux {
-                &notice.body
+            if choose_virtual {
+                tr("If KDE asks which screen to share, choose New Virtual Output. Approve the sharing request.")
+            } else if self.platform == Platform::Linux {
+                tr("Your iPad shows no picture until you try again.")
             } else {
                 tr("Your iPad shows your main screen until this is fixed.")
             },
@@ -1864,7 +1895,7 @@ impl AnalyzerApp {
                 } else if notice.retry || notice.installer {
                     fix = widgets::button(ui, Tone::Primary, None, tr("Fix it")).clicked();
                 }
-                if !explained && self.platform != Platform::Linux {
+                if !explained {
                     explain = widgets::button(ui, Tone::Ghost, None, tr("What happened")).clicked();
                 }
             },
@@ -1875,7 +1906,12 @@ impl AnalyzerApp {
             ui.scope(|ui| {
                 ui.set_opacity(shown);
                 ui.add_space(8.0);
-                widgets::wrapped(ui, &notice.body, muted);
+                let body = if choose_virtual {
+                    tr("Your iPad shows no picture until you try again.")
+                } else {
+                    &notice.body
+                };
+                widgets::wrapped(ui, body, muted);
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 18.0;

@@ -1456,5 +1456,15 @@
   "Copy command": "Copier la commande",
   "The rule follows the IP address. Your router may give it to a different device later.": "La règle s’applique à l’adresse IP. Votre routeur peut ensuite l’attribuer à un autre appareil.",
   "Original UDP port": "Port UDP d’origine",
-  "Enter a port number from 1 to 65535.": "Saisissez un numéro de port de 1 à 65535."
+  "Enter a port number from 1 to 65535.": "Saisissez un numéro de port de 1 à 65535.",
+  "Turn on Deck below to use it.": "Activez Deck ci-dessous pour l’utiliser.",
+  "Graphics tablet needs /dev/uinput on Wayland. Allow access for your user and reopen EternalMonitor.": "Sous Wayland, la tablette graphique a besoin de /dev/uinput. Autorisez votre compte à y accéder et rouvrez EternalMonitor.",
+  "Turn on Touch, mouse and keyboard below to use Graphics tablet.": "Activez « Écran tactile, souris et clavier » ci-dessous pour utiliser la tablette graphique.",
+  "Switch to Mirror to choose a screen.": "Passez à Recopie pour choisir un écran.",
+  "Connect your device to choose a screen.": "Connectez votre appareil pour choisir un écran.",
+  "Your desktop has no system tray right now, so closing the window quits EternalMonitor.": "Votre bureau n’a pas de zone de notification pour le moment : fermer la fenêtre quitte EternalMonitor.",
+  "Your iPad stays connected. Click the EternalMonitor icon in the system tray to come back.": "Votre iPad reste connecté. Cliquez sur l’icône EternalMonitor dans la zone de notification pour revenir.",
+  "Click the EternalMonitor icon in the system tray to come back.": "Cliquez sur l’icône EternalMonitor dans la zone de notification pour revenir.",
+  "Your iPad shows no picture until you try again.": "Votre iPad n’affiche aucune image tant que vous ne réessayez pas.",
+  "Turn it on in Settings first": "Activez-le d’abord dans Paramètres"
 }

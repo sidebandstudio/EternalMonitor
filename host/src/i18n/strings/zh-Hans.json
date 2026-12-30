@@ -1456,5 +1456,15 @@
   "Copy command": "复制命令",
   "The rule follows the IP address. Your router may give it to a different device later.": "规则按 IP 地址生效。路由器以后可能会将该地址分配给其他设备。",
   "Original UDP port": "原 UDP 端口",
-  "Enter a port number from 1 to 65535.": "请输入 1 到 65535 之间的端口号。"
+  "Enter a port number from 1 to 65535.": "请输入 1 到 65535 之间的端口号。",
+  "Turn on Deck below to use it.": "在下方打开 Deck 即可使用。",
+  "Graphics tablet needs /dev/uinput on Wayland. Allow access for your user and reopen EternalMonitor.": "在 Wayland 上，数位板需要 /dev/uinput。请为你的用户帐号授予访问权限，然后重新打开 EternalMonitor。",
+  "Turn on Touch, mouse and keyboard below to use Graphics tablet.": "在下方打开“触控、鼠标和键盘”即可使用数位板。",
+  "Switch to Mirror to choose a screen.": "切换到镜像即可选择屏幕。",
+  "Connect your device to choose a screen.": "连接设备后即可选择屏幕。",
+  "Your desktop has no system tray right now, so closing the window quits EternalMonitor.": "你的桌面目前没有系统托盘，因此关闭窗口会退出 EternalMonitor。",
+  "Your iPad stays connected. Click the EternalMonitor icon in the system tray to come back.": "iPad 保持连接。点击系统托盘中的 EternalMonitor 图标即可返回。",
+  "Click the EternalMonitor icon in the system tray to come back.": "点击系统托盘中的 EternalMonitor 图标即可返回。",
+  "Your iPad shows no picture until you try again.": "在你重试之前，iPad 不会显示画面。",
+  "Turn it on in Settings first": "请先在设置中打开"
 }

@@ -6,7 +6,12 @@ use super::{
     menu::{Button, Dot, TrayAction, TraySnapshot},
     sign_in_target, Command, TrayCommand,
 };
-use crate::gui::{AnalyzerApp, ClientSnapshot, ScreenMode};
+use crate::gui::{
+    home::Way,
+    quit_ask::{About, QuitAsk},
+    AnalyzerApp, ClientSnapshot,
+};
+use crate::i18n::tr;
 use eframe::egui::{self, ViewportCommand};
 use ksni::{menu::StandardItem, MenuItem, TrayMethods};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -65,8 +70,10 @@ fn listen(dir: &Path) -> std::io::Result<UnixDatagram> {
 #[derive(Clone, PartialEq, Eq)]
 struct View {
     state: TraySnapshot,
-    tablet: bool,
+    /// The window's language and device: the tray draws on a worker thread,
+    /// whose own are English and an iPad.
     language: crate::i18n::Lang,
+    device: crate::i18n::Device,
 }
 
 struct Item {
@@ -77,6 +84,49 @@ struct Item {
 }
 
 impl Item {
+    /// Text of the menu or the tooltip, as the window says it.
+    fn say<T>(&self, text: impl FnOnce() -> T) -> T {
+        crate::i18n::as_the_window(self.view.language, self.view.device, text)
+    }
+
+    fn entries(&self) -> Vec<MenuItem<Self>> {
+        let state = &self.view.state;
+        let mut items = Vec::new();
+        let line = |label: &str| {
+            StandardItem {
+                label: label.replace('_', "__"),
+                enabled: false,
+                ..Default::default()
+            }
+            .into()
+        };
+        items.push(line(state.title()));
+        for detail in [state.status(), state.note(), &state.camera_line()] {
+            if !detail.is_empty() {
+                items.push(line(detail));
+            }
+        }
+        items.push(MenuItem::Separator);
+        for button in Button::ALL {
+            let Some(action) = state.action(button) else {
+                continue;
+            };
+            if button == Button::Open && state.live() {
+                items.push(MenuItem::Separator);
+            }
+            items.push(
+                // A blocked mode opens Settings, which says what it needs.
+                StandardItem {
+                    label: state.button_name(button),
+                    activate: Box::new(move |item: &mut Item| item.request(action)),
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
+        items
+    }
+
     fn request(&self, event: TrayAction) {
         let _ = self.events.send(Action {
             event,
@@ -131,7 +181,8 @@ impl ksni::Tray for Item {
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip {
             title: self.title(),
-            description: gio::glib::markup_escape_text(&self.view.state.window_name()).to_string(),
+            description: gio::glib::markup_escape_text(&self.say(|| self.view.state.window_name()))
+                .to_string(),
             ..Default::default()
         }
     }
@@ -140,41 +191,7 @@ impl ksni::Tray for Item {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let state = &self.view.state;
-        let mut items = Vec::new();
-        let line = |label: &str| {
-            StandardItem {
-                label: label.replace('_', "__"),
-                enabled: false,
-                ..Default::default()
-            }
-            .into()
-        };
-        items.push(line(state.title()));
-        for detail in [state.status(), state.note(), &state.camera_line()] {
-            if !detail.is_empty() {
-                items.push(line(detail));
-            }
-        }
-        items.push(MenuItem::Separator);
-        for button in Button::ALL {
-            let Some(action) = state.action(button) else {
-                continue;
-            };
-            if button == Button::Open && state.live() {
-                items.push(MenuItem::Separator);
-            }
-            items.push(
-                StandardItem {
-                    label: state.button_name(button),
-                    enabled: button != Button::Tablet || self.view.tablet,
-                    activate: Box::new(move |item: &mut Item| item.request(action)),
-                    ..Default::default()
-                }
-                .into(),
-            );
-        }
-        items
+        self.say(|| self.entries())
     }
 
     fn status(&self) -> ksni::Status {
@@ -197,6 +214,7 @@ async fn serve(
     mut views: watch::Receiver<Option<View>>,
     events: mpsc::Sender<Action>,
     available: Arc<AtomicBool>,
+    answered: Arc<AtomicBool>,
     ctx: egui::Context,
 ) {
     loop {
@@ -215,13 +233,17 @@ async fn serve(
         // A successful spawn verifies that a desktop notifier is registered.
         // In particular GNOME may have no AppIndicator extension.
         let Ok(handle) = item.spawn().await else {
+            answered.store(true, Ordering::Release);
+            ctx.request_repaint();
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(5)) => {},
                 change = views.changed() => if change.is_err() {return},
             }
             continue;
         };
+        // Available before answered, so the window never reads a missing tray.
         available.store(true, Ordering::Release);
+        answered.store(true, Ordering::Release);
         ctx.request_repaint();
         while !handle.is_closed() {
             tokio::select! {
@@ -251,9 +273,17 @@ pub(in crate::gui) struct Tray {
     events: Option<mpsc::Receiver<Action>>,
     views: Option<watch::Sender<Option<View>>>,
     available: Arc<AtomicBool>,
+    /// The desktop said whether it has a tray since the setting was turned on.
+    answered: Arc<AtomicBool>,
     last_view: Option<Instant>,
     wayland: bool,
     hidden: Cell<bool>,
+    // Wayland restoration is asynchronous. Keep tracking a minimized
+    // window until the compositor reports visibility or focus.
+    restoring: Cell<Option<Instant>>,
+    // Keep a finished offer until the next user action too. A desktop
+    // without a notification service must not get a request every frame.
+    offer: Cell<Option<tokio::sync::oneshot::Receiver<String>>>,
     quitting: bool,
 }
 
@@ -268,13 +298,21 @@ impl Tray {
         self.ctx = Some(ctx.clone());
         self.socket = crate::settings::app_data_dir().and_then(|dir| listen(&dir).ok());
         let Ok(runtime) = crate::capture::linux::portal::runtime() else {
+            // No tray can ever be shown.
+            self.answered.store(true, Ordering::Release);
             return;
         };
         let (events, actions) = mpsc::channel();
         let (views, changes) = watch::channel(None);
         self.views = Some(views);
         self.events = Some(actions);
-        runtime.spawn(serve(changes, events, self.available.clone(), ctx.clone()));
+        runtime.spawn(serve(
+            changes,
+            events,
+            self.available.clone(),
+            self.answered.clone(),
+            ctx.clone(),
+        ));
     }
 
     fn available(&self) -> bool {
@@ -282,14 +320,23 @@ impl Tray {
             && self.views.as_ref().is_some_and(|tx| tx.borrow().is_some())
     }
 
+    /// The desktop has no tray for the icon now, for example GNOME without
+    /// an AppIndicator extension, so closing the window quits. Unknown until
+    /// the desktop answers, which takes moments.
+    pub(in crate::gui) fn missing(&self) -> bool {
+        self.answered.load(Ordering::Acquire) && !self.available.load(Ordering::Acquire)
+    }
+
     fn open(&self, ctx: &egui::Context) {
-        self.hidden.set(false);
         if self.wayland {
+            self.offer.take();
+            self.restoring.set(Some(Instant::now()));
             // winit implements the attention request via xdg_activation_v1.
             ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
                 egui::UserAttentionType::Informational,
             ));
         } else {
+            self.hidden.set(false);
             ctx.send_viewport_cmd(ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -299,6 +346,8 @@ impl Tray {
 
     fn hide(&self, ctx: &egui::Context) {
         self.hidden.set(true);
+        self.restoring.set(None);
+        self.offer.take();
         // Wayland ignores set_visible. Only the compositor can minimize
         // and restore its toplevels.
         ctx.send_viewport_cmd(if self.wayland {
@@ -318,8 +367,13 @@ impl Tray {
         true
     }
 
+    /// A close now hides the window, rather than quit.
+    fn hides(&self) -> bool {
+        hides_on_close(!self.quitting, self.available())
+    }
+
     pub(in crate::gui) fn hide_on_close(&self, ctx: &egui::Context) -> bool {
-        if !hides_on_close(!self.quitting, self.available()) {
+        if !self.hides() {
             return false;
         }
         ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -328,7 +382,75 @@ impl Tray {
     }
 }
 
+/// What a close does: quit, hide in the tray, or first say in the window
+/// where it goes. That is said once, to someone who never used the icon, and
+/// it hides when they answer.
+#[derive(Debug, PartialEq, Eq)]
+enum OnClose {
+    Quit,
+    Hide,
+    Tell,
+}
+
+fn on_close(hides: bool, icon_used: bool) -> OnClose {
+    match (hides, icon_used) {
+        (false, _) => OnClose::Quit,
+        (true, true) => OnClose::Hide,
+        (true, false) => OnClose::Tell,
+    }
+}
+
 impl AnalyzerApp {
+    /// Closing hides the window in the tray. The first time, while the icon
+    /// was never used, the window first says where it goes
+    /// ([`About::Tray`]), and hides once that is answered.
+    pub(in crate::gui) fn close_to_tray(&mut self, ctx: &egui::Context) -> bool {
+        match on_close(self.tray.hides(), self.tray_icon_used) {
+            OnClose::Quit => false,
+            OnClose::Hide => self.tray.hide_on_close(ctx),
+            OnClose::Tell => {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.quit_ask = QuitAsk::Open {
+                    about: About::Tray,
+                    opening: true,
+                    failed: false,
+                };
+                true
+            }
+        }
+    }
+
+    /// Under "Still running".
+    pub(in crate::gui) fn tray_hint_body(&self) -> &'static str {
+        if self.control.shared.presence() == crate::control::Presence::Nobody {
+            tr("Click the EternalMonitor icon in the system tray to come back.")
+        } else {
+            tr("Your iPad stays connected. Click the EternalMonitor icon in the system tray to come back.")
+        }
+    }
+
+    /// The window shows where it goes: never again.
+    pub(in crate::gui) fn tray_hint_shown(&mut self) {
+        if !self.tray_icon_used {
+            self.tray_icon_used = true;
+            self.persist_settings();
+        }
+    }
+
+    /// OK hides the window, unless the tray went away meanwhile: then it stays
+    /// open. Quit closes it as Quit in the tray does.
+    pub(in crate::gui) fn tray_hint_answered(&mut self, ctx: &egui::Context, keep: bool) {
+        self.quit_ask = QuitAsk::No;
+        if keep {
+            if self.tray.hides() {
+                self.tray.hide(ctx);
+            }
+        } else {
+            self.tray.quitting = true;
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+
     pub(in crate::gui) fn tray_controls(
         &mut self,
         ctx: &egui::Context,
@@ -343,15 +465,14 @@ impl AnalyzerApp {
                 || self.settings_keep_running_in_tray != tx.borrow().is_some()
         }) {
             self.tray.last_view = Some(Instant::now());
+            if self.settings_keep_running_in_tray != views.borrow().is_some() {
+                // Turned on or off: the desktop is asked again.
+                self.tray.answered.store(false, Ordering::Release);
+            }
             let next = self.settings_keep_running_in_tray.then(|| View {
                 state: self.tray_snapshot(client),
-                tablet: self
-                    .control
-                    .shared
-                    .linux
-                    .as_ref()
-                    .is_some_and(|host| host.input.tablet_allowed()),
                 language: crate::i18n::active(),
+                device: crate::i18n::window_device(),
             });
             views.send_if_modified(|value| {
                 if *value == next {
@@ -368,7 +489,40 @@ impl AnalyzerApp {
             .as_ref()
             .and_then(|s| s.recv(&mut message).ok())
             .and_then(|len| message[..len].strip_prefix(b"show"));
-        if raised.is_some() || self.tray.hidden.get() && !self.tray.available() {
+        let mut recover = self.tray.hidden.get() && !self.tray.available();
+        if self.tray.wayland {
+            let offer = self.tray.offer.take();
+            let restored = ctx.input(|input| {
+                let view = input.viewport();
+                view.minimized == Some(false) || view.focused == Some(true)
+            });
+            if restored && (self.tray.restoring.get().is_some() || recover || offer.is_some()) {
+                self.tray.restoring.set(None);
+                self.tray.hidden.set(false);
+                recover = false;
+            } else if let Some(mut offer) = offer {
+                if let Ok(token) = offer.try_recv() {
+                    activation::activate(frame, &token);
+                    ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
+                        egui::UserAttentionType::Informational,
+                    ));
+                }
+                self.tray.offer.set(Some(offer));
+                recover = false;
+            } else if let Some(start) = self.tray.restoring.get() {
+                // Give the compositor time to process the activation token.
+                // Do not repeatedly steal focus from an intervening window.
+                let elapsed = start.elapsed();
+                if elapsed < Duration::from_secs(2) {
+                    ctx.request_repaint_after(Duration::from_secs(2) - elapsed);
+                } else {
+                    self.tray.restoring.set(None);
+                    self.tray.offer.set(Some(activation::offer(ctx)));
+                }
+                recover = false;
+            }
+        }
+        if raised.is_some() || recover {
             self.sign_in = None;
             self.tray.open(ctx);
             if let Some(token) = raised.and_then(|bytes| std::str::from_utf8(bytes).ok()) {
@@ -386,7 +540,9 @@ impl AnalyzerApp {
                 self.persist_settings();
             }
             self.sign_in = None;
-            if matches!(action.event, TrayAction::Open | TrayAction::Quit) {
+            let blocked = matches!(action.event,
+                TrayAction::Mode(mode) if self.linux_blocks(Way::Mode(mode)));
+            if blocked || matches!(action.event, TrayAction::Open | TrayAction::Quit) {
                 if let Some(token) = action.token {
                     activation::activate(frame, &token);
                 }
@@ -399,16 +555,11 @@ impl AnalyzerApp {
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
                 TrayAction::Mode(mode) => {
-                    if mode != ScreenMode::Tablet
-                        || self
-                            .control
-                            .shared
-                            .linux
-                            .as_ref()
-                            .is_some_and(|h| h.input.tablet_allowed())
-                    {
-                        self.choose_in_tray(mode);
+                    // Settings opens and says what the mode needs.
+                    if blocked {
+                        self.tray.open(ctx);
                     }
+                    self.choose_in_tray(mode);
                 }
                 TrayAction::Disconnect => self.control.shared.disconnect_ipad(),
                 TrayAction::StopCamera => {
@@ -432,6 +583,148 @@ mod tests {
         assert!(!tray.hidden.get());
         assert!(!tray.sign_in_command(Some(Command::Minimise)));
         assert_ne!(icon(false)[0].data, icon(true)[0].data);
+    }
+    #[test]
+    fn closing_quits_is_said_only_once_the_desktop_answered_without_a_tray() {
+        let tray = Tray::default();
+        // Just turned on: the desktop hasn't answered yet.
+        assert!(!tray.missing());
+        tray.answered.store(true, Ordering::Release);
+        assert!(tray.missing());
+        // The icon registered later, for example after an extension was added.
+        tray.available.store(true, Ordering::Release);
+        assert!(!tray.missing());
+        // It went away again.
+        tray.available.store(false, Ordering::Release);
+        assert!(tray.missing());
+    }
+    fn item(
+        now: crate::gui::tray::menu::Now,
+        language: crate::i18n::Lang,
+        device: crate::i18n::Device,
+    ) -> Item {
+        Item {
+            view: View {
+                state: TraySnapshot {
+                    now,
+                    device: "iPad".into(),
+                    mode: Some(crate::gui::ScreenMode::Mirror),
+                    camera: None,
+                },
+                language,
+                device,
+            },
+            events: mpsc::channel().0,
+            available: Arc::default(),
+            ctx: egui::Context::default(),
+        }
+    }
+    fn labels(item: &Item) -> Vec<String> {
+        ksni::Tray::menu(item)
+            .into_iter()
+            .filter_map(|entry| match entry {
+                MenuItem::Standard(entry) => Some(entry.label),
+                _ => None,
+            })
+            .collect()
+    }
+    #[test]
+    fn the_first_close_says_where_the_window_goes_before_it_hides() {
+        // No tray, or Quit in it: the close quits.
+        assert_eq!(on_close(false, false), OnClose::Quit);
+        assert_eq!(on_close(false, true), OnClose::Quit);
+        // Never used: the window says it first, whether or not the desktop
+        // shows notifications.
+        assert_eq!(on_close(true, false), OnClose::Tell);
+        // Once seen, or the icon used, it just hides.
+        assert_eq!(on_close(true, true), OnClose::Hide);
+    }
+    /// ksni asks on a worker thread, whose own language is English.
+    #[test]
+    fn the_menu_and_tooltip_are_in_the_windows_language() {
+        use crate::gui::tray::menu::Now;
+        use crate::i18n::{about_device, text_in, Device, Lang};
+        assert_eq!(crate::i18n::active(), Lang::En);
+        for lang in Lang::ALL {
+            let item = item(Now::Connected(true), lang, Device::Ipad);
+            let shown = labels(&item);
+            let chosen = text_in(lang, "{name} (chosen)", &[])
+                .replace("{name}", &text_in(lang, "Mirror", &[]));
+            for key in [
+                "USB cable",
+                "Second screen",
+                "Graphics tablet",
+                "Open",
+                "Disconnect",
+                "Quit",
+            ] {
+                let text = text_in(lang, key, &[]);
+                assert!(
+                    shown.contains(&text),
+                    "{}: {text:?} in {shown:?}",
+                    lang.code()
+                );
+            }
+            assert!(shown.contains(&chosen), "{}: {shown:?}", lang.code());
+            if lang != Lang::En {
+                assert!(!shown.contains(&"Quit".to_string()), "{}", lang.code());
+            }
+            let tip = ksni::Tray::tool_tip(&item).description;
+            let usb = text_in(lang, "USB cable", &[]);
+            let escaped = gio::glib::markup_escape_text(&usb).to_string();
+            assert!(tip.contains(&escaped), "{}: {tip}", lang.code());
+            // Waiting for an iPhone, it is about an iPhone.
+            let ready = "Open EternalMonitor on your iPad. It connects by itself.";
+            let iphone = item_note(lang, Device::Iphone);
+            assert_eq!(
+                iphone,
+                about_device(Device::Iphone, || text_in(lang, ready, &[])),
+                "{}",
+                lang.code()
+            );
+            assert_ne!(iphone, text_in(lang, ready, &[]), "{}", lang.code());
+        }
+        // The worker's own language is left as it was.
+        assert_eq!(crate::i18n::active(), Lang::En);
+    }
+    fn item_note(lang: crate::i18n::Lang, device: crate::i18n::Device) -> String {
+        let item = item(crate::gui::tray::menu::Now::Ready, lang, device);
+        labels(&item).swap_remove(1)
+    }
+    #[test]
+    fn a_second_screen_that_stopped_is_said_in_the_menu() {
+        use crate::gui::tray::menu::Now;
+        use crate::i18n::{Device, Lang};
+        let item = item(Now::Stopped, Lang::En, Device::Ipad);
+        let shown = labels(&item);
+        assert!(
+            shown.contains(&"Screen sharing stopped".to_string()),
+            "{shown:?}"
+        );
+        assert!(
+            !shown.iter().any(|label| label.contains("Mirroring")),
+            "{shown:?}"
+        );
+        assert_eq!(ksni::Tray::status(&item), ksni::Status::NeedsAttention);
+    }
+    #[test]
+    fn every_mode_in_the_menu_can_be_clicked() {
+        use crate::gui::tray::menu::Now;
+        use crate::i18n::{Device, Lang};
+        let item = item(Now::Connected(false), Lang::En, Device::Ipad);
+        let clickable: Vec<_> = ksni::Tray::menu(&item)
+            .into_iter()
+            .filter_map(|entry| match entry {
+                MenuItem::Standard(entry) if entry.enabled => Some(entry.label),
+                _ => None,
+            })
+            .collect();
+        for mode in [Button::Second, Button::Tablet] {
+            assert!(
+                clickable.contains(&mode.caption().to_string()),
+                "{clickable:?}"
+            );
+        }
     }
     #[test]
     fn a_second_launch_can_raise_only_that_installation() {

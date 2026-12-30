@@ -510,6 +510,21 @@ pub(crate) fn with_window_language<T>(render: impl FnOnce() -> T) -> T {
     text
 }
 
+/// Text that another thread shows for the window, such as the Linux tray's
+/// menu: in `lang` and about `device`, as the window would draw it. That
+/// thread's own language and device are kept.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn as_the_window<T>(lang: Lang, device: Device, render: impl FnOnce() -> T) -> T {
+    let before = (
+        ACTIVE.with(|value| value.replace(lang)),
+        DEVICE.with(|value| value.replace(device)),
+    );
+    let text = render();
+    ACTIVE.with(|value| value.set(before.0));
+    DEVICE.with(|value| value.set(before.1));
+    text
+}
+
 /// Draws in `lang` from now on. Its fonts must already be installed.
 pub fn activate(lang: Lang) {
     ACTIVE.with(|active| active.set(lang));

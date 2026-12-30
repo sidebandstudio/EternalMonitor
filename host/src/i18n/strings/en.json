@@ -1456,5 +1456,15 @@
   "Copy command": "Copy command",
   "The rule follows the IP address. Your router may give it to a different device later.": "The rule follows the IP address. Your router may give it to a different device later.",
   "Original UDP port": "Original UDP port",
-  "Enter a port number from 1 to 65535.": "Enter a port number from 1 to 65535."
+  "Enter a port number from 1 to 65535.": "Enter a port number from 1 to 65535.",
+  "Turn on Deck below to use it.": "Turn on Deck below to use it.",
+  "Graphics tablet needs /dev/uinput on Wayland. Allow access for your user and reopen EternalMonitor.": "Graphics tablet needs /dev/uinput on Wayland. Allow access for your user and reopen EternalMonitor.",
+  "Turn on Touch, mouse and keyboard below to use Graphics tablet.": "Turn on Touch, mouse and keyboard below to use Graphics tablet.",
+  "Switch to Mirror to choose a screen.": "Switch to Mirror to choose a screen.",
+  "Connect your device to choose a screen.": "Connect your device to choose a screen.",
+  "Your desktop has no system tray right now, so closing the window quits EternalMonitor.": "Your desktop has no system tray right now, so closing the window quits EternalMonitor.",
+  "Your iPad stays connected. Click the EternalMonitor icon in the system tray to come back.": "Your iPad stays connected. Click the EternalMonitor icon in the system tray to come back.",
+  "Click the EternalMonitor icon in the system tray to come back.": "Click the EternalMonitor icon in the system tray to come back.",
+  "Your iPad shows no picture until you try again.": "Your iPad shows no picture until you try again.",
+  "Turn it on in Settings first": "Turn it on in Settings first"
 }

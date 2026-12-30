@@ -36,6 +36,7 @@ pub(super) fn open_settings(page: &'static str) {
 }
 
 use super::{
+    home::Way,
     icons::Icon,
     theme::*,
     widgets::{self, Tone},
@@ -45,6 +46,19 @@ use crate::{capture::linux, i18n::tr};
 use eframe::egui::{self, Ui};
 use std::sync::atomic::Ordering;
 
+/// What Desktop access needs for a choice it doesn't allow yet: Deck's own
+/// switch, or for Graphics tablet the input switch, unless Wayland also needs
+/// /dev/uinput, which no switch here can give.
+fn blocked_note(deck: bool, needs_uinput: bool) -> &'static str {
+    if deck {
+        tr("Turn on Deck below to use it.")
+    } else if needs_uinput {
+        tr("Graphics tablet needs /dev/uinput on Wayland. Allow access for your user and reopen EternalMonitor.")
+    } else {
+        tr("Turn on Touch, mouse and keyboard below to use Graphics tablet.")
+    }
+}
+
 fn switch(ui: &mut Ui, label: &str, details: &str, enabled: &mut bool) {
     widgets::setting_row(ui, label, details, 64., |ui| {
         widgets::toggle(ui, enabled, label);
@@ -52,6 +66,30 @@ fn switch(ui: &mut Ui, label: &str, details: &str, enabled: &mut bool) {
 }
 
 impl AnalyzerApp {
+    /// Desktop access doesn't allow this choice yet.
+    pub(super) fn linux_blocks(&self, way: Way) -> bool {
+        let Some(host) = &self.control.shared.linux else {
+            return false;
+        };
+        match way {
+            Way::Mode(ScreenMode::Tablet) => !host.input.tablet_allowed(),
+            Way::Deck => !host.permissions().deck,
+            Way::Mode(_) => false,
+        }
+    }
+
+    /// This host can give the buttons, and Deck waits for desktop access.
+    /// Until it is on, no device hears that Deck is there and none can ask
+    /// for it: the home page shows where to turn it on.
+    pub(super) fn linux_deck_waits_for_access(&self) -> bool {
+        self.control
+            .shared
+            .linux
+            .as_ref()
+            .is_some_and(|host| host.options.deck && !host.permissions().deck)
+            && self.control.shared.session.lock().can_set_up_deck()
+    }
+
     fn access_rows(&mut self, ui: &mut Ui) {
         let Some(host) = &self.control.shared.linux else {
             return;
@@ -157,6 +195,12 @@ impl AnalyzerApp {
 
     pub(super) fn linux_settings(&mut self, ui: &mut Ui) {
         let before = self.linux_access;
+        // Said until the choice is allowed.
+        self.linux_blocked = self.linux_blocked.filter(|way| self.linux_blocks(*way));
+        if let Some((way, host)) = self.linux_blocked.zip(self.control.shared.linux.as_ref()) {
+            let needs_uinput = linux::wayland() && !host.options.pen;
+            widgets::row_note(ui, blocked_note(way == Way::Deck, needs_uinput), WARNING);
+        }
         self.access_rows(ui);
         if self.control.shared.session.lock().session_id().is_some() {
             widgets::row_note(
@@ -304,5 +348,27 @@ impl AnalyzerApp {
                     },
                 );
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::blocked_note;
+
+    /// A blocked card or tray choice is never sent to Settings unexplained,
+    /// and only names a switch that can allow it.
+    #[test]
+    fn each_blocked_choice_says_what_allows_it() {
+        let tablet = blocked_note(false, false);
+        let uinput = blocked_note(false, true);
+        assert!(tablet.contains("Touch, mouse and keyboard"), "{tablet}");
+        assert!(
+            uinput.contains("/dev/uinput") && !uinput.contains("Turn on"),
+            "{uinput}"
+        );
+        for needs_uinput in [false, true] {
+            let deck = blocked_note(true, needs_uinput);
+            assert!(deck.contains("Deck") && !deck.contains("uinput"), "{deck}");
+        }
     }
 }

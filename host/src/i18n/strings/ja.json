@@ -1456,5 +1456,15 @@
   "Copy command": "コマンドをコピー",
   "The rule follows the IP address. Your router may give it to a different device later.": "ルールはIPアドレスに適用されます。後でルーターが同じアドレスを別のデバイスに割り当てることがあります。",
   "Original UDP port": "元のUDPポート",
-  "Enter a port number from 1 to 65535.": "1〜65535のポート番号を入力してください。"
+  "Enter a port number from 1 to 65535.": "1〜65535のポート番号を入力してください。",
+  "Turn on Deck below to use it.": "使うには、下の Deck をオンにしてください。",
+  "Graphics tablet needs /dev/uinput on Wayland. Allow access for your user and reopen EternalMonitor.": "Wayland でペンタブレットを使うには /dev/uinput が必要です。ユーザーにアクセス権を付与して EternalMonitor を開き直してください。",
+  "Turn on Touch, mouse and keyboard below to use Graphics tablet.": "ペンタブレットを使うには、下の「タッチ、マウス、キーボード」をオンにしてください。",
+  "Switch to Mirror to choose a screen.": "画面を選ぶには、ミラーリングに切り替えてください。",
+  "Connect your device to choose a screen.": "画面を選ぶには、デバイスを接続してください。",
+  "Your desktop has no system tray right now, so closing the window quits EternalMonitor.": "現在デスクトップにシステムトレイがないため、ウインドウを閉じると EternalMonitor は終了します。",
+  "Your iPad stays connected. Click the EternalMonitor icon in the system tray to come back.": "iPadは接続されたままです。戻るには、システムトレイにあるEternalMonitorのアイコンをクリックします。",
+  "Click the EternalMonitor icon in the system tray to come back.": "戻るには、システムトレイにあるEternalMonitorのアイコンをクリックします。",
+  "Your iPad shows no picture until you try again.": "再試行するまで、iPadには映像が表示されません。",
+  "Turn it on in Settings first": "先に設定でオンにしてください"
 }

@@ -641,3 +641,24 @@ fn linux_prefers_message_locales_and_strips_encoding_and_modifiers() {
     assert_eq!(choose(&[("LC_ALL", "C"), ("LANGUAGE", "pt_BR")]), Lang::En);
     assert_eq!(choose(&[("LC_ALL", ""), ("LANG", "ko_KR.UTF-8")]), Lang::Ko);
 }
+
+/// The Linux tray draws on a worker thread: it says what the window would, in
+/// its language and about its device, and leaves the thread's own as they were.
+#[test]
+fn another_thread_can_say_what_the_window_says() {
+    let ready = "Ready for your iPad";
+    assert_eq!(active(), Lang::En);
+    for lang in Lang::ALL {
+        let said = as_the_window(lang, Device::Iphone, || tr(ready));
+        let expected = about_device(Device::Iphone, || {
+            activate(lang);
+            let text = tr(ready);
+            activate(Lang::En);
+            text
+        });
+        assert_eq!(said, expected, "{}", lang.code());
+        assert!(said.contains("iPhone"), "{}: {said}", lang.code());
+        assert_eq!(active(), Lang::En);
+        assert_eq!(tr(ready), ready);
+    }
+}

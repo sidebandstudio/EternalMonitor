@@ -1302,8 +1302,13 @@ impl V3Host {
                             // It may have been the last one.
                             self.next_expire_check = now;
                         }
+                        #[cfg(target_os = "linux")]
+                        let offered_deck = hello.feature_caps & FEATURE_DECK != 0
+                            && self.creds.snapshot.rights(&dev_id) & RIGHT_CONTROLS != 0;
                         let hello = self.permitted(&dev_id, hello);
                         actions.merge(session.begin_v3(peer, session_id, &hello, config, now));
+                        #[cfg(target_os = "linux")]
+                        session.remember_deck_offer(session_id, offered_deck);
                         // The session it replaced in this pass is not a lost
                         // client: the stream goes on, to the new session, and
                         // `new_target` lets go of what the old one held.

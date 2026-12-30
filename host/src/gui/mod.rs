@@ -655,6 +655,9 @@ pub struct AnalyzerApp {
     startup_trim_at: Option<Instant>,
     #[cfg(target_os = "linux")]
     linux_access: crate::capture::linux::Access,
+    /// A choice that waits for desktop access, which Settings explains.
+    #[cfg(target_os = "linux")]
+    linux_blocked: Option<home::Way>,
     #[cfg(target_os = "linux")]
     linux_graphics_card: Option<String>,
     #[cfg(target_os = "linux")]
@@ -815,6 +818,8 @@ impl AnalyzerApp {
         let mut app = Self {
             #[cfg(target_os = "linux")]
             linux_access: persisted.linux_access.unwrap_or_default(),
+            #[cfg(target_os = "linux")]
+            linux_blocked: None,
             #[cfg(target_os = "linux")]
             linux_graphics_card: persisted.linux_graphics_card.clone(),
             #[cfg(target_os = "linux")]

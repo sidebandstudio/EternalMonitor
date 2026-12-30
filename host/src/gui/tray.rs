@@ -135,7 +135,13 @@ impl super::AnalyzerApp {
         let now = if client.info.is_some() {
             let shown = client.viewer().is_some();
             if shown && mode == ScreenMode::Second && self.second_screen_problem().is_some() {
-                Now::Fallback
+                // As the home page says it.
+                let (mirrors, _) = super::home::after_second_screen_failed(self.platform);
+                if mirrors {
+                    Now::Fallback
+                } else {
+                    Now::Stopped
+                }
             } else if StreamState::of(&stats, client) == StreamState::Paused {
                 Now::Paused
             } else {

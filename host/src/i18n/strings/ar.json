@@ -1456,5 +1456,15 @@
   "Copy command": "نسخ الأمر",
   "The rule follows the IP address. Your router may give it to a different device later.": "تنطبق القاعدة على عنوان IP. قد يعيّن الموجّه هذا العنوان لجهاز آخر لاحقًا.",
   "Original UDP port": "منفذ UDP الأصلي",
-  "Enter a port number from 1 to 65535.": "أدخل رقم منفذ من 1 إلى 65535."
+  "Enter a port number from 1 to 65535.": "أدخل رقم منفذ من 1 إلى 65535.",
+  "Turn on Deck below to use it.": "شغّل Deck أدناه لاستخدامه.",
+  "Graphics tablet needs /dev/uinput on Wayland. Allow access for your user and reopen EternalMonitor.": "يحتاج لوح الرسم إلى /dev/uinput على Wayland. امنح حسابك إذن الوصول وأعد فتح EternalMonitor.",
+  "Turn on Touch, mouse and keyboard below to use Graphics tablet.": "شغّل «اللمس والماوس ولوحة المفاتيح» أدناه لاستخدام لوح الرسم.",
+  "Switch to Mirror to choose a screen.": "انتقل إلى انعكاس الشاشة لاختيار شاشة.",
+  "Connect your device to choose a screen.": "وصّل جهازك لاختيار شاشة.",
+  "Your desktop has no system tray right now, so closing the window quits EternalMonitor.": "لا تتوفر منطقة الإعلام في سطح المكتب حاليًا، لذا يؤدي إغلاق النافذة إلى إنهاء EternalMonitor.",
+  "Your iPad stays connected. Click the EternalMonitor icon in the system tray to come back.": "يبقى iPad متصلًا. للعودة، انقر على أيقونة EternalMonitor في منطقة الإعلام.",
+  "Click the EternalMonitor icon in the system tray to come back.": "للعودة، انقر على أيقونة EternalMonitor في منطقة الإعلام.",
+  "Your iPad shows no picture until you try again.": "لا يعرض iPad أي صورة حتى تعيد المحاولة.",
+  "Turn it on in Settings first": "شغّله من الإعدادات أولًا"
 }

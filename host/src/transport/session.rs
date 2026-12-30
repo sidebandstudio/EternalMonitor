@@ -506,6 +506,9 @@ struct ActiveSession {
     auth_token: [u8; 16],
     /// See [`crate::pairing::Grant::paired`].
     paired: bool,
+    /// Presentation only. Never used to authorize a Deck message.
+    #[cfg(target_os = "linux")]
+    offered_deck: bool,
     /// The token of this computer when it connected. With another one, it is
     /// no longer paired.
     paired_with: [u8; 16],
@@ -1046,6 +1049,8 @@ impl Session {
             ack: Vec::new(),
             auth_token: [0; 16],
             paired: false,
+            #[cfg(target_os = "linux")]
+            offered_deck: hello.feature_caps & FEATURE_DECK != 0,
             paired_with: [0; 16],
             peer: source,
             media_port: source.addr.and_then(|addr| {
@@ -2025,6 +2030,22 @@ impl Session {
             .as_ref()
             .filter(|session| session.has_deck())
             .map(|session| session.session_id)
+    }
+
+    /// Keep the device's request separate from negotiated capabilities,
+    /// which intentionally omit Deck until Desktop access permits it.
+    #[cfg(target_os = "linux")]
+    pub(super) fn remember_deck_offer(&mut self, id: u32, offered: bool) {
+        if let Some(active) = self.active.as_mut().filter(|s| s.session_id == id && s.v3) {
+            active.offered_deck = offered;
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn can_set_up_deck(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|s| s.paired && s.offered_deck)
     }
 
     #[cfg(target_os = "linux")]
@@ -6191,6 +6212,8 @@ mod tests {
             let case = format!("{required} {peer:?} {token:?} {asks}");
             assert_eq!(ack.host_caps & HOSTCAP_DECK != 0, has, "{case}");
             assert_eq!(session.deck_session().is_some(), has, "{case}");
+            #[cfg(target_os = "linux")]
+            assert_eq!(session.can_set_up_deck(), has, "{case}");
             let said = ControlMessage::Talk(Talk::default());
             let heard = session.handle_control(peer, ack.session_id, said, &config, now);
             assert_eq!(heard.talk.is_some(), has, "{case}");

@@ -36,6 +36,10 @@ use parking_lot::Mutex;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
+/// Recognized by the window so the next step is shown in its language.
+pub(crate) const CHOOSE_KDE_VIRTUAL: &str =
+    "Select New Virtual Output in KDE's sharing dialog for Second Screen.";
+
 /// Hold an exclusive lock across generations and restrict access to the
 /// directory before a log or pairing code can land in it.
 pub fn lock_settings(raise: bool, restart: bool) -> std::io::Result<Option<std::fs::File>> {

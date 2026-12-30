@@ -346,7 +346,8 @@ impl AnalyzerApp {
         #[cfg(target_os = "linux")]
         if self.platform == Platform::Linux && crate::capture::linux::wayland() {
             let mut choose = false;
-            let live = self.control.shared.client_connected()
+            let presence = self.control.shared.presence();
+            let live = matches!(presence, crate::control::Presence::Watching { .. })
                 && self.screen_mode() == super::ScreenMode::Mirror;
             widgets::setting_row(
                 ui,
@@ -360,6 +361,9 @@ impl AnalyzerApp {
                     });
                 },
             );
+            if let Some(why) = wayland_choose_note(presence, live) {
+                widgets::row_note(ui, why, TEXT_MUTED);
+            }
             if choose {
                 self.restart_stream();
             }
@@ -1512,4 +1516,19 @@ pub(super) fn drawing_status_lines(status: &renderer::Status, saved: WindowDrawi
         });
     }
     lines
+}
+
+/// Why Choose… for the Wayland monitor can't be used yet. A device that shows
+/// only its buttons is connected: it switches to Mirror, as one that shows
+/// another mode does.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn wayland_choose_note(
+    presence: crate::control::Presence,
+    live: bool,
+) -> Option<&'static str> {
+    match presence {
+        _ if live => None,
+        crate::control::Presence::Nobody => Some(tr("Connect your device to choose a screen.")),
+        _ => Some(tr("Switch to Mirror to choose a screen.")),
+    }
 }

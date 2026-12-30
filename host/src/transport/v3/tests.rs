@@ -3605,6 +3605,26 @@ fn has_buttons(pad: &Pad) -> bool {
     says(pad, HOSTCAP_DECK)
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn desktop_access_help_requires_an_eligible_device_and_never_grants_buttons() {
+    for (device, caps, eligible) in [
+        (0x21, FEATURE_DECK, true),
+        (0x21, 0, false),
+        (0xB1, FEATURE_DECK, false),
+    ] {
+        let mut rig = Rig::new(&world(&[(device, 3, None, true, 0)]));
+        rig.host.creds.deck_enabled = false;
+        rig.host.creds.allowed_rights = RIGHT_SCREEN;
+        let mut pad = Pad::with_features(50_000, caps);
+        connect(&mut rig, &mut pad, device);
+        assert!(pad.live().is_some());
+        assert!(!has_buttons(&pad));
+        assert_eq!(rig.session.deck_session(), None);
+        assert_eq!(rig.session.can_set_up_deck(), eligible);
+    }
+}
+
 #[test]
 fn a_device_that_may_only_show_the_screen_has_no_buttons() {
     let mut rig = Rig::new(&world(&[(0xB1, 3, None, true, 0)]));
