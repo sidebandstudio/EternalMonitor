@@ -692,7 +692,7 @@ mod tests {
                 &[(true, 1); 2]
             };
             assert_eq!(*windows.asked.borrow(), asked, "{renames}");
-            assert_eq!(own(&shared), Some((None, NOTED)).filter(|_| !renames));
+            assert_eq!(own(&shared), (!renames).then_some((None, NOTED)));
         }
     }
 }
