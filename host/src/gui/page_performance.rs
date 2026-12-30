@@ -27,7 +27,11 @@ impl AnalyzerApp {
         let copied = self.recently_copied(Copied::Logs);
         page_header(
             ui,
-            crate::i18n::tr("Performance"),
+            if cfg!(windows) {
+                tr("Live performance")
+            } else {
+                crate::i18n::tr("Performance")
+            },
             if self.tablet_mode() {
                 tr("Graphics tablet sends input only. Video and audio are off.")
             } else {
@@ -61,6 +65,8 @@ impl AnalyzerApp {
             }
         }
 
+        #[cfg(windows)]
+        self.monitor_panel(ui, snap, client);
         let tablet = self.tablet_mode();
         let quality = self
             .quality

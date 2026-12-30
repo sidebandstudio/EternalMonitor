@@ -1408,5 +1408,14 @@
   "Let this browser control this PC": "इस ब्राउज़र को इस पीसी को नियंत्रित करने दें",
   "Let this browser control this Mac": "इस ब्राउज़र को इस Mac को नियंत्रित करने दें",
   "Can control": "नियंत्रण की अनुमति है",
-  "Watch only": "सिर्फ़ देखें"
+  "Watch only": "सिर्फ़ देखें",
+  "Live performance": "लाइव प्रदर्शन",
+  "Diagnostics": "डायग्नोस्टिक्स",
+  "Run diagnostics": "जाँच शुरू करें",
+  "Front camera": "सामने का कैमरा",
+  "Rear camera": "पीछे का कैमरा",
+  "Checks the stream for two seconds without starting the camera.": "कैमरा चालू किए बिना दो सेकंड तक स्ट्रीम की जाँच करता है।",
+  "No new frames. Move a window and check again.": "नए फ़्रेम नहीं मिले। विंडो को खिसकाकर फिर से जाँचें।",
+  "Software encoding in use. Check your graphics driver.": "सॉफ़्टवेयर एन्कोडिंग चालू है। ग्राफ़िक्स ड्राइवर की जाँच करें।",
+  "No device names, addresses or pairing codes.": "डिवाइस के नाम, पते और पेयरिंग कोड शामिल नहीं हैं।"
 }

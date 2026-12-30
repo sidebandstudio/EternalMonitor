@@ -1408,5 +1408,14 @@
   "Let this browser control this PC": "السماح لهذا المتصفح بالتحكم في هذا الكمبيوتر",
   "Let this browser control this Mac": "السماح لهذا المتصفح بالتحكم في جهاز Mac هذا",
   "Can control": "يمكنه التحكم",
-  "Watch only": "المشاهدة فقط"
+  "Watch only": "المشاهدة فقط",
+  "Live performance": "الأداء المباشر",
+  "Diagnostics": "التشخيص",
+  "Run diagnostics": "بدء التشخيص",
+  "Front camera": "الكاميرا الأمامية",
+  "Rear camera": "الكاميرا الخلفية",
+  "Checks the stream for two seconds without starting the camera.": "يفحص البث لمدة ثانيتين دون تشغيل الكاميرا.",
+  "No new frames. Move a window and check again.": "لا توجد إطارات جديدة. حرّك نافذة وأعد الفحص.",
+  "Software encoding in use. Check your graphics driver.": "الترميز البرمجي قيد الاستخدام. تحقق من برنامج تشغيل الرسومات.",
+  "No device names, addresses or pairing codes.": "لا يتضمن أسماء الأجهزة أو العناوين أو رموز الاقتران."
 }

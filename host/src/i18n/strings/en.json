@@ -1408,5 +1408,14 @@
   "Let this browser control this PC": "Let this browser control this PC",
   "Let this browser control this Mac": "Let this browser control this Mac",
   "Can control": "Can control",
-  "Watch only": "Watch only"
+  "Watch only": "Watch only",
+  "Live performance": "Live performance",
+  "Diagnostics": "Diagnostics",
+  "Run diagnostics": "Run diagnostics",
+  "Front camera": "Front camera",
+  "Rear camera": "Rear camera",
+  "Checks the stream for two seconds without starting the camera.": "Checks the stream for two seconds without starting the camera.",
+  "No new frames. Move a window and check again.": "No new frames. Move a window and check again.",
+  "Software encoding in use. Check your graphics driver.": "Software encoding in use. Check your graphics driver.",
+  "No device names, addresses or pairing codes.": "No device names, addresses or pairing codes."
 }

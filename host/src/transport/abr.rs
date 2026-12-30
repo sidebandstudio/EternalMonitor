@@ -196,6 +196,9 @@ pub struct AbrController {
     current_bps: u32,
     last_change: Option<(Instant, bool)>, // (when, was_downgrade)
     clean_since: Option<Instant>,
+    // Before the first change only. A busy, consistently clear LAN can try
+    // one higher rung early, without relaxing normal recovery after loss.
+    fast_since: Option<Instant>,
     last_report_at: Option<Instant>,
     prev_cumulative: Option<ReceiverReport>,
     send_jitter: SendJitter,
@@ -249,6 +252,7 @@ impl AbrController {
             current_bps: start,
             last_change: None,
             clean_since: None,
+            fast_since: None,
             last_report_at: None,
             prev_cumulative: None,
             send_jitter: SendJitter::default(),
@@ -542,6 +546,8 @@ impl AbrController {
             return unchanged;
         }
         self.note_probe_held(now);
+        // An early return (including an idle interval) breaks the fast run.
+        let fast_since = self.fast_since.take();
 
         // The iPad resets its counters on an epoch change or sequence wrap.
         let prev = self.prev_cumulative.filter(|prev| {
@@ -759,7 +765,27 @@ impl AbrController {
                 Some((when, _)) => now.duration_since(when) >= self.up_cooldown(),
                 None => true,
             };
-            let clean = now.duration_since(clean_since) >= CLEAN_WINDOW;
+            if wifi
+                && self.last_change.is_none()
+                && !self.encoder_reopens
+                && !stale
+                && prev.is_some()
+                && (1..=120).contains(&report.rtt_ms_x10)
+                && report.jitter_us <= JITTER_CLEAN_MARGIN_US
+                && report.assembler_depth <= 1
+                && report.decode_depth <= 1
+                && self.waiting < WAITS
+                && frames_sent >= 6
+                && delta_received >= 64
+                && delta_lost == 0
+                && delta_repaired == 0
+            {
+                self.fast_since = Some(fast_since.unwrap_or(now));
+            }
+            let clean = now.duration_since(clean_since) >= CLEAN_WINDOW
+                || self
+                    .fast_since
+                    .is_some_and(|start| now.duration_since(start) >= Duration::from_secs(6));
             let next =
                 (clean && up_cooldown_over).then(|| step(self.current_bps, 1, self.ceiling_bps));
             let back = self.after_hiccup(clean_since, now);
@@ -818,6 +844,7 @@ impl AbrController {
         self.trouble = None;
         self.went_back = None;
         self.clean_since = None;
+        self.fast_since = None;
         self.prev_tunnel_drops = tunnel_drops;
         self.tunnel_drop_history = 0;
         let usb = tunnel_drops.is_some();
@@ -841,6 +868,7 @@ impl AbrController {
             return unchanged;
         }
         self.clean_since = None;
+        self.fast_since = None;
         if matches!(
             self.last_change,
             Some((when, true)) if now.duration_since(when) < DOWN_COOLDOWN
@@ -904,6 +932,51 @@ mod tests {
             frags_lost: lost,
             assembler_depth: depth,
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn clear_busy_lan_can_try_just_one_early_rung() {
+        for case in 0..10 {
+            let mut abr = AbrController::new(30_000_000, true);
+            abr.encoder_reopens(case == 1);
+            let start = Instant::now();
+            for i in 0..=26 {
+                let mut sample = report(500 * (i + 1), 0, 0);
+                sample.rtt_ms_x10 = match case {
+                    2 => 0,
+                    3 => 121,
+                    _ => 45,
+                };
+                if case == 4 {
+                    sample.jitter_us = 5_001;
+                }
+                if case == 5 {
+                    sample.decode_depth = 2;
+                }
+                if case == 6 && i % 8 == 0 {
+                    abr.new_session(None);
+                }
+                if case == 7 {
+                    sample.frags_repaired = i / 5;
+                }
+                let sent = if case == 8 { 1 } else { SENT };
+                let result = abr.on_report(
+                    &sample,
+                    (case == 9).then_some(0),
+                    sent,
+                    start + Duration::from_millis(500 * u64::from(i)),
+                );
+                assert_eq!(
+                    result.changed,
+                    case == 0 && i == 13,
+                    "case {case}, sample {i}"
+                );
+            }
+            assert_eq!(
+                abr.current_bps(),
+                if case == 0 { 20_000_000 } else { 15_000_000 }
+            );
         }
     }
 

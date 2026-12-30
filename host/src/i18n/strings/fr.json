@@ -1408,5 +1408,14 @@
   "Let this browser control this PC": "Autoriser ce navigateur à contrôler ce PC",
   "Let this browser control this Mac": "Autoriser ce navigateur à contrôler ce Mac",
   "Can control": "Contrôle autorisé",
-  "Watch only": "Affichage seul"
+  "Watch only": "Affichage seul",
+  "Live performance": "Performances en direct",
+  "Diagnostics": "Diagnostic",
+  "Run diagnostics": "Lancer le diagnostic",
+  "Front camera": "Caméra avant",
+  "Rear camera": "Caméra arrière",
+  "Checks the stream for two seconds without starting the camera.": "Vérifie le flux pendant deux secondes sans activer la caméra.",
+  "No new frames. Move a window and check again.": "Aucune nouvelle image. Déplacez une fenêtre et réessayez.",
+  "Software encoding in use. Check your graphics driver.": "Encodage logiciel actif. Vérifiez le pilote graphique.",
+  "No device names, addresses or pairing codes.": "Sans noms d’appareils, adresses ni codes de jumelage."
 }

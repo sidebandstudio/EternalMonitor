@@ -1408,5 +1408,14 @@
   "Let this browser control this PC": "このブラウザからこのPCを操作できるようにする",
   "Let this browser control this Mac": "このブラウザからこのMacを操作できるようにする",
   "Can control": "操作可能",
-  "Watch only": "表示のみ"
+  "Watch only": "表示のみ",
+  "Live performance": "リアルタイム性能",
+  "Diagnostics": "診断",
+  "Run diagnostics": "診断を実行",
+  "Front camera": "前面カメラ",
+  "Rear camera": "背面カメラ",
+  "Checks the stream for two seconds without starting the camera.": "カメラを起動せずに配信を2秒間確認します。",
+  "No new frames. Move a window and check again.": "新しいフレームがありません。ウィンドウを動かして再確認してください。",
+  "Software encoding in use. Check your graphics driver.": "ソフトウェアでエンコード中です。グラフィックドライバを確認してください。",
+  "No device names, addresses or pairing codes.": "デバイス名、アドレス、ペアリングコードは含まれません。"
 }
