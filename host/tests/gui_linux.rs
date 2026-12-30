@@ -8,8 +8,12 @@ use egui_kittest::{
     Harness,
 };
 use eternal_host::{
+    arrangement::{MonitorName, Screen},
     capture::linux::{self, Access},
-    control::{GuiControl, SharedControl},
+    control::{
+        CaptureTarget, GuiControl, SharedControl, SupervisorCommand, VddStatus,
+        CAPTURE_VIRTUAL_SENTINEL,
+    },
     gui::{AnalyzerApp, Platform, ScreenMode},
     i18n::Lang,
     settings::SettingsFile,
@@ -26,15 +30,28 @@ const WIDTH: f32 = 760.;
 type Window = Harness<'static, AnalyzerApp>;
 
 fn show(settings: SettingsFile, height: f32) -> Window {
+    window_with_control(settings, height).0
+}
+
+fn window_with_control(
+    settings: SettingsFile,
+    height: f32,
+) -> (
+    Window,
+    SharedControl,
+    std::sync::mpsc::Receiver<SupervisorCommand>,
+) {
     let connected = settings.capture_display.is_some();
     settings.save().unwrap();
     let mut shared = SharedControl::new(9876, 15_000_000);
     linux::install(&mut shared, None, &settings).unwrap();
     if connected {
         shared.pairing.lock().configure(true, gui_stream::TOKEN);
-        *shared.capture_target.lock() = eternal_host::control::CaptureTarget::VirtualExtended;
+        if settings.capture_display.as_deref() == Some(CAPTURE_VIRTUAL_SENTINEL) {
+            *shared.capture_target.lock() = CaptureTarget::VirtualExtended;
+            *shared.vdd_status.lock() = VddStatus::Active;
+        }
         gui_stream::stream_to_an_ipad(&shared);
-        *shared.vdd_status.lock() = eternal_host::control::VddStatus::Active;
     } else {
         let credentials = std::path::PathBuf::from(std::env::var_os("HOME").unwrap())
             .join(format!("keys-{:x}", getrandom::u64().unwrap()));
@@ -44,9 +61,9 @@ fn show(settings: SettingsFile, height: f32) -> Window {
             eternal_credstore::keyring::MemKeyring::flushing(),
         );
     }
-    let (supervisor_tx, _) = std::sync::mpsc::channel();
+    let (supervisor_tx, commands) = std::sync::mpsc::channel();
     let control = GuiControl {
-        shared,
+        shared: shared.clone(),
         supervisor_tx,
     };
     let mut window = Harness::builder()
@@ -55,7 +72,7 @@ fn show(settings: SettingsFile, height: f32) -> Window {
         .with_theme(egui::Theme::Dark)
         .build_eframe(|cc| AnalyzerApp::for_platform(cc, control, Platform::Linux));
     window.run_steps(6);
-    window
+    (window, shared, commands)
 }
 
 fn id(name: &str) -> By<'_> {
@@ -117,6 +134,7 @@ fn permissions_and_full_settings_fit_the_linux_window_in_every_language() {
         nothing_is_covered(&first, WIDTH, "Home");
     }
     exercise_linux_controls(access);
+    exercise_monitor_choice(access);
     // An ordinary X11 pointer can be a tablet without native pressure.
     // Restoring the last mode must also respect a later withdrawal of access.
     for (granted, expected) in [
@@ -255,6 +273,93 @@ fn permissions_and_full_settings_fit_the_linux_window_in_every_language() {
         reset_stats();
     }
     std::fs::remove_dir_all(work).unwrap();
+}
+
+/// X11 can select a RandR output directly. Wayland has to send the
+/// request back through the desktop's screen chooser.
+fn exercise_monitor_choice(access: Access) {
+    let main = Screen {
+        id: (1, 1),
+        ipad: false,
+        left: 0,
+        top: 0,
+        width: 1920,
+        height: 1080,
+    };
+    let second = Screen {
+        id: (1, 2),
+        left: 1920,
+        width: 2560,
+        height: 1440,
+        ..main
+    };
+    let named = |screen: Screen, connector: &str| MonitorName {
+        id: screen.id,
+        device: connector.into(),
+        name: connector.into(),
+        built_in: false,
+    };
+    let connected = || {
+        reset_stats();
+        let (mut h, shared, commands) = window_with_control(
+            SettingsFile {
+                capture_display: Some(String::new()),
+                ..settings("en", Some(access))
+            },
+            3800.,
+        );
+        shared.desk.seen(0, vec![main, second], None);
+        shared
+            .desk
+            .named(vec![named(main, "DP-1"), named(second, "DP-2")]);
+        h.run_steps(6);
+        (h, shared, commands)
+    };
+    {
+        let (mut h, shared, commands) = connected();
+        let button = h.get_by_role_and_label(Role::RadioButton, "DP-2");
+        assert_eq!(
+            button.accesskit_node().data().description(),
+            Some("2560 × 1440")
+        );
+        button.click();
+        h.run_steps(6);
+        assert_eq!(
+            *shared.capture_target.lock(),
+            CaptureTarget::Output("DP-2".into())
+        );
+        let saved = SettingsFile::load();
+        assert_eq!(saved.capture_display.as_deref(), Some("DP-2"));
+        assert_eq!(saved.mirror_display.as_deref(), Some("DP-2"));
+        assert_eq!(saved.tablet_display, None);
+        assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+        shared.desk.seen(0, vec![main], None);
+        shared.desk.named(vec![named(main, "DP-1")]);
+        h.run_steps(6);
+        assert!(commands.try_recv().is_err());
+        assert_eq!(SettingsFile::load().mirror_display.as_deref(), Some("DP-2"));
+        click(&mut h, "Use the main monitor", Role::Button);
+        assert_eq!(*shared.capture_target.lock(), CaptureTarget::PrimaryAuto);
+        assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+        assert_eq!(SettingsFile::load().mirror_display, None);
+    }
+    std::env::set_var("XDG_SESSION_TYPE", "wayland");
+    {
+        let (mut h, shared, commands) = connected();
+        assert!(h
+            .query_by_role_and_label(Role::RadioButton, "DP-2")
+            .is_none());
+        click(&mut h, "Settings", Role::Button);
+        click(&mut h, "Advanced", Role::Button);
+        h.run_steps(12);
+        h.get_by_label("Mirror this monitor");
+        click(&mut h, "Choose…", Role::Button);
+        assert_eq!(commands.try_recv(), Ok(SupervisorCommand::Restart));
+        assert_eq!(*shared.capture_target.lock(), CaptureTarget::PrimaryAuto);
+        assert_eq!(SettingsFile::load().mirror_display, None);
+    }
+    std::env::set_var("XDG_SESSION_TYPE", "x11");
+    reset_stats();
 }
 
 /// From the real Home cards, change desktop access and inspect the saved
