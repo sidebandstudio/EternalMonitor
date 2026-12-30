@@ -1453,5 +1453,8 @@
   "Allow streaming from this IP address": "Autoriser la diffusion depuis cette adresse IP",
   "To remove a rule you added, use the original IP address and port. Check both before running this command.": "Pour supprimer une règle que vous avez ajoutée, utilisez l’adresse IP et le port d’origine. Vérifiez les deux avant d’exécuter cette commande.",
   "With another firewall, allow inbound UDP port {port} from this address only. Discovery is separate and uses multicast UDP 5353. If your iPad doesn't find this PC, type this PC's address on the iPad. Don't forward any port on your router.": "Avec un autre pare-feu, autorisez le port UDP entrant {port} depuis cette adresse uniquement. La détection est distincte et utilise la multidiffusion UDP 5353. Si votre iPad ne trouve pas ce PC, saisissez l’adresse de ce PC sur l’iPad. Ne redirigez aucun port sur votre routeur.",
-  "Copy command": "Copier la commande"
+  "Copy command": "Copier la commande",
+  "The rule follows the IP address. Your router may give it to a different device later.": "La règle s’applique à l’adresse IP. Votre routeur peut ensuite l’attribuer à un autre appareil.",
+  "Original UDP port": "Port UDP d’origine",
+  "Enter a port number from 1 to 65535.": "Saisissez un numéro de port de 1 à 65535."
 }

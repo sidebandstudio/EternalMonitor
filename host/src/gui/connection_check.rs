@@ -933,6 +933,7 @@ impl AnalyzerApp {
         };
         let status = *shared.vdd_status.lock();
         let stream = StreamState::of(snap, client);
+        let beat = shared.transport_beat.clone();
         let mut rows = [
             network(
                 stream,
@@ -1046,9 +1047,13 @@ impl AnalyzerApp {
                         widgets::divider(ui);
                         check.beta_row(ui, issue, &self.updates);
                     }
-                    if let Some(port) =
-                        firewall_help_port(self.platform, stream, link, &snap.listen_addr)
-                    {
+                    if let Some(port) = firewall_help_port(
+                        self.platform,
+                        stream,
+                        link,
+                        &snap.listen_addr,
+                        beat.network_port(),
+                    ) {
                         widgets::divider(ui);
                         self.firewall_help(ui, port);
                     }
@@ -1118,6 +1123,7 @@ fn firewall_help_port(
     stream: StreamState,
     link: Link,
     listen_addr: &str,
+    bound: u16,
 ) -> Option<FirewallPort> {
     if platform != Platform::Linux {
         return None;
@@ -1130,7 +1136,8 @@ fn firewall_help_port(
         .get();
     Some(FirewallPort {
         number,
-        allow: link != Link::Wifi
+        allow: number == bound
+            && link != Link::Wifi
             && matches!(
                 stream,
                 StreamState::Ready | StreamState::Streaming | StreamState::Paused
@@ -1172,12 +1179,24 @@ fn ufw_command(
     }
 }
 
-/// What the help keeps while the window is open: whether it shows its steps,
-/// and the address typed into it.
+/// Neither field is written to settings. Keep the port used to add a rule
+/// separate from the port where the host can currently accept a connection.
 #[derive(Clone, Default)]
 struct FirewallHelp {
     open: bool,
     typed: String,
+    original_port: Option<String>,
+}
+
+fn removal_port(typed: &str) -> Option<FirewallPort> {
+    let value = typed.trim();
+    if !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(FirewallPort {
+        number: value.parse::<std::num::NonZeroU16>().ok()?.get(),
+        allow: false,
+    })
 }
 
 /// The firewall help's row, which opens to show its steps. `copied`: the command
@@ -1199,7 +1218,7 @@ fn firewall_help(
     let mut copy = None;
     widgets::fold(ui, "linux-firewall-steps", help.open, |ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
-        let mut command = |ui: &mut egui::Ui, which: Ufw, device| {
+        let mut command = |ui: &mut egui::Ui, which: Ufw, device, port| {
             if let Some(text) = ufw_command(which, device, port) {
                 if command_row(ui, &text, copied == Some(which)) {
                     copy = Some((which, text));
@@ -1211,7 +1230,7 @@ fn firewall_help(
             tr("If you use UFW, check that it is active. If UFW reports that it is inactive, it isn't blocking the stream. EternalMonitor never changes your firewall."),
             muted,
         );
-        command(ui, Ufw::Status, None);
+        command(ui, Ufw::Status, None, port);
         ui.add_space(6.0);
         let title = tr("Your iPad's address");
         widgets::wrapped(ui, title, strong);
@@ -1238,21 +1257,37 @@ fn firewall_help(
         if device.is_some() {
             if port.allow {
                 widgets::wrapped(ui, tr("Allow streaming from this IP address"), muted);
-                command(ui, Ufw::Allow, device);
+                command(ui, Ufw::Allow, device, port);
+                widgets::wrapped(ui, tr("The rule follows the IP address. Your router may give it to a different device later."), muted);
             }
             widgets::wrapped(ui, tr("To remove a rule you added, use the original IP address and port. Check both before running this command."), muted);
-            command(ui, Ufw::Undo, device);
+            let title = tr("Original UDP port");
+            widgets::wrapped(ui, title, strong);
+            let original = help.original_port.get_or_insert_with(|| port_text.clone());
+            let input = ui.add(
+                egui::TextEdit::singleline(original)
+                    .margin(Margin::symmetric(10, 7))
+                    .desired_width(ui.available_width().min(120.0)),
+            );
+            widgets::automation_id_as(&input, "linux-firewall-original-port", title);
+            if let Some(previous) = removal_port(original) {
+                command(ui, Ufw::Undo, device, previous);
+            } else {
+                widgets::wrapped(ui, tr("Enter a port number from 1 to 65535."), |t| {
+                    muted(t).color(WARNING)
+                });
+            }
         }
         if port.allow {
             ui.add_space(6.0);
             widgets::wrapped(
-            ui,
-            &trf(
-                "With another firewall, allow inbound UDP port {port} from this address only. Discovery is separate and uses multicast UDP 5353. If your iPad doesn't find this PC, type this PC's address on the iPad. Don't forward any port on your router.",
-                &[("port", &port_text)],
-            ),
-            muted,
-        );
+                ui,
+                &trf(
+                    "With another firewall, allow inbound UDP port {port} from this address only. Discovery is separate and uses multicast UDP 5353. If your iPad doesn't find this PC, type this PC's address on the iPad. Don't forward any port on your router.",
+                    &[("port", &port_text)],
+                ),
+                muted,
+            );
         }
         ui.add_space(11.0);
     });
@@ -1726,7 +1761,16 @@ mod tests {
     fn linux_firewall_help_keeps_undo_but_only_opens_a_running_hosts_port() {
         use StreamState::*;
         let linux = Platform::Linux;
-        let port = |state, link, addr| firewall_help_port(linux, state, link, addr).unwrap();
+        let port = |state, link, addr| firewall_help_port(linux, state, link, addr, 19876).unwrap();
+        for unbound in [0, 9876] {
+            let shown =
+                firewall_help_port(linux, Ready, Link::None, "192.168.48.10:19876", unbound)
+                    .unwrap();
+            assert!(
+                !shown.allow,
+                "running before our socket is bound must not offer an allow rule"
+            );
+        }
         assert_eq!(port(Ready, Link::None, "192.168.48.10:9876").number, 9876);
         for addr in ["192.168.48.10:19876", "unknown:19876"] {
             let waiting = port(Ready, Link::None, addr);
@@ -1763,16 +1807,38 @@ mod tests {
         }
         for other in [Platform::Windows, Platform::Mac] {
             assert_eq!(
-                firewall_help_port(other, Ready, Link::None, "192.168.48.10:9876"),
+                firewall_help_port(other, Ready, Link::None, "192.168.48.10:9876", 9876),
                 None
             );
         }
         for unknown in ["", "192.168.48.10", "192.168.48.10:0", "192.168.48.10:port"] {
             assert_eq!(
-                firewall_help_port(linux, Ready, Link::None, unknown),
+                firewall_help_port(linux, Ready, Link::None, unknown, 9876),
                 None,
                 "{unknown:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_rule_can_be_removed_after_the_listening_port_changes() {
+        let original = removal_port(" 9876 ").unwrap();
+        let ip = device_address("192.168.48.2");
+        assert_eq!(
+            ufw_command(Ufw::Undo, ip, original).as_deref(),
+            Some("sudo ufw delete allow in proto udp from 192.168.48.2 to any port 9876")
+        );
+        assert!(ufw_command(Ufw::Allow, ip, original).is_none());
+        for invalid in [
+            "",
+            "0",
+            "65536",
+            "9876/udp",
+            "9876; echo",
+            "9876\n1234",
+            "+9876",
+        ] {
+            assert_eq!(removal_port(invalid), None);
         }
     }
 
@@ -1873,6 +1939,7 @@ mod tests {
                 let mut help = FirewallHelp {
                     open,
                     typed: typed.into(),
+                    original_port: copied.map(|_| "9876".to_string()),
                 };
                 // The fonts are in from the second pass.
                 for _ in 0..2 {

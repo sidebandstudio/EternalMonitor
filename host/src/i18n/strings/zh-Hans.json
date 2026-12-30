@@ -1453,5 +1453,8 @@
   "Allow streaming from this IP address": "允许来自此 IP 地址的串流",
   "To remove a rule you added, use the original IP address and port. Check both before running this command.": "要移除你添加的规则，请使用添加时的 IP 地址和端口。运行此命令前，请核对这两项。",
   "With another firewall, allow inbound UDP port {port} from this address only. Discovery is separate and uses multicast UDP 5353. If your iPad doesn't find this PC, type this PC's address on the iPad. Don't forward any port on your router.": "如使用其他防火墙，请仅允许来自此地址的入站 UDP 端口 {port}。设备发现是单独的，使用 UDP 5353 多播。如果 iPad 找不到这台电脑，请在 iPad 上输入这台电脑的地址。请勿在路由器上转发任何端口。",
-  "Copy command": "复制命令"
+  "Copy command": "复制命令",
+  "The rule follows the IP address. Your router may give it to a different device later.": "规则按 IP 地址生效。路由器以后可能会将该地址分配给其他设备。",
+  "Original UDP port": "原 UDP 端口",
+  "Enter a port number from 1 to 65535.": "请输入 1 到 65535 之间的端口号。"
 }

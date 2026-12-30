@@ -1453,5 +1453,8 @@
   "Allow streaming from this IP address": "इस आईपी पते से स्ट्रीमिंग की अनुमति दें",
   "To remove a rule you added, use the original IP address and port. Check both before running this command.": "अपना जोड़ा हुआ नियम हटाने के लिए मूल आईपी पता और पोर्ट इस्तेमाल करें। यह कमांड चलाने से पहले दोनों की जाँच करें।",
   "With another firewall, allow inbound UDP port {port} from this address only. Discovery is separate and uses multicast UDP 5353. If your iPad doesn't find this PC, type this PC's address on the iPad. Don't forward any port on your router.": "दूसरे फ़ायरवॉल में, सिर्फ़ इस पते से आने वाले UDP पोर्ट {port} की अनुमति दें। खोज अलग है और UDP 5353 मल्टीकास्ट इस्तेमाल करती है। अगर आपका iPad इस PC को न ढूँढ पाए, तो iPad पर इस PC का पता लिखें। राउटर पर कोई पोर्ट फ़ॉरवर्ड न करें।",
-  "Copy command": "कमांड कॉपी करें"
+  "Copy command": "कमांड कॉपी करें",
+  "The rule follows the IP address. Your router may give it to a different device later.": "नियम आईपी पते पर लागू होता है। आपका राउटर बाद में यह पता किसी दूसरे डिवाइस को दे सकता है।",
+  "Original UDP port": "मूल यूडीपी पोर्ट",
+  "Enter a port number from 1 to 65535.": "1 से 65535 के बीच पोर्ट नंबर दर्ज करें।"
 }

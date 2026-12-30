@@ -1453,5 +1453,8 @@
   "Allow streaming from this IP address": "Разрешить трансляцию с этого IP-адреса",
   "To remove a rule you added, use the original IP address and port. Check both before running this command.": "Чтобы удалить добавленное вами правило, укажите исходные IP-адрес и порт. Проверьте их перед выполнением команды.",
   "With another firewall, allow inbound UDP port {port} from this address only. Discovery is separate and uses multicast UDP 5353. If your iPad doesn't find this PC, type this PC's address on the iPad. Don't forward any port on your router.": "В другом брандмауэре разрешите входящий UDP-порт {port} только с этого адреса. Обнаружение работает отдельно, через многоадресный UDP 5353. Если iPad не находит этот ПК, введите адрес этого ПК на iPad. Не перенаправляйте порты на роутере.",
-  "Copy command": "Копировать команду"
+  "Copy command": "Копировать команду",
+  "The rule follows the IP address. Your router may give it to a different device later.": "Правило действует для IP-адреса. Позже роутер может назначить его другому устройству.",
+  "Original UDP port": "Исходный порт UDP",
+  "Enter a port number from 1 to 65535.": "Введите номер порта от 1 до 65535."
 }

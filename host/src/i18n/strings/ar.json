@@ -1453,5 +1453,8 @@
   "Allow streaming from this IP address": "السماح بالبث من عنوان IP هذا",
   "To remove a rule you added, use the original IP address and port. Check both before running this command.": "لإزالة قاعدة أضفتها، استخدم عنوان IP والمنفذ الأصليين. تأكد من كليهما قبل تشغيل هذا الأمر.",
   "With another firewall, allow inbound UDP port {port} from this address only. Discovery is separate and uses multicast UDP 5353. If your iPad doesn't find this PC, type this PC's address on the iPad. Don't forward any port on your router.": "مع جدار حماية آخر، اسمح بمنفذ UDP الوارد {port} من هذا العنوان فقط. الاكتشاف منفصل ويستخدم بث UDP المتعدد على المنفذ 5353. إذا لم يعثر iPad على هذا الكمبيوتر، فاكتب عنوان هذا الكمبيوتر على iPad. لا تُعِد توجيه أي منفذ في جهاز التوجيه.",
-  "Copy command": "نسخ الأمر"
+  "Copy command": "نسخ الأمر",
+  "The rule follows the IP address. Your router may give it to a different device later.": "تنطبق القاعدة على عنوان IP. قد يعيّن الموجّه هذا العنوان لجهاز آخر لاحقًا.",
+  "Original UDP port": "منفذ UDP الأصلي",
+  "Enter a port number from 1 to 65535.": "أدخل رقم منفذ من 1 إلى 65535."
 }

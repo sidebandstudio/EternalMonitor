@@ -1453,5 +1453,8 @@
   "Allow streaming from this IP address": "このIPアドレスからのストリーミングを許可",
   "To remove a rule you added, use the original IP address and port. Check both before running this command.": "追加したルールを削除するには、追加時のIPアドレスとポートを使います。コマンドを実行する前に両方を確認してください。",
   "With another firewall, allow inbound UDP port {port} from this address only. Discovery is separate and uses multicast UDP 5353. If your iPad doesn't find this PC, type this PC's address on the iPad. Don't forward any port on your router.": "別のファイアウォールでは、このアドレスからの受信 UDP ポート {port} だけを許可してください。検出は別の仕組みで、UDP 5353 のマルチキャストを使います。iPad がこの PC を見つけられない場合は、iPad にこの PC のアドレスを入力してください。ルーターでポートを転送しないでください。",
-  "Copy command": "コマンドをコピー"
+  "Copy command": "コマンドをコピー",
+  "The rule follows the IP address. Your router may give it to a different device later.": "ルールはIPアドレスに適用されます。後でルーターが同じアドレスを別のデバイスに割り当てることがあります。",
+  "Original UDP port": "元のUDPポート",
+  "Enter a port number from 1 to 65535.": "1〜65535のポート番号を入力してください。"
 }
