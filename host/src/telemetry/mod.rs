@@ -865,6 +865,14 @@ mod tests {
         for (line, upload) in [
             ("2026-10-21T03:04:31Z  INFO Receiver report fps=60", false),
             (
+                "2026-10-21T03:04:31Z  INFO Second screen start before Windows 11: win10_start=no_monitor win10_waited_ms=10000 win10_uptime_s=600 win10_enables=1",
+                false,
+            ),
+            (
+                "2026-10-21T03:04:31Z  INFO Second screen driver log before Windows 11: win10_start=no_monitor vdd_log=found vdd_log_adapter_status=0xc0000001",
+                false,
+            ),
+            (
                 "2026-10-21T03:04:31Z  INFO display_switch enable_ms=7 result=done",
                 true,
             ),

@@ -60,7 +60,7 @@ impl AnalyzerApp {
             },
         );
         if copy_logs {
-            if let Some(text) = crate::logging::session_log_text() {
+            if let Some(text) = crate::logging::copied_log_text(&self.control.shared) {
                 self.copy(ui.ctx(), Copied::Logs, text);
             }
         }

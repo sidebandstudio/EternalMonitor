@@ -391,16 +391,18 @@ impl AnalyzerApp {
             Some(Action::CopyWithLogs) => {
                 let message =
                     feedback::full_text(self.platform, draft.kind, &draft.message, include);
-                draft.note = Some(match crate::logging::session_log_text() {
-                    Some(logs) => {
-                        ctx.copy_text(feedback::with_logs(&message, &logs));
-                        Note::CopiedLogs
-                    }
-                    None => {
-                        ctx.copy_text(message);
-                        Note::NoLogs
-                    }
-                });
+                draft.note = Some(
+                    match crate::logging::copied_log_text(&self.control.shared) {
+                        Some(logs) => {
+                            ctx.copy_text(feedback::with_logs(&message, &logs));
+                            Note::CopiedLogs
+                        }
+                        None => {
+                            ctx.copy_text(message);
+                            Note::NoLogs
+                        }
+                    },
+                );
                 self.finish_feedback_ask();
             }
             Some(Action::CopyAddress) => {
