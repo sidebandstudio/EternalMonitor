@@ -8,11 +8,12 @@ use std::time::{Duration, Instant};
 use eternal_wire::v2::talk::{TalkEnd, TALK_MESSAGE_MAX};
 use tracing::{info, warn};
 
-use super::book::{Book, Refused};
+use super::book::{Book, Button, Refused};
 use super::messages::{
-    self, ButtonSaid, GroupSaid, Heard, New, NowSaid, OfferSaid, PageSaid, Said,
+    self, ButtonSaid, GroupSaid, Heard, New, NowSaid, OfferSaid, PageSaid, RingSaid, Said, Wished,
 };
-use super::source::{say, Do, Face, Form, Group, Now, Offer, Press, Words};
+use super::pencil::{self, Click};
+use super::source::{say, Do, Face, Form, Group, Now, Offer, Part, Press, Words};
 use super::work::Helper;
 use super::{does, keys, name_of, open, picture_of, symbol_of, Ready, State};
 use crate::i18n::Lang;
@@ -40,6 +41,10 @@ pub(super) struct Conversation {
     /// The buttons are all it shows, or will be, as it heard last. None for
     /// an app that can't be told.
     full: Option<bool>,
+    /// It has a Pencil's menu.
+    pencil: bool,
+    /// Its owner lets it control this computer.
+    controls: bool,
     /// What it heard last, to say only what changed.
     pages: Vec<u8>,
     now: HashMap<u32, NowSaid>,
@@ -54,6 +59,8 @@ pub(super) struct Conversation {
 /// Its question about offers, until all are found.
 struct Find {
     n: u32,
+    /// For the Pencil's menu.
+    pencil: bool,
     since: Instant,
     /// What the last answer was made of, or the one being made.
     of: Vec<Arc<Vec<Group>>>,
@@ -67,6 +74,7 @@ struct Find {
 pub(super) struct List {
     session: u32,
     n: u32,
+    pencil: bool,
     lang: Lang,
     of: Vec<Arc<Vec<Group>>>,
     /// Nothing follows it.
@@ -75,7 +83,7 @@ pub(super) struct List {
 
 impl List {
     pub fn said(&self) -> Vec<u8> {
-        offers_said(self.n, &self.of, self.lang)
+        offers_said(self.n, &self.of, self.pencil, self.lang)
     }
 }
 
@@ -126,6 +134,10 @@ impl Conversation {
         self.full
     }
 
+    pub fn may_control(&mut self, controls: bool) {
+        self.controls = controls;
+    }
+
     pub fn finds(&self) -> bool {
         self.find.is_some()
     }
@@ -165,13 +177,15 @@ impl Conversation {
             };
             self.say(&said.bytes());
         }
-        let mut buttons = board.book.buttons();
-        if buttons.all(|button| board.faces.contains_key(&button.id)) {
+        if self
+            .buttons(board)
+            .all(|button| board.faces.contains_key(&button.id))
+        {
             self.blank = None;
         } else if self.blank.get_or_insert_with(Instant::now).elapsed() < PATIENCE {
             return;
         }
-        let pages = pages_said(board, lang).bytes();
+        let pages = pages_said(board, self.pencil, lang).bytes();
         if pages != self.pages {
             self.say(&pages);
             self.pages = pages;
@@ -182,7 +196,7 @@ impl Conversation {
             return;
         }
         let mut of = BTreeMap::new();
-        for button in board.book.buttons() {
+        for button in self.buttons(board) {
             let Some(face) = board.faces.get(&button.id) else {
                 continue;
             };
@@ -197,6 +211,15 @@ impl Conversation {
         }
     }
 
+    /// Those it shows.
+    fn buttons<'a>(&self, board: &Board<'a>) -> impl Iterator<Item = &'a Button> {
+        let places = board.book.places().filter({
+            let pencil = self.pencil;
+            move |_| pencil
+        });
+        board.book.buttons().chain(places)
+    }
+
     /// Answers its question about offers: once every source has said what it
     /// offers now, and again for each longer list. Returns what to answer
     /// with, if there is anything new.
@@ -209,7 +232,11 @@ impl Conversation {
         if !fresh && since.elapsed() < PATIENCE {
             return None;
         }
-        let of: Vec<_> = helpers.iter().map(|h| Arc::clone(&h.groups)).collect();
+        let pencil = find.pencil;
+        // For the Pencil's menu its own come first.
+        let (own, shared): (Vec<_>, Vec<_>) = helpers.iter().partition(|h| h.by == pencil::BY);
+        let own = own.into_iter().filter(|_| pencil);
+        let of: Vec<_> = own.chain(shared).map(|h| Arc::clone(&h.groups)).collect();
         let searching = of.iter().any(|groups| groups.iter().any(|g| g.searching));
         let last = fresh && !searching;
         if same(&find.of, &of) {
@@ -223,6 +250,7 @@ impl Conversation {
         Some(List {
             session,
             n: find.n,
+            pencil,
             lang,
             of,
             last,
@@ -279,8 +307,8 @@ impl Known<'_> {
     }
 }
 
-fn pages_said(board: &Board<'_>, lang: Lang) -> Said {
-    let button = |button: &super::book::Button| {
+fn pages_said(board: &Board<'_>, pencil: bool, lang: Lang) -> Said {
+    let button = |button: &Button| {
         let face = board.faces.get(&button.id);
         let does = face.map(|face| does(&button.what, &face.name, lang).spoken(lang));
         ButtonSaid {
@@ -301,10 +329,14 @@ fn pages_said(board: &Board<'_>, lang: Lang) -> Said {
         computer: board.computer.into(),
         undo: board.undo,
         pages: pages.collect(),
+        pencil: pencil.then(|| RingSaid {
+            places: board.book.places().map(button).collect(),
+        }),
     }
 }
 
-fn offers_said(n: u32, of: &[Arc<Vec<Group>>], lang: Lang) -> Vec<u8> {
+fn offers_said(n: u32, of: &[Arc<Vec<Group>>], pencil: bool, lang: Lang) -> Vec<u8> {
+    let fits = |offer: &&Offer| !pencil || pencil::takes(&offer.what);
     let offer = |offer: &Offer| OfferSaid {
         id: offer.what.id(),
         form: Form::of(&offer.what),
@@ -323,7 +355,7 @@ fn offers_said(n: u32, of: &[Arc<Vec<Group>>], lang: Lang) -> Vec<u8> {
             name: group.name.spoken(lang),
             searching: group.searching,
             note: group.note.as_ref().map(|note| note.spoken(lang)),
-            offers: group.offers.iter().map(offer).collect(),
+            offers: group.offers.iter().filter(fits).map(offer).collect(),
         })
         .collect();
     loop {
@@ -343,6 +375,10 @@ fn offers_said(n: u32, of: &[Arc<Vec<Group>>], lang: Lang) -> Vec<u8> {
             _ => return bytes,
         }
     }
+}
+
+fn no_control() -> Words {
+    say("This device doesn't control this computer now.")
 }
 
 impl State {
@@ -425,13 +461,23 @@ impl State {
         now: Instant,
         lateness: &mut impl FnMut(u64) -> Option<Duration>,
     ) {
+        let mut made = |at| {
+            let late = lateness(at).unwrap_or_default();
+            now.checked_sub(late).unwrap_or(now)
+        };
         let talk = self.talks.entry(session).or_default();
         match heard {
-            Heard::Hello { v, lang, full } => {
+            Heard::Hello {
+                v,
+                lang,
+                full,
+                pencil,
+            } => {
                 info!(version = v, language = %lang, "The device shows its buttons");
                 talk.lang = Some(Lang::from_code(&lang).unwrap_or(Lang::En));
                 talk.looks = true;
                 talk.full = full;
+                talk.pencil = pencil;
                 if self.full_wished(now) == full {
                     self.full_wish = None;
                 }
@@ -453,26 +499,44 @@ impl State {
                 part,
                 at,
                 saw,
+                tip,
             } => {
-                let late = lateness(at).unwrap_or_default();
                 let press = Press {
                     part,
-                    at: now.checked_sub(late).unwrap_or(now),
                     saw,
+                    click: tip.map(|tip| Click { session, n, tip }),
+                    at: made(at),
                 };
-                let found = self.book.as_ref().and_then(|book| book.button(button));
-                let sent = found
-                    .map(|button| button.what.clone())
-                    .ok_or_else(|| Refused::Gone.says())
-                    .and_then(|what| self.press(what, press, Some((session, n))));
+                let controls = talk.controls;
+                let sent = self
+                    .action(button, press, controls)
+                    .and_then(|(what, press)| self.press(what, press, Some((session, n))));
+                if sent.is_err() {
+                    self.done(session, n, sent);
+                }
+            }
+            Heard::Draw { n, what, at, tip } => {
+                let press = Press {
+                    click: tip.map(|tip| Click { session, n, tip }),
+                    at: made(at),
+                    ..Press::on(Part::Middle)
+                };
+                let sent = if talk.controls {
+                    pencil::named(&what)
+                        .ok_or_else(super::unknown)
+                        .and_then(|what| self.press(what, press, Some((session, n))))
+                } else {
+                    Err(no_control())
+                };
                 if sent.is_err() {
                     self.done(session, n, sent);
                 }
             }
             Heard::Want { pictures } => talk.want(pictures, &Known(&self.faces, &self.helpers)),
-            Heard::Find { n } => {
+            Heard::Find { n, pencil } => {
                 talk.find = Some(Find {
                     n,
+                    pencil,
                     since: Instant::now(),
                     of: Vec::new(),
                     told: false,
@@ -481,9 +545,20 @@ impl State {
                 self.look_again();
             }
             Heard::Change { n, change } => {
-                let result = change
-                    .change(|new| self.what_of(new))
-                    .and_then(|change| self.change(change).map_err(Refused::says));
+                let pencil = change.is_for_the_pencil();
+                let result = if pencil && !talk.controls {
+                    Err(no_control())
+                } else {
+                    change
+                        .change(|new| self.what_of(new, pencil))
+                        .and_then(|change| {
+                            let done = match change {
+                                Wished::Pages(change) => self.change(change),
+                                Wished::Ring(change) => self.change_ring(change),
+                            };
+                            done.map_err(Refused::says)
+                        })
+                };
                 self.done(session, n, result);
             }
         }
@@ -495,15 +570,43 @@ impl State {
         }
     }
 
+    /// What the button does that a device pressed: on a page, or in the
+    /// Pencil's menu if the device may control this computer. What belongs
+    /// there does nothing on a page, whoever put it into the file.
+    fn action(&self, button: u32, press: Press, controls: bool) -> Result<(Do, Press), Words> {
+        let gone = || Refused::Gone.says();
+        let book = self.book.as_ref().ok_or_else(gone)?;
+        if let Some(button) = book.button(button) {
+            let what = Some(&button.what).filter(|what| what.by != pencil::BY);
+            return Ok((what.cloned().ok_or_else(super::unknown)?, press));
+        }
+        let mut places = book.places();
+        let place = places.find(|place| place.id == button).ok_or_else(gone)?;
+        if !controls {
+            return Err(no_control());
+        }
+        // The menu has no room for how things are, so it is as if they were
+        // seen as they are here.
+        let face = self.faces.get(&button);
+        let saw = face.and_then(|face| face.now.tap).map(String::from);
+        Ok((place.what.clone(), Press { saw, ..press }))
+    }
+
     /// What a new button does, from what the device sent.
-    fn what_of(&self, new: New) -> Result<Do, Words> {
+    fn what_of(&self, new: New, pencil: bool) -> Result<Do, Words> {
+        let named = |offer: &&Offer, id: &str| offer.what.id() == id;
         match new {
             New::Offer(id) => {
-                let offer = self.offers().find(|offer| offer.what.id() == id);
+                let offer = if pencil {
+                    self.ring_offers().find(|offer| named(offer, &id))
+                } else {
+                    self.offers().find(|offer| named(offer, &id))
+                };
                 offer
                     .map(|offer| offer.what.clone())
                     .ok_or_else(|| Refused::Gone.says())
             }
+            New::Keys(keys) if pencil => pencil::key(&keys),
             New::Keys(keys) => keys::checked(&keys),
             New::Web(address) => open::web(&address),
         }

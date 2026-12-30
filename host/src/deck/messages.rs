@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::book::Change;
+use super::pencil::{self, Tip};
 use super::source::{Do, Form, Look, Part, Picture};
 
 /// The version of these messages. Both sides use the lower of the two.
@@ -26,6 +27,9 @@ pub(crate) enum Heard {
         /// [`Said::Show`] means nothing to it.
         #[serde(default)]
         full: Option<bool>,
+        /// It has a Pencil's menu, and wants to know what is in it.
+        #[serde(default)]
+        pencil: bool,
     },
     /// Someone looks at the buttons, or no longer.
     Look { on: bool },
@@ -39,11 +43,27 @@ pub(crate) enum Heard {
         /// The button's `tap` when it was pressed.
         #[serde(default)]
         saw: Option<String>,
+        /// Where the Pencil was, for one in its menu.
+        #[serde(default)]
+        tip: Option<Tip>,
+    },
+    /// One of the drawing actions by its name, wherever the menu has it. A
+    /// device can do one with a gesture of its Pencil, without the menu.
+    Draw {
+        n: u32,
+        what: String,
+        at: u64,
+        #[serde(default)]
+        tip: Option<Tip>,
     },
     /// Pictures the device doesn't have yet.
     Want { pictures: Vec<String> },
-    /// What could go on a button?
-    Find { n: u32 },
+    /// What could go on a button, or into the Pencil's menu?
+    Find {
+        n: u32,
+        #[serde(default)]
+        pencil: bool,
+    },
     Change {
         n: u32,
         #[serde(rename = "do")]
@@ -84,6 +104,38 @@ pub(crate) enum Wish {
         page: u32,
     },
     Undo,
+    /// To the Pencil's menu instead of the pages.
+    Pencil(RingWish),
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RingWish {
+    Add {
+        at: usize,
+        #[serde(flatten)]
+        what: New,
+    },
+    Set {
+        place: u32,
+        #[serde(flatten)]
+        what: New,
+    },
+    Move {
+        place: u32,
+        at: usize,
+    },
+    Remove {
+        place: u32,
+    },
+    Reset,
+}
+
+/// What a [`Wish`] changes.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Wished {
+    Pages(Change),
+    Ring(pencil::Change),
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -95,9 +147,15 @@ pub(crate) enum New {
 }
 
 impl Wish {
+    /// It is about the Pencil's menu.
+    pub fn is_for_the_pencil(&self) -> bool {
+        matches!(self, Self::Pencil(_))
+    }
+
     /// The change it stands for, once `find` knows what a new button does.
-    pub fn change<E>(self, find: impl FnOnce(New) -> Result<Do, E>) -> Result<Change, E> {
-        Ok(match self {
+    pub fn change<E>(self, find: impl FnOnce(New) -> Result<Do, E>) -> Result<Wished, E> {
+        Ok(Wished::Pages(match self {
+            Self::Pencil(wish) => return wish.change(find).map(Wished::Ring),
             Self::Add { page, at, what } => Change::Add {
                 page,
                 at,
@@ -110,6 +168,25 @@ impl Wish {
             Self::AddPage => Change::AddPage,
             Self::RemovePage { page } => Change::RemovePage { page },
             Self::Undo => Change::Undo,
+        }))
+    }
+}
+
+impl RingWish {
+    fn change<E>(self, find: impl FnOnce(New) -> Result<Do, E>) -> Result<pencil::Change, E> {
+        use pencil::Change;
+        Ok(match self {
+            Self::Add { at, what } => Change::Add {
+                at,
+                what: find(what)?,
+            },
+            Self::Set { place, what } => Change::Set {
+                place,
+                what: find(what)?,
+            },
+            Self::Move { place, at } => Change::Move { place, at },
+            Self::Remove { place } => Change::Remove { place },
+            Self::Reset => Change::Reset,
         })
     }
 }
@@ -122,6 +199,10 @@ pub(crate) enum Said {
         computer: String,
         pages: Vec<PageSaid>,
         undo: bool,
+        /// Only for a device that asked for it. Its own sign that this
+        /// computer has it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pencil: Option<RingSaid>,
     },
     /// How buttons are now: those that changed since the last one.
     State {
@@ -158,6 +239,12 @@ pub(crate) enum Said {
 pub(crate) struct PageSaid {
     pub id: u32,
     pub buttons: Vec<ButtonSaid>,
+}
+
+/// The Pencil's menu, clockwise from the top.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct RingSaid {
+    pub places: Vec<ButtonSaid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -240,7 +327,8 @@ mod tests {
             Heard::Hello {
                 v: 1,
                 lang: "de".into(),
-                full: None
+                full: None,
+                pencil: false,
             }
         );
         assert_eq!(
@@ -248,7 +336,8 @@ mod tests {
             Heard::Hello {
                 v: 1,
                 lang: "de".into(),
-                full: Some(true)
+                full: Some(true),
+                pencil: false,
             }
         );
         assert_eq!(
@@ -258,7 +347,8 @@ mod tests {
                 button: 12,
                 part: Part::More,
                 at: 99,
-                saw: None
+                saw: None,
+                tip: None,
             }
         );
         assert_eq!(
@@ -268,7 +358,8 @@ mod tests {
                 button: 3,
                 part: Part::Middle,
                 at: 99,
-                saw: Some("start".into())
+                saw: Some("start".into()),
+                tip: None,
             }
         );
         let change = |text: &str| match heard(&format!(r#"{{"change":{{"n":1,"do":{text}}}}}"#)) {
@@ -292,12 +383,96 @@ mod tests {
         );
         assert_eq!(change(r#""add_page""#), Wish::AddPage);
         assert_eq!(change(r#""undo""#), Wish::Undo);
+        assert_eq!(
+            heard(r#"{"find":{"n":3}}"#),
+            Heard::Find {
+                n: 3,
+                pencil: false
+            }
+        );
         // From a later version: skipped.
         assert!(serde_json::from_str::<Heard>(r#"{"dance":{"n":1}}"#).is_err());
         assert_eq!(
             heard(r#"{"look":{"on":true,"page":3}}"#),
             Heard::Look { on: true }
         );
+    }
+
+    /// The Swift tests write the same lines.
+    #[test]
+    fn the_pencils_menu_is_understood() {
+        assert_eq!(
+            heard(r#"{"hello":{"full":false,"lang":"de","pencil":true,"v":1}}"#),
+            Heard::Hello {
+                v: 1,
+                lang: "de".into(),
+                full: Some(false),
+                pencil: true,
+            }
+        );
+        assert_eq!(
+            heard(
+                r#"{"press":{"at":99,"button":3,"n":8,"part":"middle","tip":{"map":2,"x":7,"y":65535}}}"#
+            ),
+            Heard::Press {
+                n: 8,
+                button: 3,
+                part: Part::Middle,
+                at: 99,
+                saw: None,
+                tip: Some(Tip {
+                    x: 7,
+                    y: 65535,
+                    map: 2
+                }),
+            }
+        );
+        assert_eq!(
+            heard(r#"{"draw":{"at":99,"n":8,"tip":{"map":0,"x":7,"y":9},"what":"undo"}}"#),
+            Heard::Draw {
+                n: 8,
+                what: "undo".into(),
+                at: 99,
+                tip: Some(Tip { x: 7, y: 9, map: 0 }),
+            }
+        );
+        assert_eq!(
+            heard(r#"{"find":{"n":3,"pencil":true}}"#),
+            Heard::Find { n: 3, pencil: true }
+        );
+        let change = |text: &str| {
+            let text = format!(r#"{{"change":{{"do":{{"pencil":{text}}},"n":1}}}}"#);
+            match heard(&text) {
+                Heard::Change {
+                    n: 1,
+                    change: Wish::Pencil(wish),
+                } => wish,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            change(r#"{"set":{"keys":{"key":"B","mods":[]},"place":12}}"#),
+            RingWish::Set {
+                place: 12,
+                what: New::Keys(json!({"key": "B", "mods": []}))
+            }
+        );
+        assert_eq!(
+            change(r#"{"add":{"at":6,"offer":"ab12"}}"#),
+            RingWish::Add {
+                at: 6,
+                what: New::Offer("ab12".into())
+            }
+        );
+        assert_eq!(
+            change(r#"{"move":{"at":0,"place":12}}"#),
+            RingWish::Move { place: 12, at: 0 }
+        );
+        assert_eq!(
+            change(r#"{"remove":{"place":12}}"#),
+            RingWish::Remove { place: 12 }
+        );
+        assert_eq!(change(r#""reset""#), RingWish::Reset);
     }
 
     #[test]

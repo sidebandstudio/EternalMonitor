@@ -300,6 +300,27 @@ impl MacInput {
             return;
         }
         let mut events = Vec::new();
+        // A lost lift cannot leave a pen and a middle drag down together.
+        // A late handoff can still release what the previous tool held.
+        if intents.iter().any(|intent| {
+            matches!(
+                intent,
+                InputIntent::ButtonDown {
+                    button: Button::Middle,
+                    ..
+                } | InputIntent::ButtonUp {
+                    button: Button::Middle,
+                    ..
+                }
+            )
+        }) {
+            self.end_pen(&mut events);
+        } else if matches!(intents.first(), Some(InputIntent::Pen(_)))
+            && self.buttons.contains(&Button::Middle)
+        {
+            let at = self.pointer.unwrap_or(Point { x: 0.0, y: 0.0 });
+            self.release_button(Button::Middle, at, &mut events);
+        }
         match target {
             Some(target) if !late => {
                 if self.display.replace(target.display_id) != Some(target.display_id) {

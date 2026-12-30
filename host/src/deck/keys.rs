@@ -78,11 +78,28 @@ pub(crate) struct Keys {
 }
 
 impl Keys {
-    fn new(mods: &[Mod], key: &str) -> Self {
+    pub fn new(mods: &[Mod], key: &str) -> Self {
         Self {
             mods: mods.into(),
             key: key.into(),
         }
+    }
+
+    /// With Ctrl, or Command on a Mac.
+    pub fn main(mods: &[Mod], key: &str) -> Self {
+        let main = if cfg!(target_os = "macos") {
+            Mod::Cmd
+        } else {
+            Mod::Ctrl
+        };
+        let mut mods = [mods, &[main]].concat();
+        mods.sort_unstable();
+        Self::new(&mods, key)
+    }
+
+    /// They type a character: nothing is held but Shift.
+    pub fn alone(&self) -> bool {
+        self.mods.iter().all(|held| *held == Mod::Shift)
     }
 
     /// `f5` is 5.
@@ -98,9 +115,8 @@ impl Keys {
             .then_some(first)
     }
 
-    /// In the order and spelling they are kept in, if they are a shortcut
-    /// this computer takes.
-    fn checked(mut self) -> Result<Self, Words> {
+    /// In the order and spelling they are kept in.
+    fn spelled(mut self) -> Self {
         self.mods.sort_unstable();
         self.mods.dedup();
         self.key = if self.key.chars().count() == 1 {
@@ -108,19 +124,25 @@ impl Keys {
         } else {
             self.key.to_lowercase()
         };
-        let named = self.function().is_some() || NAMED.iter().any(|(id, _)| *id == self.key);
-        if !named && self.character().is_none() {
+        self
+    }
+
+    /// [`Self::spelled`], if they are a shortcut this computer takes.
+    fn checked(self) -> Result<Self, Words> {
+        let keys = self.spelled();
+        let named = keys.function().is_some() || NAMED.iter().any(|(id, _)| *id == keys.key);
+        if !named && keys.character().is_none() {
             return Err(say("This key isn't available."));
         }
-        if self.mods.contains(&Mod::Cmd) && !cfg!(target_os = "macos") {
+        if keys.mods.contains(&Mod::Cmd) && !cfg!(target_os = "macos") {
             return Err(say("The Windows key can't be part of a shortcut."));
         }
         // Alone, or with Shift, a character is text. On a Mac with Option,
         // too.
         let mac = cfg!(target_os = "macos");
         let text = |held: &Mod| *held == Mod::Shift || mac && *held == Mod::Alt;
-        let types = !named || matches!(self.key.as_str(), "plus" | "minus");
-        if types && self.mods.iter().all(text) {
+        let types = !named || matches!(keys.key.as_str(), "plus" | "minus");
+        if types && keys.mods.iter().all(text) {
             return Err(if mac {
                 say("Add Command or Ctrl to this key.")
             } else {
@@ -128,15 +150,15 @@ impl Keys {
             });
         }
         if mac {
-            return Ok(self);
+            return Ok(keys);
         }
         // Ctrl + Esc is another Windows key: it opens Start.
-        let start = self.key == "esc" && self.mods == [Mod::Ctrl];
-        let secure = self.key == "delete" && self.mods.starts_with(&[Mod::Ctrl, Mod::Alt]);
+        let start = keys.key == "esc" && keys.mods == [Mod::Ctrl];
+        let secure = keys.key == "delete" && keys.mods.starts_with(&[Mod::Ctrl, Mod::Alt]);
         if start || secure {
             return Err(say("Windows keeps this shortcut to itself."));
         }
-        Ok(self)
+        Ok(keys)
     }
 
     /// Whether the keyboard, as it is set now, makes a character of them.
@@ -148,7 +170,11 @@ impl Keys {
         false
     }
 
-    fn name(&self) -> Words {
+    pub fn does(&self, lang: Lang) -> Words {
+        say_with("Presses {keys}", &[("keys", &self.name().spoken(lang))])
+    }
+
+    pub fn name(&self) -> Words {
         let mac = cfg!(target_os = "macos");
         let held = self.mods.iter().map(|held| match held {
             Mod::Ctrl if mac => sign("Ctrl"),
@@ -177,18 +203,21 @@ pub fn checked(keys: &Value) -> Result<Do, Words> {
     Ok(Do::new("keys", "own", with))
 }
 
+/// One key that types a character, alone or with Shift. Never on a page: see
+/// [`super::pencil`].
+pub(super) fn alone(keys: &Value) -> Option<Keys> {
+    let keys = Keys::deserialize(keys).ok()?.spelled();
+    let types = keys.character().is_some() || matches!(keys.key.as_str(), "plus" | "minus");
+    (types && keys.alone()).then_some(keys)
+}
+
 fn text() -> Words {
     say("These keys type a character, so they can't be a shortcut.")
 }
 
 /// Shortcuts most programs share: what, its name and picture, and its keys.
 fn common() -> [(&'static str, Words, &'static str, Keys); 10] {
-    let main = if cfg!(target_os = "macos") {
-        Mod::Cmd
-    } else {
-        Mod::Ctrl
-    };
-    let with = |key| Keys::new(&[main], key);
+    let with = |key| Keys::main(&[], key);
     let full_screen = if cfg!(target_os = "macos") {
         Keys::new(&[Mod::Ctrl, Mod::Cmd], "F")
     } else {
@@ -241,9 +270,7 @@ fn keys_of(what: &Do) -> Option<Keys> {
 }
 
 pub(super) fn does(what: &Do, lang: Lang) -> Words {
-    keys_of(what).map_or_else(super::unknown, |keys| {
-        say_with("Presses {keys}", &[("keys", &keys.name().spoken(lang))])
-    })
+    keys_of(what).map_or_else(super::unknown, |keys| keys.does(lang))
 }
 
 impl<K: Keyboard> Source for Shortcuts<K> {

@@ -32,6 +32,7 @@ use eternal_wire::v2::control::{FingerPhase, Fingers, InputEvent};
 use parking_lot::{Condvar, Mutex};
 use tracing::{info, warn};
 
+use super::neutral::NormPoint;
 use super::{
     CaptureGeometry, InputRelay, Monitors, KIND_HOVER, KIND_MOUSE_ABS, KIND_PENCIL, KIND_TOUCH,
     PHASE_MOVED,
@@ -75,6 +76,8 @@ pub(crate) trait Sink {
     fn clean_taps(&mut self, _on: bool) {}
     /// Whether the PC shows a ring where the Pencil is, from here on.
     fn mark_pen(&mut self, _on: bool) {}
+    /// The right mouse button, pressed and let go there.
+    fn right_click(&mut self, _: u32, _at: NormPoint, _: CaptureGeometry) {}
     fn reset(&mut self);
     fn keep_alive(&mut self, output: Option<CaptureGeometry>);
     fn pen_available(&self) -> bool;
@@ -112,6 +115,9 @@ impl Sink for InputRelay {
     }
     fn mark_pen(&mut self, on: bool) {
         InputRelay::mark_pen(self, on);
+    }
+    fn right_click(&mut self, session_id: u32, at: NormPoint, output: CaptureGeometry) {
+        InputRelay::right_click(self, session_id, at, output);
     }
     fn reset(&mut self) {
         InputRelay::reset(self);
@@ -167,6 +173,14 @@ enum Command {
         fingers: Fingers,
         output: CaptureGeometry,
         late: bool,
+    },
+    /// The right mouse button, pressed and let go at once.
+    RightClick {
+        session_id: u32,
+        at: NormPoint,
+        output: CaptureGeometry,
+        /// As in [`Command::Relay`].
+        monitors: Option<Arc<Monitors>>,
     },
     /// Release what the PC holds: the session ended, expired or is on hold.
     Reset,
@@ -256,7 +270,7 @@ impl Command {
     fn is_edge(&self) -> bool {
         match self {
             Command::Relay { event, .. } => event.phase != PHASE_MOVED,
-            Command::Fingers { .. } => true,
+            Command::Fingers { .. } | Command::RightClick { .. } => true,
             Command::Begin { .. } | Command::Reset | Command::End | Command::ReleaseAll => true,
             #[cfg(any(target_os = "macos", test))]
             Command::Recheck | Command::Sleep => true,
@@ -267,7 +281,7 @@ impl Command {
     fn releases(&self) -> bool {
         match self {
             Command::Reset | Command::End | Command::ReleaseAll => true,
-            Command::Begin { .. } => false,
+            Command::Begin { .. } | Command::RightClick { .. } => false,
             Command::Relay { event, .. } => event.phase > PHASE_MOVED,
             Command::Fingers { fingers, .. } => {
                 fingers.fingers.iter().any(|f| f.phase != FingerPhase::Down)
@@ -751,6 +765,23 @@ impl Injector {
         });
     }
 
+    /// Queue a right-click there, after everything the device sent before.
+    /// `monitors`: as in [`Self::relay_over`].
+    pub(crate) fn right_click(
+        &self,
+        session_id: u32,
+        at: NormPoint,
+        output: CaptureGeometry,
+        monitors: Option<Arc<Monitors>>,
+    ) {
+        self.push(Command::RightClick {
+            session_id,
+            at,
+            output,
+            monitors,
+        });
+    }
+
     /// Queue a release of every key, button and pen contact the PC holds.
     pub fn reset(&self) {
         self.push(Command::Reset);
@@ -938,6 +969,20 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                         current.last_monitors = None;
                     }
                 }
+                Command::RightClick {
+                    session_id,
+                    at,
+                    output,
+                    monitors,
+                } if ours => {
+                    // Nothing of it is ever held, so one that waited too long
+                    // is nothing at all.
+                    if gone(monitors.as_deref()) {
+                        sink.reset();
+                    } else if waited <= shared.limits.stale_after {
+                        sink.right_click(session_id, at, output);
+                    }
+                }
                 Command::ReleaseAll => {
                     current = None;
                     sink.reset();
@@ -947,8 +992,11 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                 #[cfg(any(target_os = "macos", test))]
                 Command::Sleep => sink.reset(),
                 // An ended generation's: its end released what it held.
-                Command::End | Command::Reset | Command::Relay { .. } | Command::Fingers { .. } => {
-                }
+                Command::End
+                | Command::Reset
+                | Command::Relay { .. }
+                | Command::Fingers { .. }
+                | Command::RightClick { .. } => {}
             }
             if then_reset
                 && current

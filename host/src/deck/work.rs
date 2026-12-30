@@ -14,8 +14,8 @@ use parking_lot::MutexGuard;
 use tracing::{debug, info};
 
 use super::book::{Book, Shelf};
-use super::source::{no_answer, say, Do, Face, Group, Look, Now, Press, Source, Words};
-use super::{obs, unknown, unknown_face, Deck, Ready, State};
+use super::source::{no_answer, Do, Face, Group, Look, Now, Press, Source, Words};
+use super::{obs, pencil, too_late, unknown, unknown_face, Deck, Ready, State};
 
 /// How often the computer is looked at while someone sees the buttons.
 pub(super) const LOOK: Duration = Duration::from_millis(250);
@@ -149,6 +149,7 @@ fn set_up(deck: &Arc<Deck>) -> (Shelf, IsReady) {
         }
         Book::new(first.concat())
     });
+    let book = book.with_ring();
     info!(
         pages = book.pages.len(),
         buttons = book.buttons().count(),
@@ -228,11 +229,18 @@ impl Deck {
             info!(what = %what.what, "A press came to nothing: its connection is over");
             return;
         } else if press.at.elapsed() > TOO_LATE {
-            Err(say("That came too late, so nothing happened."))
+            Err(too_late())
         } else {
             source.press(what, press)
         };
         info!(by = %what.by, what = %what.what, part = ?press.part, ok = result.is_ok(), "A button was pressed");
+        if let Some(click) = press.click.filter(|_| pencil::right_clicks(what)) {
+            if result.is_ok() {
+                // Whoever sends the input knows where, and answers.
+                self.state.lock().clicks.push(click);
+                return self.changed.notify_one();
+            }
+        }
         if let Some((session, n)) = answer {
             self.answer(session, n, result);
         }
@@ -242,7 +250,7 @@ impl Deck {
         self.state.lock().talks.contains_key(&session)
     }
 
-    fn answer(&self, session: u32, n: u32, result: Result<(), Words>) {
+    pub(super) fn answer(&self, session: u32, n: u32, result: Result<(), Words>) {
         if let Some(talk) = self.state.lock().talks.get_mut(&session) {
             talk.done(n, result);
         }
@@ -344,7 +352,7 @@ impl State {
         if !self.watched() {
             return None;
         }
-        let buttons = self.book.iter().flat_map(Book::buttons);
+        let buttons = self.book.iter().flat_map(Book::all);
         let buttons = buttons
             .filter(|button| button.what.by == by)
             .map(|button| (button.id, button.what.clone()));
@@ -359,7 +367,7 @@ impl State {
         let Some(book) = &self.book else { return false };
         let mut faces = HashMap::new();
         let mut changed = false;
-        for button in book.buttons() {
+        for button in book.all() {
             let before = self.faces.remove(&button.id);
             let helper = self.helpers.iter().find(|h| h.by == button.what.by);
             let quiet = helper.map(|h| h.busy.is_some_and(|since| since.elapsed() > QUIET));

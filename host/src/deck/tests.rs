@@ -98,6 +98,8 @@ struct Device {
     heard: Vec<Value>,
     pictures: Vec<Vec<u8>>,
     late: Duration,
+    /// Its owner lets it control the computer.
+    controls: bool,
 }
 
 impl Device {
@@ -109,6 +111,7 @@ impl Device {
             heard: Vec::new(),
             pictures: Vec::new(),
             late: Duration::ZERO,
+            controls: true,
         }
     }
 
@@ -120,7 +123,9 @@ impl Device {
         let now = Instant::now();
         while let Some(talk) = self.end.next(now) {
             let late = self.late;
-            self.deck.hear(self.session, talk, now, |_| Some(late));
+            let controls = self.controls;
+            self.deck
+                .hear(self.session, talk, now, controls, |_| Some(late));
         }
         while let Some(talk) = self.deck.next(self.session, now) {
             for message in self.end.hear(talk, now) {
@@ -800,4 +805,308 @@ fn the_computer_is_looked_at_for_an_agent() {
     assert_eq!(ready(&deck), 1);
     room.more.store(3, Ordering::SeqCst);
     assert_eq!(ready(&deck), 4);
+}
+
+// ── The Pencil's menu ───────────────────────────────────────────────────────
+
+/// What was pressed on the keyboard, in order.
+type Pressed = Arc<Mutex<Vec<String>>>;
+
+struct Keys(Pressed);
+
+impl keys::Keyboard for Keys {
+    fn press(&mut self, keys: &keys::Keys) -> bool {
+        self.0.lock().push(keys.name().spoken(Lang::En));
+        true
+    }
+}
+
+fn drawing_deck() -> (Arc<Deck>, Pressed) {
+    let pressed = Pressed::default();
+    let inside = Arc::clone(&pressed);
+    let deck = Deck::with(move || {
+        let (own, common) = (Arc::clone(&inside), Arc::clone(&inside));
+        Computer::new(Ready::default)
+            .with("keys", move || keys::Shortcuts(Keys(common)))
+            .with(pencil::BY, move || pencil::Pencil(Keys(own)))
+    });
+    (Arc::new(deck), pressed)
+}
+
+/// Says hello as a device with a Pencil does, and returns its menu.
+fn menu(device: &mut Device) -> Vec<Value> {
+    device.say(json!({"hello": {"v": 1, "lang": "en", "full": false, "pencil": true}}));
+    let said = device.until(|said| said.get("pages").is_some());
+    places(&said)
+}
+
+fn places(said: &Value) -> Vec<Value> {
+    said["pages"]["pencil"]["places"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn named(places: &[Value], name: &str) -> Value {
+    let place = places.iter().find(|place| place["name"] == name);
+    place.unwrap_or_else(|| panic!("no {name}"))["id"].clone()
+}
+
+#[test]
+fn a_choice_in_the_pencils_menu_presses_its_keys_once() {
+    let (deck, pressed) = drawing_deck();
+    let mut device = Device::new(&deck, 1);
+    let places = menu(&mut device);
+    let said: Vec<_> = places
+        .iter()
+        .map(|place| (place["name"].as_str(), place["symbol"].as_str()))
+        .collect();
+    let wanted = [
+        ("Brush", "brush"),
+        ("Redo", "redo"),
+        ("Bigger brush", "bigger"),
+        ("Eraser", "eraser"),
+        ("Smaller brush", "smaller"),
+        ("Undo", "undo"),
+    ];
+    assert_eq!(
+        said,
+        wanted.map(|(name, symbol)| (Some(name), Some(symbol)))
+    );
+    for (n, (name, _)) in wanted.iter().enumerate() {
+        let id = named(&places, name);
+        device.say(json!({"press": {"n": n, "button": id, "at": 0}}));
+        assert_eq!(device.done(n as u32)["ok"], true, "{name}");
+    }
+    let expected = if cfg!(target_os = "macos") {
+        ["B", "⇧ + ⌘ + Z", "]", "E", "[", "⌘ + Z"]
+    } else {
+        ["B", "Ctrl + Shift + Z", "]", "E", "[", "Ctrl + Z"]
+    };
+    assert_eq!(*pressed.lock(), expected);
+}
+
+#[test]
+fn only_a_device_that_controls_the_computer_has_its_pencils_menu() {
+    let (deck, pressed) = drawing_deck();
+    let mut device = Device::new(&deck, 1);
+    device.controls = false;
+    let place = menu(&mut device)[0]["id"].clone();
+    device.say(json!({"press": {"n": 1, "button": place, "at": 0}}));
+    let no = device.done(1);
+    assert_eq!(no["ok"], false);
+    assert_eq!(no["says"], "This device doesn't control this computer now.");
+    for (n, wish) in [
+        json!("reset"),
+        json!({"remove": {"place": place}}),
+        json!({"set": {"place": place, "keys": {"key": "f5"}}}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let n = n as u32 + 2;
+        device.say(json!({"change": {"n": n, "do": {"pencil": wish}}}));
+        assert_eq!(device.done(n)["ok"], false);
+    }
+    device.say(json!({"draw": {"n": 8, "what": "brush", "at": 0}}));
+    assert_eq!(device.done(8)["ok"], false);
+    // Its owner lets it again.
+    device.controls = true;
+    device.say(json!({"press": {"n": 9, "button": place, "at": 0}}));
+    assert_eq!(device.done(9)["ok"], true);
+    assert_eq!(*pressed.lock(), ["B"]);
+}
+
+/// A gesture can do one action without the menu, whatever is in that. It is
+/// one of the drawing actions and nothing else.
+#[test]
+fn an_action_is_done_by_its_name_once() {
+    let (deck, pressed) = drawing_deck();
+    let mut device = Device::new(&deck, 1);
+    let places = menu(&mut device);
+    let eraser = named(&places, "Eraser");
+    device.say(json!({"change": {"n": 1, "do": {"pencil": {"remove": {"place": eraser}}}}}));
+    assert_eq!(device.done(1)["ok"], true);
+    device.say(json!({"draw": {"n": 2, "what": "eraser", "at": 0}}));
+    assert_eq!(device.done(2)["ok"], true);
+    for (n, what) in [(3, "key"), (4, "copy"), (5, "")] {
+        device.say(json!({"draw": {"n": n, "what": what, "at": 0}}));
+        assert_eq!(device.done(n)["says"], unknown().spoken(Lang::En));
+    }
+    assert_eq!(*pressed.lock(), ["E"]);
+}
+
+#[test]
+fn an_older_app_hears_nothing_of_the_pencils_menu() {
+    let (deck, _) = drawing_deck();
+    let mut older = Device::new(&deck, 1);
+    older.say(hello("en"));
+    let said = older.until(|said| said.get("pages").is_some());
+    assert_eq!(said["pages"].get("pencil"), None);
+    older.say(json!({"find": {"n": 1}}));
+    let offers = older.until(|said| said.get("offers").is_some())["offers"].take();
+    let groups = offers["groups"].as_array().unwrap();
+    assert!(!groups.is_empty());
+    assert!(groups.iter().all(|group| group["id"] != "drawing"));
+    // Nor does the window, or an agent, which reads what the window shows.
+    let view = deck.view();
+    assert!(view.groups.iter().all(|group| group.id != "drawing"));
+    let shown = view.pages.iter().flat_map(|page| &page.buttons);
+    assert!(shown
+        .map(|button| &button.what.by)
+        .all(|by| by != pencil::BY));
+}
+
+#[test]
+fn the_pencils_menu_is_changed_where_it_is_used() {
+    let (deck, pressed) = drawing_deck();
+    let mut device = Device::new(&deck, 1);
+    let mut now = menu(&mut device);
+    device.say(json!({"find": {"n": 1, "pencil": true}}));
+    let offers = device.until(|said| said.get("offers").is_some())["offers"].take();
+    let groups = offers["groups"].as_array().unwrap();
+    // Its own come first.
+    assert_eq!(groups[0]["id"], "drawing");
+    let click = named(groups[0]["offers"].as_array().unwrap(), "Right-click");
+    assert!(groups.iter().any(|group| group["id"] == "shortcuts"));
+
+    let mut n = 1;
+    let mut change = |device: &mut Device, wish: Value| {
+        n += 1;
+        device.say(json!({"change": {"n": n, "do": {"pencil": wish}}}));
+        let done = device.done(n);
+        assert_eq!(done["ok"], true, "{done}");
+        places(&device.until(|said| said.get("pages").is_some()))
+    };
+    let brush = named(&now, "Brush");
+    now = change(
+        &mut device,
+        json!({"set": {"place": brush, "keys": {"key": "p"}}}),
+    );
+    assert_eq!(now[0]["name"], "P");
+    now = change(&mut device, json!({"add": {"at": 6, "offer": click}}));
+    assert_eq!(now[6]["name"], "Right-click");
+    let last = now[6]["id"].clone();
+    now = change(&mut device, json!({"move": {"place": last, "at": 0}}));
+    assert_eq!(
+        (&now[0]["name"], &now[1]["name"]),
+        (&json!("Right-click"), &json!("P"))
+    );
+    let undo = named(&now, "Undo");
+    now = change(&mut device, json!({"remove": {"place": undo}}));
+    assert_eq!(now.len(), 6);
+
+    // The brush is gone: a press still on its way finds nothing.
+    device.say(json!({"press": {"n": 90, "button": brush, "at": 0}}));
+    assert_eq!(device.done(90)["ok"], false);
+    device.say(json!({"press": {"n": 91, "button": now[1]["id"], "at": 0}}));
+    assert_eq!(device.done(91)["ok"], true);
+    assert_eq!(*pressed.lock(), ["P"]);
+    assert!(!deck.view().can_undo, "the pages did not change");
+    now = change(&mut device, json!("reset"));
+    assert_eq!(now[0]["name"], "Brush");
+}
+
+/// Whoever wrote it into the file or asks for it in a message.
+#[test]
+fn a_page_never_types_a_letter() {
+    let folder = folder("letters");
+    let place = |id: u32, what: &str, with: Value| json!({"id": id, "do": {"by": "pencil", "what": what, "with": with}});
+    let saved = json!({"version": 1, "next": 9, "pages": [{"id": 1, "buttons": [
+        place(2, "brush", Value::Null), place(3, "key", json!({"key": "A"})),
+    ]}]});
+    std::fs::write(folder.join("deck.json"), saved.to_string()).unwrap();
+    let (deck, pressed) = drawing_deck();
+    deck.open(&folder);
+    let mut device = Device::new(&deck, 1);
+    menu(&mut device);
+    for button in [2, 3] {
+        device.say(json!({"press": {"n": button, "button": button, "at": 0}}));
+        assert_eq!(device.done(button)["says"], unknown().spoken(Lang::En));
+        deck.press(button, Part::Middle);
+    }
+    device.say(
+        json!({"change": {"n": 7, "do": {"add": {"page": 1, "at": 0, "keys": {"key": "a"}}}}}),
+    );
+    assert_eq!(device.done(7)["ok"], false);
+    let offer = Do::new(pencil::BY, "brush", Value::Null).id();
+    device.say(json!({"change": {"n": 8, "do": {"add": {"page": 1, "at": 0, "offer": offer}}}}));
+    assert_eq!(device.done(8)["ok"], false);
+    assert!(pressed.lock().is_empty());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_right_click_goes_to_whoever_sends_the_input_and_waits_for_its_word() {
+    let (deck, _) = drawing_deck();
+    let mut device = Device::new(&deck, 1);
+    menu(&mut device);
+    let offer = Do::new(pencil::BY, "right_click", Value::Null).id();
+    device.say(json!({"find": {"n": 1, "pencil": true}}));
+    device.until(|said| said.get("offers").is_some());
+    device.say(json!({"change": {"n": 2, "do": {"pencil": {"add": {"at": 0, "offer": offer}}}}}));
+    let pages = device.until(|said| said.get("pages").is_some());
+    let place = places(&pages)[0]["id"].clone();
+    // Without a place there is nothing to click.
+    device.say(json!({"press": {"n": 3, "button": place, "at": 0}}));
+    assert_eq!(device.done(3)["ok"], false);
+    assert!(deck.take_clicks().is_empty());
+    for (n, went_out) in [(4, true), (5, false)] {
+        device.say(json!({"press": {"n": n, "button": place, "at": 0, "tip": {"x": 7, "y": 65535, "map": 3}}}));
+        let mut clicks = Vec::new();
+        until(|| {
+            device.exchange();
+            clicks.extend(deck.take_clicks());
+            !clicks.is_empty()
+        });
+        let tip = pencil::Tip {
+            x: 7,
+            y: 65535,
+            map: 3,
+        };
+        assert_eq!(clicks, [pencil::Click { session: 1, n, tip }]);
+        assert!(device.heard.iter().all(|said| said["done"]["n"] != n));
+        deck.clicked(clicks[0], went_out);
+        assert_eq!(device.done(n)["ok"], went_out);
+    }
+}
+
+/// Pages as the first 0.4 Beta saved them get the menu beside them, with
+/// numbers no button had.
+#[test]
+fn a_file_of_an_earlier_version_gets_the_first_menu() {
+    let old = "tests/fixtures/old/0.4.0-beta.235/changed/deck.json";
+    let old = Path::new(env!("CARGO_MANIFEST_DIR")).join(old);
+    let folder = folder("first-menu");
+    let mine = folder.join("deck.json");
+    std::fs::copy(&old, &mine).unwrap();
+    let deck = Arc::new(Deck::sample());
+    deck.open(&folder);
+    let mut device = Device::new(&deck, 1);
+    let places = menu(&mut device);
+    let view = deck.view();
+    let on_pages = |id: &Value| {
+        let mut buttons = view.pages.iter().flat_map(|page| &page.buttons);
+        buttons.any(|button| json!(button.id) == *id)
+    };
+    assert_eq!(places.len(), 6);
+    assert!(places.iter().all(|place| !on_pages(&place["id"])));
+    let before = std::fs::read(&old).unwrap();
+    assert_eq!(
+        std::fs::read(&mine).unwrap(),
+        before,
+        "nothing was changed yet"
+    );
+    device
+        .say(json!({"change": {"n": 1, "do": {"pencil": {"remove": {"place": places[0]["id"]}}}}}));
+    assert_eq!(device.done(1)["ok"], true);
+    let read = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).ok();
+    until(|| {
+        let now = std::fs::read(&mine).ok().and_then(|bytes| read(&bytes));
+        now.is_some_and(|now| {
+            now["pages"] == read(&before).unwrap()["pages"]
+                && now["pencil"]["places"].as_array().map(Vec::len) == Some(5)
+        })
+    });
+    std::fs::remove_dir_all(folder).unwrap();
 }
