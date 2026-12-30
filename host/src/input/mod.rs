@@ -40,7 +40,7 @@ mod pen_taps;
 #[cfg(any(windows, test))]
 mod probe_guard;
 #[cfg(any(windows, test))]
-mod send_input;
+pub(crate) mod send_input;
 
 /// Desktop-space rectangle of the captured output (from DXGI's
 /// `DesktopCoordinates`) — the target space for absolute pointer mapping.

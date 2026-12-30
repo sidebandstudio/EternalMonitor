@@ -4,7 +4,7 @@
 
 use super::{button_edge, Injection};
 
-pub(super) fn submit<T>(batch: &[T], mut send: impl FnMut(&[T]) -> usize) -> usize {
+pub(crate) fn submit<T>(batch: &[T], mut send: impl FnMut(&[T]) -> usize) -> usize {
     let mut sent = 0;
     for _ in 0..2 {
         if sent == batch.len() {
@@ -13,6 +13,56 @@ pub(super) fn submit<T>(batch: &[T], mut send: impl FnMut(&[T]) -> usize) -> usi
         sent += send(&batch[sent..]).min(batch.len() - sent);
     }
     sent
+}
+
+/// The device and the deck have separate input threads. A shortcut's
+/// modifier check, press and release must all be on the same side of a
+/// device key edge. The OS key state can still lag a successful SendInput.
+#[cfg(windows)]
+pub(crate) static KEYBOARD: parking_lot::Mutex<Keyboard> = parking_lot::Mutex::new(Keyboard {
+    held: [false; 6],
+    owed: Vec::new(),
+});
+
+#[derive(Default)]
+pub(crate) struct Keyboard {
+    /// Windows VK_LSHIFT through VK_RMENU, left and right for each.
+    held: [bool; 6],
+    /// Releases the deck still owes Windows, in order.
+    pub(crate) owed: Vec<u16>,
+}
+
+impl Keyboard {
+    pub(crate) fn held(&self, key: u16) -> bool {
+        key.checked_sub(0xa0)
+            .and_then(|n| self.held.get(usize::from(n)))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Only keys the device actually sent. A new press of the very same
+    /// modifier owns its release, even if the deck once owed one.
+    pub(crate) fn record(&mut self, sent: &[Injection]) {
+        for &input in sent {
+            let (scan, extended, down) = match input {
+                Injection::KeyDown { scan, extended } => (scan, extended, true),
+                Injection::KeyUp { scan, extended } => (scan, extended, false),
+                _ => continue,
+            };
+            let side = match (scan, extended) {
+                (0x2a, false) => 0,
+                (0x36, false) => 1,
+                (0x1d, right) => 2 + u16::from(right),
+                (0x38, right) => 4 + u16::from(right),
+                _ => continue,
+            };
+            self.held[usize::from(side)] = down;
+            self.owed.retain(|&key| {
+                let generic_left = side.is_multiple_of(2) && key == 0x10 + side / 2;
+                !generic_left && key != 0xa0 + side
+            });
+        }
+    }
 }
 
 #[derive(Default, Debug)]
@@ -78,6 +128,36 @@ fn edge(event: Injection) -> Option<(Control, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_deck_sees_only_modifiers_already_delivered_by_the_device() {
+        for (key, usage) in [
+            (0xa0u16, 0xe1u16),
+            (0xa1, 0xe5),
+            (0xa2, 0xe0),
+            (0xa3, 0xe4),
+            (0xa4, 0xe2),
+            (0xa5, 0xe6),
+        ] {
+            let (scan, extended) = crate::input::hid_to_scancode(usage).unwrap();
+            let down = Injection::KeyDown { scan, extended };
+            let up = Injection::KeyUp { scan, extended };
+            let generic = 0x10 + (key - 0xa0) / 2;
+            let mut keys = Keyboard {
+                owed: vec![key, generic],
+                ..Default::default()
+            };
+            keys.record(&[down][..0]);
+            assert!(!keys.held(key));
+            keys.record(&[down]);
+            assert!(keys.held(key));
+            assert!(!keys.held(key ^ 1));
+            assert_eq!(keys.owed.contains(&generic), !key.is_multiple_of(2));
+            assert!(!keys.owed.contains(&key));
+            keys.record(&[up]);
+            assert!(!keys.held(key));
+        }
+    }
 
     #[test]
     fn a_short_write_does_not_repeat_the_pointer_move() {

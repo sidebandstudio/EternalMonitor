@@ -1756,6 +1756,53 @@ pub(crate) mod tests {
         );
     }
 
+    /// With scripts/win/Input-Probe.ps1 in front, set ETERNAL_INPUT_WINDOW_PID
+    /// to its PID. Check the probe's log for the one right down and up.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "right-clicks inside the signed-in input probe"]
+    fn right_click_is_the_first_and_last_input_to_a_real_probe() {
+        use windows::Win32::Foundation::{POINT, RECT};
+        use windows::Win32::Graphics::Gdi::ClientToScreen;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetClientRect, GetForegroundWindow, GetWindowThreadProcessId,
+        };
+        let pid: u32 = std::env::var("ETERNAL_INPUT_WINDOW_PID")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_ne!(pid, 0);
+        crate::input::windows_inject::become_per_monitor_dpi_aware();
+        // Injection checks the foreground PID, title and bounds again at delivery.
+        let mut rect = RECT::default();
+        let mut origin = POINT::default();
+        unsafe {
+            let window = GetForegroundWindow();
+            let mut owner = 0;
+            GetWindowThreadProcessId(window, Some(&mut owner));
+            assert_eq!(owner, pid);
+            GetClientRect(window, &mut rect).unwrap();
+            assert!(ClientToScreen(window, &mut origin).as_bool());
+        }
+        assert!(rect.right > 100 && rect.bottom > 100);
+        let output = CaptureGeometry {
+            left: origin.x,
+            top: origin.y,
+            width: rect.right as u32,
+            height: rect.bottom as u32,
+        };
+        let thread = InputThread::default();
+        let injector = thread.begin(Arc::new(Mutex::new(Some(output))));
+        let (tx, rx) = mpsc::channel();
+        let center = NormPoint { x: 32768, y: 32768 };
+        injector.right_click(1, center, output, None, Instant::now(), move |sent| {
+            let _ = tx.send(sent);
+        });
+        assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap());
+        drop(injector);
+        assert!(thread.wait_idle(Duration::from_secs(2)));
+    }
+
     /// What became of the right-clicks a test asked for, by number.
     type Told = Arc<Mutex<Vec<(u32, bool)>>>;
 

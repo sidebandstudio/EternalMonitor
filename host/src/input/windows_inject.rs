@@ -362,10 +362,22 @@ fn send(batch: &[Injection]) -> usize {
     for &injection in batch {
         push_input(&mut inputs, injection);
     }
+    let mut keyboard = batch
+        .iter()
+        .any(|item| {
+            matches!(
+                item,
+                Injection::KeyDown { .. } | Injection::KeyUp { .. } | Injection::Unicode(_)
+            )
+        })
+        .then(|| super::send_input::KEYBOARD.lock());
     let sent = super::send_input::submit(&inputs, |rest| unsafe {
         SendInput(rest, std::mem::size_of::<INPUT>() as i32) as usize
     });
     if sent == inputs.len() {
+        if let Some(mut keyboard) = keyboard.take() {
+            keyboard.record(batch);
+        }
         super::log_injections(batch);
         return batch.len();
     }
@@ -375,7 +387,7 @@ fn send(batch: &[Injection]) -> usize {
         "SendInput injected fewer events than requested"
     );
     let mut remaining = sent;
-    batch
+    let complete = batch
         .iter()
         .take_while(|event| {
             let count = if matches!(event, Injection::Unicode(_)) {
@@ -389,7 +401,11 @@ fn send(batch: &[Injection]) -> usize {
             remaining -= count;
             true
         })
-        .count()
+        .count();
+    if let Some(mut keyboard) = keyboard {
+        keyboard.record(&batch[..complete]);
+    }
+    complete
 }
 
 /// Execute a resolved injection batch. Flush keyboard releases first when a

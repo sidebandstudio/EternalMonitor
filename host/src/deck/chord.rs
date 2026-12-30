@@ -71,13 +71,7 @@ pub(super) fn press(
     let down = keys.iter().map(|key| (*key, true));
     let up = keys.iter().rev().map(|key| (*key, false));
     let edges: Vec<Edge> = down.chain(up).collect();
-    let mut sent = 0;
-    // Once more for the rest, never again for what was taken.
-    for _ in 0..2 {
-        if sent < edges.len() {
-            sent += send(&edges[sent..]).min(edges.len() - sent);
-        }
-    }
+    let sent = crate::input::send_input::submit(&edges, &mut send);
     let went_down = sent.min(keys.len());
     let came_up = sent - went_down;
     // The last ones down come up first.
