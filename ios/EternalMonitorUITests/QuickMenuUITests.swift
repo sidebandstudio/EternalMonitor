@@ -191,7 +191,10 @@ final class QuickMenuUITests: UITestCase {
         places[2].tap()
         XCTAssertTrue(app.buttons["quickMenu.own"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["quickMenu.remove"].exists, "Four stay")
-        app.navigationBars.buttons.firstMatch.tap()
+        // On a folded Duo, Back is in a separate toolbar.
+        let back = app.buttons["BackButton"].firstMatch
+        (back.exists ? back : app.navigationBars.buttons.firstMatch).tap()
+        XCTAssertTrue(app.buttons["quickMenu.reset"].waitForExistence(timeout: 8))
         app.buttons["quickMenu.reset"].tap()
         says(0, "Brush")
         says(5, "Undo")
