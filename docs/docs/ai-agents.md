@@ -47,4 +47,4 @@ Every agent change appears under **What they changed** with **Undo**; the ten ne
 
 Click **Disconnect** next to an agent to remove its entry and revoke its key at once. The Windows and Linux uninstallers remove unchanged entries that this installation added with **Connect now**. If you edited an entry or added one by hand, remove it yourself.
 
-> **On a Mac**, disconnect each agent before deleting the app. If you already deleted it, remove only that build's entry from the agent's settings. For Claude Code, run `claude mcp remove eternalmonitor --scope user` for the regular app or `claude mcp remove eternalmonitor-dev --scope user` for EM Dev.
+On a Mac, disconnect each agent before deleting the app. If you already deleted it, remove only that build's entry from the agent's settings. For Claude Code, run `claude mcp remove eternalmonitor --scope user` for the regular app or `claude mcp remove eternalmonitor-dev --scope user` for EM Dev.
