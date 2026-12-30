@@ -1056,7 +1056,7 @@ fn a_right_click_goes_to_whoever_sends_the_input_and_waits_for_its_word() {
         let mut clicks = Vec::new();
         until(|| {
             device.exchange();
-            clicks.extend(deck.take_clicks());
+            clicks.extend(deck.take_clicks().into_iter().map(|(_, click)| click));
             !clicks.is_empty()
         });
         let tip = pencil::Tip {
@@ -1067,8 +1067,34 @@ fn a_right_click_goes_to_whoever_sends_the_input_and_waits_for_its_word() {
         assert_eq!(clicks, [pencil::Click { session: 1, n, tip }]);
         assert!(device.heard.iter().all(|said| said["done"]["n"] != n));
         deck.clicked(clicks[0], went_out);
-        assert_eq!(device.done(n)["ok"], went_out);
+        let answer = device.done(n);
+        assert_eq!(answer["ok"], went_out);
+        if !went_out {
+            assert_eq!(
+                answer["says"],
+                "The right-click didn't go through. Try again."
+            );
+        }
     }
+}
+
+/// The input thread can answer after the device came back in a new session,
+/// whose press may have the same number.
+#[test]
+fn a_right_click_is_answered_in_its_own_session_only() {
+    let (deck, _) = drawing_deck();
+    let click = |session| pencil::Click {
+        session,
+        n: 1,
+        tip: pencil::Tip { x: 0, y: 0, map: 0 },
+    };
+    menu(&mut Device::new(&deck, 1));
+    deck.due([2]);
+    let mut device = Device::new(&deck, 2);
+    menu(&mut device);
+    deck.clicked(click(1), false);
+    deck.clicked(click(2), true);
+    assert_eq!(device.done(1)["ok"], true, "the first it hears is its own");
 }
 
 /// Pages as the first 0.4 Beta saved them get the menu beside them, with

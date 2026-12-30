@@ -1866,7 +1866,7 @@ async fn ask_device(links: &TransportLinks, shared: &SharedControl) {
 /// Right-clicks where the Pencil was when its menu opened, if the picture or
 /// the display it was on is still there and the device may still control it.
 fn right_click(shared: &SharedControl, state: &LoopState) {
-    for click in shared.deck.take_clicks() {
+    for (pressed, click) in shared.deck.take_clicks() {
         let (deck, controls) = {
             let session = shared.session.lock();
             (session.deck_session(), session.deck_controls())
@@ -1880,17 +1880,24 @@ fn right_click(shared: &SharedControl, state: &LoopState) {
         } else {
             *shared.capture_geometry.lock()
         };
-        if let Some(output) = geometry {
-            let at = crate::input::neutral::NormPoint {
-                x: click.tip.x,
-                y: click.tip.y,
-            };
-            let monitors = state.tablet_display.as_ref();
-            let monitors = monitors.map(|reading| std::sync::Arc::clone(&reading.monitors));
-            shared.sharp_text.touched(Instant::now());
-            state.input.right_click(click.session, at, output, monitors);
-        }
-        shared.deck.clicked(click, geometry.is_some());
+        let Some(output) = geometry else {
+            shared.deck.clicked(click, false);
+            continue;
+        };
+        let at = crate::input::neutral::NormPoint {
+            x: click.tip.x,
+            y: click.tip.y,
+        };
+        let monitors = state.tablet_display.as_ref();
+        let monitors = monitors.map(|reading| std::sync::Arc::clone(&reading.monitors));
+        shared.sharp_text.touched(Instant::now());
+        // Queued is not clicked. The input thread says what came of it, to
+        // this click's session alone.
+        let deck = std::sync::Arc::clone(&shared.deck);
+        let answer = move |went_out| deck.clicked(click, went_out);
+        state
+            .input
+            .right_click(click.session, at, output, monitors, pressed, answer);
     }
 }
 
@@ -3053,9 +3060,16 @@ mod tests {
             let map = shared.tablet_mapping.load(Ordering::SeqCst) as u16 + map_ahead;
             let tip = Tip { x: 0, y: 0, map };
             recorder::take();
-            shared.deck.pretend_click(session + other_session, tip);
+            shared
+                .deck
+                .pretend_click(session + other_session, tip, Instant::now());
             right_click(&shared, &state);
             assert!(thread.wait_idle(Duration::from_secs(5)));
+            // Its device hears what came of it.
+            let told = shared.deck.next(session + other_session, now());
+            let told = told.and_then(|talk| talk.piece).expect("an answer").data;
+            let told = String::from_utf8(told).unwrap();
+            assert!(told.contains(&format!("\"ok\":{clicks}")), "{case}: {told}");
             let injected = recorder::take();
             let clicked = matches!(
                 injected[..],
@@ -3070,6 +3084,82 @@ mod tests {
             right_click(&shared, &state);
             assert!(thread.wait_idle(Duration::from_secs(5)));
             assert!(recorder::take().is_empty(), "once only");
+            if clicks {
+                let stale = Instant::now() - session::INPUT_LATE - Duration::from_millis(1);
+                shared.deck.pretend_click(session, tip, stale);
+                right_click(&shared, &state);
+                assert!(thread.wait_idle(Duration::from_secs(5)));
+                assert!(
+                    recorder::take().is_empty(),
+                    "a transport restart cannot revive a late click"
+                );
+            }
+        }
+    }
+
+    /// The transport doesn't wait for the click, and nobody hears that it went
+    /// out while it only waits. One the computer refused says so.
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn a_right_click_is_answered_once_the_computer_took_or_refused_it() {
+        use crate::deck::pencil::Tip;
+        use crate::input::neutral::NormPoint;
+        use crate::input::{CaptureGeometry, InputThread, Sink};
+        use eternal_wire::v2::control::{InputEvent, FEATURE_DECK, FEATURE_WANTS_INPUT};
+        use std::sync::mpsc;
+        struct Slow(mpsc::Receiver<bool>);
+        impl Sink for Slow {
+            fn relay(&mut self, _: u32, _: &InputEvent, _: CaptureGeometry, _: bool) {}
+            fn right_click(&mut self, _: u32, _: NormPoint, _: CaptureGeometry) -> bool {
+                self.0.recv().unwrap()
+            }
+            fn reset(&mut self) {}
+            fn keep_alive(&mut self, _: Option<CaptureGeometry>) {}
+            fn pen_available(&self) -> bool {
+                true
+            }
+            fn spaced_until(&self) -> Option<Instant> {
+                None
+            }
+            fn tick_needed(&self) -> bool {
+                false
+            }
+        }
+        for takes in [true, false] {
+            let shared = SharedControl::new(0, 20_000_000);
+            let (go, wait) = mpsc::channel();
+            let thread = InputThread::with_fake(move || Slow(wait));
+            let mut state = loop_state();
+            state.input = thread.begin(Default::default());
+            let config = SharedConfigSource {
+                shared: &shared,
+                stream_epoch: 1,
+                pen_available: true,
+                listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+            };
+            let hello = usb_hello(FEATURE_DECK | FEATURE_WANTS_INPUT);
+            let peer = PeerId::usb(5);
+            let accepted = shared
+                .session
+                .lock()
+                .handle_control(peer, 0, hello, &config, now());
+            assert!(accepted.new_target.is_some());
+            let session = shared.session.lock().deck_session().unwrap();
+            *shared.capture_geometry.lock() = Some(CaptureGeometry {
+                left: 0,
+                top: 0,
+                width: 1920,
+                height: 1080,
+            });
+            let tip = Tip { x: 0, y: 0, map: 0 };
+            shared.deck.pretend_click(session, tip, Instant::now());
+            right_click(&shared, &state);
+            assert!(shared.deck.next(session, now()).is_none(), "only queued");
+            go.send(takes).unwrap();
+            assert!(thread.wait_idle(Duration::from_secs(5)));
+            let told = shared.deck.next(session, now()).and_then(|talk| talk.piece);
+            let told = String::from_utf8(told.expect("an answer").data).unwrap();
+            assert!(told.contains(&format!("\"ok\":{takes}")), "{told}");
         }
     }
 

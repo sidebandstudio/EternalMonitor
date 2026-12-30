@@ -105,7 +105,7 @@ struct State {
     /// The window shows the buttons.
     window: bool,
     /// Right-clicks on their way to whoever sends the input.
-    clicks: Vec<pencil::Click>,
+    clicks: Vec<(Instant, pencil::Click)>,
     /// Nothing but the buttons on the device, or its screen again: what was
     /// chosen here, and when.
     full_wish: Option<(bool, Instant)>,
@@ -523,19 +523,23 @@ impl Deck {
 
     /// The right-clicks chosen in the Pencil's menu since the last call. Each
     /// is answered with [`Self::clicked`].
-    pub(crate) fn take_clicks(&self) -> Vec<pencil::Click> {
+    pub(crate) fn take_clicks(&self) -> Vec<(Instant, pencil::Click)> {
         std::mem::take(&mut self.state.lock().clicks)
     }
 
     #[cfg(all(test, not(windows)))]
-    pub(crate) fn pretend_click(&self, session: u32, tip: pencil::Tip) {
+    pub(crate) fn pretend_click(&self, session: u32, tip: pencil::Tip, pressed: Instant) {
         let click = pencil::Click { session, n: 1, tip };
-        self.state.lock().clicks.push(click);
+        let mut state = self.state.lock();
+        state.talks.entry(session).or_default();
+        state.clicks.push((pressed, click));
     }
 
     /// Whether the right-click went out. Its place may be gone.
     pub(crate) fn clicked(&self, click: pencil::Click, went_out: bool) {
-        let result = went_out.then_some(()).ok_or_else(too_late);
+        let result = went_out
+            .then_some(())
+            .ok_or_else(|| say("The right-click didn't go through. Try again."));
         self.answer(click.session, click.n, result);
     }
 

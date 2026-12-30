@@ -1414,6 +1414,7 @@
   "Smaller brush": "缩小画笔",
   "Bigger brush": "放大画笔",
   "Right-click": "右键点击",
+  "The right-click didn't go through. Try again.": "未能执行右键单击。请重试。",
   "Right-clicks where the tip was": "在笔尖所在的位置点击右键",
   "Drawing tools": "绘图工具",
   "The menu is full.": "菜单已满。",

@@ -986,7 +986,8 @@ impl InputRelay {
         });
     }
 
-    fn inject(&mut self, injections: &[Injection]) {
+    /// How many of `injections` landed, from the first on.
+    fn inject(&mut self, injections: &[Injection]) -> usize {
         #[cfg(feature = "test-hooks")]
         hold::pass();
         #[cfg(windows)]
@@ -1008,6 +1009,7 @@ impl InputRelay {
                 self.mark.follow(*sample);
             }
         }
+        injections.len()
     }
 
     /// Whether the PC shows a ring where the Pencil is, from here on.
@@ -1201,7 +1203,8 @@ impl InputRelay {
     }
 
     /// The right mouse button, pressed and let go at `at` in `output`.
-    fn right_click(&mut self, session_id: u32, at: NormPoint, output: CaptureGeometry) {
+    /// Whether it went down: a release Windows refuses is sent again later.
+    fn right_click(&mut self, session_id: u32, at: NormPoint, output: CaptureGeometry) -> bool {
         // The Pencil hovers no more once its menu is open. If word of that was
         // lost, it leaves now: Windows takes a pen before a mouse.
         if self.held.pen.is_some() {
@@ -1214,7 +1217,10 @@ impl InputRelay {
             .into_iter()
             .flat_map(|intent| windows_injections(intent, output, screen))
             .collect();
-        self.inject(&injections);
+        let landed = self.inject(&injections);
+        injections[..landed]
+            .iter()
+            .any(|injection| matches!(injection, Injection::RightDown { .. }))
     }
 
     /// The Pencil's contact ends without a lift. If the tip is still where it
@@ -1740,7 +1746,7 @@ mod tests {
         (hover.input_ver, hover.buttons) = (2, 0);
         relay.relay(1, &hover, output);
         recorder::take();
-        relay.right_click(1, NormPoint { x: 0, y: 65_535 }, output);
+        assert!(relay.right_click(1, NormPoint { x: 0, y: 65_535 }, output));
         let injected = recorder::take();
         assert!(
             matches!(

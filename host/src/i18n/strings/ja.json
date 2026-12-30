@@ -1414,6 +1414,7 @@
   "Smaller brush": "ブラシを小さく",
   "Bigger brush": "ブラシを大きく",
   "Right-click": "右クリック",
+  "The right-click didn't go through. Try again.": "右クリックできませんでした。もう一度お試しください。",
   "Right-clicks where the tip was": "ペン先があった場所を右クリックします",
   "Drawing tools": "描画ツール",
   "The menu is full.": "メニューはいっぱいです。",

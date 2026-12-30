@@ -237,7 +237,7 @@ impl Deck {
         if let Some(click) = press.click.filter(|_| pencil::right_clicks(what)) {
             if result.is_ok() {
                 // Whoever sends the input knows where, and answers.
-                self.state.lock().clicks.push(click);
+                self.state.lock().clicks.push((press.at, click));
                 return self.changed.notify_one();
             }
         }

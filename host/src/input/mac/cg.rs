@@ -359,6 +359,10 @@ impl MacInjector for CgPoster {
     }
 
     fn post(&mut self, event: &MacEvent) {
+        self.try_post(event);
+    }
+
+    fn try_post(&mut self, event: &MacEvent) -> bool {
         match self
             .source
             .as_deref()
@@ -368,8 +372,12 @@ impl MacInjector for CgPoster {
                 for built in events {
                     CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&built));
                 }
+                true
             }
-            None => tracing::warn!(?event, "CoreGraphics could not build an input event"),
+            None => {
+                tracing::warn!(?event, "CoreGraphics could not build an input event");
+                false
+            }
         }
     }
 }

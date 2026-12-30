@@ -28,7 +28,7 @@ pub mod current_layout;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::neutral::{Button, InputIntent, NormPoint, PenIntent};
+use super::neutral::{right_click, Button, InputIntent, NormPoint, PenIntent};
 use super::{InputBlocked, PenPhase};
 use display::{norm_to_display_point, DisplayBounds};
 use keys::{hid_to_kvk, ModifierState, KVK_CAPS_LOCK};
@@ -146,6 +146,11 @@ pub trait MacInjector {
         None
     }
     fn post(&mut self, event: &MacEvent);
+    /// [`Self::post`], and whether the event could be posted.
+    fn try_post(&mut self, event: &MacEvent) -> bool {
+        self.post(event);
+        true
+    }
 }
 
 /// macOS's default double-click interval (`NSEvent.doubleClickInterval`).
@@ -323,12 +328,7 @@ impl MacInput {
         }
         match target {
             Some(target) if !late => {
-                if self.display.replace(target.display_id) != Some(target.display_id) {
-                    // A press on the display shown before must not be
-                    // dragged onto this one.
-                    self.pen.skip_stroke |= self.pen.contact.is_some();
-                    self.release_pointer(&mut events);
-                }
+                self.follow_display(target, &mut events);
                 for intent in intents {
                     let layout = || injector.layout();
                     self.convert(*intent, target, now, &layout, &mut events);
@@ -342,6 +342,47 @@ impl MacInput {
         }
         for event in &events {
             injector.post(event);
+        }
+    }
+
+    /// The right button, pressed and let go at `at`. Whether the press was
+    /// posted. The Pencil's menu was open, so its tip is up: if word of that
+    /// was lost, the pen leaves first. Held keys and buttons stay.
+    pub fn right_click(
+        &mut self,
+        at: NormPoint,
+        target: Option<MacTarget>,
+        now: Instant,
+        injector: &mut dyn MacInjector,
+    ) -> bool {
+        if !self.check(injector) {
+            return false;
+        }
+        let Some(target) = target else {
+            return false;
+        };
+        let mut events = Vec::new();
+        // What still arrives of that stroke must not press again.
+        self.pen.skip_stroke |= self.pen.contact.is_some();
+        self.end_pen(&mut events);
+        self.follow_display(target, &mut events);
+        for intent in right_click(at) {
+            self.convert(intent, target, now, &|| None, &mut events);
+        }
+        let mut pressed = false;
+        for event in &events {
+            let posted = injector.try_post(event);
+            pressed |= posted && matches!(event, MacEvent::MouseDown { .. });
+        }
+        pressed
+    }
+
+    /// Input lands on `target` from here on. A press on the display shown
+    /// before must not be dragged onto this one.
+    fn follow_display(&mut self, target: MacTarget, out: &mut Vec<MacEvent>) {
+        if self.display.replace(target.display_id) != Some(target.display_id) {
+            self.pen.skip_stroke |= self.pen.contact.is_some();
+            self.release_pointer(out);
         }
     }
 

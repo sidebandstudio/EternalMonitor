@@ -13,7 +13,7 @@ use eternal_wire::v2::control::InputEvent;
 use super::display::DisplayBounds;
 use super::{MacInjector, MacInput, MacTarget};
 use crate::input::injector::Sink;
-use crate::input::neutral::{resolve_intents, right_click, NormPoint};
+use crate::input::neutral::{resolve_intents, NormPoint};
 use crate::input::{CaptureGeometry, InputOrder};
 
 /// The display whose picture the client sees, by `CGDirectDisplayID`. The
@@ -102,11 +102,10 @@ impl<I: MacInjector> Sink for MacSink<I> {
         );
     }
 
-    fn right_click(&mut self, _: u32, at: NormPoint, output: CaptureGeometry) {
+    fn right_click(&mut self, _: u32, at: NormPoint, output: CaptureGeometry) -> bool {
         let target = self.target(output);
-        let now = Instant::now();
         self.input
-            .deliver(&right_click(at), target, false, now, &mut self.injector);
+            .right_click(at, target, Instant::now(), &mut self.injector)
     }
 
     fn reset(&mut self) {
@@ -152,6 +151,8 @@ mod tests {
     struct Recorder {
         posted: Arc<Mutex<Vec<MacEvent>>>,
         blocked: Arc<Mutex<Option<InputBlocked>>>,
+        /// CoreGraphics builds no event.
+        broken: Arc<Mutex<bool>>,
     }
 
     impl MacInjector for Recorder {
@@ -160,6 +161,13 @@ mod tests {
         }
         fn post(&mut self, event: &MacEvent) {
             self.posted.lock().push(event.clone());
+        }
+        fn try_post(&mut self, event: &MacEvent) -> bool {
+            let works = !*self.broken.lock();
+            if works {
+                self.post(event);
+            }
+            works
         }
     }
 
@@ -289,7 +297,7 @@ mod tests {
     fn a_right_click_is_pressed_and_let_go_where_the_tip_was() {
         let at = NormPoint { x: 32_768, y: 0 };
         let mut f = Fixture::on(SECOND);
-        f.sink.right_click(1, at, PICTURE);
+        assert!(f.sink.right_click(1, at, PICTURE));
         let events = f.out.take();
         let place = match events[..] {
             [MacEvent::MouseMoved { .. }, MacEvent::MouseDown {
@@ -305,9 +313,76 @@ mod tests {
         };
         assert!((place.x - 3200.0).abs() < 1.0 && place.y < 1.0, "{place:?}");
         assert!(!f.sink.tick_needed(), "nothing is held");
-        *f.out.blocked.lock() = Some(InputBlocked::ScreenLocked);
-        f.sink.right_click(1, at, PICTURE);
+        for blocked in [InputBlocked::ScreenLocked, InputBlocked::NoPermission] {
+            *f.out.blocked.lock() = Some(blocked);
+            assert!(!f.sink.right_click(1, at, PICTURE));
+        }
+        *f.out.blocked.lock() = None;
+        f.display.set(InputDisplay::NONE);
+        assert!(!f.sink.right_click(1, at, PICTURE), "nowhere to click");
+        f.display.set(SECOND);
+        *f.out.broken.lock() = true;
+        assert!(!f.sink.right_click(1, at, PICTURE), "never posted");
         assert!(f.out.take().is_empty());
+    }
+
+    /// Word that the Pencil lifted, or stopped hovering, was lost.
+    #[test]
+    fn a_right_click_ends_a_lost_pen_and_keeps_what_else_is_held() {
+        let at = NormPoint { x: 0, y: 0 };
+        for touching in [true, false] {
+            let mut f = Fixture::on(SECOND);
+            f.send(&event(KIND_KEY, PHASE_BEGAN, 1));
+            let mut pen = event(KIND_PENCIL, PHASE_BEGAN, 2);
+            if !touching {
+                (pen.phase, pen.buttons) = (PHASE_MOVED, 0);
+            }
+            f.send(&pen);
+            // Another finger's button goes on being held.
+            f.sink.input.buttons.insert(Button::Left);
+            assert!(f.sink.right_click(1, at, PICTURE));
+            let events = f.out.take();
+            let lifted = events.iter().position(|event| {
+                matches!(
+                    event,
+                    MacEvent::Pen {
+                        stroke: PenStroke::Up,
+                        ..
+                    }
+                )
+            });
+            assert_eq!(lifted, touching.then_some(0), "{events:?}");
+            let left = usize::from(touching);
+            assert!(
+                matches!(events[left], MacEvent::TabletProximity { enter: false, .. }),
+                "{events:?}"
+            );
+            assert!(
+                matches!(
+                    events[left + 1..],
+                    [
+                        MacEvent::MouseDragged { .. },
+                        MacEvent::MouseDown {
+                            button: Button::Right,
+                            ..
+                        },
+                        MacEvent::MouseUp {
+                            button: Button::Right,
+                            ..
+                        }
+                    ]
+                ),
+                "{events:?}"
+            );
+            // The rest of that stroke doesn't press on the menu; a new one does.
+            if touching {
+                assert!(f.send(&event(KIND_PENCIL, PHASE_MOVED, 3)).is_empty());
+            }
+            assert_eq!(f.send(&event(KIND_PENCIL, PHASE_BEGAN, 4)).len(), 2);
+            f.send(&event(KIND_PENCIL, PHASE_ENDED, 5));
+            assert_eq!(ups(&f.send(&event(KIND_KEY, PHASE_ENDED, 6))), 1);
+            assert!(f.sink.input.buttons.contains(&Button::Left));
+        }
     }
 
     #[test]

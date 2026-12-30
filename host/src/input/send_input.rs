@@ -40,6 +40,16 @@ impl Releases {
             let Some((control, down)) = edge(event) else {
                 continue;
             };
+            // Its press was refused with it, so nothing went down. A release
+            // alone would still open a menu, long after the click failed.
+            let never_down = i >= sent
+                && !down
+                && batch[sent..i]
+                    .iter()
+                    .any(|press| edge(*press).is_some_and(|(c, down)| down && c == control));
+            if never_down {
+                continue;
+            }
             if i < sent || !down {
                 self.0
                     .retain(|old| edge(*old).is_none_or(|(c, _)| c != control));
@@ -80,6 +90,31 @@ mod tests {
         });
         assert_eq!(calls, [batch.to_vec(), vec![edge]]);
         assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn a_refused_click_owes_no_release_and_half_a_click_owes_one() {
+        let (x, y) = (6, 8);
+        let up = Injection::RightUp { x, y };
+        let click = [
+            Injection::MoveAbs { x, y },
+            Injection::RightDown { x, y },
+            up,
+        ];
+        for (sent, owed) in [(0, false), (1, false), (2, true), (3, false)] {
+            let mut releases = Releases::default();
+            releases.note(&click, sent);
+            assert_eq!(releases.waiting(), owed, "{sent} sent");
+        }
+        // One owed from before stays owed: that press did land.
+        let mut releases = Releases::default();
+        releases.note(&[up], 0);
+        releases.note(&click, 1);
+        releases.retry(|owed| {
+            assert_eq!(owed, &[up]);
+            1
+        });
+        assert!(!releases.waiting());
     }
 
     #[test]
