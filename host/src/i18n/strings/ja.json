@@ -33,6 +33,8 @@
   "Done": "完了",
   "Downloads": "ダウンロードフォルダ",
   "Drag one onto the page, or click it.": "ページにドラッグするか、クリックしてください。",
+  "Enable Steam Streaming Microphone under Playback in Windows Sound settings.": "Windows のサウンド設定の「再生」で Steam Streaming Microphone を有効にしてください。",
+  "Enable Steam Streaming Microphone under Recording in Windows Sound settings.": "Windows のサウンド設定の「録音」で Steam Streaming Microphone を有効にしてください。",
   "Excellent": "非常に良い",
   "Fair": "普通",
   "Fill the iPad": "iPadの画面いっぱいに表示",

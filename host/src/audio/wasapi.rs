@@ -89,6 +89,7 @@ fn device_name(device: &IMMDevice) -> windows::core::Result<String> {
 /// microphone worker, never in the PortAudio callback.
 pub(crate) struct CaptureLevel {
     volume: Endpoints::IAudioEndpointVolume,
+    device: IMMDevice,
     _apartment: ComApartment,
 }
 
@@ -112,12 +113,18 @@ impl CaptureLevel {
                     let volume = device.Activate(CLSCTX_ALL, None).ok()?;
                     return Some(Self {
                         volume,
+                        device,
                         _apartment: apartment,
                     });
                 }
             }
         }
         None
+    }
+
+    pub(crate) fn active(&self) -> bool {
+        // SAFETY: the device is used on its original COM apartment.
+        unsafe { self.device.GetState() }.is_ok_and(|state| state == DEVICE_STATE_ACTIVE)
     }
 
     pub(crate) fn db(&self) -> Option<f32> {

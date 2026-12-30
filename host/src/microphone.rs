@@ -10,7 +10,7 @@ use eternal_wire::microphone::{self as wire, Message};
 use parking_lot::{Condvar, Mutex};
 
 use crate::control::SharedControl;
-use crate::mic_output::{MicOutput, OutputGate};
+use crate::mic_output::{CheckResult, MicOutput, OutputGate, Problem};
 
 /// A check that takes longer counts as failed until its driver answers.
 const OUTPUT_LIMIT: Duration = Duration::from_secs(3);
@@ -33,7 +33,7 @@ enum Endpoint {
     Unknown,
     /// Without the optional runtime nothing is offered or shown.
     NotInstalled,
-    Missing,
+    Missing(Problem),
     Ready,
 }
 
@@ -142,9 +142,12 @@ impl State {
     /// even when a driver hangs.
     fn starts_check(&mut self, now: Instant) -> bool {
         if let Some(since) = self.checking {
-            if now.duration_since(since) > CHECK_LIMIT && self.endpoint != Endpoint::Missing {
+            if now.duration_since(since) > CHECK_LIMIT
+                && !matches!(self.endpoint, Endpoint::Missing(_))
+            {
                 tracing::warn!("The virtual microphone's driver doesn't answer");
-                self.endpoint = Endpoint::Missing;
+                self.stop();
+                self.endpoint = Endpoint::Missing(Problem::Driver);
                 self.last_offer = None;
             }
             return false;
@@ -153,8 +156,10 @@ impl State {
             && !self.worker
             && match self.endpoint {
                 Endpoint::Unknown => true,
-                Endpoint::Ready => false,
-                Endpoint::NotInstalled | Endpoint::Missing => self
+                Endpoint::Ready => self
+                    .checked
+                    .is_none_or(|at| now.duration_since(at) >= CHECK_LASTS),
+                Endpoint::NotInstalled | Endpoint::Missing(_) => self
                     .checked
                     .is_none_or(|at| now.duration_since(at) >= CHECK_AGAIN),
             };
@@ -165,20 +170,23 @@ impl State {
     }
 
     /// `Ok(false)`: the optional runtime isn't installed.
-    fn found(&mut self, result: Result<bool, String>, now: Instant) {
+    fn found(&mut self, result: CheckResult, now: Instant) {
         self.checking = None;
         self.checked = Some(now);
         let endpoint = match result {
             Ok(true) => Endpoint::Ready,
             Ok(false) => Endpoint::NotInstalled,
-            Err(error) => {
-                if self.endpoint != Endpoint::Missing {
-                    tracing::warn!(%error, "No virtual microphone for the iPad's");
+            Err((problem, error)) => {
+                if self.endpoint != Endpoint::Missing(problem) {
+                    tracing::warn!(%error, "Virtual microphone unavailable");
                 }
-                Endpoint::Missing
+                Endpoint::Missing(problem)
             }
         };
         if self.endpoint != endpoint {
+            if self.endpoint == Endpoint::Ready {
+                self.stop();
+            }
             self.endpoint = endpoint;
             self.last_offer = None;
         }
@@ -250,7 +258,7 @@ pub(crate) enum Status {
     Ready,
     Live,
     Paused,
-    Failed,
+    Failed(Problem),
 }
 
 impl Receiver {
@@ -260,8 +268,10 @@ impl Receiver {
         if matches!(s.endpoint, Endpoint::Unknown | Endpoint::NotInstalled) {
             return None;
         }
-        Some(if s.failed || s.endpoint == Endpoint::Missing {
-            Status::Failed
+        Some(if let Endpoint::Missing(problem) = s.endpoint {
+            Status::Failed(problem)
+        } else if s.failed {
+            Status::Failed(Problem::Driver)
         } else if s.paused {
             Status::Paused
         } else if s.live {
@@ -275,10 +285,12 @@ impl Receiver {
         let mut s = self.state.lock();
         s.stop();
         s.paused = paused;
-        if s.failed || s.endpoint == Endpoint::Missing {
-            // Unavailable until a new check says otherwise.
+        if s.failed || matches!(s.endpoint, Endpoint::Missing(_)) {
+            // Keep the reason visible until a new check says otherwise.
+            if s.failed {
+                s.endpoint = Endpoint::Missing(Problem::Driver);
+            }
             s.failed = false;
-            s.endpoint = Endpoint::Missing;
             s.checked = None;
         }
         s.last_offer = None;
@@ -295,7 +307,7 @@ impl Receiver {
                 receiver.state.lock().found(result, Instant::now());
             });
         if let Err(error) = started {
-            let result = Err(error.to_string());
+            let result = Err((Problem::Driver, error.to_string()));
             self.state.lock().found(result, Instant::now());
         }
     }
@@ -520,14 +532,14 @@ mod tests {
 
         // The wrong DLL, or no such device.
         let mut s = rx.state.lock();
-        s.found(Err("missing".into()), t);
+        s.found(Err((Problem::Driver, "missing".into())), t);
         assert_eq!(s.follow(Some(1), t), Some([1, 0]));
         assert!(!s.accept(1, 2, PCM, t));
         assert!(!s.starts_check(t));
         drop(s);
-        assert!(matches!(rx.status(), Some(Status::Failed)));
+        assert!(matches!(rx.status(), Some(Status::Failed(Problem::Driver))));
         rx.set_paused(false);
-        assert!(matches!(rx.status(), Some(Status::Failed)));
+        assert!(matches!(rx.status(), Some(Status::Failed(Problem::Driver))));
         let mut s = rx.state.lock();
         assert!(s.starts_check(t), "asked to try again");
         s.found(Ok(true), t);
@@ -537,6 +549,29 @@ mod tests {
         assert_eq!(s.follow(Some(2), t + CHECK_LASTS / 2), Some([1, 1]));
         assert_eq!(s.follow(Some(3), t + CHECK_LASTS), None);
         assert!(s.starts_check(t + CHECK_LASTS));
+    }
+
+    #[test]
+    fn a_disabled_endpoint_is_named_and_an_idle_offer_is_checked_again() {
+        for problem in [Problem::Recording, Problem::Playback] {
+            let t = Instant::now();
+            let rx = Receiver::default();
+            let mut s = rx.state.lock();
+            *s = ready(7, t);
+            let later = t + CHECK_LASTS;
+            assert!(s.starts_check(later));
+            s.found(Err((problem, "disabled".into())), later);
+            assert_eq!(s.follow(Some(7), later), Some([1, 0]));
+            assert!(!s.accept(7, 12, PCM, later));
+            drop(s);
+            assert!(matches!(rx.status(), Some(Status::Failed(which)) if which == problem));
+            rx.set_paused(false);
+            assert!(matches!(rx.status(), Some(Status::Failed(which)) if which == problem));
+            let mut s = rx.state.lock();
+            assert!(s.starts_check(later));
+            s.found(Ok(true), later);
+            assert_eq!(s.follow(Some(7), later), Some([1, 1]));
+        }
     }
 
     #[test]

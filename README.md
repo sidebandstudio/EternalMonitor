@@ -79,8 +79,9 @@ This source build can send microphone audio to an existing **Steam Streaming
 Microphone** input. It needs both the Windows and iOS changes. The camera can
 stay off. The app does not install a driver or change your default devices.
 
-1. On x64 Windows, check that the Steam virtual microphone has both a playback
-   and a recording endpoint. Build the host and place the x64 PortAudio v19
+1. On x64 Windows, open **Sound** > **More sound settings**. Check that
+   **Steam Streaming Microphone** is enabled on both the **Playback** and
+   **Recording** tabs. Build the host and place the x64 PortAudio v19
    runtime with WDM-KS support beside the host executable as
    `libportaudio64bit.dll`. Restart the host. Without the DLL the host does
    not offer microphone sharing.

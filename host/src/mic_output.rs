@@ -46,6 +46,9 @@ impl Playout {
     }
 
     fn push(&mut self, frame: &[f32; SAMPLES], now: Instant) {
+        // A new packet can beat the first callback after a driver stall.
+        // It must not make the old contents of the ring fresh again.
+        self.expire(now);
         self.last_push = Some(now);
         if self.len == 0 {
             self.buffering_since = Some(now);
@@ -60,7 +63,7 @@ impl Playout {
         self.len += SAMPLES;
     }
 
-    fn render(&mut self, out: &mut [f32], now: Instant) -> bool {
+    fn expire(&mut self, now: Instant) {
         if self
             .last_push
             .is_some_and(|at| now.duration_since(at) > Duration::from_millis(160))
@@ -68,6 +71,10 @@ impl Playout {
             self.len = 0;
             self.buffering_since = None;
         }
+    }
+
+    fn render(&mut self, out: &mut [f32], now: Instant) -> bool {
+        self.expire(now);
         // A single iPad audio tap can deliver ten frames together. Allow
         // scheduling jitter even when the first burst fills the queue.
         if let Some(since) = self.buffering_since {
@@ -129,6 +136,16 @@ impl OutputBuffer {
         samples.fill(0.0);
     }
 }
+
+/// Which part of setup the user can fix, kept separate from driver logs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Problem {
+    Driver,
+    Playback,
+    Recording,
+}
+
+pub(crate) type CheckResult = Result<bool, (Problem, String)>;
 
 type Handle = *mut c_void;
 
@@ -337,23 +354,26 @@ impl MicOutput {
     /// Whether the optional runtime works and Windows has both ends of the
     /// Steam microphone. `Ok(false)` without the runtime. Plays nothing. Can
     /// take as long as the sound drivers do.
-    pub(crate) fn check() -> Result<bool, String> {
+    pub(crate) fn check() -> CheckResult {
         let dll = std::env::current_exe()
-            .map_err(|e| e.to_string())?
+            .map_err(|e| (Problem::Driver, e.to_string()))?
             .with_file_name(DLL);
         if !dll.is_file() {
             return Ok(false);
         }
-        let _exclusive = exclusive()?;
-        let api = PortAudio::load()?;
+        let _exclusive = exclusive().map_err(|e| (Problem::Driver, e))?;
+        let api = PortAudio::load().map_err(|e| (Problem::Driver, e))?;
         let output = api.endpoint();
         // Programs can't choose it while its recording side is switched off.
         let input = CaptureLevel::find(PortAudio::is_steam_output).is_some();
         // SAFETY: balances the Pa_Initialize in load. No stream was opened.
         unsafe { (api.terminate)() };
-        output?;
+        output.map_err(|e| (Problem::Playback, e))?;
         if !input {
-            return Err("Steam Streaming Microphone recording device unavailable".into());
+            return Err((
+                Problem::Recording,
+                "Steam Streaming Microphone recording device unavailable".into(),
+            ));
         }
         Ok(true)
     }
@@ -372,6 +392,11 @@ impl MicOutput {
             dynamics: Dynamics::new(),
             _exclusive: exclusive,
         };
+        // The recording endpoint may have been switched off since the offer.
+        output.level = Some(
+            CaptureLevel::find(PortAudio::is_steam_output)
+                .ok_or("Steam Streaming Microphone recording device unavailable")?,
+        );
         let params = StreamParameters {
             device: output.api.endpoint()?,
             channels: 1,
@@ -425,6 +450,9 @@ impl MicOutput {
         if now >= self.next_check {
             if self.level.is_none() {
                 self.level = CaptureLevel::find(PortAudio::is_steam_output);
+            }
+            if !self.level.as_ref().is_some_and(CaptureLevel::active) {
+                return Err("Steam Streaming Microphone recording device went away".into());
             }
             let db = self.level.as_ref().and_then(CaptureLevel::db);
             self.dynamics.set_endpoint(db);
@@ -502,6 +530,24 @@ mod tests {
         assert!(!q.render(&mut out, now + Duration::from_secs(1)));
         assert_eq!(out, [0.; SAMPLES]);
         assert_eq!(q.len, 0);
+    }
+
+    #[test]
+    fn new_input_does_not_refresh_an_old_backlog_after_a_stall() {
+        let mut q = Playout::new();
+        let now = Instant::now();
+        for _ in 0..8 {
+            q.push(&[0.8; SAMPLES], now);
+        }
+        let later = now + Duration::from_secs(2);
+        for _ in 0..5 {
+            q.push(&[0.1; SAMPLES], later);
+        }
+        let mut out = [1.; SAMPLES];
+        assert!(!q.render(&mut out, later));
+        assert_eq!(out, [0.; SAMPLES]);
+        assert!(q.render(&mut out, later + Duration::from_millis(40)));
+        assert_eq!(out, [0.1; SAMPLES]);
     }
 
     #[test]

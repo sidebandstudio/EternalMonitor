@@ -6,6 +6,7 @@ use super::theme::{muted, strong};
 use super::widgets::{self, Tone};
 use super::AnalyzerApp;
 use crate::i18n::tr;
+use crate::mic_output::Problem;
 use crate::microphone::Status;
 
 impl AnalyzerApp {
@@ -16,10 +17,16 @@ impl AnalyzerApp {
             Status::Ready => (tr("Ready"), tr("Pause"), true),
             Status::Live => (tr("On"), tr("Stop"), true),
             Status::Paused => (tr("Paused"), tr("Continue"), false),
-            Status::Failed => (tr("Unavailable"), tr("Try again"), false),
+            Status::Failed(_) => (tr("Unavailable"), tr("Try again"), false),
         };
         let detail = match status {
-            Status::Failed => {
+            Status::Failed(Problem::Recording) => {
+                tr("Enable Steam Streaming Microphone under Recording in Windows Sound settings.")
+            }
+            Status::Failed(Problem::Playback) => {
+                tr("Enable Steam Streaming Microphone under Playback in Windows Sound settings.")
+            }
+            Status::Failed(Problem::Driver) => {
                 tr("Check PortAudio and enable both Steam Streaming Microphone devices.")
             }
             _ => "Steam Streaming Microphone",
