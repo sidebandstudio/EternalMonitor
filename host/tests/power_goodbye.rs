@@ -79,6 +79,12 @@ struct Rig {
 
 impl Rig {
     fn start(caps: u16) -> Self {
+        let mut rig = Self::listening(caps);
+        assert_eq!(rig.connect(1), Some(HelloStatus::Ok), "the iPad streams");
+        rig
+    }
+
+    fn listening(caps: u16) -> Self {
         eternal_host::clock::init();
         private_app_data();
         // Never reach a real iPad over USB.
@@ -108,16 +114,14 @@ impl Rig {
         let ipad = UdpSocket::bind("127.0.0.1:0").unwrap();
         ipad.set_read_timeout(Some(Duration::from_millis(50)))
             .unwrap();
-        let mut rig = Self {
+        Self {
             shared,
             ipad,
             host: SocketAddr::from(([127, 0, 0, 1], port)),
             caps,
             nal_tx: Some(nal_tx),
             transport: Some(transport),
-        };
-        assert_eq!(rig.connect(1), Some(HelloStatus::Ok), "the iPad streams");
-        rig
+        }
     }
 
     /// Sends HELLO2 `nonce` until an answer comes, for at most `patience`.
@@ -447,7 +451,9 @@ fn the_hidden_window_turns_windows_messages_into_goodbyes() {
     };
 
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let rig = Rig::start(FEATURE_POWER_BYE);
+    // Register the window before the iPad connects. Registration may take
+    // longer than the liveness timeout, and the test iPad sends no heartbeat.
+    let mut rig = Rig::listening(FEATURE_POWER_BYE);
     let (quit_tx, quits) = std::sync::mpsc::channel();
     power::watch(
         rig.shared.clone(),
@@ -464,6 +470,7 @@ fn the_hidden_window_turns_windows_messages_into_goodbyes() {
         );
         std::thread::sleep(Duration::from_millis(10));
     };
+    assert_eq!(rig.connect(1), Some(HelloStatus::Ok), "the iPad streams");
     let answer = unsafe {
         SendMessageW(
             hwnd,

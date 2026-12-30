@@ -110,15 +110,21 @@ fn an_update_ends_agents_helpers_and_nothing_else() {
         host_pid: host.id(),
         log: dir.join("update.log"),
     };
-    let started = Instant::now();
-    let status = Command::new(env!("CARGO_BIN_EXE_eternal-updater"))
+    // Time the helper's exit directly. Running Setup can take much longer
+    // on a busy PC, even when the updater ended the helper immediately.
+    // Keep its stdin open so that only the updater makes it exit.
+    let agent = win::open_process(helper.id()).unwrap();
+    let mut update = Command::new(env!("CARGO_BIN_EXE_eternal-updater"))
         .args(args.to_args())
         .stdout(Stdio::null())
-        .status()
+        .spawn()
         .unwrap();
+    let ended = win::wait(&agent, Some(Duration::from_secs(40)));
+    let status = update.wait().unwrap();
     let log = std::fs::read_to_string(dir.join("update.log")).unwrap();
     assert!(status.success(), "{status} {log}");
-    assert!(started.elapsed() < Duration::from_secs(40), "{log}");
+    assert!(ended.is_some(), "the agent helper was still running: {log}");
+    assert!(log.contains("ended the helper of an AI agent"), "{log}");
     let result = eternal_updater::UpdateResult::read(&dir.join(eternal_updater::RESULT_FILE));
     assert!(
         matches!(result, Some(eternal_updater::UpdateResult::Setup { .. })),
