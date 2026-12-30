@@ -16,8 +16,8 @@ use windows::Win32::Graphics::Dxgi::{IDXGIOutput1, IDXGIOutput6, IDXGIOutputDupl
 
 pub(super) type Capture = (IDXGIOutputDuplication, Option<Mapper>);
 
-pub(super) fn open(output: &IDXGIOutput1, device: &ID3D11Device, mirror: bool) -> Result<Capture> {
-    if mirror {
+pub(super) fn open(output: &IDXGIOutput1, device: &ID3D11Device, try_hdr: bool) -> Result<Capture> {
+    if try_hdr {
         if let Some((out, white)) = hdr_display(output) {
             let formats = [DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM];
             let attempt = Mapper::new(device, white).and_then(|mapper| {
@@ -139,6 +139,20 @@ impl Surfaces {
     }
 }
 
+/// Only the extra FP16 conversion resources are optional. In particular,
+/// ReleaseFrame and CPU readback failures must keep their normal handling.
+#[derive(Debug)]
+pub(super) enum ReadError {
+    Frame(windows::core::Error),
+    Surfaces(windows::core::Error),
+}
+
+impl From<windows::core::Error> for ReadError {
+    fn from(error: windows::core::Error) -> Self {
+        Self::Frame(error)
+    }
+}
+
 pub(super) struct Mapper {
     vs: ID3D11VertexShader,
     ps: ID3D11PixelShader,
@@ -183,6 +197,17 @@ impl Mapper {
         })
     }
 
+    fn ensure_surfaces(
+        &mut self,
+        device: &ID3D11Device,
+        size: (u32, u32),
+    ) -> std::result::Result<(), ReadError> {
+        if self.surfaces.as_ref().is_none_or(|s| s.size != size) {
+            self.surfaces = Some(Surfaces::new(device, size).map_err(ReadError::Surfaces)?);
+        }
+        Ok(())
+    }
+
     fn convert(
         &mut self,
         device: &ID3D11Device,
@@ -190,7 +215,7 @@ impl Mapper {
         src: &ID3D11Texture2D,
         size: (u32, u32),
         dst: &ID3D11Texture2D,
-    ) -> Result<()> {
+    ) -> std::result::Result<(), ReadError> {
         let mut update = self.surfaces.is_none();
         if self.last_check.elapsed() >= Duration::from_secs(2) {
             self.last_check = Instant::now();
@@ -203,9 +228,7 @@ impl Mapper {
                 update = true;
             }
         }
-        if self.surfaces.as_ref().is_none_or(|s| s.size != size) {
-            self.surfaces = Some(Surfaces::new(device, size)?);
-        }
+        self.ensure_surfaces(device, size)?;
         let surface = self.surfaces.as_ref().unwrap();
         // SAFETY: the capture loop exclusively owns this immediate context.
         // Both copies have matching dimensions and compatible DXGI format groups.
@@ -242,7 +265,7 @@ pub(super) fn stage(
     ctx: &ID3D11DeviceContext,
     src: &ID3D11Texture2D,
     dst: &ID3D11Texture2D,
-) -> Result<()> {
+) -> std::result::Result<(), ReadError> {
     if let Some(mapper) = mapper {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         unsafe { src.GetDesc(&mut desc) };
@@ -250,7 +273,9 @@ pub(super) fn stage(
             return mapper.convert(device, ctx, src, (desc.Width, desc.Height), dst);
         }
         if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
-            return Err(windows::Win32::Foundation::E_UNEXPECTED.into());
+            return Err(ReadError::Frame(
+                windows::Win32::Foundation::E_UNEXPECTED.into(),
+            ));
         }
     }
     unsafe { ctx.CopyResource(dst, src) };
@@ -263,7 +288,7 @@ mod tests {
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 
-    use super::super::{copy_staging, Rotation};
+    use super::super::{copy_staging, create_staging, stage_and_release, Rotation};
 
     // Use software D3D and the real shader, staging texture and readback.
     fn warp_device() -> Result<ID3D11Device> {
@@ -282,6 +307,50 @@ mod tests {
             )?;
         }
         Ok(device.unwrap())
+    }
+
+    #[test]
+    fn deferred_surface_failure_is_optional_on_first_frame_and_resize() -> Result<()> {
+        let device = warp_device()?;
+        let mut mapper = Mapper::new(&device, DISPLAYCONFIG_SDR_WHITE_LEVEL::default())?;
+        // A zero width makes WARP reject the real allocation deterministically
+        // without exhausting GPU memory. Try both an empty and a populated cache.
+        for cached in [false, true] {
+            if cached {
+                mapper.ensure_surfaces(&device, (4, 1)).unwrap();
+            }
+            assert!(matches!(
+                mapper.ensure_surfaces(&device, (0, 1)),
+                Err(ReadError::Surfaces(_))
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_shared_resize_texture_must_succeed_even_in_standard_capture() -> Result<()> {
+        let device = warp_device()?;
+        let mut releases = 0;
+        let result = stage_and_release(
+            || {
+                create_staging(&device, 0, 1)?;
+                Ok(true)
+            },
+            || {
+                releases += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(releases, 1);
+        assert!(matches!(result, Err(ReadError::Frame(_))));
+        Ok(())
+    }
+
+    #[test]
+    fn readback_errors_are_not_surface_failures() {
+        let error =
+            windows::core::Error::from(windows::Win32::Graphics::Dxgi::DXGI_ERROR_ACCESS_LOST);
+        assert!(matches!(ReadError::from(error), ReadError::Frame(_)));
     }
 
     fn mapping(device: &ID3D11Device, level: u32) -> Result<Mapper> {
@@ -318,7 +387,6 @@ mod tests {
         let pitch = width * stride as u32;
         assert_eq!(bytes.len(), (pitch * height) as usize);
         let mut src = None;
-        let mut dst = None;
         let desc = D3D11_TEXTURE2D_DESC {
             Width: width,
             Height: height,
@@ -334,16 +402,12 @@ mod tests {
         };
         unsafe {
             device.CreateTexture2D(&desc, None, Some(&mut src))?;
-            device.CreateTexture2D(
-                &super::super::make_staging_desc(width, height),
-                None,
-                Some(&mut dst),
-            )?;
         }
-        let (src, dst) = (src.unwrap(), dst.unwrap());
+        let src = src.unwrap();
+        let dst = create_staging(device, width, height)?;
         // SAFETY: the input has exactly height rows at this pitch.
         unsafe { ctx.UpdateSubresource(&src, 0, None, bytes.as_ptr().cast(), pitch, 0) };
-        stage(mapper, device, &ctx, &src, &dst)?;
+        stage(mapper, device, &ctx, &src, &dst).expect("stage test frame");
         let size = (width, height);
         let row = rotation.upright(size).0 as usize * 4;
         let mut pixels = vec![[0; 4]; (width * height) as usize];
@@ -397,6 +461,78 @@ mod tests {
                 order.map(|i| first[i]),
                 "{height} rows, {rotation:?}"
             );
+        }
+        Ok(())
+    }
+
+    /// Offscreen driver check. Set ETERNAL_HDR_ADAPTER to the DXGI adapter
+    /// index to exercise a second GPU on a hybrid laptop. No screen is read.
+    #[test]
+    #[ignore = "native: needs a hardware D3D11 adapter and memory for 4K textures"]
+    fn hardware_hdr_readback_at_desktop_sizes() -> Result<()> {
+        use super::super::{create_device, utf16_to_string, CreateDXGIFactory1, IDXGIFactory1};
+        use windows::Win32::Graphics::Dxgi::DXGI_ADAPTER_FLAG_SOFTWARE;
+        let index = std::env::var("ETERNAL_HDR_ADAPTER")
+            .map(|s| s.parse::<u32>().expect("DXGI adapter index"))
+            .unwrap_or(0);
+        let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };
+        let adapter = unsafe { factory.EnumAdapters1(index)? };
+        let desc = unsafe { adapter.GetDesc1()? };
+        assert_eq!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32, 0);
+        eprintln!("Adapter {index}: {}", utf16_to_string(&desc.Description));
+        let device = create_device(adapter, || {}).expect("D3D11 device creation timed out")?;
+        let mut mapper = Some(mapping(&device, 1000)?);
+        // Black, half-red, half-green and half-blue in linear FP16.
+        let half = 0x3800u16;
+        let lights = [[0; 4], [half, 0, 0, 0], [0, half, 0, 0], [0, 0, half, 0]]
+            .map(|rgba| rgba.map(u16::to_le_bytes));
+        let bgra = [
+            [0u8, 0, 0, 255],
+            [0, 0, 188, 255],
+            [0, 188, 0, 255],
+            [188, 0, 0, 255],
+        ];
+        for (w, h, turn) in [
+            (1920, 1200, Rotation::Identity),
+            (257, 513, Rotation::Rotate90),
+            (1365, 767, Rotation::Rotate180),
+            (1200, 1920, Rotation::Rotate270),
+            (2560, 1440, Rotation::Identity),
+            (3840, 2160, Rotation::Identity),
+        ] {
+            // Odd widths also exercise the driver's row padding.
+            let color = |x: usize, y: usize| (x + 3 * y + x / 11 + y / 21) % 4;
+            let mut bytes = Vec::with_capacity(w * h * 8);
+            for y in 0..h {
+                for x in 0..w {
+                    bytes.extend_from_slice(lights[color(x, y)].as_flattened());
+                }
+            }
+            let result = render(
+                &device,
+                &mut mapper,
+                DXGI_FORMAT_R16G16B16A16_FLOAT,
+                &bytes,
+                h as u32,
+                turn,
+            )?;
+            for y in 0..h {
+                for x in 0..w {
+                    let offset = match turn {
+                        Rotation::Identity => y * w + x,
+                        Rotation::Rotate90 => x * h + (h - y - 1),
+                        Rotation::Rotate180 => (h - y - 1) * w + (w - x - 1),
+                        Rotation::Rotate270 => (w - x - 1) * h + y,
+                    };
+                    let expected = bgra[color(x, y)];
+                    let actual = result[offset];
+                    assert!(
+                        actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1),
+                        "{w}x{h} {turn:?} ({x},{y}): {actual:?} vs {expected:?}"
+                    );
+                }
+            }
+            eprintln!("{w}x{h} {turn:?}, validated {} pixels", result.len());
         }
         Ok(())
     }

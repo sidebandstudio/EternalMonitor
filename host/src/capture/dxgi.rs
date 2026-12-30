@@ -137,6 +137,7 @@ const IDLE_TEARDOWN_DELAY: Duration = Duration::from_secs(5);
 enum ActiveExit {
     Stop,
     Idle,
+    HdrUnavailable(windows::core::Error),
 }
 
 /// Enumerate adapters, select the output to duplicate, create duplication,
@@ -157,7 +158,7 @@ pub fn run_capture_loop(
     if reconcile_virtual_display(&requested_target, Publisher::new(&shared, generation)).is_none() {
         return Ok(());
     }
-    loop {
+    capture_until_stop(|allow_hdr| {
         while super::capture_is_current(&shared, generation)
             && !client_connected(&shared)
             && shared.vdd_output.lock().is_none()
@@ -166,17 +167,37 @@ pub fn run_capture_loop(
             std::thread::sleep(Duration::from_millis(50));
         }
         if !super::capture_is_current(&shared, generation) {
-            return Ok(());
+            return Ok(ActiveExit::Stop);
         }
-        match run_active_capture_loop(
+        run_active_capture_loop(
             slot,
             shared.clone(),
             generation,
             frame_number,
             &requested_target,
-        )? {
+            allow_hdr,
+        )
+    })
+}
+
+type CaptureError = Box<dyn std::error::Error + Send + Sync>;
+
+fn capture_until_stop(
+    mut capture: impl FnMut(bool) -> Result<ActiveExit, CaptureError>,
+) -> Result<(), CaptureError> {
+    let mut allow_hdr = true;
+    loop {
+        match capture(allow_hdr)? {
             ActiveExit::Stop => return Ok(()),
+            ActiveExit::HdrUnavailable(error) if !allow_hdr => return Err(error.into()),
+            // The frame has been released and the active loop has dropped
+            // the duplication and its device. Keep the slot and session alive.
+            ActiveExit::HdrUnavailable(error) => {
+                warn!(%error, "HDR surfaces unavailable; reopening with standard duplication");
+                allow_hdr = false;
+            }
             ActiveExit::Idle => {
+                allow_hdr = true;
                 info!("Released idle DXGI capture device (no client connected)");
             }
         }
@@ -189,6 +210,7 @@ fn run_active_capture_loop(
     generation: u64,
     frame_number: &mut u64,
     requested_target: &CaptureTarget,
+    allow_hdr: bool,
 ) -> Result<ActiveExit, Box<dyn std::error::Error + Send + Sync>> {
     let publisher = Publisher::new(&shared, generation);
     // The capture adapter FOLLOWS the chosen output (which may differ from the
@@ -297,7 +319,8 @@ fn run_active_capture_loop(
 
     // --- Duplicate the output ---
     let output1: IDXGIOutput1 = output.cast()?;
-    let mut try_hdr = !second_screen;
+    // Do not retry HDR on ACCESS_LOST after falling back to standard duplication.
+    let try_hdr = allow_hdr && !second_screen;
     // `None` only between releasing a lost duplication and creating its
     // replacement inside the ACCESS_LOST handler.
     let (first, mut mapper) = {
@@ -373,15 +396,7 @@ fn run_active_capture_loop(
     publish_capture_geometry(&output1, publisher);
 
     // --- Create staging texture for CPU readback (reused every frame) ---
-    let mut staging_texture: ID3D11Texture2D = unsafe {
-        let mut tex = None;
-        device.CreateTexture2D(
-            &make_staging_desc(tex_width, tex_height),
-            None,
-            Some(&mut tex),
-        )?;
-        tex.expect("CreateTexture2D returned None")
-    };
+    let mut staging_texture = create_staging(&device, tex_width, tex_height)?;
     info!("Staging texture created for CPU readback");
 
     let mut row_bytes = (frame_width * 4) as usize;
@@ -758,126 +773,97 @@ fn run_active_capture_loop(
                         continue;
                     }
                 }
-                let desktop_texture = desktop_resource
-                    .as_ref()
-                    .map(|resource| resource.cast::<ID3D11Texture2D>());
-                // The staging texture's size is inferred from the mode and
-                // the rotation; the acquired image's own decides.
-                if let Some(Ok(texture)) = &desktop_texture {
-                    let mut desc = D3D11_TEXTURE2D_DESC::default();
-                    unsafe { texture.GetDesc(&mut desc) };
-                    let image = (desc.Width, desc.Height);
-                    if image != (tex_width, tex_height) && image.0 != 0 && image.1 != 0 {
-                        let upright = rotation.upright(image);
-                        warn!(
-                            staging = %format_args!("{tex_width}x{tex_height}"),
-                            image = %format_args!("{}x{}", image.0, image.1),
-                            upright = %format_args!("{}x{}", upright.0, upright.1),
-                            ?rotation,
-                            "The duplicated image is not the size its mode gave — rebuilding staging resources at its size"
-                        );
-                        (tex_width, tex_height) = image;
-                        (frame_width, frame_height) = upright;
-                        row_bytes = (frame_width * 4) as usize;
-                        frame_bytes = row_bytes * frame_height as usize;
-                        spare = None;
-                        last_frame = Arc::new(frame_buffer(frame_bytes));
-                        picture.resized();
-                        start_picture.duplicated(Instant::now());
-                        if second_screen {
-                            super::note_vdd_size(publisher, &chosen.device_name, upright);
-                        }
-                        let mut tex = None;
-                        let resized = unsafe {
-                            device.CreateTexture2D(
-                                &make_staging_desc(tex_width, tex_height),
-                                None,
-                                Some(&mut tex),
-                            )
+                // Release after the GPU copy, before mapping the staging texture.
+                // Resize, cast and HDR failures all leave through the same release.
+                let staged = stage_and_release(
+                    || {
+                        let Some(resource) = desktop_resource.as_ref() else {
+                            return Ok(false);
                         };
-                        // This allocation is common to both formats. Switching
-                        // to BGRA can't repair it, but we still own a frame.
-                        if let Err(error) = resized {
-                            let released = unsafe { dupl.ReleaseFrame() };
-                            if !device_lost(&error) {
-                                released?;
+                        let texture = match resource.cast::<ID3D11Texture2D>() {
+                            Ok(texture) => texture,
+                            Err(error) => {
+                                warn!(%error, "Failed to cast IDXGIResource to ID3D11Texture2D");
+                                return Ok(false);
                             }
-                            return Err(error.into());
-                        }
-                        staging_texture = tex.expect("CreateTexture2D returned None");
-                    }
-                }
-                let seen_image = &mut picture.seen_image;
-                let frame_data = read_back_image(&shared, generation, seen_image, || {
-                    windows::core::Result::Ok(if let Some(desktop_texture) = desktop_texture {
-                        match desktop_texture {
-                            Ok(desktop_texture) => {
-                                let staged = hdr::stage(
-                                    &mut mapper,
-                                    &device,
-                                    &device_context,
-                                    &desktop_texture,
-                                    &staging_texture,
-                                );
-                                finish_staging(&mut try_hdr, staged, || unsafe {
-                                    dupl.ReleaseFrame()
-                                })?;
-
-                                let mut pixel_buf = match spare
-                                    .take()
-                                    .and_then(|arc| Arc::try_unwrap(arc).ok())
-                                {
-                                    Some(buf) if buf.len() == frame_bytes + FRAME_PADDING => buf,
-                                    _ => frame_buffer(frame_bytes),
-                                };
-
-                                copy_staging(
-                                    &device_context,
-                                    &staging_texture,
-                                    (tex_width, tex_height),
-                                    rotation,
-                                    row_bytes,
-                                    &mut pixel_buf,
-                                )?;
-
-                                // Composite the mouse cursor into the BGRA frame.
-                                if composite_pointer(
-                                    draws_pointer,
-                                    place,
-                                    cursor_visible,
-                                    cursor.has_shape,
-                                ) {
-                                    draw_cursor(
-                                        &mut pixel_buf,
-                                        frame_width,
-                                        frame_height,
-                                        row_bytes,
-                                        &cursor,
-                                        cursor_x,
-                                        cursor_y,
-                                    );
-                                }
-
-                                Some(Arc::new(pixel_buf))
-                            }
-                            Err(e) => {
-                                warn!(error = %e, "Failed to cast IDXGIResource to ID3D11Texture2D");
-                                unsafe {
-                                    dupl.ReleaseFrame()?;
-                                }
-                                None
+                        };
+                        // The acquired image is authoritative if its dimensions
+                        // differ from the mode and rotation reported by DXGI.
+                        let mut desc = D3D11_TEXTURE2D_DESC::default();
+                        unsafe { texture.GetDesc(&mut desc) };
+                        let image = (desc.Width, desc.Height);
+                        if image != (tex_width, tex_height) && image.0 != 0 && image.1 != 0 {
+                            let upright = rotation.upright(image);
+                            warn!(
+                                staging = %format_args!("{tex_width}x{tex_height}"),
+                                image = %format_args!("{}x{}", image.0, image.1),
+                                upright = %format_args!("{}x{}", upright.0, upright.1),
+                                ?rotation,
+                                "The duplicated image is not the size its mode gave — rebuilding staging resources at its size"
+                            );
+                            // Commit the new geometry only after the BGRA allocation succeeds.
+                            staging_texture = create_staging(&device, image.0, image.1)?;
+                            (tex_width, tex_height) = image;
+                            (frame_width, frame_height) = upright;
+                            row_bytes = (frame_width * 4) as usize;
+                            frame_bytes = row_bytes * frame_height as usize;
+                            spare = None;
+                            last_frame = Arc::new(frame_buffer(frame_bytes));
+                            picture.resized();
+                            start_picture.duplicated(Instant::now());
+                            if second_screen {
+                                super::note_vdd_size(publisher, &chosen.device_name, upright);
                             }
                         }
-                    } else {
-                        unsafe {
-                            dupl.ReleaseFrame()?;
+                        hdr::stage(
+                            &mut mapper,
+                            &device,
+                            &device_context,
+                            &texture,
+                            &staging_texture,
+                        )?;
+                        Ok(true)
+                    },
+                    || unsafe { dupl.ReleaseFrame() },
+                );
+                let frame_data =
+                    read_back_image(&shared, generation, &mut picture.seen_image, || {
+                        if !staged? {
+                            return Ok(None);
                         }
-                        None
-                    })
-                });
+                        let mut pixel_buf =
+                            match spare.take().and_then(|arc| Arc::try_unwrap(arc).ok()) {
+                                Some(buf) if buf.len() == frame_bytes + FRAME_PADDING => buf,
+                                _ => frame_buffer(frame_bytes),
+                            };
+                        copy_staging(
+                            &device_context,
+                            &staging_texture,
+                            (tex_width, tex_height),
+                            rotation,
+                            row_bytes,
+                            &mut pixel_buf,
+                        )?;
+                        if composite_pointer(draws_pointer, place, cursor_visible, cursor.has_shape)
+                        {
+                            draw_cursor(
+                                &mut pixel_buf,
+                                frame_width,
+                                frame_height,
+                                row_bytes,
+                                &cursor,
+                                cursor_x,
+                                cursor_y,
+                            );
+                        }
+                        Ok(Some(Arc::new(pixel_buf)))
+                    });
                 let frame_data = match frame_data {
                     Ok(frame_data) => frame_data,
-                    Err(error) => {
+                    Err(hdr::ReadError::Surfaces(error)) => {
+                        return Ok(ActiveExit::HdrUnavailable(error));
+                    }
+                    Err(hdr::ReadError::Frame(error)) => {
                         lost_after_acquire = Some(access_lost_or(error)?);
                         continue;
                     }
@@ -1159,15 +1145,7 @@ fn run_active_capture_loop(
                         // The size the app shows; nothing else is done.
                         super::note_vdd_size(publisher, &chosen.device_name, (new_w, new_h));
                     }
-                    staging_texture = unsafe {
-                        let mut tex = None;
-                        device.CreateTexture2D(
-                            &make_staging_desc(tex_width, tex_height),
-                            None,
-                            Some(&mut tex),
-                        )?;
-                        tex.expect("CreateTexture2D returned None")
-                    };
+                    staging_texture = create_staging(&device, tex_width, tex_height)?;
                 }
                 // A resolution/topology change usually moves the output's
                 // desktop rect too — keep the input mapping in sync.
@@ -1341,25 +1319,25 @@ fn device_lost(error: &windows::core::Error) -> bool {
     )
 }
 
-/// An HDR surface may fail to allocate on the first FP16 frame or a resize.
-/// Drop the duplication through the normal access-loss path and use BGRA for
-/// the rest of this capture. Always release the frame before returning.
-fn finish_staging(
-    try_hdr: &mut bool,
-    staged: windows::core::Result<()>,
+/// A successful acquire owns exactly one frame, even when a resize or
+/// conversion fails. A missing texture still needs a release but no readback.
+fn stage_and_release(
+    stage: impl FnOnce() -> Result<bool, hdr::ReadError>,
     release: impl FnOnce() -> windows::core::Result<()>,
-) -> windows::core::Result<()> {
+) -> Result<bool, hdr::ReadError> {
+    use hdr::ReadError::{Frame, Surfaces};
+    let staged = stage();
     let released = release();
-    match staged {
-        Err(error) if device_lost(&error) => Err(error),
-        Err(error) if error.code() == DXGI_ERROR_ACCESS_LOST => released.and(Err(error)),
-        Err(error) if *try_hdr => {
-            warn!(%error, "HDR staging failed; reopening with standard duplication");
-            *try_hdr = false;
-            released?;
-            Err(DXGI_ERROR_ACCESS_LOST.into())
-        }
-        _ => released.and(staged),
+    match (staged, released) {
+        // A lost device takes precedence over a secondary ReleaseFrame error.
+        (Err(Frame(e) | Surfaces(e)), _) if device_lost(&e) => Err(Frame(e)),
+        // A failing release normally wins. If the duplication is already
+        // gone, preserve the reason for reopening it (e.g. use BGRA next).
+        (_, Err(e)) if e.code() != DXGI_ERROR_ACCESS_LOST => Err(Frame(e)),
+        (Err(Surfaces(e)), _) if e.code() == DXGI_ERROR_ACCESS_LOST => Err(Frame(e)),
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(e)) => Err(Frame(e)),
+        (Ok(staged), Ok(())) => Ok(staged),
     }
 }
 
@@ -1652,6 +1630,18 @@ fn copy_staging(
     Ok(())
 }
 
+fn create_staging(
+    device: &ID3D11Device,
+    width: u32,
+    height: u32,
+) -> windows::core::Result<ID3D11Texture2D> {
+    let mut texture = None;
+    unsafe {
+        device.CreateTexture2D(&make_staging_desc(width, height), None, Some(&mut texture))?;
+    }
+    texture.ok_or_else(|| windows::Win32::Foundation::E_UNEXPECTED.into())
+}
+
 fn make_staging_desc(width: u32, height: u32) -> D3D11_TEXTURE2D_DESC {
     D3D11_TEXTURE2D_DESC {
         Width: width,
@@ -1909,7 +1899,87 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hdr_allocation_failure_reopens_once_and_idle_allows_a_new_attempt() {
+        let mut attempts = Vec::new();
+        capture_until_stop(|allow_hdr| {
+            attempts.push(allow_hdr);
+            Ok(match attempts.len() {
+                1 => ActiveExit::HdrUnavailable(windows::Win32::Foundation::E_OUTOFMEMORY.into()),
+                2 => ActiveExit::Idle,
+                _ => ActiveExit::Stop,
+            })
+        })
+        .unwrap();
+        assert_eq!(attempts, [true, false, true]);
+    }
+
+    #[test]
+    fn standard_capture_failure_does_not_loop_back_to_hdr() {
+        let mut attempts = Vec::new();
+        let error = capture_until_stop(|allow_hdr| {
+            attempts.push(allow_hdr);
+            assert!(attempts.len() <= 2);
+            if allow_hdr {
+                return Ok(ActiveExit::HdrUnavailable(
+                    windows::Win32::Foundation::E_OUTOFMEMORY.into(),
+                ));
+            }
+            Err("standard duplication failed".into())
+        })
+        .unwrap_err();
+        assert_eq!(attempts, [true, false]);
+        assert_eq!(error.to_string(), "standard duplication failed");
+    }
+
+    #[test]
+    fn staging_releases_even_on_a_missing_frame_or_failed_resize() {
+        use hdr::ReadError::Frame;
+        use windows::Win32::Foundation::E_OUTOFMEMORY;
+        for staged in [Ok(true), Ok(false), Err(Frame(E_OUTOFMEMORY.into()))] {
+            let mut releases = 0;
+            let expected = staged.as_ref().ok().copied();
+            let result = stage_and_release(
+                || staged,
+                || {
+                    releases += 1;
+                    Ok(())
+                },
+            );
+            assert_eq!(releases, 1);
+            match result {
+                Ok(copied) => assert_eq!(Some(copied), expected),
+                Err(Frame(e)) => {
+                    assert_eq!(expected, None);
+                    assert_eq!(e.code(), E_OUTOFMEMORY);
+                }
+                Err(_) => panic!("the shared BGRA texture is required for both paths"),
+            }
+        }
+    }
+
+    #[test]
+    fn only_an_optional_surface_failure_reopens_in_bgra() {
+        use hdr::ReadError::{Frame, Surfaces};
+        use windows::Win32::Foundation::{E_FAIL, E_OUTOFMEMORY};
+        for release in [Ok(()), Err(DXGI_ERROR_ACCESS_LOST.into())] {
+            let result = stage_and_release(|| Err(Surfaces(E_OUTOFMEMORY.into())), || release);
+            assert!(matches!(result, Err(Surfaces(e)) if e.code() == E_OUTOFMEMORY));
+        }
+        let result = stage_and_release(
+            || Err(Surfaces(E_OUTOFMEMORY.into())),
+            || Err(E_FAIL.into()),
+        );
+        assert!(matches!(result, Err(Frame(e)) if e.code() == E_FAIL));
+        for staged in [Ok(true), Err(Surfaces(DXGI_ERROR_ACCESS_LOST.into()))] {
+            let result = stage_and_release(|| staged, || Err(DXGI_ERROR_ACCESS_LOST.into()));
+            assert!(matches!(result, Err(Frame(e)) if e.code() == DXGI_ERROR_ACCESS_LOST));
+        }
+    }
+
+    #[test]
     fn a_lost_device_is_not_retried_on_the_same_device() {
+        use hdr::ReadError::{Frame, Surfaces};
+        use windows::Win32::Foundation::E_OUTOFMEMORY;
         use windows::Win32::Graphics::Dxgi::{
             DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
             DXGI_ERROR_DRIVER_INTERNAL_ERROR,
@@ -1920,64 +1990,31 @@ mod tests {
             DXGI_ERROR_DEVICE_RESET,
             DXGI_ERROR_DRIVER_INTERNAL_ERROR,
         ] {
-            let mut try_hdr = true;
-            let mut releases = 0;
-            let error = finish_staging(&mut try_hdr, Err(code.into()), || {
-                releases += 1;
-                Err(DXGI_ERROR_ACCESS_LOST.into())
-            })
-            .unwrap_err();
-            assert_eq!(releases, 1);
-            assert_eq!(error.code(), code);
-            assert!(access_lost_or(error).is_err());
-            assert!(try_hdr);
+            for (stage, release) in [
+                (
+                    Err(Surfaces(code.into())),
+                    Err(DXGI_ERROR_ACCESS_LOST.into()),
+                ),
+                (Err(Frame(code.into())), Ok(())),
+                (Err(Surfaces(E_OUTOFMEMORY.into())), Err(code.into())),
+                (Ok(true), Err(code.into())),
+            ] {
+                let mut releases = 0;
+                let result = stage_and_release(
+                    || stage,
+                    || {
+                        releases += 1;
+                        release
+                    },
+                );
+                assert_eq!(releases, 1);
+                let Err(Frame(error)) = result else {
+                    panic!("losing the device must restart the outer capture stage")
+                };
+                assert_eq!(error.code(), code);
+                assert!(access_lost_or(error).is_err());
+            }
         }
-    }
-
-    #[test]
-    fn hdr_surface_failure_releases_the_frame_and_reopens_without_hdr() {
-        use windows::Win32::Foundation::E_OUTOFMEMORY;
-
-        let mut try_hdr = true;
-        let mut released = false;
-        let error = finish_staging(&mut try_hdr, Err(E_OUTOFMEMORY.into()), || {
-            released = true;
-            Ok(())
-        })
-        .unwrap_err();
-        assert!(released);
-        assert_eq!(
-            access_lost_or(error).unwrap().code(),
-            DXGI_ERROR_ACCESS_LOST
-        );
-        assert!(!try_hdr);
-
-        // A successful BGRA frame must not re-enable HDR on the next retry.
-        finish_staging(&mut try_hdr, Ok(()), || Ok(())).unwrap();
-        assert!(!try_hdr);
-    }
-
-    #[test]
-    fn release_errors_take_priority_and_only_failed_staging_disables_hdr() {
-        use windows::Win32::Foundation::{E_FAIL, E_OUTOFMEMORY};
-
-        let mut try_hdr = true;
-        let error = finish_staging(&mut try_hdr, Ok(()), || Err(DXGI_ERROR_ACCESS_LOST.into()))
-            .unwrap_err();
-        assert_eq!(error.code(), DXGI_ERROR_ACCESS_LOST);
-        assert!(try_hdr);
-
-        let error = finish_staging(&mut try_hdr, Err(DXGI_ERROR_ACCESS_LOST.into()), || Ok(()))
-            .unwrap_err();
-        assert_eq!(error.code(), DXGI_ERROR_ACCESS_LOST);
-        assert!(try_hdr, "A routine desktop switch can still use HDR");
-
-        let error = finish_staging(&mut try_hdr, Err(E_OUTOFMEMORY.into()), || {
-            Err(E_FAIL.into())
-        })
-        .unwrap_err();
-        assert_eq!(error.code(), E_FAIL);
-        assert!(!try_hdr);
     }
 
     #[test]
