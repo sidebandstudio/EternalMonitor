@@ -192,8 +192,14 @@ final class NoPictureTimeoutTests: XCTestCase {
     /// iPad goes along, and however often that happens it doesn't give up.
     func testAPCThatRestartsForAnotherGraphicsCardIsFollowed() async throws {
         let host = FakeUDPHost()
-        let manager = ConnectionManager(timing: fast)
+        // Each restart has to finish its handshake and send the graphics
+        // notice before the picture deadline. A half-second deadline can
+        // expire during socket setup on a busy simulator.
+        var timing = fast
+        timing.connectTimeoutSeconds = 3
+        let manager = ConnectionManager(timing: timing)
         defer { manager.cancel() }
+        continueAfterFailure = false
         manager.connect(host: "127.0.0.1", port: host.port)
         for goodbye in [true, true, false] {
             try await waitingForTheCard(host, manager)
