@@ -118,7 +118,7 @@ final class EveryRoleTests: UITestCase {
             (.computer, "deck", "second", tray("second")),
             (.device, "look", "second", showTheScreen),
             (.computer, "look", "tablet", tray("tablet")),
-            (.computer, "look", "mirror", { try self.click("tray", "mirror"); try self.tap("connect.retry") }),
+            (.computer, "look", "mirror", returnToMirror),
             (.device, "screen", "mirror", { try self.flip("display.touch", on: true) }),
             // The cards of the PC's home page: Deck, and a mode that brings
             // the screen back at the same time.
@@ -306,6 +306,17 @@ final class EveryRoleTests: UITestCase {
         XCTAssertTrue(app.buttons["connect.retry"].exists)
         XCTAssertEqual(help.becomes, "screen")
         try tap(help.turn_on)
+    }
+
+    /// With touch off, the cable tries again 30 seconds after the refusal.
+    /// Let it do so. A tap that XCTest delays until the app is idle could
+    /// otherwise land on the resumed picture. Wi-Fi needs an explicit retry.
+    private func returnToMirror() throws {
+        let retry = app.buttons["connect.retry"]
+        XCTAssertTrue(retry.exists && retry.isEnabled)
+        try click("tray", "mirror")
+        if way != "cable" { try tap("connect.retry") }
+        // The next flip checks that touch is still off.
     }
 
     // MARK: - On the PC
