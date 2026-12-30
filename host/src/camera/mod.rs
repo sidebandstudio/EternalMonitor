@@ -108,10 +108,10 @@ const SWITCHED_OFF: &str = "The camera is switched off on your iPad";
 const OTHER_ASKS: &str = "Answer the question on your iPad";
 const OTHER_STAYS: &str = "Close the other program to go on";
 
-/// A program, as far as Windows says which one it is.
+/// A program taking pictures, as identified by the camera backend.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
-    /// Tells it from every other: its file.
+    /// Its executable on Windows or its PipeWire reader on Linux.
     pub id: String,
     /// What it calls itself. Not for logs.
     pub name: Option<String>,

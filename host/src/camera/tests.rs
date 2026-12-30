@@ -1302,11 +1302,18 @@ fn pipewire_readers_need_individual_approval_and_stop_together() {
     let camera = Camera::on_linux(true).unwrap();
     let mut device = TestDevice::connect(&camera, "iPad");
     let mut first = Viewer::service();
+    // The one-second question delay and the three-second grace after a
+    // viewer leaves can both fill the reader's queue. Keep checking every
+    // frame while waiting for the approval service to change state.
+    let mut waiting = 0;
     device.until("the first viewer", |d| {
+        waiting += first.check_light(None).0;
         d.wanted.height == 480 && d.wanted.wish > 0
     });
+    assert_eq!(device.wanted.program.as_deref(), Some("Call Studio"));
     device.shows(Status::Asking);
-    assert!(first.check_light(None).0 > 0, "no frames before the answer");
+    waiting += first.check_light(None).0;
+    assert!(waiting > 0, "no frames before the answer");
     device.starts(1);
     let deadline = Instant::now() + PATIENCE;
     while first.check_light(Some(90)).1 == 0 {
@@ -1323,9 +1330,13 @@ fn pipewire_readers_need_individual_approval_and_stop_together() {
         while device.wanted.other.is_none() {
             assert!(Instant::now() < deadline, "no question for new reader");
             device.film(90);
+            first.check_light(Some(90));
             black += other.check_light(None).0;
         }
-        let question = device.wanted.other.as_ref().unwrap().question;
+        // The same app name on a separate reader still triggers a question.
+        let joiner = device.wanted.other.as_ref().unwrap();
+        assert_eq!(joiner.program.as_deref(), Some("Call Studio"));
+        let question = joiner.question;
         assert!(black > 0, "new reader never received a waiting frame");
         first.check_light(Some(90));
         for _ in 0..12 {
@@ -1345,7 +1356,10 @@ fn pipewire_readers_need_individual_approval_and_stop_together() {
                 other.check_light(None);
             }
             drop(other);
-            device.until("the denied reader to leave", |d| d.wanted.other.is_none());
+            device.until("the denied reader to leave", |d| {
+                first.check_light(Some(90));
+                d.wanted.other.is_none()
+            });
             while first.check_light(Some(90)).1 == 0 {
                 assert!(Instant::now() < deadline, "first reader did not resume");
                 device.film(90);

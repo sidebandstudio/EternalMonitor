@@ -259,6 +259,20 @@ impl Node {
     }
 }
 
+/// A 1.4 server can deliver an asynchronous trigger stream's buffers out
+/// of order when a reader falls behind. Drive the graph ourselves there.
+/// On 1.0 a driver connected through a newer client can stop after one
+/// frame, so ask the server to schedule each frame on that graph instead.
+pub(super) fn scheduling(server: &str) -> StreamFlags {
+    let mut parts = server.split('.').map(|part| part.parse::<u32>().ok());
+    let version = parts.next().flatten().zip(parts.next().flatten());
+    if version.is_some_and(|version| version >= (1, 4)) {
+        StreamFlags::DRIVER
+    } else {
+        StreamFlags::TRIGGER
+    }
+}
+
 fn run(
     name: &str,
     shared: &Arc<Mutex<Shared>>,
@@ -272,9 +286,15 @@ fn run(
         let running = running.clone();
         move |()| running.set(false)
     });
-    // PipeWire itself went away.
+    // The registry round trip below also gets the server version. The
+    // client library may be newer than the server (e.g. a sandboxed app).
+    let scheduling_mode = Rc::new(Cell::new(StreamFlags::TRIGGER));
     let core_events = core
         .add_listener_local()
+        .info({
+            let mode = scheduling_mode.clone();
+            move |info| mode.set(scheduling(info.version()))
+        })
         .error({
             let (shared, running) = (shared.clone(), running.clone());
             move |id, _, _, message| {
@@ -349,12 +369,12 @@ fn run(
                             return;
                         };
                         let name = props.get(*pw::keys::NODE_NAME);
-                        // Not in pw::keys without a newer feature of the crate.
-                        let serial = props.get("object.serial");
+                        let serial = props.get(*pw::keys::OBJECT_SERIAL);
                         let (Some(name), Some(serial)) = (name, serial) else {
                             return;
                         };
-                        graph.borrow_mut().node(global.id, name, serial);
+                        let app = props.get(*pw::keys::APP_NAME);
+                        graph.borrow_mut().node(global.id, name, serial, app);
                     }
                     ObjectType::Link => {
                         let end = |key: &str| global.props.as_ref()?.get(key)?.parse::<u32>().ok();
@@ -471,9 +491,7 @@ fn run(
     stream.connect(
         Direction::Output,
         None,
-        // The camera schedules its own output after the registry check.
-        // Driving the whole graph can stall viewers on older servers.
-        StreamFlags::TRIGGER | StreamFlags::MAP_BUFFERS,
+        scheduling_mode.get() | StreamFlags::MAP_BUFFERS,
         &mut [pod(&formats)?],
     )?;
 

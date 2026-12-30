@@ -21,7 +21,7 @@ const RETRY: Duration = Duration::from_secs(1);
 #[derive(Default)]
 struct Graph {
     connection: u64,
-    nodes: HashMap<u32, (String, String)>,
+    nodes: HashMap<u32, (String, Program)>,
     links: HashMap<u32, (u32, u32)>,
 }
 
@@ -37,15 +37,23 @@ impl Graph {
         }
     }
 
-    fn node(&mut self, id: u32, name: &str, serial: &str) {
+    fn node(&mut self, id: u32, name: &str, serial: &str, app: Option<&str>) {
         let Ok(serial) = serial.parse::<u64>() else {
             self.nodes.remove(&id);
             return;
         };
-        self.nodes.insert(
-            id,
-            (name.into(), format!("pw-{}-{serial}", self.connection)),
-        );
+        // Only the application's public label goes in the question. A node
+        // name or media title can include a path or the name of a document.
+        // Two viewers with the same label still need separate approvals.
+        let program = Program {
+            id: format!("pw-{}-{serial}", self.connection),
+            name: app
+                .filter(|s| !s.contains(['/', '\\']))
+                .map(eternal_wire::name::of_program)
+                .filter(|s| !s.is_empty()),
+            file: None,
+        };
+        self.nodes.insert(id, (name.into(), program));
     }
     fn link(&mut self, id: u32, output: u32, input: u32) {
         self.links.insert(id, (output, input));
@@ -66,14 +74,10 @@ impl Graph {
             if *from != source {
                 continue;
             }
-            let Some((_, id)) = self.nodes.get(to) else {
+            let Some((_, program)) = self.nodes.get(to) else {
                 return Vec::new();
             };
-            readers.push(Program {
-                id: id.clone(),
-                name: Some("PipeWire camera viewer".into()),
-                file: None,
-            });
+            readers.push(program.clone());
         }
         readers.sort_by(|a, b| a.id.cmp(&b.id));
         readers.dedup_by(|a, b| a.id == b.id);

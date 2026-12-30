@@ -34,19 +34,43 @@ use std::{
     time::Duration,
 };
 
+#[test]
+fn scheduling_follows_the_server_even_if_the_client_is_newer() {
+    for version in ["0.3.85", "1.0.5", "1.2.7", "", "1", "invalid"] {
+        assert_eq!(
+            source::scheduling(version),
+            StreamFlags::TRIGGER,
+            "{version}"
+        );
+    }
+    for version in ["1.4.0", "1.4.2-1", "1.6.0", "1.10.1", "2.0.0"] {
+        assert_eq!(
+            source::scheduling(version),
+            StreamFlags::DRIVER,
+            "{version}"
+        );
+    }
+}
+
 fn viewer(id: &str) -> Program {
     Program {
         id: id.into(),
-        name: Some("PipeWire camera viewer".into()),
+        name: None,
         file: None,
     }
 }
 
 fn is_black(pixels: &[u8], size: Size) -> bool {
+    // Check every byte in blocks. A byte-at-a-time loop in a debug build
+    // can take longer than the next frame on an emulated desktop.
+    fn solid(plane: &[u8], value: u8) -> bool {
+        let block = [value; 4096];
+        plane
+            .chunks(block.len())
+            .all(|chunk| chunk == &block[..chunk.len()])
+    }
     let luma = size.width as usize * size.height as usize;
-    pixels.len() == size.bytes()
-        && pixels[..luma].iter().all(|&y| y == 16)
-        && pixels[luma..].iter().all(|&c| c == 128)
+    pixels.len() == size.bytes() && solid(&pixels[..luma], 16) && solid(&pixels[luma..], 128)
 }
 
 /// A picture that only fits its own size: 8 by 8 squares, a mark in the last
@@ -55,16 +79,19 @@ fn pattern(size: Size, seed: u8) -> Vec<u8> {
     let (width, height) = (size.width as usize, size.height as usize);
     let mut pixels = vec![0; size.bytes()];
     let (luma, colour) = pixels.split_at_mut(width * height);
-    for (at, y) in luma.iter_mut().enumerate() {
-        let (x, row) = (at % width, at / width);
-        *y = match (x + 1 == width, (x / 8 + row / 8 + usize::from(seed)) % 2) {
-            (true, _) => 128,
-            (_, 0) => 32,
-            _ => 220,
-        };
+    // Prepare the repeating rows once. Generating a 1080p pattern must
+    // leave time to check every black frame arriving in the meantime.
+    let rows = [(32, 220), (220, 32)].map(|(a, b)| {
+        let mut row = [[a; 8], [b; 8]].concat().repeat(width.div_ceil(16));
+        row[width - 1] = 128;
+        row
+    });
+    for (y, line) in luma.chunks_exact_mut(width).enumerate() {
+        line.copy_from_slice(&rows[(y / 8 + usize::from(seed)) % 2][..width]);
     }
-    for (at, c) in colour.iter_mut().enumerate() {
-        *c = if at % 2 == 0 { 60 + seed } else { 200 - seed };
+    let uv = [60 + seed, 200 - seed].repeat(width / 2);
+    for line in colour.chunks_exact_mut(width) {
+        line.copy_from_slice(&uv);
     }
     pixels
 }
@@ -88,13 +115,13 @@ fn value(object: &Object, key: u32) -> &Value {
 #[test]
 fn permission_follows_a_reader_and_never_a_reused_node_number() {
     let mut g = Graph::default();
-    g.node(8, "source", "88");
-    g.node(9, "reader", "99");
+    g.node(8, "source", "88", None);
+    g.node(9, "reader", "99", None);
     g.link(17, 8, 9);
     assert_eq!(g.consumers(8), vec![viewer("pw-0-99")]);
     g.remove(9);
     assert!(g.consumers(8).is_empty());
-    g.node(9, "reader", "101");
+    g.node(9, "reader", "101", None);
     assert_eq!(g.consumers(8), vec![viewer("pw-0-101")]);
     g.remove(17);
     assert!(g.consumers(8).is_empty());
@@ -103,10 +130,10 @@ fn permission_follows_a_reader_and_never_a_reused_node_number() {
 #[test]
 fn only_links_from_the_camera_count_and_each_reader_once() {
     let mut g = Graph::default();
-    g.node(1, "source", "10");
-    g.node(2, "source", "20"); // Same name, different node.
-    g.node(3, "reader", "30");
-    g.node(4, "reader", "40");
+    g.node(1, "source", "10", None);
+    g.node(2, "source", "20", None); // Same name, different node.
+    g.node(3, "reader", "30", None);
+    g.node(4, "reader", "40", None);
     g.link(5, 2, 3);
     assert!(g.consumers(1).is_empty());
     g.link(6, 1, 4);
@@ -116,11 +143,43 @@ fn only_links_from_the_camera_count_and_each_reader_once() {
 }
 
 #[test]
+fn the_question_uses_only_the_apps_display_name_and_approval_stays_with_its_reader() {
+    let mut graph = Graph::default();
+    graph.link(10, 1, 2);
+    graph.link(11, 1, 3);
+    for reader in [2, 3] {
+        graph.node(
+            reader,
+            "A private call title",
+            &reader.to_string(),
+            Some("  My\u{202e}\n“Video”  "),
+        );
+    }
+    let programs = graph.consumers(1);
+    assert_eq!(programs.len(), 2);
+    assert_ne!(programs[0].id, programs[1].id);
+    for program in programs {
+        assert_eq!(program.name.as_deref(), Some("My 'Video'"));
+        assert_eq!(program.file, None);
+    }
+    graph.remove(11);
+    for name in [
+        None,
+        Some("\u{200b}"),
+        Some("/private/call"),
+        Some(r"C:\call"),
+    ] {
+        graph.node(2, "A private call title", "2", name);
+        assert_eq!(graph.consumers(1), vec![viewer("pw-0-2")]);
+    }
+}
+
+#[test]
 fn approval_never_crosses_connections_even_if_the_daemon_reuses_every_id() {
     let viewers = || {
         let mut graph = Graph::connected();
-        graph.node(1, "source", "10");
-        graph.node(2, "reader", "11");
+        graph.node(1, "source", "10", None);
+        graph.node(2, "reader", "11", None);
         graph.link(3, 1, 2);
         graph.consumers(1)
     };
@@ -134,15 +193,15 @@ fn approval_never_crosses_connections_even_if_the_daemon_reuses_every_id() {
 #[test]
 fn an_unknown_link_blocks_the_known_reader_until_resolved_or_gone() {
     let mut graph = Graph::connected();
-    graph.node(2, "reader", "11");
+    graph.node(2, "reader", "11", None);
     graph.link(3, 1, 2);
     let approved = graph.consumers(1);
     assert_eq!(approved.len(), 1);
     graph.link(4, 1, 5);
     assert!(graph.consumers(1).is_empty());
-    graph.node(5, "other", "");
+    graph.node(5, "other", "", None);
     assert!(graph.consumers(1).is_empty());
-    graph.node(5, "other", "12");
+    graph.node(5, "other", "12", None);
     assert_eq!(graph.consumers(1).len(), 2);
     graph.remove(5);
     assert!(graph.consumers(1).is_empty());
@@ -672,7 +731,7 @@ impl Viewer {
 
     fn open(camera: u32, size: Size) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
-        let (tell, heard) = mpsc::channel();
+        let (tell, heard) = mpsc::sync_channel(32);
         let thread = std::thread::spawn({
             let stop = stop.clone();
             move || watch(camera, size, &stop, tell)
@@ -689,7 +748,18 @@ impl Viewer {
 
     fn next(&mut self, wait: Duration) -> Option<Heard> {
         match self.heard.recv_timeout(wait) {
-            Ok(heard) => Some(heard),
+            Ok(heard) => {
+                if let Heard::Picture(seen) = &heard {
+                    let pts = seen.pts.expect("A buffer without its time");
+                    assert!(
+                        pts > 0 && pts >= self.pts,
+                        "The buffers' times went back from {} to {pts}",
+                        self.pts
+                    );
+                    self.pts = pts;
+                }
+                Some(heard)
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => None,
             Err(mpsc::RecvTimeoutError::Disconnected) => self.died(),
         }
@@ -728,9 +798,6 @@ impl Viewer {
                 Heard::Failed(why) => panic!("The viewer failed: {why}"),
                 Heard::Picture(seen) => {
                     assert!(self.format, "A picture came before its format");
-                    let pts = seen.pts.expect("A buffer without its time");
-                    assert!(pts > 0 && pts >= self.pts, "The buffers' times went back");
-                    self.pts = pts;
                     return Some(seen.check(self.size, picture));
                 }
             }
@@ -793,7 +860,18 @@ fn shows(camera: &mut LinuxCamera, viewer: &mut Viewer, size: usize, picture: &[
     })
 }
 
-fn watch(camera: u32, size: Size, stop: &AtomicBool, tell: mpsc::Sender<Heard>) {
+fn watch(camera: u32, size: Size, stop: &AtomicBool, tell: mpsc::SyncSender<Heard>) {
+    // Keep the PipeWire callback nonblocking. Fail the test outside the
+    // callback if we cannot inspect every frame, including a joiner's first.
+    let overrun = Rc::new(Cell::new(false));
+    let tell = Rc::new({
+        let overrun = overrun.clone();
+        move |heard| {
+            if let Err(mpsc::TrySendError::Full(_)) = tell.try_send(heard) {
+                overrun.set(true);
+            }
+        }
+    });
     let main = MainLoopRc::new(None).unwrap();
     // As capture's loop: entered for as long as anything of it lives.
     // SAFETY: left below, on this thread, after everything else is gone.
@@ -834,6 +912,7 @@ fn watch(camera: u32, size: Size, stop: &AtomicBool, tell: mpsc::Sender<Heard>) 
             *pw::keys::MEDIA_CATEGORY => "Capture",
             *pw::keys::MEDIA_ROLE => "Camera",
             *pw::keys::NODE_NAME => "em-test-viewer",
+            *pw::keys::APP_NAME => "Call Studio",
         },
     )
     .unwrap();
@@ -845,7 +924,7 @@ fn watch(camera: u32, size: Size, stop: &AtomicBool, tell: mpsc::Sender<Heard>) 
             let tell = tell.clone();
             move |_, _, _, state| {
                 if let StreamState::Error(why) = state {
-                    let _ = tell.send(Heard::Failed(format!("stream: {why}")));
+                    tell(Heard::Failed(format!("stream: {why}")));
                 }
             }
         })
@@ -856,11 +935,11 @@ fn watch(camera: u32, size: Size, stop: &AtomicBool, tell: mpsc::Sender<Heard>) 
                     return;
                 };
                 if info.parse(param).is_err() {
-                    let _ = tell.send(Heard::Failed("an unreadable format".into()));
+                    tell(Heard::Failed("an unreadable format".into()));
                     return;
                 }
                 let Rectangle { width, height } = info.size();
-                let _ = tell.send(Heard::Format {
+                tell(Heard::Format {
                     size: Size { width, height },
                     range: info.color_range(),
                     matrix: info.color_matrix(),
@@ -893,7 +972,7 @@ fn watch(camera: u32, size: Size, stop: &AtomicBool, tell: mpsc::Sender<Heard>) 
                     return;
                 };
                 let Rectangle { width, height } = info.size();
-                let _ = tell.send(Heard::Picture(Seen {
+                tell(Heard::Picture(Seen {
                     width,
                     height,
                     stride,
@@ -931,7 +1010,7 @@ fn watch(camera: u32, size: Size, stop: &AtomicBool, tell: mpsc::Sender<Heard>) 
         .unwrap();
     // The listener goes before its link.
     let mut link: Option<(LinkListener, Link)> = None;
-    while !stop.load(Ordering::Relaxed) {
+    while !stop.load(Ordering::Relaxed) && !overrun.get() {
         // SAFETY: entered above, on this thread.
         unsafe {
             main.loop_()
@@ -965,7 +1044,7 @@ fn watch(camera: u32, size: Size, stop: &AtomicBool, tell: mpsc::Sender<Heard>) 
                 .info({
                     let tell = tell.clone();
                     move |info| {
-                        let _ = tell.send(match info.state() {
+                        tell(match info.state() {
                             LinkState::Active => Heard::Active,
                             LinkState::Error(why) => Heard::Failed(format!("link: {why}")),
                             _ => return,
@@ -988,6 +1067,7 @@ fn watch(camera: u32, size: Size, stop: &AtomicBool, tell: mpsc::Sender<Heard>) 
     drop(core);
     // SAFETY: entered above, on this thread.
     unsafe { main.loop_().leave() };
+    assert!(!overrun.get(), "The test viewer fell behind the camera");
 }
 
 #[test]
