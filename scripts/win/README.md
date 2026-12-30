@@ -59,7 +59,9 @@ registration. This leaves the task definition and other permissions protected.
 Run `Test-InteractiveCleanup.ps1` on the reference PC to verify that a completed
 Limited task removes itself. Job output
 and exit status are in `D:\AgentWork\em-v030\jobs`. Host settings are isolated
-in `D:\AgentWork\em-v030\state`, preserving the installed app's preferences.
+in `D:\AgentWork\em-v030\state`, and the pairing database in
+`D:\AgentWork\em-v030\local-state`. Both APPDATA and LOCALAPPDATA point into
+this disposable test directory before the host starts.
 
 `remote.sh stop-host` checks the recorded PID, creation time, and executable
 path, then closes the GUI or delivers Ctrl+C from the same console session.
@@ -106,6 +108,24 @@ then by name, so it works in any window language. `vdd-state`
 reports the driver state and mode XML. The VDD row verifies both client
 disconnect and host exit while streaming, then verifies the display is
 disabled. `vdd-disable` runs the installed cleanup task when needed.
+
+The VDD row never streams or saves the PC's own screens. It needs the
+`usb-direct` test build from `build`: it refuses `EM_INSTALLED_HOST=1`, and
+it starts no client until the host logs that it obeys `ETERNAL_USB_DIRECT`
+and `ETERNAL_E2E_VIRTUAL_ONLY`. With that variable, a test build captures
+only a screen whose one active monitor is the virtual display (`MTT1337`
+hardware ID, not cloned), and sends no picture until then. Shipped builds
+ignore it. `display-state` lists the console's screens by monitor hardware
+ID. The row requires the physical primary and its mode to be unchanged
+while connected, and the layout to be restored afterwards. The runner
+matches each decoded session to an active capture from the tracked host,
+checks that capture returns to idle in between, and verifies a shutdown
+of the second session in both the capture and transport logs. `stop-host --live`
+fails unless it shuts down a host that is still running. `pattern stop`
+waits until the pattern process exits. The row's screenshot renders only
+the verified pattern window. Before saving it, the script checks the
+window, its screen and the pattern. `result.json` reads FAIL until every
+check and cleanup has finished.
 
 AMF rows use `ETERNAL_AMF_DIAG=1`. `diagnostic h264|hevc <row>` validates the
 first 120 captured packets using the pinned Windows FFmpeg SDK and retrieves

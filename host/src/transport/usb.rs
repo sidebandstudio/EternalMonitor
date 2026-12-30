@@ -937,6 +937,8 @@ async fn supervise(
     cables: Arc<Cables>,
 ) {
     if let Some(address) = direct_endpoint() {
+        // The remote hardware rows require this line before a client starts.
+        info!(%address, "E2E USB direct endpoint in use; cabled iPads are ignored");
         {
             let mut stats = PIPELINE_STATS.lock();
             stats.usb_service_reachable = true;

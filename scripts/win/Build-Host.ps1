@@ -35,6 +35,10 @@ try {
     if ($Release) { $buildArgs += '--release' }
     & cargo @buildArgs
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
+    if ($Release) {
+        & (Join-Path $PSScriptRoot 'Open-VirtualTestHost.ps1') -Path (Join-Path $RunnerRoot 'fixture\eternal-host.exe') `
+            -PublishFrom "$env:CARGO_TARGET_DIR\release\eternal-host.exe"
+    }
     if ($Lint) {
         cargo clippy --workspace --all-targets --locked -- -D warnings
         if ($LASTEXITCODE -ne 0) { throw 'cargo clippy failed' }

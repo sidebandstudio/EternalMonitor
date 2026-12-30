@@ -61,32 +61,50 @@ public class EMTestPattern : Form {
             if (clock.Elapsed.TotalSeconds >= seconds || File.Exists(@"__ROOT__\pattern.stop")) { Close(); return; }
             if (this.virtualDisplay && clock.ElapsedMilliseconds >= nextCheck) {
                 nextCheck = clock.ElapsedMilliseconds + 100;
+                // The one screen whose only monitor is the virtual display, by
+                // its hardware ID, never by a GDI name another monitor can take.
+                // It may be primary; the runner separately requires the
+                // physical panel to stay primary.
                 Screen target = null;
                 foreach (var screen in Screen.AllScreens) {
-                    if (!screen.Primary && EMVirtualMonitor.IsVirtual(screen.DeviceName)) {
+                    if (EMVirtualMonitor.IsVirtual(screen.DeviceName)) {
                         if (target != null) { target = null; break; }
                         target = screen;
                     }
                 }
-                if (target == null) {
-                    if (targetDevice != null) {
-                        Opacity = 0;
-                        targetDevice = null;
-                        File.Delete(targetFile);
-                    }
-                    return;
-                }
-                if (Bounds != target.Bounds) Bounds = target.Bounds;
+                if (target == null) { Withdraw(); return; }
+                if (Bounds != target.Bounds) { Withdraw(); Bounds = target.Bounds; }
+                // Show only once Windows places the window on that screen.
+                Screen shown = Screen.FromHandle(Handle);
+                if (shown.DeviceName != target.DeviceName || shown.Bounds != Bounds ||
+                    !EMVirtualMonitor.IsVirtual(shown.DeviceName)) { Withdraw(); return; }
                 if (targetDevice != target.DeviceName) {
                     targetDevice = target.DeviceName;
                     Opacity = 1;
-                    File.WriteAllText(targetFile, targetDevice);
+                    // The screenshot verifies this window and screen again.
+                    File.WriteAllText(targetFile, targetDevice + "\n" + Handle.ToInt64() + "\n" +
+                                      Process.GetCurrentProcess().Id);
                 }
             }
             long next = (long)(clock.Elapsed.TotalSeconds * 60);
             if (next != frame) { frame = next; Invalidate(); }
         };
         timer.Start();
+    }
+    void Withdraw() {
+        if (targetDevice == null && Opacity == 0) return;
+        Opacity = 0;
+        targetDevice = null;
+        File.Delete(targetFile);
+    }
+    protected override void WndProc(ref Message m) {
+        // A display change can renumber and move screens: hide at once, before
+        // the window can show on a monitor that is not the virtual display.
+        if (virtualDisplay && m.Msg == 0x007E) {
+            Withdraw();
+            nextCheck = clock.ElapsedMilliseconds + 100;
+        }
+        base.WndProc(ref m);
     }
     protected override void OnPaint(PaintEventArgs e) {
         int w = ClientSize.Width, h = ClientSize.Height;
@@ -113,7 +131,6 @@ public class EMTestPattern : Form {
 '@
 $source += (& (Join-Path $PSScriptRoot 'Virtual-Monitor.ps1'))
 Add-Type -TypeDefinition $source.Replace('__ROOT__', $root) -ReferencedAssemblies System.Windows.Forms,System.Drawing
-Remove-Item (Join-Path $root 'pattern.stop') -ErrorAction SilentlyContinue
 # Match capture dimensions in physical pixels, including secondary screens
 # with a different scale from the primary monitor. PowerShell is system-aware.
 if ([EMTestPattern]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero) {
@@ -121,4 +138,12 @@ if ([EMTestPattern]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Ze
 }
 [Windows.Forms.Application]::EnableVisualStyles()
 $window = New-Object EMTestPattern $Seconds,([bool]$VirtualDisplay),$DisplayName
-try { [Windows.Forms.Application]::Run($window) } finally { $window.Dispose() }
+# remote.py removes pattern.stop before launching this, waits for this record
+# to start, and for its process to exit to confirm the pattern stopped.
+$record = Join-Path $root 'pattern.pid.json'
+$self = Get-Process -Id $PID
+@{id=$PID; start=$self.StartTime.ToUniversalTime().Ticks.ToString(); path=$self.Path} | ConvertTo-Json | Set-Content $record
+try { [Windows.Forms.Application]::Run($window) } finally {
+    $window.Dispose()
+    Remove-Item $record -ErrorAction SilentlyContinue
+}

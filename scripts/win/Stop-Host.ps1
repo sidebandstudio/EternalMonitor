@@ -1,10 +1,20 @@
-param([switch]$Force)
+# -RequireLive: a test of shutting down a running host. A host that is not
+# tracked, or already exited, fails it rather than passing as stopped.
+param([switch]$Force, [switch]$RequireLive)
 $ErrorActionPreference = 'Stop'
+if ($Force -and $RequireLive) { throw 'A live shutdown test is graceful; it cannot use -Force' }
 $file = Join-Path (Split-Path -Parent $PSScriptRoot) 'host.pid.json'
-if (!(Test-Path $file)) { return }
+if (!(Test-Path $file)) {
+    if ($RequireLive) { throw 'No tracked host is running to shut down' }
+    return
+}
 $record = Get-Content $file -Raw | ConvertFrom-Json
 $p = Get-Process -Id $record.id -ErrorAction SilentlyContinue
-if (!$p) { Remove-Item $file; return }
+if (!$p -or $p.HasExited) {
+    Remove-Item $file
+    if ($RequireLive) { throw 'The tracked host had already exited before its shutdown' }
+    return
+}
 if ($p.Path -ne $record.path -or $p.StartTime.ToUniversalTime().Ticks.ToString() -ne $record.start) {
     throw 'The tracked host process identity changed; refusing to stop it'
 }
@@ -72,4 +82,5 @@ if (!$p.HasExited) {
     if ($p.HasExited) { Remove-Item $file }
     if (!$Force) { throw 'Graceful host shutdown failed; the tracked process was force-stopped for cleanup' }
 } else { Remove-Item $file }
+if ($RequireLive -and !$graceful) { throw 'The host exited without receiving the shutdown signal' }
 Write-Output $(if ($Force) { 'Tracked host was killed' } else { 'Tracked host exited gracefully' })

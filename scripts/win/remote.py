@@ -77,7 +77,7 @@ def pull(remote, destination):
 
 def main(args):
     if not args:
-        raise ValueError("Usage: remote.sh stream-target|idle|sync|build|run-host|stop-host|shot|log|session-log|probe-log|pattern|probe|tone|firewall")
+        raise ValueError("Usage: remote.sh stream-target|idle|sync|build|run-host|stop-host|shot|display-state|log|session-log|probe-log|pattern|probe|tone|firewall")
     action, *args = args
     print("Windows: " + action + " " + " ".join(args), file=sys.stderr, flush=True)
     if action == "stream-target" and not args:
@@ -93,13 +93,24 @@ def main(args):
         paths = " -Repository " + quote(REPO) + " -RunnerRoot " + quote(ROOT) + " -FFmpegBin " + quote(FFMPEG_BIN)
         ps(script("Build-Host", "-Test -Lint" + paths + (" -Release" if args else "")))
     elif action == "run-host":
-        environment = {"APPDATA": ROOT + r"\state", "ETERNAL_HEADLESS": "1", "ETERNAL_FPS": "60",
+        # Roaming preferences and local pairings live in different Windows
+        # folders. In-memory test keyrings do not redirect the on-disk store.
+        environment = {"APPDATA": ROOT + r"\state", "LOCALAPPDATA": ROOT + r"\local-state",
+                       "ETERNAL_HEADLESS": "1", "ETERNAL_FPS": "60",
                        "ETERNAL_TRANSPORT_V3": "0"}
         for arg in args:
             key, sep, value = arg.partition("=")
             if not sep or not (re.fullmatch(r"ETERNAL_[A-Z0-9_]+", key) or key == "RUST_LOG"):
                 raise ValueError("Host arguments must be ETERNAL_NAME=value")
             environment[key] = value
+        # A shipped build ignores both test variables, so it would mirror the
+        # PC's screens and could answer a cabled iPad.
+        virtual_only = environment.get("ETERNAL_E2E_VIRTUAL_ONLY") == "1"
+        if os.environ.get("EM_INSTALLED_HOST") == "1" and virtual_only:
+            raise ValueError("A virtual-only test needs the usb-direct test build, not the installed host")
+        if virtual_only and (os.environ.get("EM_CAPTURE_DISPLAY") != "virtual" or
+                             environment.get("ETERNAL_USB_DIRECT") != "127.0.0.1:0"):
+            raise ValueError("The virtual-only test requires the virtual display and an isolated USB endpoint")
         pidfile = ROOT + r"\host.pid.json"
         ps("if (Test-Path " + quote(pidfile) + ") { throw 'A host run is already tracked; stop it before starting another' }")
         command = "; ".join("$env:" + k + "=" + quote(v) for k, v in environment.items())
@@ -112,12 +123,21 @@ def main(args):
                                    require_pairing=os.environ.get("EM_REQUIRE_PAIRING", "0") == "1",
                                    stream_audio=os.environ.get("EM_AUDIO", "0") == "1",
                                    capture_display=os.environ.get("EM_CAPTURE_DISPLAY") or None))
+        for folder in ("APPDATA", "LOCALAPPDATA"):
+            command += "; if ($env:" + folder + " -cne " + quote(environment[folder]) + ") { throw 'Fixture state is not isolated' }"
+            command += "; New-Item -ItemType Directory -Force " + quote(environment[folder]) + " | Out-Null"
         command += "; New-Item -ItemType Directory -Force " + quote(settings_dir) + " | Out-Null"
         command += "; [System.IO.File]::WriteAllText(" + quote(settings_dir + r"\settings.json")
         command += "," + quote(settings) + ",(New-Object System.Text.UTF8Encoding($false)))"
         command += "; $env:PATH=" + quote(FFMPEG_BIN + ";") + "+$env:PATH"
         executable = REPO + r"\target\release\eternal-host.exe"
-        if os.environ.get("EM_INSTALLED_HOST") == "1":
+        if virtual_only:
+            executable = ROOT + r"\fixture\eternal-host.exe"
+            verify = script("Open-VirtualTestHost", "-Path " + quote(executable))
+            # Fail immediately in the calling shell, then lock and verify
+            # again in the interactive job to cover an intervening rebuild.
+            ps("$verified=" + verify + "; $verified.Dispose()")
+        elif os.environ.get("EM_INSTALLED_HOST") == "1":
             executable = os.environ.get("EM_INSTALLED_HOST_PATH", ROOT + r"\installed\EternalMonitor-host.exe")
         window_option = "-WindowStyle Hidden" if environment["ETERNAL_HEADLESS"] == "1" else "-NoNewWindow"
         # Jobs keep TEMP in the runner root, D: by default, to spare C:. An
@@ -126,10 +146,14 @@ def main(args):
         # the host the same way.
         command += "; $userTemp=[Environment]::GetEnvironmentVariable('TEMP','User')"
         command += "; if ($userTemp) { $env:TEMP=$userTemp; $env:TMP=$userTemp }"
-        command += "; $p=Start-Process -PassThru " + window_option + " -FilePath " + quote(executable)
+        if virtual_only:
+            command += "; $verified=" + verify + "; try {"
+        command += (" " if virtual_only else "; ") + "$p=Start-Process -PassThru " + window_option + " -FilePath " + quote(executable)
         command += " -WorkingDirectory " + quote(executable.rsplit("\\", 1)[0])
         command += " -ArgumentList '19876' -RedirectStandardOutput " + quote(ROOT + r"\host.log")
         command += " -RedirectStandardError " + quote(ROOT + r"\host.stderr.log")
+        if virtual_only:
+            command += " } finally { $verified.Dispose() }"
         command += "; @{id=$p.Id;start=$p.StartTime.ToUniversalTime().Ticks.ToString();path=$p.Path} | ConvertTo-Json | Set-Content " + quote(pidfile)
         command += "; $p.WaitForExit(); if ($p.ExitCode -ne 0) { throw ('Host exited with ' + $p.ExitCode) }"
         session(command, detach=True, idle=True, timeout=7200,
@@ -158,8 +182,11 @@ def main(args):
            "if ($p.Path -ne $record.path -or $p.StartTime.ToUniversalTime().Ticks.ToString() -ne $record.start) { "
            "throw 'The tracked host process identity changed' }; "
            "@{pid=$p.Id;rss_kib=[math]::Ceiling($p.WorkingSet64/1024)} | ConvertTo-Json -Compress")
-    elif action == "stop-host" and args in ([], ["--kill"]):
-        if args:
+    elif action == "stop-host" and args in ([], ["--kill"], ["--live"]):
+        if args == ["--live"]:
+            # Shuts down a host that must still be running; anything else fails.
+            session(script("Stop-Host", "-RequireLive"), timeout=30)
+        elif args:
             ps(script("Stop-Host", "-Force"))
         else:
             # Console-control delivery must originate in the host's desktop
@@ -169,11 +196,20 @@ def main(args):
         if not re.fullmatch(r"[A-Za-z0-9_-]+", args[0]):
             raise ValueError("Screenshot names use letters, digits, underscores and dashes")
         remote = ROOT + "\\shots\\" + args[0] + ".png"
+        # A failed screenshot must not leave an earlier one to be checked.
+        (EVIDENCE / "windows" / (args[0] + ".png")).unlink(missing_ok=True)
         options = "-Path " + quote(remote)
         if os.environ.get("EM_CAPTURE_DISPLAY") == "virtual":
             options += " -VirtualDisplay"
         session(script("Take-Screenshot", options))
         pull(remote, EVIDENCE / "windows" / (args[0] + ".png"))
+    elif action == "display-state" and not args:
+        # The session's job output also carries `query user`, so the state
+        # goes through a file.
+        path = quote(ROOT + r"\display-state.json")
+        ps("if (Test-Path " + path + ") { Remove-Item " + path + " }")
+        session(script("Display-State", "-Path " + path), timeout=60)
+        ps("Get-Content " + path + " -Raw -Encoding UTF8")
     elif action == "log" and (not args or (len(args) == 2 and args[0] == "-n" and args[1].isdigit())):
         ps("Get-Content " + quote(ROOT + r"\host.log") + " -Encoding UTF8" + (" -Tail " + args[1] if args else ""))
     elif action == "session-log" and args in (["0"], ["1"], ["2"]):
@@ -231,12 +267,32 @@ def main(args):
         if len(args) == 2 and (action, args[1]) not in (("pattern", "virtual"), ("probe", "fullscreen")):
             raise ValueError("Only pattern supports virtual; only probe supports fullscreen")
         flag = ROOT + "\\" + action + ".stop"
+        record = quote(ROOT + r"\pattern.pid.json")
         if args == ["stop"]:
             if action == "probe":
                 ps(script("Stop-Probe"))
             else:
-                ps("New-Item -ItemType File -Force " + quote(flag) + " | Out-Null")
+                # Keep the process handle. Its PID file disappears during
+                # window disposal, before PowerShell has actually exited.
+                ps("$pattern=$null; if (Test-Path " + record + ") { "
+                   "$r=Get-Content " + record + " -Raw | ConvertFrom-Json; "
+                   "$pattern=Get-Process -Id $r.id -ErrorAction SilentlyContinue; "
+                   "if ($pattern) { $null=$pattern.Handle; if ($pattern.Path -ne $r.path -or "
+                   "$pattern.StartTime.ToUniversalTime().Ticks.ToString() -ne $r.start) { throw 'Pattern identity changed' } } }; "
+                   "New-Item -ItemType File -Force " + quote(flag) + " | Out-Null; "
+                   "if ($pattern -and !$pattern.WaitForExit(20000)) { throw 'The test pattern window did not exit' }; "
+                   "Remove-Item " + record + " -ErrorAction SilentlyContinue; "
+                   "Remove-Item " + quote(ROOT + r"\pattern.display") + " -ErrorAction SilentlyContinue; "
+                   "Write-Output 'Test pattern exited'")
         else:
+            if action == "pattern":
+                # A stop requested before the pattern starts still applies:
+                # the flag is cleared here, never by the starting pattern.
+                ps("if (Test-Path " + record + ") { $r=Get-Content " + record + " -Raw | ConvertFrom-Json; "
+                   "$p=Get-Process -Id $r.id -ErrorAction SilentlyContinue; "
+                   "if ($p -and $p.StartTime.ToUniversalTime().Ticks.ToString() -eq $r.start) { "
+                   "throw 'A test pattern is already running; stop it first' }; Remove-Item " + record + " }; "
+                   "Remove-Item " + quote(flag) + " -ErrorAction SilentlyContinue")
             if action == "probe":
                 ps("if (Test-Path " + quote(ROOT + r"\input-probe.log") + ") { Remove-Item " + quote(ROOT + r"\input-probe.log") + " }")
             options = "-Seconds 7200"
@@ -249,6 +305,9 @@ def main(args):
             session(script("Pattern-Window" if action == "pattern" else "Input-Probe", options),
                     detach=True, idle=True, timeout=7260,
                     run_level=os.environ.get("EM_RUN_LEVEL", "Highest"))
+            if action == "pattern":
+                ps("$deadline=(Get-Date).AddSeconds(60); while (!(Test-Path " + record + ")) { "
+                   "if ((Get-Date) -gt $deadline) { throw 'Test pattern did not start' }; Start-Sleep -Milliseconds 100 }")
             if action == "probe":
                 ps("$deadline=(Get-Date).AddSeconds(60); while (!(Test-Path " + quote(ROOT + r"\input-probe.log") + ")) { "
                    "if ((Get-Date) -gt $deadline) { throw 'Probe did not start' }; Start-Sleep -Milliseconds 100 }; "

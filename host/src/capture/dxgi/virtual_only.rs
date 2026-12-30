@@ -1,0 +1,471 @@
+//! The rules of `ETERNAL_E2E_VIRTUAL_ONLY=1` (see `super::e2e_virtual_only`):
+//! which display a test build may duplicate, and whether it is still that
+//! display before a frame goes out. Windows is read in the parent module;
+//! these rules are pure, so they are tested on any machine.
+//!
+//! The display is named by what Windows' display configuration says of
+//! it, not by a GDI name saved earlier: a name read before Windows renumbered
+//! the screens can belong to the PC's own monitor by the time it is opened.
+
+use std::fmt;
+
+/// A source's place on the desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Rect {
+    fn overlaps(&self, other: &Rect) -> bool {
+        let right = |r: &Rect| i64::from(r.left) + i64::from(r.width);
+        let bottom = |r: &Rect| i64::from(r.top) + i64::from(r.height);
+        i64::from(self.left) < right(other)
+            && i64::from(other.left) < right(self)
+            && i64::from(self.top) < bottom(other)
+            && i64::from(other.top) < bottom(self)
+    }
+}
+
+/// One active path of the display configuration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Path {
+    /// The source's adapter LUID and id.
+    pub source: (u64, u32),
+    /// The target's adapter LUID and id.
+    pub target: (u64, u32),
+    /// The source's GDI name, empty when Windows did not say.
+    pub gdi_name: String,
+    /// The source mode's place, `None` when Windows did not say.
+    pub rect: Option<Rect>,
+    /// The target's monitor is the virtual display's (MTT1337).
+    pub virtual_display: bool,
+}
+
+/// A DXGI output as the capture factory lists it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Output<'a> {
+    pub adapter: u64,
+    pub name: &'a str,
+    pub rect: Rect,
+}
+
+/// Why capture may not open, or go on with, a display.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Refusal {
+    Unreadable,
+    NoVirtual,
+    SeveralVirtual(usize),
+    Incomplete,
+    Primary,
+    Cloned,
+    Overlapped,
+    NotReconciled,
+    NotListed,
+    ListedTwice,
+    Mismatched,
+    Changed,
+    StaleFactory,
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Refusal::Unreadable => write!(f, "the display configuration could not be read"),
+            Refusal::NoVirtual => write!(f, "no active path shows the virtual display"),
+            Refusal::SeveralVirtual(n) => write!(f, "{n} active paths show a virtual display"),
+            Refusal::Incomplete => write!(f, "an active path has no source name or mode"),
+            Refusal::Primary => write!(f, "the virtual display is the primary display"),
+            Refusal::Cloned => write!(f, "the virtual display's source is shown on another path"),
+            Refusal::Overlapped => write!(f, "another display overlaps the virtual display"),
+            Refusal::NotReconciled => {
+                write!(f, "the capture target is not the virtual display's source")
+            }
+            Refusal::NotListed => write!(f, "no DXGI output is the virtual display's source"),
+            Refusal::ListedTwice => write!(f, "two DXGI outputs have the virtual display's name"),
+            Refusal::Mismatched => {
+                write!(f, "the DXGI output differs from the virtual display's path")
+            }
+            Refusal::Changed => write!(f, "the virtual display's path or output changed"),
+            Refusal::StaleFactory => write!(f, "the DXGI factory is no longer current"),
+        }
+    }
+}
+
+/// The one active path that shows the virtual display: exactly one, not
+/// the primary display, its source shown on no other path, and no other
+/// source overlapping it on the desktop (a clone may use its own source at
+/// the same place). `None`: the configuration could not be read.
+pub(super) fn sole_virtual(paths: Option<&[Path]>) -> Result<Path, Refusal> {
+    let paths = paths.ok_or(Refusal::Unreadable)?;
+    let mut shown = paths.iter().filter(|path| path.virtual_display);
+    let display = match (shown.next(), shown.count()) {
+        (None, _) => return Err(Refusal::NoVirtual),
+        (Some(display), 0) => display,
+        (Some(_), more) => return Err(Refusal::SeveralVirtual(more + 1)),
+    };
+    let rect = match display.rect {
+        Some(rect) if !display.gdi_name.is_empty() && rect.width > 0 && rect.height > 0 => rect,
+        _ => return Err(Refusal::Incomplete),
+    };
+    if (rect.left, rect.top) == (0, 0) {
+        return Err(Refusal::Primary);
+    }
+    for other in paths.iter().filter(|path| !std::ptr::eq(*path, display)) {
+        if other.source == display.source || other.gdi_name.eq_ignore_ascii_case(&display.gdi_name)
+        {
+            return Err(Refusal::Cloned);
+        }
+        match other.rect {
+            None => return Err(Refusal::Incomplete),
+            Some(place) if place.overlaps(&rect) => return Err(Refusal::Overlapped),
+            Some(_) => {}
+        }
+    }
+    Ok(display.clone())
+}
+
+/// Capture reconciled `target` (the second screen's GDI name, `None` for
+/// anything else) as the display it opens: it must be `display`'s source.
+pub(super) fn reconciled(target: Option<&str>, display: &Path) -> Result<(), Refusal> {
+    match target {
+        Some(name) if name.eq_ignore_ascii_case(&display.gdi_name) => Ok(()),
+        _ => Err(Refusal::NotReconciled),
+    }
+}
+
+/// Which of `outputs` is `display`'s source: the only one with its name,
+/// on its source adapter and at its place, and no other output over it.
+pub(super) fn bind(display: &Path, outputs: &[Output]) -> Result<usize, Refusal> {
+    let rect = display.rect.ok_or(Refusal::Incomplete)?;
+    let mut named = outputs
+        .iter()
+        .enumerate()
+        .filter(|(_, output)| output.name.eq_ignore_ascii_case(&display.gdi_name));
+    let (index, output) = match (named.next(), named.next()) {
+        (Some(found), None) => found,
+        (None, _) => return Err(Refusal::NotListed),
+        (Some(_), Some(_)) => return Err(Refusal::ListedTwice),
+    };
+    if output.adapter != display.source.0 || output.rect != rect {
+        return Err(Refusal::Mismatched);
+    }
+    let over = outputs
+        .iter()
+        .enumerate()
+        .any(|(other, output)| other != index && output.rect.overlaps(&rect));
+    if over {
+        return Err(Refusal::Overlapped);
+    }
+    Ok(index)
+}
+
+/// Before a duplication is opened or a frame goes out: the factory that
+/// listed the output is current, the configuration still shows `bound`
+/// alone exactly as it was, and the opened output (`None` once it is off
+/// the desktop or unreadable) is still its source.
+pub(super) fn still_bound(
+    bound: &Path,
+    factory_current: bool,
+    paths: Option<&[Path]>,
+    output: Option<Output>,
+) -> Result<(), Refusal> {
+    if !factory_current {
+        return Err(Refusal::StaleFactory);
+    }
+    match sole_virtual(paths) {
+        Ok(now) if now == *bound => {}
+        Ok(_) => return Err(Refusal::Changed),
+        Err(refusal) => return Err(refusal),
+    }
+    match output {
+        Some(output) if bind(bound, &[output]).is_ok() => Ok(()),
+        _ => Err(Refusal::Changed),
+    }
+}
+
+/// How an active capture of the virtual display ended, for the runner's
+/// teardown and idle proof.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum End {
+    /// No client: the duplication was released and capture waits.
+    Idle,
+    /// The stream stopped or was replaced.
+    Shutdown,
+    /// An error, a refusal or a reopen; capture opens the display again.
+    Closed,
+}
+
+/// What ended the active loop: `Some(true)` it went idle, `Some(false)` it
+/// stopped, `None` an error. Anything once the stream is `stopping` is the
+/// stop, as the stage itself takes it.
+pub(super) fn end(exit: Option<bool>, stopping: bool) -> End {
+    match exit {
+        _ if stopping => End::Shutdown,
+        Some(true) => End::Idle,
+        Some(false) => End::Shutdown,
+        None => End::Closed,
+    }
+}
+
+impl End {
+    pub(super) fn marker(self) -> &'static str {
+        match self {
+            End::Idle => "E2E_VIRTUAL_CAPTURE_IDLE",
+            End::Shutdown => "E2E_VIRTUAL_CAPTURE_SHUTDOWN",
+            End::Closed => "E2E_VIRTUAL_CAPTURE_CLOSED",
+        }
+    }
+}
+
+/// A session id no other active capture in this host's log shares: the
+/// process id and the session's number in it, from 1.
+pub(super) fn session_id(process: u32, number: u64) -> String {
+    format!("{process}-{number}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PHYSICAL_GPU: u64 = 0x1_0000_e5f0;
+    const VDD_ADAPTER: u64 = 0x2_0000_1234;
+
+    fn rect(left: i32, top: i32, width: u32, height: u32) -> Rect {
+        Rect {
+            left,
+            top,
+            width,
+            height,
+        }
+    }
+
+    fn physical(name: &str, id: u32, place: Rect) -> Path {
+        Path {
+            source: (PHYSICAL_GPU, id),
+            target: (PHYSICAL_GPU, 0x1100 + id),
+            gdi_name: name.into(),
+            rect: Some(place),
+            virtual_display: false,
+        }
+    }
+
+    fn virtual_display(name: &str, place: Rect) -> Path {
+        Path {
+            source: (VDD_ADAPTER, 0),
+            target: (VDD_ADAPTER, 256),
+            gdi_name: name.into(),
+            rect: Some(place),
+            virtual_display: true,
+        }
+    }
+
+    fn layout() -> Vec<Path> {
+        vec![
+            physical(r"\\.\DISPLAY1", 0, rect(0, 0, 2560, 1440)),
+            virtual_display(r"\\.\DISPLAY2", rect(2560, 0, 2420, 1668)),
+        ]
+    }
+
+    fn output<'a>(path: &'a Path) -> Output<'a> {
+        Output {
+            adapter: path.source.0,
+            name: &path.gdi_name,
+            rect: path.rect.unwrap(),
+        }
+    }
+
+    #[test]
+    fn the_one_extended_virtual_display_is_bound_to_its_own_output() {
+        let paths = layout();
+        let display = sole_virtual(Some(&paths)).expect("the virtual display alone");
+        assert_eq!(display, paths[1]);
+        assert_eq!(reconciled(Some(r"\\.\display2"), &display), Ok(()));
+        let outputs = [output(&paths[0]), output(&paths[1])];
+        assert_eq!(bind(&display, &outputs), Ok(1));
+        assert_eq!(
+            still_bound(&display, true, Some(&paths), Some(outputs[1])),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_saved_name_the_physical_monitor_took_over_is_refused() {
+        // Saved as DISPLAY2; Windows then renumbered, and the PC's own
+        // monitor is DISPLAY2 now.
+        let paths = vec![
+            physical(r"\\.\DISPLAY2", 0, rect(0, 0, 2560, 1440)),
+            virtual_display(r"\\.\DISPLAY1", rect(2560, 0, 2420, 1668)),
+        ];
+        let display = sole_virtual(Some(&paths)).unwrap();
+        assert_eq!(
+            reconciled(Some(r"\\.\DISPLAY2"), &display),
+            Err(Refusal::NotReconciled)
+        );
+        // The mirror, or no second screen at all, is never the target.
+        assert_eq!(reconciled(None, &display), Err(Refusal::NotReconciled));
+        // An output with the virtual display's name on the physical card,
+        // or elsewhere, is not its source.
+        let mut moved = output(&paths[1]);
+        moved.adapter = PHYSICAL_GPU;
+        assert_eq!(bind(&display, &[moved]), Err(Refusal::Mismatched));
+        let mut shifted = output(&paths[1]);
+        shifted.rect.left += 1;
+        assert_eq!(bind(&display, &[shifted]), Err(Refusal::Mismatched));
+        assert_eq!(
+            bind(&display, &[output(&paths[0])]),
+            Err(Refusal::NotListed)
+        );
+    }
+
+    #[test]
+    fn only_a_single_unshared_virtual_display_is_accepted() {
+        assert_eq!(sole_virtual(None), Err(Refusal::Unreadable));
+        let paths = vec![physical(r"\\.\DISPLAY1", 0, rect(0, 0, 2560, 1440))];
+        assert_eq!(sole_virtual(Some(&paths)), Err(Refusal::NoVirtual));
+        let mut two = layout();
+        let mut second = virtual_display(r"\\.\DISPLAY3", rect(4980, 0, 1920, 1080));
+        second.source.1 = 1;
+        second.target.1 = 257;
+        two.push(second);
+        assert_eq!(sole_virtual(Some(&two)), Err(Refusal::SeveralVirtual(2)));
+    }
+
+    #[test]
+    fn a_virtual_display_cloned_onto_a_physical_monitor_is_refused() {
+        // The same source on a second target.
+        let mut paths = layout();
+        let mut clone = physical(r"\\.\DISPLAY2", 0, rect(2560, 0, 2420, 1668));
+        clone.source = paths[1].source;
+        paths.push(clone);
+        assert_eq!(sole_virtual(Some(&paths)), Err(Refusal::Cloned));
+        // Listed in either order.
+        paths.swap(1, 2);
+        assert_eq!(sole_virtual(Some(&paths)), Err(Refusal::Cloned));
+        // Another source under the same GDI name.
+        let mut paths = layout();
+        paths.push(physical(r"\\.\DISPLAY2", 3, rect(2560, 0, 2420, 1668)));
+        assert_eq!(sole_virtual(Some(&paths)), Err(Refusal::Cloned));
+        // Its own source at the same place, or over part of it.
+        let mut paths = layout();
+        paths.push(physical(r"\\.\DISPLAY3", 3, rect(2560, 0, 2420, 1668)));
+        assert_eq!(sole_virtual(Some(&paths)), Err(Refusal::Overlapped));
+        let mut paths = layout();
+        paths.push(physical(r"\\.\DISPLAY3", 3, rect(4000, 1000, 800, 800)));
+        assert_eq!(sole_virtual(Some(&paths)), Err(Refusal::Overlapped));
+        // Beside it is fine.
+        let mut paths = layout();
+        paths.push(physical(r"\\.\DISPLAY3", 3, rect(4980, 0, 800, 800)));
+        assert!(sole_virtual(Some(&paths)).is_ok());
+    }
+
+    #[test]
+    fn a_primary_or_unreadable_virtual_display_is_refused() {
+        let paths = vec![
+            virtual_display(r"\\.\DISPLAY2", rect(0, 0, 2420, 1668)),
+            physical(r"\\.\DISPLAY1", 0, rect(-2560, 0, 2560, 1440)),
+        ];
+        assert_eq!(sole_virtual(Some(&paths)), Err(Refusal::Primary));
+        let mut paths = layout();
+        paths[1].gdi_name.clear();
+        assert_eq!(sole_virtual(Some(&paths)), Err(Refusal::Incomplete));
+        let mut paths = layout();
+        paths[1].rect = None;
+        assert_eq!(sole_virtual(Some(&paths)), Err(Refusal::Incomplete));
+        let mut paths = layout();
+        paths[1].rect = Some(rect(2560, 0, 0, 1668));
+        assert_eq!(sole_virtual(Some(&paths)), Err(Refusal::Incomplete));
+        // A physical path whose place is unknown could be over it.
+        let mut paths = layout();
+        paths[0].rect = None;
+        assert_eq!(sole_virtual(Some(&paths)), Err(Refusal::Incomplete));
+    }
+
+    #[test]
+    fn dxgi_must_list_the_source_once_and_nothing_over_it() {
+        let paths = layout();
+        let display = sole_virtual(Some(&paths)).unwrap();
+        let twice = [output(&paths[1]), output(&paths[1])];
+        assert_eq!(bind(&display, &twice), Err(Refusal::ListedTwice));
+        let mut renamed_twin = output(&paths[1]);
+        renamed_twin.name = r"\\.\DISPLAY5";
+        assert_eq!(
+            bind(&display, &[output(&paths[1]), renamed_twin]),
+            Err(Refusal::Overlapped)
+        );
+        assert_eq!(bind(&display, &[]), Err(Refusal::NotListed));
+    }
+
+    #[test]
+    fn any_change_before_an_open_or_a_frame_stops_capture() {
+        let paths = layout();
+        let bound = sole_virtual(Some(&paths)).unwrap();
+        let opened = output(&paths[1]);
+        assert_eq!(
+            still_bound(&bound, false, Some(&paths), Some(opened)),
+            Err(Refusal::StaleFactory)
+        );
+        assert_eq!(
+            still_bound(&bound, true, None, Some(opened)),
+            Err(Refusal::Unreadable)
+        );
+        assert_eq!(
+            still_bound(&bound, true, Some(&paths), None),
+            Err(Refusal::Changed)
+        );
+        // Moved, renumbered, on another target, or the output renamed.
+        let mut moved = paths.clone();
+        moved[1].rect = Some(rect(-2420, 0, 2420, 1668));
+        assert_eq!(
+            still_bound(&bound, true, Some(&moved), Some(opened)),
+            Err(Refusal::Changed)
+        );
+        let mut renumbered = paths.clone();
+        renumbered[1].gdi_name = r"\\.\DISPLAY1".into();
+        renumbered[0].gdi_name = r"\\.\DISPLAY2".into();
+        assert_eq!(
+            still_bound(&bound, true, Some(&renumbered), Some(opened)),
+            Err(Refusal::Changed)
+        );
+        let mut retargeted = paths.clone();
+        retargeted[1].target.1 = 257;
+        assert_eq!(
+            still_bound(&bound, true, Some(&retargeted), Some(opened)),
+            Err(Refusal::Changed)
+        );
+        let mut renamed = opened;
+        renamed.name = r"\\.\DISPLAY1";
+        assert_eq!(
+            still_bound(&bound, true, Some(&paths), Some(renamed)),
+            Err(Refusal::Changed)
+        );
+        // Cloned since it was opened.
+        let mut cloned = paths.clone();
+        let mut clone = physical(r"\\.\DISPLAY3", 3, rect(2560, 0, 2420, 1668));
+        clone.source = bound.source;
+        cloned.push(clone);
+        assert_eq!(
+            still_bound(&bound, true, Some(&cloned), Some(opened)),
+            Err(Refusal::Cloned)
+        );
+    }
+
+    #[test]
+    fn every_active_capture_ends_in_one_unambiguous_marker() {
+        assert_eq!(end(Some(true), false), End::Idle);
+        assert_eq!(end(Some(false), false), End::Shutdown);
+        assert_eq!(end(None, false), End::Closed);
+        // An error, or idling, as the stream stops is its shutdown.
+        assert_eq!(end(None, true), End::Shutdown);
+        assert_eq!(end(Some(true), true), End::Shutdown);
+        let markers = [End::Idle, End::Shutdown, End::Closed].map(End::marker);
+        for marker in markers {
+            assert!(marker.starts_with("E2E_VIRTUAL_CAPTURE_"));
+            assert_eq!(markers.iter().filter(|m| m.contains(marker)).count(), 1);
+            assert!(!marker.contains("E2E_VIRTUAL_CAPTURE_ACTIVE"));
+        }
+        assert_eq!(session_id(4321, 7), "4321-7");
+    }
+}

@@ -10,6 +10,133 @@ from unittest.mock import patch
 
 import e2e_real
 
+VDD_XML = ('<vdd_settings><resolutions><resolution><width>2420</width><height>1668</height>'
+           '<refresh_rate>60</refresh_rate></resolution></resolutions></vdd_settings>')
+VDD_APP_LOG = ('E2E_HELLO w=1668 h=2420 refresh_hz=60\n'
+               'E2E_DIAGNOSTIC category=decode message=First frame decoded successfully session_id=31 ms_since_start=4\n'
+               'E2E_FIRST_FRAME w=2420 h=1668\n')
+VDD_RECONNECT = VDD_APP_LOG.replace('session_id=31', 'session_id=32')
+PHYSICAL = dict(device=r'\\.\DISPLAY1', primary=True, x=0, y=0, width=3440, height=1440,
+                rotation=1, refresh_hz=500, monitors=['MONITOR\\AWS3423\\{4d36e96e}\\0001'], virtual=False)
+VIRTUAL = dict(device=r'\\.\DISPLAY2', primary=False, x=3440, y=0, width=2420, height=1668,
+               rotation=1, refresh_hz=60, monitors=['MONITOR\\MTT1337\\{4d36e96e}\\0002'], virtual=True)
+HOST_LOG = ('E2E USB direct endpoint in use; cabled iPads are ignored\n'
+            'E2E virtual-only capture: only the virtual display alone is ever opened\n'
+            'E2E virtual-only capture refused a display that is not the virtual display alone device="\\\\\\\\.\\\\DISPLAY1"\n'
+            'E2E virtual-only capture: opening the virtual display device="\\\\\\\\.\\\\DISPLAY2"\n'
+            'Desktop duplication active\nEncoder opened encoder="h264_nvenc"\n')
+
+
+class FakePC:
+    """The reference PC in the VDD row: the VDD and its screen follow a connected client."""
+
+    def __init__(self, log=HOST_LOG, connected=None, restored=None, fail=()):
+        self.host = self._client = self.virtual = False
+        self.events = ''
+        self.number = 0
+        self.calls = []
+        self.log = log
+        self.connected = connected or [PHYSICAL, VIRTUAL]
+        self.restored = restored
+        self.fail = fail
+        self.host_exits = 0
+
+    @property
+    def client(self):
+        return self._client
+
+    @client.setter
+    def client(self, connected):
+        if connected == self._client:
+            return
+        self._client = connected
+        if connected:
+            self.number += 1
+            self.events += f'E2E_VIRTUAL_CAPTURE_ACTIVE session=1-{self.number} viewer={30+self.number}\n'
+        elif self.host:
+            self.events += f'E2E_VIRTUAL_CAPTURE_IDLE session=1-{self.number}\nE2E_VIRTUAL_CAPTURE_WAITING pid=1\n'
+        else:
+            self.events += (f'E2E_VIRTUAL_CAPTURE_SHUTDOWN session=1-{self.number}\n'
+                            f'session_summary v=1 role=pc session_id={30+self.number} transport=wifi end=shutdown\n')
+
+    def screens(self):
+        if self.client:
+            return self.connected
+        return self.restored if self.restored and self.host_exits else [PHYSICAL]
+
+    def __call__(self, *args, **kwargs):
+        self.calls.append(args)
+        if args in self.fail:
+            raise subprocess.CalledProcessError(1, args)
+        if args == ('host-info',):
+            return json.dumps({'id': 1}) if self.host else 'null'
+        if args[0] == 'run-host':
+            self.host = True
+            self.virtual = 'ETERNAL_E2E_VIRTUAL_ONLY=1' in args
+            self.events = 'E2E_VIRTUAL_CAPTURE_WAITING pid=1\n'
+            self.number = 0
+        if args[0] == 'stop-host':
+            if args == ('stop-host', '--live') and not self.host:
+                raise subprocess.CalledProcessError(1, args)
+            self.host_exits += self.host
+            self.host = self.client = False
+        if args == ('rss',):
+            if not self.host:
+                raise subprocess.CalledProcessError(1, args)
+            return json.dumps(dict(pid=1, rss_kib=1))
+        if args == ('vdd-state',):
+            return json.dumps(dict(disabled=not self.client, settings_xml=VDD_XML))
+        if args == ('display-state',):
+            return json.dumps(dict(session=1, screens=self.screens()))
+        if args == ('log',):
+            log = self.log() if callable(self.log) else self.log
+            if self.virtual and not self.number:
+                log = log.split('E2E virtual-only capture refused')[0]
+            return log + '\n' + self.events
+        return ''
+
+
+@unittest.skipIf(os.name == "nt", "The simulator runs on macOS")
+class PatternCaptureTests(unittest.TestCase):
+    def test_invalid_simulator_image_is_discarded_before_publication(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            script = work / "screenshot.sh"
+            script.write_bytes(Path(__file__).with_name(script.name).read_bytes())
+            # No real simulator or screen. Keep the mock outside the checkout.
+            for filename, body in [
+                ("xcrun", 'printf "%s" "$SAMPLE" > "$5"'),
+                ("pixels.sh", 'test "$2" = --assert-pattern && test "$(cat "$1")" = pattern'),
+            ]:
+                stub = work / filename
+                stub.write_text('#!/bin/sh\n' + body + '\n')
+                stub.chmod(0o700)
+            out = work / 'accepted.png'
+            for image, code in [('wrong', 1), ('pattern', 0)]:
+                env = dict(os.environ, TMPDIR=directory, SAMPLE=image, PATH=directory + os.pathsep + os.environ['PATH'])
+                result = subprocess.run(['bash', str(script), 'SIM', str(out), '--assert-pattern'], env=env)
+                self.assertEqual(result.returncode, code)
+                self.assertEqual(out.exists(), code == 0)
+                self.assertEqual(list(work.rglob('screen.png')), [])
+            self.assertEqual(out.read_bytes(), b'pattern')
+
+
+class Clock:
+    """time for e2e_real: sleeps take no time, and each reading moves on a second."""
+
+    def __init__(self):
+        self.now = 0
+
+    def monotonic(self):
+        self.now += 1
+        return self.now
+
+    def sleep(self, seconds):
+        pass
+
+    def time_ns(self):
+        return 1
+
 
 class RealRunnerCleanupTests(unittest.TestCase):
     def setUp(self):
@@ -79,19 +206,9 @@ class RealRunnerCleanupTests(unittest.TestCase):
 
     def test_vdd_checks_measured_stream_before_separate_host_exit_session(self):
         after_measurement = False
-        states = iter((True, False, True))
         pixel_paths = []
         with tempfile.TemporaryDirectory() as directory:
-            def remote(*args, **kwargs):
-                if args == ('host-info',): return 'null'
-                if args == ('vdd-state',):
-                    return json.dumps(dict(disabled=next(states, True), settings_xml=
-                        '<vdd_settings><resolutions><resolution><width>2420</width><height>1668</height>'
-                        '<refresh_rate>60</refresh_rate></resolution></resolutions></vdd_settings>'))
-                if args == ('log',):
-                    return ('Desktop duplication active\nEncoder opened encoder="h264_nvenc"\n' +
-                            'Keyframe request received\n' * (3 if after_measurement else 2))
-                return ''
+            remote = FakePC(log=lambda: HOST_LOG + 'Keyframe request received\n' * (3 if after_measurement else 2))
 
             def run(command, **kwargs):
                 if Path(command[0]).name == 'pixels.sh': pixel_paths.append(Path(command[1]).name)
@@ -106,11 +223,15 @@ class RealRunnerCleanupTests(unittest.TestCase):
                 def __init__(self, command, *, env, **kwargs):
                     self.polls = 0
                     row = Path(env['EM_OUTPUT_DIR'])
-                    (row / 'app.log').write_text('E2E_HELLO w=1668 h=2420 refresh_hz=60\nw=2420 h=1668')
+                    remote.client = True
+                    (row / 'app.log').write_text(VDD_APP_LOG)
                     (row / 'result.json').write_text(json.dumps(dict(status='PASS', measured_seconds=20)))
                 def poll(self):
                     self.polls += 1
-                    return None if self.polls == 1 else 0
+                    if self.polls == 1:
+                        return None
+                    remote.client = False
+                    return 0
 
             with patch.dict(os.environ, {'EM_EVIDENCE_DIR': directory}), \
                     patch('sys.argv', ['e2e_real.py', '--rows', 'R-vdd']), \
@@ -261,6 +382,212 @@ class RealRunnerCleanupTests(unittest.TestCase):
         self.assertEqual(calls[-1][0], ('probe', 'stop'))
 
 
+class RealRunnerVddTests(unittest.TestCase):
+    """R-vdd passes only on real evidence, and never streams or saves the PC's own screens."""
+
+    def run_vdd(self, pc, settings=None, during_cleanup=None):
+        self.clients = 0
+        self.pixels = []
+        self.seen = {}
+        with tempfile.TemporaryDirectory() as directory:
+            container = Path(directory) / 'container'
+            (container / 'tmp').mkdir(parents=True)
+            milestones = container / 'tmp/eternal-e2e.log'
+            result_path = Path(directory) / 'real/R-vdd/result.json'
+
+            def run(command, *, env=None, **kwargs):
+                if command[0] == 'xcrun':
+                    if command[2] == 'launch':
+                        self.assertEqual(env['SIMCTL_CHILD_EM_USB_PORT'], '0')
+                        self.assertEqual(command[command.index('-allowUSB') + 1], 'NO')
+                        pc.client = True
+                        milestones.write_text(VDD_RECONNECT)
+                    if command[2] == 'terminate':
+                        pc.client = False
+                    return str(container)
+                if Path(command[0]).name == 'pixels.sh':
+                    self.pixels.append(Path(command[1]).name)
+                if Path(command[0]).name == 'screenshot.sh':
+                    self.assertTrue(pc.host and pc.client)
+                    self.assertIn('--assert-pattern', command)
+                    self.pixels.append(Path(command[2]).name)
+                return ''
+
+            test = self
+
+            class Stream:
+                returncode = 0
+                def __init__(self, command, *, env, **kwargs):
+                    test.clients += 1
+                    self.polls = 0
+                    pc.client = True
+                    row = Path(env['EM_OUTPUT_DIR'])
+                    (row / 'app.log').write_text(VDD_APP_LOG)
+                    (row / 'result.json').write_text(json.dumps(dict(status='PASS', errors=[], measured_seconds=20)))
+                    test.seen['stream'] = json.loads(result_path.read_text())
+                def poll(self):
+                    self.polls += 1
+                    if self.polls == 1:
+                        return None
+                    pc.client = False
+                    return 0
+
+            def remote(*args, **kwargs):
+                # What the result file says while the PC is being cleaned up.
+                if args == ('pattern', 'stop'):
+                    self.seen['cleanup'] = json.loads(result_path.read_text())
+                if args == ('stop-host', '--live'):
+                    self.seen['host exit'] = json.loads(result_path.read_text())
+                if during_cleanup and args == during_cleanup:
+                    raise RuntimeError('runner interrupted')
+                return pc(*args, **kwargs)
+
+            environment = {k: v for k, v in os.environ.items() if not k.startswith('EM_')}
+            with patch.dict(os.environ, dict(environment, EM_EVIDENCE_DIR=directory, EM_SIM_UDID='SIM-TEST',
+                                             **(settings or {})), clear=True), \
+                    patch('sys.argv', ['e2e_real.py', '--rows', 'R-vdd']), \
+                    patch.object(e2e_real, 'remote', side_effect=remote), \
+                    patch.object(e2e_real, 'run', side_effect=run), \
+                    patch.object(e2e_real, 'time', Clock()), \
+                    patch.object(e2e_real.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)), \
+                    patch.object(e2e_real.subprocess, 'Popen', Stream), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    code = e2e_real.main()
+                except RuntimeError:
+                    code = None
+            result = json.loads(result_path.read_text())
+        return code, result
+
+    def assert_fails(self, pc, message, **kwargs):
+        code, result = self.run_vdd(pc, **kwargs)
+        self.assertEqual((code, result['status']), (1, 'FAIL'), result)
+        self.assertTrue(any(message in error for error in result['errors']), result['errors'])
+        # Whatever failed, the PC is left as it was.
+        self.assertFalse(pc.host)
+        self.assertIn(('pattern', 'stop'), pc.calls)
+        return result
+
+    def test_passes_only_after_live_shutdown_and_restored_baseline(self):
+        pc = FakePC()
+        code, result = self.run_vdd(pc)
+        self.assertEqual((code, result['status'], result['errors']), (0, 'PASS', []))
+        self.assertNotIn('pending_status', result)
+        launched = next(call for call in pc.calls if call[0] == 'run-host')
+        self.assertIn('ETERNAL_USB_DIRECT=127.0.0.1:0', launched)
+        self.assertIn('ETERNAL_E2E_VIRTUAL_ONLY=1', launched)
+        # The live shutdown followed a check that the host still ran.
+        live = pc.calls.index(('stop-host', '--live'))
+        self.assertEqual(pc.calls[live - 1], ('rss',))
+        self.assertEqual(pc.calls[live + 1], ('host-info',))
+        # Only the verified pattern window was saved, never the desktop.
+        self.assertEqual([c for c in pc.calls if c[0] == 'shot'], [('shot', 'R-vdd-connected')])
+        self.assertEqual(self.pixels, ['vdd-host-exit.png', 'R-vdd-connected.png'])
+        self.assertEqual(self.seen['stream']['status'], 'FAIL')
+        for step in ('host exit', 'cleanup'):
+            self.assertEqual(self.seen[step]['status'], 'FAIL')
+            self.assertEqual(self.seen[step]['pending_status'], 'PASS')
+            self.assertIn(e2e_real.PENDING, self.seen[step]['errors'])
+
+    def test_installed_host_is_refused_before_touching_the_pc(self):
+        pc = FakePC()
+        code, result = self.run_vdd(pc, settings={'EM_INSTALLED_HOST': '1'})
+        self.assertEqual((code, result['status']), (1, 'FAIL'))
+        self.assertIn('usb-direct test build', result['errors'][-1])
+        self.assertEqual(pc.calls, [])
+
+    def test_host_that_does_not_confirm_a_test_build_never_gets_a_client(self):
+        self.assert_fails(FakePC(log='UDP transport ready\n'), 'usb-direct virtual-only test build')
+        self.assertEqual(self.clients, 0)
+
+    def test_vdd_enabled_before_a_client_fails(self):
+        class VddOnAtStart(FakePC):
+            def __call__(self, *args, **kwargs):
+                if args == ('vdd-state',) and self.host and not self.client:
+                    return json.dumps(dict(disabled=False, settings_xml=VDD_XML))
+                return super().__call__(*args, **kwargs)
+        self.assert_fails(VddOnAtStart(), 'without a client')
+        self.assertEqual(self.clients, 0)
+
+    def test_virtual_display_as_primary_fails(self):
+        self.assert_fails(FakePC(connected=[dict(PHYSICAL, primary=False), dict(VIRTUAL, primary=True)]),
+                          'became primary')
+
+    def test_renumbered_physical_monitor_is_never_the_virtual_display(self):
+        # Windows gave the physical panel the virtual display's old name.
+        swapped = [dict(PHYSICAL, device=VIRTUAL['device']), dict(VIRTUAL, device=PHYSICAL['device'])]
+        self.assert_fails(FakePC(connected=swapped), 'not the virtual display')
+
+    def test_rejects_live_rate_change_even_when_the_xml_matches(self):
+        self.assert_fails(FakePC(connected=[PHYSICAL, dict(VIRTUAL, refresh_hz=30)]),
+                          'Live virtual display refresh')
+        self.assert_fails(FakePC(connected=[dict(PHYSICAL, refresh_hz=60), VIRTUAL]), 'mode changed')
+        self.assert_fails(FakePC(restored=[dict(PHYSICAL, refresh_hz=60)]), 'layout differs')
+
+    def test_cloned_virtual_display_fails(self):
+        cloned = dict(VIRTUAL, monitors=VIRTUAL['monitors'] + PHYSICAL['monitors'], virtual=False)
+        self.assert_fails(FakePC(connected=[PHYSICAL, cloned]), 'not cloned')
+
+    def test_capture_of_a_display_the_gate_did_not_verify_fails(self):
+        log = HOST_LOG.replace('E2E virtual-only capture: opening', 'Capture: selected')
+        self.assert_fails(FakePC(log=log), 'did not verify')
+
+    def test_wrong_host_or_viewer_and_stale_or_interrupted_sessions_fail(self):
+        for marker, replacement, error in (
+            ('WAITING pid=1', 'WAITING pid=2', 'waiting without a client'),
+            ('session=1-1 viewer=31', 'session=2-1 viewer=31', 'does not belong'),
+            ('session=1-2 viewer=32', 'session=1-2 viewer=31', 'does not belong'),
+            ('session=1-2 viewer=32', 'session=1-1 viewer=32', 'fresh capture'),
+            ('SHUTDOWN session=1-2', 'CLOSED session=1-2', 'not active'),
+            ('end=shutdown', 'end=liveness', 'did not end'),
+            ('session_id=32 ', 'session_id=31 ', 'did not end'),
+        ):
+            with self.subTest(marker=marker, replacement=replacement):
+                class Stale(FakePC):
+                    def __call__(self, *args, **kwargs):
+                        result = super().__call__(*args, **kwargs)
+                        return result.replace(marker, replacement) if args == ('log',) else result
+                self.assert_fails(Stale(), error)
+
+    def test_early_capture_cannot_be_hidden_by_subsequent_idle(self):
+        class TooEarly(FakePC):
+            def __call__(self, *args, **kwargs):
+                result = super().__call__(*args, **kwargs)
+                return 'Desktop duplication active\n' + result if args == ('log',) else result
+        self.assert_fails(TooEarly(), 'captured before')
+        self.assertEqual(self.clients, 0)
+
+    def test_host_that_already_exited_is_not_a_real_shutdown(self):
+        self.assert_fails(FakePC(fail=[('stop-host', '--live')]), 'stop-host')
+
+    def test_unrestored_display_layout_fails(self):
+        moved = [dict(PHYSICAL, x=-1920)]
+        self.assert_fails(FakePC(restored=moved), 'baseline')
+
+    def test_unconfirmed_pattern_exit_fails(self):
+        self.assert_fails(FakePC(fail=[('pattern', 'stop')]), 'Pattern window cleanup failed')
+
+    def test_interrupted_cleanup_never_leaves_the_stream_pass(self):
+        code, result = self.run_vdd(FakePC(), during_cleanup=('vdd-state',))
+        self.assertIsNone(code)
+        self.assertEqual(result['status'], 'FAIL')
+
+    def test_held_result_passes_only_when_verified(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'R-vdd' / 'result.json'
+            path.parent.mkdir()
+            for stream, verified, status in (('PASS', True, 'PASS'), ('PASS', False, 'FAIL'),
+                                             ('FAIL', True, 'FAIL')):
+                with self.subTest(stream=stream, verified=verified):
+                    path.write_text(json.dumps(dict(status=stream, errors=[], fps=58)))
+                    held = e2e_real.hold(path)
+                    self.assertEqual(held['status'], stream)
+                    self.assertEqual(json.loads(path.read_text())['status'], 'FAIL')
+                    final = e2e_real.finish(path, verified)
+                    self.assertEqual((final['status'], final['fps']), (status, 58))
+                    self.assertEqual(final['errors'] == [], status == 'PASS')
+
+
 class RealRunnerSimulatorTests(unittest.TestCase):
     DEVICES = json.dumps({'devices': {'com.apple.CoreSimulator.SimRuntime.iOS-18-0': [
         {'name': 'iPhone 16', 'udid': 'phone'}, {'name': 'iPad Pro 11-inch (M4)', 'udid': 'default'}]}})
@@ -279,14 +606,17 @@ class RealRunnerSimulatorTests(unittest.TestCase):
             def complete(env):
                 used.append(('test', env['EM_SIM_UDID']))
                 row = Path(env['EM_OUTPUT_DIR'])
-                (row / 'app.log').write_text('w=2420 h=1668')
+                (row / 'app.log').write_text(VDD_APP_LOG)
                 (row / 'result.json').write_text(json.dumps(dict(status='PASS', errors=[])))
 
             def run(command, *, env=None, **kwargs):
                 if command[0] == 'xcrun':
                     used.append((command[2], command[3]))
                     if command[2] == 'launch':
-                        milestones.write_text('E2E_FIRST_FRAME w=2420 h=1668')
+                        self.assertEqual(env['SIMCTL_CHILD_EM_USB_PORT'], '0')
+                        self.assertEqual(command[command.index('-allowUSB') + 1], 'NO')
+                        pc.client = True
+                        milestones.write_text(VDD_RECONNECT)
                 elif Path(command[0]).name == 'screenshot.sh':
                     self.assertEqual(Path(command[2]).name, 'vdd-host-exit.png')
                     used.append(('screenshot', command[1]))
@@ -294,26 +624,27 @@ class RealRunnerSimulatorTests(unittest.TestCase):
                     complete(env)
                 return str(container)
 
-            # Before the row, connected, disconnected, before the host's exit, after it.
-            states = iter((True, False, True, False, True))
+            pc = FakePC(log=HOST_LOG + 'pairing_code=123456')
 
             def remote(*args, **kwargs):
                 remotes.append(args)
-                if args == ('host-info',): return 'null'
-                if args == ('log',): return 'pairing_code=123456'
-                if args == ('vdd-state',): return json.dumps(dict(disabled=next(states, True)))
                 if args == ('probe-info',): return json.dumps(dict(x=0, y=0, width=1920, height=1080, pid=1))
-                return ''
+                return pc(*args)
 
             class Process:
                 returncode = 0
                 def __init__(self, command, *, env, **kwargs):
                     self.controller = 'remote_lifecycle.py' in str(command)
                     self.polls = 0
-                    if not self.controller: complete(env)
+                    if not self.controller:
+                        pc.client = env['EM_SCENARIO'] == 'R-vdd'
+                        complete(env)
                 def poll(self):
                     self.polls += 1
-                    return None if self.controller or self.polls == 1 else 0
+                    if self.controller or self.polls == 1:
+                        return None
+                    pc.client = False
+                    return 0
                 def terminate(self): pass
                 def wait(self, timeout=None): return 0
 
@@ -331,7 +662,7 @@ class RealRunnerSimulatorTests(unittest.TestCase):
                     patch.object(e2e_real, 'remote', side_effect=remote), \
                     patch.object(e2e_real, 'run', side_effect=run), \
                     patch.object(e2e_real, 'check_stream'), \
-                    patch.object(e2e_real, 'check_vdd_mode'), \
+                    patch.object(e2e_real, 'check_vdd_mode', return_value=(2420, 1668, 60)), \
                     patch.object(e2e_real.time, 'sleep'), \
                     patch.object(e2e_real.subprocess, 'run', side_effect=process), \
                     patch.object(e2e_real.subprocess, 'Popen', Process), \
