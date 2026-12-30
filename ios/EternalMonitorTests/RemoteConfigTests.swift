@@ -171,17 +171,17 @@ final class RemoteConfigTests: XCTestCase {
         let installed = InstalledApp(version: "0.3.3", build: 316)
         let id = ids(1)[0]
         let today = start.addingTimeInterval(-15 * day)
-        let checker = UpdateChecker(defaults: defaults, source: .injected(try example()), installed: installed, installationID: { id })
+        let checker = UpdateChecker(defaults: defaults, source: .injected(try example()), installed: installed, installationID: { id }, distribution: .testFlight)
         checker.checkIfDue(now: today)
         XCTAssertNotNil(checker.banner(now: today))
         for later in [today.addingTimeInterval(day), today.addingTimeInterval(5 * day), today.addingTimeInterval(-day)] {
             XCTAssertNotNil(checker.prompted(now: later), "\(later)")
         }
-        let relaunched = UpdateChecker(defaults: defaults, source: .disabled, installed: installed, installationID: { id })
+        let relaunched = UpdateChecker(defaults: defaults, source: .disabled, installed: installed, installationID: { id }, distribution: .testFlight)
         XCTAssertNotNil(relaunched.prompted(now: today.addingTimeInterval(day)))
 
         let next = Data(#"{"schema":1,"ipad":{"version":"0.3.5","build":330,"rollout":{"start":"2026-11-02T00:00:00Z","days":3}}}"#.utf8)
-        let newer = UpdateChecker(defaults: defaults, source: .injected(next), installed: installed, installationID: { id })
+        let newer = UpdateChecker(defaults: defaults, source: .injected(next), installed: installed, installationID: { id }, distribution: .testFlight)
         newer.checkIfDue(now: start.addingTimeInterval(-day))
         XCTAssertEqual(newer.available?.build, 330)
         XCTAssertNil(newer.prompted(now: start.addingTimeInterval(-day)), "before its start")
@@ -200,7 +200,7 @@ final class RemoteConfigTests: XCTestCase {
             defaults.set(320, forKey: "updateAvailableBuild")
             defaults.set(start, forKey: "updateAvailableRolloutStart")
             defaults.set(days, forKey: "updateAvailableRolloutDays")
-            let checker = UpdateChecker(defaults: defaults, source: .disabled, installed: installed, installationID: { "x" })
+            let checker = UpdateChecker(defaults: defaults, source: .disabled, installed: installed, installationID: { "x" }, distribution: .testFlight)
             XCTAssertEqual(checker.available?.build, 320, "\(days)")
             XCTAssertNil(checker.available?.rollout, "\(days)")
             XCTAssertNotNil(checker.prompted(now: start), "\(days)")
@@ -224,14 +224,14 @@ final class RemoteConfigTests: XCTestCase {
             return abs(share - 0.5) < 0.01
         })
         let turn = start.addingTimeInterval(1.5 * day)
-        let checker = UpdateChecker(defaults: defaults, source: .injected(try example()), installed: installed, installationID: { id })
+        let checker = UpdateChecker(defaults: defaults, source: .injected(try example()), installed: installed, installationID: { id }, distribution: .testFlight)
         checker.checkIfDue(now: turn.addingTimeInterval(-day))
         XCTAssertEqual(checker.available?.build, 320, "Settings shows it")
         XCTAssertNil(checker.prompted(now: turn.addingTimeInterval(-day)))
         XCTAssertNil(checker.banner(now: turn.addingTimeInterval(-day)))
 
         // A relaunch keeps the rollout, and the turn.
-        let relaunched = UpdateChecker(defaults: defaults, source: .disabled, installed: installed, installationID: { id })
+        let relaunched = UpdateChecker(defaults: defaults, source: .disabled, installed: installed, installationID: { id }, distribution: .testFlight)
         XCTAssertEqual(relaunched.available?.rollout, RemoteConfig.Rollout(start: start, days: 3))
         XCTAssertNil(relaunched.banner(now: turn.addingTimeInterval(-day)))
         XCTAssertNotNil(relaunched.prompted(now: turn.addingTimeInterval(60)))

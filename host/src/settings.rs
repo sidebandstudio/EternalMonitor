@@ -9,7 +9,7 @@ use tracing::{info, warn};
 use crate::star::StarAsk;
 
 const SETTINGS_FILE_NAME: &str = "settings.json";
-const APP_FOLDER: &str = "EternalMonitor";
+const APP_FOLDER: &str = crate::build_identity::NAME;
 /// Beside the settings since [`SettingsFile::leave_old_input`] looked at them.
 const INPUT_RECORD: &str = "encoder-input.txt";
 /// When 0.3.4 came out, in seconds since 1970: the first version whose new
@@ -827,8 +827,8 @@ pub(crate) fn replace_file(path: &std::path::Path, contents: &str) -> std::io::R
     Ok(())
 }
 
-/// The per-user writable data directory for EternalMonitor (`%APPDATA%/EternalMonitor` on
-/// Windows, `~/Library/Application Support/EternalMonitor` elsewhere). Used for settings, the
+/// The per-user data folder under %APPDATA% or ~/Library/Application Support.
+/// EM Dev has its own sibling folder. Used for settings, the
 /// session log, and AMF diagnostics so they keep working when the app is installed read-only
 /// under `Program Files`. Returns `None` only if neither `APPDATA` nor `HOME` is set.
 pub fn app_data_dir() -> Option<PathBuf> {

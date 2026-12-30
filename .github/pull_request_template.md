@@ -3,6 +3,16 @@
 
 ## How you tested it
 
+<!-- For app changes, try EM Dev. Include a short test someone else can repeat.
+https://github.com/sidebandstudio/EternalMonitor/blob/main/CONTRIBUTING.md#test-with-em-dev
+Build and revision on each side, devices and OS, simulator or hardware, Wi-Fi or USB
+Steps, expected result, actual result, and anything still untested
+Skip what doesn't apply. Please hide pairing codes and private details in screenshots. -->
+
+
+## Help wanted (optional)
+
+<!-- Need a device test, a decision or a review of an approach? Say what would unblock you. -->
 
 ## Screenshots (for UI changes)
 

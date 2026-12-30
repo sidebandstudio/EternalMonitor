@@ -81,7 +81,11 @@ fn keyring() -> Option<Box<dyn Keyring + Send>> {
     );
     #[cfg(target_os = "macos")]
     let keys = eternal_credstore::keyring::MacKeychain::new(
-        "com.sidebandstudio.eternalmonitor.machost.browser",
+        if crate::build_identity::DEVELOPER {
+            "com.sidebandstudio.eternalmonitor.machost.dev.browser"
+        } else {
+            "com.sidebandstudio.eternalmonitor.machost.browser"
+        },
         "browser-pairings",
     );
     #[cfg(any(windows, target_os = "macos"))]

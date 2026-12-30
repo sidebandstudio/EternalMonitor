@@ -220,5 +220,6 @@ if ($installed) {
 Write-Host ''
 if ($installed) { Write-Host 'Ready. Open a new PowerShell window, then try:' } else { Write-Host 'Ready. Try:' }
 Write-Host '  cargo test --workspace --locked'
-Write-Host '  cargo run -p eternal-host'
+Write-Host '  Quit the installed host first, including its tray icon. Then try EM Dev:'
+Write-Host '  cargo run --locked -p eternal-host --profile developer --features developer'
 exit 0

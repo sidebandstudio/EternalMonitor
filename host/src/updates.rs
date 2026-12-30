@@ -2162,7 +2162,7 @@ fn download_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join("EternalMonitor")
+        .join(crate::build_identity::NAME)
         .join("updates")
 }
 

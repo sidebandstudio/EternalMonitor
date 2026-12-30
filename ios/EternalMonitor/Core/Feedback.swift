@@ -42,7 +42,7 @@ enum Feedback {
             let info = Bundle.main.infoDictionary
             return Context(
                 appVersion: info?["CFBundleShortVersionString"] as? String ?? "unknown",
-                build: info?["CFBundleVersion"] as? String ?? "unknown",
+                build: Distribution.buildLabel,
                 systemVersion: UIDevice.current.systemVersion,
                 model: modelIdentifier(),
                 pcVersion: pcVersion,

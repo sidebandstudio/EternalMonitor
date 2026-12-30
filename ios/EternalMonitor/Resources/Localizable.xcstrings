@@ -48069,73 +48069,73 @@
         }
       }
     },
-    "Turn on and connect" : {
+    "Turn on touch and connect" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تشغيل واتصال"
+            "value" : "تشغيل التحكم باللمس والاتصال"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Einschalten und verbinden"
+            "value" : "Touchsteuerung einschalten und verbinden"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Turn on and connect"
+            "value" : "Turn on touch and connect"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Activar y conectar"
+            "value" : "Activar controles táctiles y conectar"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Activer et se connecter"
+            "value" : "Activer le contrôle tactile et se connecter"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "चालू करके कनेक्ट करें"
+            "value" : "टच कंट्रोल चालू करके कनेक्ट करें"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "有効にして接続"
+            "value" : "タッチ操作をオンにして接続"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "켜고 연결"
+            "value" : "터치 제어를 켜고 연결"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ativar e conectar"
+            "value" : "Ativar toque e conectar"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Включить и подключиться"
+            "value" : "Включить сенсорное управление и подключиться"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "开启并连接"
+            "value" : "开启触控并连接"
           }
         }
       }
@@ -49134,73 +49134,73 @@
         }
       }
     },
-    "Turn on touch controls to draw and tap on your computer." : {
+    "To keep touch off, choose Mirror or Second screen on your computer, then try again." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "شغّل التحكم باللمس للرسم والنقر على الكمبيوتر."
+            "value" : "لإبقاء التحكم باللمس متوقفًا، اختر «انعكاس الشاشة» أو «شاشة ثانية» على الكمبيوتر، ثم أعد المحاولة."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Schalte die Touchsteuerung ein, um auf deinem Computer zu zeichnen und zu tippen."
+            "value" : "Wenn du die Touchsteuerung auslassen möchtest, wähle auf dem Computer „Spiegeln“ oder „Zweiter Bildschirm“ und versuche es erneut."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Turn on touch controls to draw and tap on your computer."
+            "value" : "To keep touch off, choose Mirror or Second screen on your computer, then try again."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Activa los controles táctiles para dibujar y pulsar en el ordenador."
+            "value" : "Para dejar desactivados los controles táctiles, elige Duplicar o Segunda pantalla en el ordenador y vuelve a intentarlo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Active les commandes tactiles pour dessiner et cliquer sur ton ordinateur."
+            "value" : "Pour laisser les commandes tactiles désactivées, choisis Recopie ou Second écran sur ton ordinateur, puis réessaie."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "कंप्यूटर पर ड्रॉ और टैप करने के लिए टच कंट्रोल चालू करें।"
+            "value" : "टच कंट्रोल बंद रखने के लिए कंप्यूटर पर मिरर या दूसरी स्क्रीन चुनें, फिर से कोशिश करें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "タッチ操作を有効にすると、コンピュータ上で描画やタップができます。"
+            "value" : "タッチ操作をオフにしたまま使うには、コンピュータで「ミラーリング」または「セカンドスクリーン」を選び、もう一度お試しください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "터치 제어를 켜면 컴퓨터에서 그림을 그리고 탭할 수 있어요."
+            "value" : "터치 제어를 끈 채로 사용하려면 컴퓨터에서 미러링 또는 두 번째 화면을 선택한 다음 다시 시도하세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ative os controles por toque para desenhar e tocar na tela do computador."
+            "value" : "Para manter os controles por toque desativados, escolha Espelhar ou Segunda tela no computador e tente novamente."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Включите сенсорное управление, чтобы рисовать и нажимать на экране компьютера."
+            "value" : "Чтобы оставить сенсорное управление выключенным, выберите на компьютере «Повтор экрана» или «Второй экран» и повторите попытку."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "开启触控功能，即可在电脑上绘画和点按。"
+            "value" : "如需保持触控关闭，请在电脑上选择“镜像”或“第二屏幕”，然后重试。"
           }
         }
       }
