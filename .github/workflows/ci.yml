@@ -91,7 +91,9 @@ jobs:
         run: |
           cargo fmt --check -p eternal-host
           scripts/linux-cargo.sh clippy --locked -p eternal-host --all-targets -- -D warnings
-          scripts/linux-cargo.sh test --locked -p eternal-host --features developer --lib -- build_identity:: agents:: clean_up::
+          scripts/linux-cargo.sh test --locked -p eternal-host --features developer \
+            --config profile.test.package.eternal-host.debug-assertions=false \
+            --lib -- build_identity:: agents:: clean_up:: release_builds_ignore_the_direct_endpoint
           scripts/linux-cargo.sh test --locked -p eternal-host --features developer --test agent_helper
           scripts/linux-cargo.sh test --locked --workspace --no-fail-fast -- --test-threads=4
           scripts/linux-cargo.sh test --locked -p eternal-host --lib -- --ignored every_language_font_draws_its_strings approval_and_error_frames_fit_each_language
@@ -233,10 +235,14 @@ jobs:
       - name: Lint workspace
         if: matrix.lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Check EM Dev identity and storage
+      - name: Check EM Dev identity, storage and USB defaults
         if: matrix.lint
-        run: |
-          cargo test --locked -p eternal-host --features developer --lib -- build_identity:: agents:: clean_up::
+        # Compile all host unit tests with the app's assertion settings.
+        # Only this crate needs the override. Keep the dependency cache.
+        run: >-
+          cargo test --locked -p eternal-host --features developer
+          --config profile.test.package.eternal-host.debug-assertions=false
+          --lib -- build_identity:: agents:: clean_up:: release_builds_ignore_the_direct_endpoint
       - name: Connect an independent agent to EM Dev
         if: matrix.lint
         run: cargo test --locked -p eternal-host --features developer --test agent_helper
@@ -321,10 +327,14 @@ jobs:
       - name: Lint workspace
         if: matrix.lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Check EM Dev identity and storage
+      - name: Check EM Dev identity, storage and USB defaults
         if: matrix.lint
-        run: |
-          cargo test --locked -p eternal-host --features developer --lib -- build_identity:: agents:: clean_up::
+        # Compile all host unit tests with the app's assertion settings.
+        # Only this crate needs the override. Keep the dependency cache.
+        run: >-
+          cargo test --locked -p eternal-host --features developer
+          --config profile.test.package.eternal-host.debug-assertions=false
+          --lib -- build_identity:: agents:: clean_up:: release_builds_ignore_the_direct_endpoint
       - name: Connect an independent agent to EM Dev
         if: matrix.lint
         run: cargo test --locked -p eternal-host --features developer,test-hooks --test agent_helper

@@ -26,7 +26,7 @@
 //! desktop off it.
 
 pub(crate) mod facts;
-#[cfg(debug_assertions)]
+#[cfg(any(test, debug_assertions))]
 pub mod fake;
 mod memory;
 pub(crate) mod scale;
@@ -369,7 +369,7 @@ pub(crate) struct State {
     task_health: Option<crate::vdd::VddTaskHealth>,
     /// Whether the user's desktop is away, as an end-to-end test's fake
     /// display says in place of Windows: see [`desktop_away`].
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     fake_desktop_away: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
@@ -410,7 +410,7 @@ impl State {
                 },
                 #[cfg(test)]
                 task_health: self.task_health,
-                #[cfg(debug_assertions)]
+                #[cfg(any(test, debug_assertions))]
                 fake_desktop_away: self.fake_desktop_away.take(),
                 ..State::default()
             };
@@ -540,7 +540,7 @@ impl State {
             windows: self.windows,
             #[cfg(test)]
             task_health: self.task_health,
-            #[cfg(debug_assertions)]
+            #[cfg(any(test, debug_assertions))]
             fake_desktop_away: self.fake_desktop_away.take(),
             ..State::default()
         };
@@ -721,7 +721,7 @@ impl State {
     /// [`desktop_away`], or what the fake display an end-to-end test
     /// installed says.
     fn desktop_away(&self) -> bool {
-        #[cfg(debug_assertions)]
+        #[cfg(any(test, debug_assertions))]
         if let Some(away) = &self.fake_desktop_away {
             return away.load(std::sync::atomic::Ordering::Relaxed);
         }
@@ -1321,7 +1321,7 @@ pub(crate) fn set_facts(shared: &SharedControl, facts: Option<crate::gpu_prefere
 }
 
 /// Have refreshes read `facts` in place of Windows.
-#[cfg(debug_assertions)]
+#[cfg(any(test, debug_assertions))]
 pub(crate) fn use_fake_facts(
     shared: &SharedControl,
     facts: std::sync::Arc<Mutex<Option<crate::gpu_preference::GpuFacts>>>,
@@ -1598,9 +1598,9 @@ pub fn note_capture_error(shared: &SharedControl, generation: u64) {
 pub fn note_interruption(shared: &SharedControl, generation: u64) {
     // Copied out first: an `if let` on the lock would hold it through the
     // call, which locks it again.
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     let fake_away = shared.second_screen.lock().fake_desktop_away.clone();
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     if let Some(away) = fake_away {
         let away = away.load(std::sync::atomic::Ordering::Relaxed);
         note_interruption_while(shared, generation, away);
@@ -1889,7 +1889,7 @@ pub(crate) struct Worker {
     /// Only the most recent Windows 10 attempt can receive a driver result.
     windows_10_start: Mutex<Option<std::sync::Arc<Windows10Start>>>,
     /// The fake display an end-to-end test installed, in place of the driver.
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     fake: Mutex<Option<fake::FakeDisplay>>,
 }
 
@@ -1999,7 +1999,7 @@ pub(crate) fn send(shared: &SharedControl, command: Command) {
         return;
     }
     // End-to-end tests: the worker turns a fake display on and off.
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     if let Some(display) = fake::installed(shared) {
         fake::send(shared, display, command);
         return;
@@ -3384,7 +3384,7 @@ fn streaming_on_it(shared: &SharedControl) -> bool {
 
 /// Debug builds only: the home page's tests have the second screen up for
 /// the connected iPad without Windows.
-#[cfg(debug_assertions)]
+#[cfg(any(test, debug_assertions))]
 #[doc(hidden)]
 pub fn set_test_second_screen(shared: &SharedControl) {
     *shared.vdd_output.lock() = Some("DISPLAY9".into());

@@ -1,4 +1,4 @@
-//! A virtual display driver for end-to-end tests, in debug builds only.
+//! A virtual display driver for unit tests and debug builds.
 //!
 //! The second screen is otherwise covered by unit tests that drive [`attach`]
 //! and the transport's steps by hand. A test installs a [`FakeDisplay`] on a
@@ -6,9 +6,8 @@
 //! capture switches onto it the way DXGI capture switches onto the real one,
 //! a failure is saved in a folder the test chooses, and the fake, not
 //! Windows, says whether the user's desktop is there and which graphics
-//! card the main screen is on. Release builds
-//! compile none of this, and nothing here reads the environment, so only a
-//! test that calls [`FakeDisplay::install`] gets it.
+//! card the main screen is on. Only [`FakeDisplay::install`] opts in.
+//! Optimized app binaries compile none of this.
 //!
 //! [`attach`]: super::attach
 

@@ -17,7 +17,7 @@
 //! left to do is kept in the settings ([`Resume`]).
 
 mod run;
-#[cfg(debug_assertions)]
+#[cfg(any(test, debug_assertions))]
 #[doc(hidden)]
 pub mod stand_in;
 mod start;

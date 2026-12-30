@@ -75,11 +75,11 @@ pub fn run_capture_loop(
     // End-to-end tests with a fake virtual display: mirror or capture the
     // second screen as DXGI capture would, and prove it with the first frame.
     let publisher = Publisher::new(&shared, generation);
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     let Some(mut proving) = super::second_screen::fake::capture_second_screen(publisher) else {
         return Ok(());
     };
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     if !proving {
         super::second_screen::fake::mirror(&shared)?;
     }
@@ -189,7 +189,7 @@ pub fn run_capture_loop(
             if !std::mem::replace(&mut resumed, true) {
                 super::recovery::note_capture_resumed(publisher);
             }
-            #[cfg(debug_assertions)]
+            #[cfg(any(test, debug_assertions))]
             if std::mem::take(&mut proving) {
                 super::second_screen::note_image(&shared, generation);
             }

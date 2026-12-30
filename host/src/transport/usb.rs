@@ -265,7 +265,7 @@ impl Cables {
     }
 
     /// Tests: a cable is in.
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     #[doc(hidden)]
     pub fn plug_in_for_test(&self, number: u32) {
         self.plugged_in(&format!("test {number}"), number);
