@@ -297,6 +297,7 @@ fn run_active_capture_loop(
 
     // --- Duplicate the output ---
     let output1: IDXGIOutput1 = output.cast()?;
+    let mut try_hdr = !second_screen;
     // `None` only between releasing a lost duplication and creating its
     // replacement inside the ACCESS_LOST handler.
     let (first, mut mapper) = {
@@ -304,7 +305,7 @@ fn run_active_capture_loop(
         duplicate_output(
             &output1,
             &device,
-            !second_screen,
+            try_hdr,
             super::hold_watchdog(&shared, generation),
         )?
         .inspect_err(|error| {
@@ -809,11 +810,9 @@ fn run_active_capture_loop(
                                     &desktop_texture,
                                     &staging_texture,
                                 );
-                                // Always release the acquired frame, even on conversion errors.
-                                unsafe {
-                                    dupl.ReleaseFrame()?;
-                                }
-                                staged?;
+                                finish_staging(&mut try_hdr, staged, || unsafe {
+                                    dupl.ReleaseFrame()
+                                })?;
 
                                 let mut pixel_buf = match spare
                                     .take()
@@ -1052,7 +1051,7 @@ fn run_active_capture_loop(
                         );
                     };
                     let call = super::second_screen::driver_call(&shared, generation);
-                    let retried = duplicate_output(&output1, &device, !second_screen, poll);
+                    let retried = duplicate_output(&output1, &device, try_hdr, poll);
                     drop(call);
                     let retried = match retried {
                         Ok(retried) => {
@@ -1223,13 +1222,13 @@ fn create_device(
 fn duplicate_output(
     output: &IDXGIOutput1,
     device: &ID3D11Device,
-    mirror: bool,
+    try_hdr: bool,
     progress: impl FnMut(),
 ) -> Result<windows::core::Result<hdr::Capture>, Stall> {
     let (output, device) = (output.clone(), device.clone());
     crate::stall::run(
         Call::DuplicateOutput,
-        move || hdr::open(&output, &device, mirror),
+        move || hdr::open(&output, &device, try_hdr),
         progress,
     )
 }
@@ -1313,6 +1312,26 @@ fn no_output_listed(adapters: u32) -> CaptureUnavailable {
         block: CaptureBlock::opening(step, DXGI_ERROR_NOT_FOUND.0)
             .expect("DXGI_ERROR_NOT_FOUND is a blocked state"),
         detail,
+    }
+}
+
+/// HDR surfaces are allocated on the first FP16 frame and on resize. If
+/// staging fails, use the access-loss handler to drop the duplication and
+/// reopen it in BGRA for the rest of this capture. Release errors take priority.
+fn finish_staging(
+    try_hdr: &mut bool,
+    staged: windows::core::Result<()>,
+    release: impl FnOnce() -> windows::core::Result<()>,
+) -> windows::core::Result<()> {
+    let released = release();
+    match staged {
+        Err(error) if *try_hdr => {
+            warn!(%error, "HDR staging failed; reopening with standard duplication");
+            *try_hdr = false;
+            released?;
+            Err(DXGI_ERROR_ACCESS_LOST.into())
+        }
+        _ => released.and(staged),
     }
 }
 
@@ -1860,6 +1879,47 @@ fn draw_monochrome_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hdr_surface_failure_releases_the_frame_and_reopens_without_hdr() {
+        use windows::Win32::Foundation::E_OUTOFMEMORY;
+
+        let mut try_hdr = true;
+        let mut released = false;
+        let error = finish_staging(&mut try_hdr, Err(E_OUTOFMEMORY.into()), || {
+            released = true;
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(released);
+        assert_eq!(
+            access_lost_or(error).unwrap().code(),
+            DXGI_ERROR_ACCESS_LOST
+        );
+        assert!(!try_hdr);
+
+        // A successful BGRA frame must not re-enable HDR on the next retry.
+        finish_staging(&mut try_hdr, Ok(()), || Ok(())).unwrap();
+        assert!(!try_hdr);
+    }
+
+    #[test]
+    fn release_errors_take_priority_and_only_failed_staging_disables_hdr() {
+        use windows::Win32::Foundation::{E_FAIL, E_OUTOFMEMORY};
+
+        let mut try_hdr = true;
+        let error = finish_staging(&mut try_hdr, Ok(()), || Err(DXGI_ERROR_ACCESS_LOST.into()))
+            .unwrap_err();
+        assert_eq!(error.code(), DXGI_ERROR_ACCESS_LOST);
+        assert!(try_hdr);
+
+        let error = finish_staging(&mut try_hdr, Err(E_OUTOFMEMORY.into()), || {
+            Err(E_FAIL.into())
+        })
+        .unwrap_err();
+        assert_eq!(error.code(), E_FAIL);
+        assert!(!try_hdr);
+    }
 
     #[test]
     fn smoother_learns_how_many_pictures_the_captured_screen_shows() {
