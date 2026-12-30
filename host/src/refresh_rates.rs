@@ -330,6 +330,13 @@ fn change<M: Monitors>(
         .ok_or(NotChanged::Moved)?;
     let target = found(&fresh, &monitor.id).ok_or(NotChanged::Moved)?;
     monitors.check(target, hz).map_err(NotChanged::Refused)?;
+    // Validation may have waited for a driver. Resolve the monitor again
+    // before changing anything, even if the name still exists.
+    let fresh = monitors
+        .read()
+        .filter(|after| alike(after, &fresh))
+        .ok_or(NotChanged::Moved)?;
+    let target = found(&fresh, &monitor.id).ok_or(NotChanged::Moved)?;
     monitors
         .apply(target, hz, false)
         .map_err(NotChanged::Refused)?;
@@ -504,6 +511,7 @@ mod tests {
         highest: u32,
         /// Every change asked for, and whether it was to be kept.
         changes: Vec<(String, u32, bool)>,
+        during_check: fn(&mut Vec<Monitor>),
         /// What else Windows does with a change.
         side_effect: fn(&mut Vec<Monitor>),
         keeps: bool,
@@ -525,6 +533,7 @@ mod tests {
                 saved: BTreeMap::new(),
                 highest: 500,
                 changes: Vec::new(),
+                during_check: |_| {},
                 side_effect: |_| {},
                 keeps: true,
                 blind: 0,
@@ -613,6 +622,7 @@ mod tests {
         }
 
         fn check(&mut self, _monitor: &Monitor, hz: u32) -> Result<(), i32> {
+            (self.during_check)(&mut self.now);
             if hz <= self.highest {
                 Ok(())
             } else {
@@ -905,6 +915,24 @@ mod tests {
         let changed = change(&mut windows, &now, &now[1], 144, true);
         assert_eq!(changed.err(), Some(NotChanged::Moved));
         assert_eq!(windows.changes, []);
+    }
+
+    #[test]
+    fn a_name_or_rate_changed_during_validation_is_read_before_the_write() {
+        let mut windows = named();
+        let now = windows.read().unwrap();
+        windows.during_check = |screens| swap(screens);
+        assert!(change(&mut windows, &now, &now[1], 144, true).is_ok());
+        assert_eq!(windows.changes, given(144));
+        assert_eq!(windows.hz(LEFT), 240);
+
+        let mut windows = named();
+        let now = windows.read().unwrap();
+        windows.during_check = |screens| screens[1].hz = 120;
+        let changed = change(&mut windows, &now, &now[1], 144, true);
+        assert_eq!(changed.err(), Some(NotChanged::Moved));
+        assert!(windows.changes.is_empty());
+        assert_eq!(windows.hz(RIGHT), 120);
     }
 
     fn given(hz: u32) -> Vec<(String, u32, bool)> {

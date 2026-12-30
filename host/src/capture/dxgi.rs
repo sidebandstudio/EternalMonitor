@@ -237,6 +237,15 @@ fn capture_until_stop(
     }
 }
 
+/// A concrete output returned for a managed screen always requires binding.
+/// The worker can discard or replace its cached name after reconciliation.
+fn managed_screen(requested: &CaptureTarget, resolved: &CaptureTarget) -> bool {
+    matches!(
+        (requested, resolved),
+        (CaptureTarget::VirtualExtended, CaptureTarget::Output(_))
+    )
+}
+
 fn run_active_capture_loop(
     slot: &FrameSlot,
     shared: SharedControl,
@@ -256,8 +265,7 @@ fn run_active_capture_loop(
     let Some(target) = reconcile_virtual_display(requested_target, publisher) else {
         return Ok(ActiveExit::Stop);
     };
-    let second_screen = matches!(&target, CaptureTarget::Output(name)
-        if shared.vdd_output.lock().as_deref() == Some(name.as_str()));
+    let second_screen = managed_screen(requested_target, &target);
     if !client_connected(&shared) && !second_screen {
         // Wait without allocating D3D11/DXGI or waking the encoder while the
         // virtual display finishes turning off in the background.
@@ -2489,6 +2497,14 @@ mod tests {
     /// binding opens nothing: it never stands in for the virtual display.
     #[test]
     fn a_second_screen_whose_name_is_gone_is_never_captured_from_the_primary() {
+        let virtual_screen = CaptureTarget::VirtualExtended;
+        let name = CaptureTarget::Output(r"\\.\DISPLAY2".into());
+        assert!(managed_screen(&virtual_screen, &name));
+        assert!(!managed_screen(
+            &virtual_screen,
+            &CaptureTarget::PrimaryAuto
+        ));
+        assert!(!managed_screen(&name, &name));
         let info = |name: &str, left, is_primary, adapter_id| OutputInfo {
             adapter_index: 0,
             output_index: 0,

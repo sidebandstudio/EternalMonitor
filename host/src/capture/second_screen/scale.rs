@@ -304,9 +304,13 @@ fn set(
     }
     let (step, found) = (before.step(percent)?, before.step_now()?);
     let now = || {
+        super::own_output(driver, &driver.outputs(), name)?;
         let read = driver.scales(name).filter(|(at, _)| *at == size);
         read.map(|(_, scales)| scales)
     };
+    if now().as_ref() != Some(before) {
+        return None;
+    }
     let earlier = shared.vdd_live.lock().held.own.clone();
     let before = earlier.as_ref().map_or(found, |(_, own)| own.before);
     let own = Own { before, set: step };
@@ -620,6 +624,17 @@ mod tests {
         put_back(&shared, &windows);
         assert_eq!(*windows.asked.borrow(), [(true, 1)]);
         assert_eq!((windows.step(true), windows.step(false)), (1, 2));
+        assert_eq!(own(&shared), None);
+    }
+
+    #[test]
+    fn a_name_reassigned_before_the_first_scale_change_is_left_alone() {
+        let shared = SharedControl::new(0, 8_000_000);
+        let windows = Desktop::new(2);
+        let (size, scales) = windows.scales(TWO).unwrap();
+        windows.rename();
+        assert!(set(&shared, &windows, TWO, size, &scales, 125).is_none());
+        assert!(windows.asked.borrow().is_empty());
         assert_eq!(own(&shared), None);
     }
 
