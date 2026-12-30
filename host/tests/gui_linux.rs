@@ -428,6 +428,7 @@ fn exercise_linux_controls(access: Access) {
     click(&mut h, "Firewall on this PC", Role::Button);
     h.run_steps(20);
     h.get_by_label("sudo ufw status");
+    copy_last_command(&mut h, "sudo ufw status");
     let address = id("linux-firewall-address").role(Role::TextInput);
     h.get(address).click();
     h.run_steps(2);
@@ -439,11 +440,51 @@ fn exercise_linux_controls(access: Access) {
         "sudo ufw delete allow in proto udp from 192.168.100.100 to any port 9876",
     );
     assert!(h.query_by_label_contains("sudo ufw allow in").is_none());
+    let port = || id("linux-firewall-original-port").role(Role::TextInput);
+    h.get(port()).click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get(port()).type_text("19876");
+    h.run_steps(8);
+    let undo = "sudo ufw delete allow in proto udp from 192.168.100.100 to any port 19876";
+    h.get_by_label(undo);
+    copy_last_command(&mut h, undo);
+    h.get(port()).click();
+    h.run_steps(2);
+    h.key_press(egui::Key::End);
+    h.get(port()).type_text("/udp");
+    h.run_steps(5);
+    h.get_by_label_contains("Enter a port number from 1 to 65535");
+    assert!(h.query_by_label_contains("sudo ufw delete allow").is_none());
+    h.get(id("linux-firewall-address").role(Role::TextInput))
+        .click();
+    h.run_steps(2);
+    h.key_press(egui::Key::End);
     h.get(id("linux-firewall-address").role(Role::TextInput))
         .type_text("/24");
     h.run_steps(8);
     h.get_by_label_contains("Enter one private IPv4 address");
     assert!(h.query_by_label_contains("sudo ufw delete allow").is_none());
+}
+
+/// Exercise the displayed command and the button beside it. Inspect what
+/// egui would put on the clipboard without touching the real clipboard.
+fn copy_last_command(h: &mut Window, expected: &str) {
+    let copy = || id("Copy command").role(Role::Button);
+    h.get_all(copy()).last().unwrap().scroll_to_me();
+    h.run_steps(6);
+    h.get_all(copy()).last().unwrap().click();
+    let mut copied = Vec::new();
+    for _ in 0..6 {
+        h.run_steps(1);
+        for command in &h.output().platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = command {
+                copied.push(text.clone());
+            }
+        }
+    }
+    assert_eq!(copied, [expected]);
+    h.get(id("Copied").role(Role::Button));
 }
 
 fn reset_stats() {
