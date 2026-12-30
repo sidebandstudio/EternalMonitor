@@ -8,6 +8,9 @@ use crate::transport::link::LinkId;
 use crate::transport::session::{EndReason, SessionEnd, StageFailure, StreamStop};
 use tracing::info;
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 static SYSTEM_REPORT: OnceLock<String> = OnceLock::new();
 
 pub fn system_report() -> &'static str {
@@ -21,7 +24,7 @@ pub fn system_report() -> &'static str {
         #[cfg(windows)]
         lines.extend(windows_system_report());
         #[cfg(target_os = "linux")]
-        lines.push(format!("Linux kernel={} desktop={}", linux_kernel(), linux_desktop()));
+        lines.extend(linux::system_report());
         let encoders = ["h264_nvenc", "h264_amf", "h264_qsv", "hevc_nvenc", "hevc_amf", "hevc_qsv", "h264_vaapi", "hevc_vaapi", "h264_videotoolbox", "hevc_videotoolbox", "libx264"];
         lines.push(format!("Compiled encoders: {}", encoders.iter().map(|name| format!("{name}={}", ffmpeg_next::encoder::find_by_name(name).is_some())).collect::<Vec<_>>().join(" ")));
         lines.join("\n")
