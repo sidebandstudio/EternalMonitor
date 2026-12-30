@@ -95,9 +95,11 @@ stay off. The app does not install a driver or change your default devices.
    iPad input before Windows processing. Use the red square to stop sharing
    until the next connection.
    Choose **Turn off automatic sharing** to revoke that preference. On Windows,
-   **Stop** pauses reception. Choose **Continue** and start sharing again on
-   the iPad. If Windows shows **Unavailable**, close any other program writing
-   to the virtual device and check that the endpoint is enabled.
+   the home card appears only while audio is arriving, including silence
+   and local mute. **Stop** pauses reception and hides the card. To resume,
+   choose **Settings → Advanced → Performance → Continue**, then start
+   sharing again on the iPad. If output is unavailable, check the Steam
+   device and choose **Try again** on the same page.
 
 The iPad uses voice processing for echo and noise reduction when supported.
 While sharing is off, choose **Use original audio** in the microphone menu

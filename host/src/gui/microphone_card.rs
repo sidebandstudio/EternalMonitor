@@ -28,46 +28,46 @@ pub(super) fn mute_requested(ui: &Ui) -> bool {
 impl AnalyzerApp {
     pub(super) fn microphone_card(&self, ui: &mut Ui) {
         let mic = &self.control.shared.microphone;
-        let Some(status) = mic.status() else { return };
-        let (state, button, pause) = match status {
-            Status::Ready => (tr("Ready"), tr("Pause"), true),
-            Status::Muted => (tr("Muted"), tr("Stop"), true),
-            Status::Live => (tr("On"), tr("Stop"), true),
-            Status::Paused => (tr("Paused"), tr("Continue"), false),
-            Status::Failed => (tr("Unavailable"), tr("Try again"), false),
+        let (state, mute) = match mic.sharing() {
+            Some(Status::Live) => (tr("On"), tr("Mute on PC")),
+            Some(Status::Muted) => (tr("Muted"), tr("Unmute on PC")),
+            _ => return,
         };
         let title = format!("{} · {state}", tr("Microphone"));
-        let mute = match status {
-            Status::Live => Some(tr("Mute on PC")),
-            Status::Muted => Some(tr("Unmute on PC")),
-            _ => None,
-        };
+        let button = tr("Stop");
         let mut pressed = false;
         raised_card(ui, "microphone", |ui| {
             split(
                 ui,
                 widgets::button_width(ui, None, button)
-                    + mute.map_or(0.0, |label| widgets::button_width(ui, None, label) + 7.0),
+                    + widgets::button_width(ui, None, mute)
+                    + 7.0,
                 |ui| {
                     widgets::wrapped(ui, &title, strong);
                     widgets::wrapped(ui, "Steam Streaming Microphone", muted);
                 },
                 |ui| {
-                    pressed = widgets::button(ui, Tone::Secondary, None, button).clicked();
-                    if let Some(label) = mute {
-                        if widgets::button(ui, Tone::Secondary, None, label)
-                            .on_hover_text("Ctrl+Shift+M")
-                            .clicked()
-                        {
-                            mic.toggle_mute();
-                        }
+                    pressed = widgets::button(ui, Tone::Secondary, None, button)
+                        .on_hover_text(format!(
+                            "{} → {} → {} → {}",
+                            tr("Settings"),
+                            tr("Advanced"),
+                            tr("Performance"),
+                            tr("Continue")
+                        ))
+                        .clicked();
+                    if widgets::button(ui, Tone::Secondary, None, mute)
+                        .on_hover_text("Ctrl+Shift+M")
+                        .clicked()
+                    {
+                        mic.toggle_mute();
                     }
                 },
             );
         });
         ui.add_space(12.0);
         if pressed {
-            mic.set_paused(pause);
+            mic.set_paused(true);
         }
     }
 }
@@ -160,6 +160,17 @@ impl AnalyzerApp {
                 widgets::stat_line(ui, "Steam Streaming Microphone", &detail);
             }
             if let Some(status) = receiver.status() {
+                let action = match status {
+                    Status::Paused => Some((tr("Continue"), false)),
+                    Status::Failed => Some((tr("Try again"), false)),
+                    Status::Ready => Some((tr("Pause"), true)),
+                    _ => None,
+                };
+                if let Some((label, pause)) = action {
+                    if widgets::button(ui, Tone::Secondary, None, label).clicked() {
+                        receiver.set_paused(pause);
+                    }
+                }
                 let meter = receiver.meter();
                 mic_level(ui, status, meter);
                 if let (Status::Live, Some(m)) = (status, meter) {

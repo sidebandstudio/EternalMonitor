@@ -36,12 +36,16 @@ struct State {
 
 impl State {
     fn stop(&mut self) {
+        self.last_audio = None;
+        self.flush_output();
+    }
+
+    fn flush_output(&mut self) {
         if self.live {
             tracing::info!("iPad microphone stopped");
         }
         self.live = false;
         self.meter = None;
-        self.last_audio = None;
         self.frames.clear();
         self.epoch = self.epoch.wrapping_add(1);
     }
@@ -88,10 +92,11 @@ impl State {
         self.sequence = Some(seq);
         // Advance the sequence even while muted. A delayed copy must not
         // be playable when local output is enabled again.
+        // Only the arrival time survives a local mute. Never buffer muted PCM.
+        self.last_audio = Some(now);
         if self.muted {
             return false;
         }
-        self.last_audio = Some(now);
         if self.frames.len() == 16 {
             self.frames.pop_front();
         }
@@ -161,6 +166,18 @@ impl Receiver {
         })
     }
 
+    /// Home shows active sharing, even for silent PCM or a locally muted
+    /// output. A saved mute preference alone is not an active stream.
+    pub(crate) fn sharing(&self) -> Option<Status> {
+        let s = self.state.lock();
+        s.last_audio?;
+        if s.muted {
+            Some(Status::Muted)
+        } else {
+            s.live.then_some(Status::Live)
+        }
+    }
+
     /// Local only. Leave the paired iPad's permission and transport
     /// untouched. Keep the mute across reconnects until explicitly released.
     pub(crate) fn toggle_mute(&self) {
@@ -168,7 +185,7 @@ impl Receiver {
         if s.session.is_none() || s.paused || s.failed || !(s.live || s.muted) {
             return;
         }
-        s.stop();
+        s.flush_output();
         s.muted = !s.muted;
         self.wake.notify_one();
     }
@@ -216,6 +233,12 @@ impl Receiver {
                 drop(s);
                 output = None;
                 continue;
+            }
+            // The epoch change above has already closed the sink. While
+            // muted, the transport tick owns expiry of the input timestamp.
+            if s.muted {
+                s.worker = false;
+                return;
             }
             let Some((at, pcm)) = s.frames.pop_front() else {
                 if s.last_audio
@@ -276,6 +299,78 @@ impl Receiver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_card_tracks_sharing_not_pairing_or_saved_mute() {
+        let rx = Receiver::default();
+        let now = Instant::now();
+        let samples = |n| Message::Samples(n, &[0; 882]);
+        assert!(rx.sharing().is_none());
+        rx.state.lock().follow(Some(7), now);
+        assert!(rx.sharing().is_none());
+        {
+            let mut s = rx.state.lock();
+            assert!(s.accept(7, samples(1), now));
+            s.live = true;
+        }
+        assert!(matches!(rx.sharing(), Some(Status::Live)));
+        rx.toggle_mute();
+        assert!(matches!(rx.sharing(), Some(Status::Muted)));
+        assert!(!rx.state.lock().accept(7, Message::Stop, now));
+        assert!(rx.sharing().is_none());
+        assert!(matches!(rx.status(), Some(Status::Muted)));
+        assert!(!rx.state.lock().accept(7, samples(1), now));
+        assert!(rx.sharing().is_none());
+        assert!(!rx.state.lock().accept(7, samples(2), now));
+        assert!(rx.state.lock().frames.is_empty());
+        assert!(matches!(rx.sharing(), Some(Status::Muted)));
+        rx.state
+            .lock()
+            .follow(Some(7), now + Duration::from_secs(2));
+        assert!(rx.sharing().is_none());
+        rx.state.lock().follow(Some(8), now);
+        assert!(rx.sharing().is_none());
+        rx.toggle_mute();
+        rx.set_paused(true);
+        assert!(rx.sharing().is_none());
+        rx.set_paused(false);
+        assert!(rx.sharing().is_none());
+    }
+
+    #[test]
+    fn home_card_clears_on_stop_pause_failure_and_disconnect() {
+        for reason in ["stop", "pause", "failed", "disconnect", "timeout"] {
+            let rx = Receiver::default();
+            let now = Instant::now();
+            {
+                let mut s = rx.state.lock();
+                s.follow(Some(7), now);
+                assert!(s.accept(7, Message::Samples(1, &[0; 882]), now));
+                s.live = true;
+            }
+            assert!(matches!(rx.sharing(), Some(Status::Live)));
+            match reason {
+                "stop" => {
+                    rx.state.lock().accept(7, Message::Stop, now);
+                }
+                "pause" => rx.set_paused(true),
+                "failed" => {
+                    let mut s = rx.state.lock();
+                    s.stop();
+                    s.failed = true;
+                }
+                "disconnect" => {
+                    rx.state.lock().follow(None, now);
+                }
+                _ => {
+                    rx.state
+                        .lock()
+                        .follow(Some(7), now + Duration::from_secs(2));
+                }
+            }
+            assert!(rx.sharing().is_none(), "{reason}");
+        }
+    }
 
     #[test]
     fn local_mute_flushes_audio_and_keeps_consent_separate() {
