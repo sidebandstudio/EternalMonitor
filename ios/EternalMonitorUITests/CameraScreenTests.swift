@@ -290,11 +290,24 @@ final class CameraScreenTests: UITestCase {
         let camera = app.switches["settings.camera"]
         XCTAssertTrue(app.swipeUp(toReveal: camera, above: stop))
         capture("camera-switch")
-        camera.switches.firstMatch.tap()
+        // SwiftUI exposes the whole row as a switch. Press the thumb for
+        // more than one frame, as in SettingsTests. The question covers
+        // Settings once the switch is back on, so check that result itself.
+        let question = app.buttons["camera.notNow"]
+        func press(while value: String, until changed: () -> Bool) {
+            for _ in 0..<3 {
+                guard camera.exists, camera.value as? String == value else { return }
+                camera.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).press(forDuration: 0.15)
+                if changed() { return }
+            }
+        }
+        XCTAssertEqual(camera.value as? String, "1")
+        press(while: "1") { stop.waitForNonExistence(timeout: 5) }
         XCTAssertTrue(stop.waitForNonExistence(timeout: 30))
-        XCTAssertFalse(app.buttons["camera.notNow"].exists)
-        camera.switches.firstMatch.tap()
-        XCTAssertTrue(app.buttons["camera.notNow"].waitForExistence(timeout: 30))
+        XCTAssertEqual(camera.value as? String, "0")
+        XCTAssertFalse(question.exists)
+        press(while: "0") { question.waitForExistence(timeout: 5) }
+        XCTAssertTrue(question.waitForExistence(timeout: 30))
         XCTAssertFalse(stop.exists)
     }
 
