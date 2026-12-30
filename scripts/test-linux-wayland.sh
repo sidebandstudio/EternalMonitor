@@ -2,11 +2,19 @@
 # Opt-in test with a fresh headless GNOME Shell. Only the private bus and
 # the compositor started here may receive the portal approvals.
 set -euo pipefail
+export EM_WAYLAND_MODULE=tests
 case "${1:-}" in
     '') export EM_WAYLAND_TEST=wayland_moves_resizes_closes_and_reopens ;;
     --pencil) export EM_WAYLAND_TEST=pencil_reaches_the_shared_wayland_monitor_without_keyboard_access ;;
     --refresh) export EM_WAYLAND_TEST=gnome_changes_only_the_rate_of_the_second_screen ;;
-    *) echo "Usage: $0 [--pencil | --refresh]" >&2; exit 2 ;;
+    --touch)
+        # A native GTK3 window on the granted virtual monitor receives the
+        # fingers and Deck shortcuts. It runs only in the session below.
+        python3 -I -c 'import gi; gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0")' \
+            || { echo "The touch test needs python3-gi with GTK 3" >&2; exit 1; }
+        export EM_WAYLAND_MODULE=wayland_touch
+        export EM_WAYLAND_TEST=two_fingers_and_deck_shortcuts_reach_a_gtk_window_on_the_granted_second_screen ;;
+    *) echo "Usage: $0 [--pencil | --refresh | --touch]" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -137,6 +145,6 @@ while True:
     time.sleep(.2)
 PY
 scripts/linux-cargo.sh test --locked -p eternal-host --lib -- --ignored \
-    --exact "capture::linux::tests::$EM_WAYLAND_TEST" --nocapture | tee "$HOME/result"
+    --exact "capture::linux::${EM_WAYLAND_MODULE}::$EM_WAYLAND_TEST" --nocapture | tee "$HOME/result"
 grep -q '^test result: ok. 1 passed;' "$HOME/result"
 TEST

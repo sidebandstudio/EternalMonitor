@@ -1605,6 +1605,9 @@ fn marked(
 }
 
 #[cfg(test)]
+mod wayland_touch;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
