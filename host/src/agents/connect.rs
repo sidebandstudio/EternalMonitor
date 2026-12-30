@@ -497,20 +497,19 @@ fn remove_from(
         }),
         Err(_) => vec![Found::Unclear],
     };
-    // An older record says nothing of where: elsewhere is possible.
-    let proven = |found: Found| match found {
-        Found::Nothing | Found::Theirs => written.is_some(),
-        Found::Ours | Found::Unclear => false,
-    };
-    let mut took_ours = false;
     let gone: Vec<_> = files
         .into_iter()
         .enumerate()
         .map(|(at, file)| -> Result<(), Failed> {
             let made = entries.get(at);
             let there = is(&file, made);
+            // An older record doesn't say where we wrote the entry. Finding
+            // it under one of the names proves the file for both names.
+            if written.is_none() && !there.contains(&Found::Ours) {
+                return unclear("not proven");
+            }
             if there.contains(&Found::Ours) {
-                let settings = Settings::at(agent, file, &folders.home)?;
+                let settings = Settings::at(agent, file.clone(), &folders.home)?;
                 // Only what is still ours when it is written.
                 settings.change(|text| {
                     let mut new: Option<String> = None;
@@ -529,21 +528,19 @@ fn remove_from(
                     Ok(new)
                 })?;
                 settings.tidy();
-                took_ours = true;
             }
-            // What stays has to be proven somebody else's.
-            let left = there.iter().filter(|found| **found != Found::Ours);
-            match left.copied().all(|found| proven(found)) {
-                true => Ok(()),
-                false => unclear("not proven"),
+            // Recheck both names after a write, including any concurrent edit.
+            if is(&file, made)
+                .iter()
+                .all(|found| matches!(found, Found::Nothing | Found::Theirs))
+            {
+                Ok(())
+            } else {
+                unclear("not proven")
             }
         })
         .collect();
-    let gone: Result<(), Failed> = gone.into_iter().collect();
-    match gone {
-        Ok(()) if written.is_none() && !took_ours => unclear("not proven"),
-        gone => gone,
-    }
+    gone.into_iter().collect()
 }
 
 /// What a settings file has of this installation.
@@ -2569,10 +2566,17 @@ mod tests {
             assert!(kept.is_object(), "{agent:?} {both}");
             let is_ours = |key: &str| key == ours.key;
             let installed = (&*ours.program, ours.place.as_str());
-            remove_ours(agent, &folders, Some(&written), installed, is_ours).unwrap();
-            let now = std::fs::read_to_string(&file).unwrap();
-            assert!(entry_of(agent, &now).is_none(), "{agent:?} {now}");
-            assert_eq!(the_other_builds(agent, &file), kept, "{agent:?} {now}");
+            for record in [Some(&written), None] {
+                std::fs::write(&file, &both).unwrap();
+                remove_ours(agent, &folders, record, installed, is_ours).unwrap();
+                let now = std::fs::read_to_string(&file).unwrap();
+                assert!(entry_of(agent, &now).is_none(), "{agent:?} {now}");
+                assert_eq!(the_other_builds(agent, &file), kept, "{agent:?} {now}");
+                // Without a recorded location or our entry, the remaining
+                // registration proves nothing about the original profile.
+                assert!(remove_ours(agent, &folders, None, installed, is_ours).is_err());
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), now);
+            }
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }
