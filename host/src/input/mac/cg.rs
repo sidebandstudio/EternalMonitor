@@ -2,7 +2,7 @@
 //! [`MacEvent`] (`docs/decisions.md` says what CGEvent needs), and posts it.
 //!
 //! Building an event needs no permission and changes nothing, so the tests
-//! build every kind and read it back. Only [`CgPoster::post`] posts, and
+//! build every kind and read it back. Only [`CgPoster`] posts, and
 //! only while Accessibility is granted and the Mac is not locked; tests never
 //! create a `CgPoster`.
 
@@ -333,6 +333,11 @@ pub fn ask_for_accessibility() {
     unsafe { AXIsProcessTrustedWithOptions(prompt.as_concrete_TypeRef().cast()) };
 }
 
+/// The relay and the buttons have their own threads and private event
+/// sources. A shortcut may borrow a modifier the relay posted. Keep its
+/// key edges together and never take the state of a physical keyboard.
+static DEVICE_FLAGS: parking_lot::Mutex<u64> = parking_lot::Mutex::new(0);
+
 /// Posts at the HID tap from a private event source, so the host's events
 /// never inherit the state of a real keyboard attached to the Mac.
 pub struct CgPoster {
@@ -346,6 +351,29 @@ impl CgPoster {
             layout,
             source: CGEventSource::new(CGEventSourceStateID::Private),
         }
+    }
+
+    /// Build all the edges before posting the first. If CoreGraphics cannot
+    /// make a release, nothing has gone down.
+    pub(crate) fn post_shortcut(&self, keys: impl FnOnce(u64) -> Option<Vec<MacEvent>>) -> bool {
+        let Some(source) = self.source.as_deref() else {
+            return false;
+        };
+        let held = DEVICE_FLAGS.lock();
+        let Some(events) = keys(*held) else {
+            return false;
+        };
+        let mut batch = Vec::with_capacity(events.len());
+        for event in &events {
+            let Some(built) = build(event, source) else {
+                return false;
+            };
+            batch.extend(built);
+        }
+        for event in batch {
+            CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
+        }
+        true
     }
 }
 
@@ -369,8 +397,16 @@ impl MacInjector for CgPoster {
             .and_then(|source| build(event, source))
         {
             Some(events) => {
+                let keyboard = matches!(
+                    event,
+                    MacEvent::Key { .. } | MacEvent::FlagsChanged { .. } | MacEvent::Text { .. }
+                )
+                .then(|| DEVICE_FLAGS.lock());
                 for built in events {
                     CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&built));
+                }
+                if let (Some(mut held), MacEvent::FlagsChanged { flags, .. }) = (keyboard, event) {
+                    *held = *flags;
                 }
                 true
             }

@@ -22,7 +22,7 @@ use super::speakers::{self, Speakers};
 use super::{Computer, Ready};
 use crate::input::mac::cg::{self, CgPoster};
 use crate::input::mac::current_layout::CurrentLayout;
-use crate::input::mac::keys::{hid_to_kvk, ModifierState};
+use crate::input::mac::keys::{hid_to_kvk, modifier_flag, ModifierState};
 use crate::input::mac::layout::{us_character, Held, KeyLayout, Stroke};
 use crate::input::mac::{MacEvent, MacInjector};
 use crate::input::InputBlocked;
@@ -125,13 +125,8 @@ struct PostKeys(CgPoster);
 impl Keyboard for PostKeys {
     fn press(&mut self, keys: &Keys) -> bool {
         let layout = self.0.layout();
-        let Some(events) = events(keys, layout.as_deref()) else {
-            return false;
-        };
-        for event in &events {
-            self.0.post(event);
-        }
-        true
+        self.0
+            .post_shortcut(|held| events_with(keys, layout.as_deref(), held))
     }
 
     fn blocked(&self) -> Option<Words> {
@@ -143,9 +138,18 @@ impl Keyboard for PostKeys {
     }
 }
 
+#[cfg(test)]
+fn events(keys: &Keys, layout: Option<&KeyLayout>) -> Option<Vec<MacEvent>> {
+    events_with(keys, layout, 0)
+}
+
 /// The keys going down in order and up again the other way round. None when
 /// this keyboard has no such key, or has it only on another shortcut.
-fn events(keys: &Keys, layout: Option<&KeyLayout>) -> Option<Vec<MacEvent>> {
+fn events_with(
+    keys: &Keys,
+    layout: Option<&KeyLayout>,
+    device_flags: u64,
+) -> Option<Vec<MacEvent>> {
     let (key, shift, option) = match with_option(keys, layout) {
         Some(stroke) => (stroke.kvk, stroke.shift, true),
         None => {
@@ -165,15 +169,30 @@ fn events(keys: &Keys, layout: Option<&KeyLayout>) -> Option<Vec<MacEvent>> {
         (Mod::Shift, 0xe1),
         (Mod::Cmd, 0xe3),
     ];
+    let mut state = ModifierState::default();
     let held: Vec<_> = held
         .into_iter()
         .filter(|(held, _)| {
             let typed_with = shift && *held == Mod::Shift || option && *held == Mod::Alt;
             typed_with || keys.mods.contains(held)
         })
-        .filter_map(|(_, usage)| hid_to_kvk(usage))
+        .filter_map(|(_, usage)| {
+            // A borrowed modifier keeps its original side(s) throughout.
+            // Only the shortcut's requested modifiers affect its key.
+            let mut borrowed = false;
+            for kvk in [usage, usage + 4].into_iter().filter_map(hid_to_kvk) {
+                if modifier_flag(kvk).is_some_and(|flag| device_flags & flag & 0xffff != 0) {
+                    state.update(kvk, true);
+                    borrowed = true;
+                }
+            }
+            if borrowed {
+                None
+            } else {
+                hid_to_kvk(usage)
+            }
+        })
         .collect();
-    let mut state = ModifierState::default();
     let mut events = Vec::new();
     let mut edge = |kvk, down| {
         let held = state.update(kvk, down);
@@ -305,6 +324,46 @@ mod tests {
             _ => None,
         });
         down.collect()
+    }
+
+    #[test]
+    fn undo_never_lifts_the_devices_command_or_uses_an_unasked_for_shift() {
+        let left = modifier_flag(0x37).unwrap();
+        let right = modifier_flag(0x36).unwrap();
+        let shift = modifier_flag(0x38).unwrap();
+        for command in [left, right, left | right] {
+            let undo = keys(&[Mod::Cmd], "Z");
+            let key = |down| MacEvent::Key {
+                kvk: 0x06,
+                down,
+                flags: command,
+            };
+            for held in [command, command | shift] {
+                assert_eq!(
+                    events_with(&undo, None, held).unwrap(),
+                    [key(true), key(false)]
+                );
+            }
+            let redo = keys(&[Mod::Cmd, Mod::Shift], "Z");
+            let edges = events_with(&redo, None, command).unwrap();
+            assert_eq!(edges.len(), 4);
+            assert_eq!(
+                edges[0],
+                MacEvent::FlagsChanged {
+                    kvk: 0x38,
+                    down: true,
+                    flags: command | shift
+                }
+            );
+            assert_eq!(
+                edges[3],
+                MacEvent::FlagsChanged {
+                    kvk: 0x38,
+                    down: false,
+                    flags: command
+                }
+            );
+        }
     }
 
     #[test]
