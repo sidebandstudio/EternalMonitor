@@ -48,8 +48,7 @@ struct DeckScreen: View {
     /// What the camera's bar takes of the bottom, once no button is held: that
     /// one stays under the finger.
     @State private var barRoom: CGFloat = 0
-    /// The header is at the very top of the screen, and at its right corner.
-    @State private var atTheTop = false
+    /// The header reaches the corner with the system camera indicator.
     @State private var atTheCorner = false
     private var isFilming: Bool { camera.phase.isFilming }
 
@@ -158,16 +157,13 @@ struct DeckScreen: View {
         .frame(minHeight: Self.headerHeight)
         .besideWindowButtons(.horizontal)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        // The camera's red edge is there.
-        .padding(.top, isFilming && atTheTop ? 6 : 0)
-        // And the system's green light, on the right in every language.
+        // Leave room for the system's green light, on the right in every language.
         .padding(direction == .rightToLeft ? .leading : .trailing, isFilming && atTheCorner ? Self.lightWidth : 0)
         .animation(reduceMotion ? nil : Motion.gentle, value: isFilming)
-        .onGeometryChange(for: [Bool].self) { [direction] room in
+        .onGeometryChange(for: Bool.self) { [direction] room in
             let edges = room.safeAreaInsets
-            let isTop = edges.top < 12
-            return [isTop, isTop && (direction == .rightToLeft ? edges.leading : edges.trailing) < 12]
-        } action: { (atTheTop, atTheCorner) = ($0[0], $0[1]) }
+            return edges.top < 12 && (direction == .rightToLeft ? edges.leading : edges.trailing) < 12
+        } action: { atTheCorner = $0 }
     }
     /// Its middle is about 26 points from both edges.
     private static let lightWidth: CGFloat = 24
