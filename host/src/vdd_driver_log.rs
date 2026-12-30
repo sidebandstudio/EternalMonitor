@@ -248,6 +248,16 @@ impl Helper {
     /// Run `work` on the helper's thread, unless it is busy. False when it
     /// didn't run.
     pub fn start(&'static self, work: impl FnOnce() + Send + 'static) -> bool {
+        self.run(work, |()| {})
+    }
+
+    // A completed mark can immediately be followed by its read. Let go of
+    // the disk worker before publishing the result to the display worker.
+    fn run<T>(
+        &'static self,
+        work: impl FnOnce() -> T + Send + 'static,
+        publish: impl FnOnce(T) + Send + 'static,
+    ) -> bool {
         use std::sync::atomic::Ordering::SeqCst;
         if self.busy.swap(true, SeqCst) {
             return false;
@@ -257,9 +267,10 @@ impl Helper {
             .spawn(move || {
                 let running = self.running.fetch_add(1, SeqCst) + 1;
                 self.peak.fetch_max(running, SeqCst);
-                work();
+                let result = work();
                 self.running.fetch_sub(1, SeqCst);
                 self.busy.store(false, SeqCst);
+                publish(result);
             });
         if spawned.is_err() {
             self.busy.store(false, SeqCst);
@@ -293,8 +304,7 @@ impl PendingMark {
     ) -> Self {
         let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
         let done = std::sync::Arc::clone(&slot);
-        let started = helper.start(move || {
-            let mark = scan();
+        let started = helper.run(scan, move |mark| {
             *done
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(mark);
@@ -365,7 +375,7 @@ pub fn read_since(folder: &Path, mark: &Mark) -> DriverLog {
     let from = start.max(len.saturating_sub(MOST_READ));
     // From inside a line (the end of the file was mid-line at the mark, or
     // the read is cut to its end): the rest of that line is not a line.
-    let read = match read_from(&file, from.saturating_sub(1)) {
+    let read = match read_from(&file, from.saturating_sub(1), len) {
         Ok(bytes) if from == 0 => parse(&whole_lines(&String::from_utf8_lossy(&bytes), false)),
         Ok(bytes) => {
             let mid_line = bytes.first() != Some(&b'\n');
@@ -387,12 +397,15 @@ pub fn read_since(folder: &Path, mark: &Mark) -> DriverLog {
     }
 }
 
-fn read_from(file: &Path, from: u64) -> std::io::Result<Vec<u8>> {
+fn read_from(file: &Path, from: u64, end: u64) -> std::io::Result<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(file)?;
     file.seek(SeekFrom::Start(from))?;
     let mut bytes = Vec::new();
-    file.take(MOST_READ + 1).read_to_end(&mut bytes)?;
+    // Opening a log on a slow volume can take longer than a whole start.
+    // Never attribute lines appended after the scan to this attempt.
+    file.take(end.saturating_sub(from).min(MOST_READ + 1))
+        .read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -781,6 +794,48 @@ mod tests {
         assert_eq!(log.adapter, Step::Ok, "the end, the last start");
         assert_eq!(log.read, "found");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_read_ends_at_the_length_seen_before_a_later_enable_appends() {
+        use std::io::Write;
+        let dir = temp_folder("vdd-driver-log-append");
+        let file = dir.join("log_2026-12-03.txt");
+        std::fs::write(&file, crlf(WORKED)).unwrap();
+        let (_, end, _) = newest(&dir).unwrap();
+        let mut writer = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap();
+        writer
+            .write_all(
+                b"[INFO] Driver Starting\r\n[ERROR] Failed to initialize adapter. Status: -1\r\n",
+            )
+            .unwrap();
+        drop(writer);
+        let bytes = read_from(&file, 0, end).unwrap();
+        assert_eq!(
+            parse(std::str::from_utf8(&bytes).unwrap()).adapter,
+            Step::Ok
+        );
+        assert_eq!(bytes.len() as u64, end);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn publishing_a_completed_scan_cannot_block_its_read() {
+        let helper: &'static Helper = Box::leak(Box::new(Helper::new()));
+        let (sent, received) = std::sync::mpsc::channel();
+        assert!(helper.run(
+            || (),
+            move |()| {
+                sent.send(helper.start(|| {})).unwrap();
+            }
+        ));
+        assert!(received
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap());
+        assert_eq!(helper.peak(), 1);
     }
 
     /// A mark that stalls never holds up its caller, its read reports
