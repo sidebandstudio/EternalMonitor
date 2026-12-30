@@ -13,7 +13,7 @@ use eternal_wire::v2::control::InputEvent;
 use super::display::DisplayBounds;
 use super::{MacInjector, MacInput, MacTarget};
 use crate::input::injector::Sink;
-use crate::input::neutral::resolve_intents;
+use crate::input::neutral::{resolve_intents, right_click, NormPoint};
 use crate::input::{CaptureGeometry, EventDeduper, KIND_PENCIL};
 
 /// The display whose picture the client sees, by `CGDirectDisplayID`. The
@@ -111,6 +111,13 @@ impl<I: MacInjector> Sink for MacSink<I> {
             Instant::now(),
             &mut self.injector,
         );
+    }
+
+    fn right_click(&mut self, _: u32, at: NormPoint, output: CaptureGeometry) {
+        let target = self.target(output);
+        let now = Instant::now();
+        self.input
+            .deliver(&right_click(at), target, false, now, &mut self.injector);
     }
 
     fn reset(&mut self) {
@@ -287,6 +294,31 @@ mod tests {
             matches!(main[..], [MacEvent::MouseMoved { at, .. }] if at.x > 1279.0 && at.x < 1281.0),
             "{main:?}"
         );
+    }
+
+    #[test]
+    fn a_right_click_is_pressed_and_let_go_where_the_tip_was() {
+        let at = NormPoint { x: 32_768, y: 0 };
+        let mut f = Fixture::on(SECOND);
+        f.sink.right_click(1, at, PICTURE);
+        let events = f.out.take();
+        let place = match events[..] {
+            [MacEvent::MouseMoved { .. }, MacEvent::MouseDown {
+                button: Button::Right,
+                at: down,
+                ..
+            }, MacEvent::MouseUp {
+                button: Button::Right,
+                at: up,
+                ..
+            }] if down == up => down,
+            _ => panic!("{events:?}"),
+        };
+        assert!((place.x - 3200.0).abs() < 1.0 && place.y < 1.0, "{place:?}");
+        assert!(!f.sink.tick_needed(), "nothing is held");
+        *f.out.blocked.lock() = Some(InputBlocked::ScreenLocked);
+        f.sink.right_click(1, at, PICTURE);
+        assert!(f.out.take().is_empty());
     }
 
     #[test]

@@ -8,10 +8,11 @@
 use std::path::{Path, PathBuf};
 
 use eternal_wire::name;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use tracing::warn;
 
+use super::pencil::{self, Ring};
 use super::source::{Do, Form, SYMBOLS};
 use super::Rearranged;
 
@@ -37,6 +38,18 @@ pub struct Button {
     pub what: Do,
     #[serde(flatten)]
     rest: Map<String, Value>,
+}
+
+impl Button {
+    pub(super) fn new(id: u32, what: Do) -> Self {
+        Self {
+            id,
+            name: None,
+            picture: None,
+            what,
+            rest: Map::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -74,8 +87,22 @@ pub(crate) struct Book {
     /// press meant for a button that is gone reaches no other.
     next: u32,
     pub pages: Vec<Page>,
+    /// The Pencil's menu. None until [`Self::with_ring`], and to an earlier
+    /// version it is one of the things it doesn't know.
+    #[serde(
+        rename = "pencil",
+        default,
+        deserialize_with = "ring",
+        skip_serializing_if = "Option::is_none"
+    )]
+    ring: Option<Ring>,
     #[serde(flatten)]
     rest: Map<String, Value>,
+}
+
+/// What can't be read as a ring costs nobody the pages beside it.
+fn ring<'de, D: Deserializer<'de>>(saved: D) -> Result<Option<Ring>, D::Error> {
+    Value::deserialize(saved).map(Ring::read)
 }
 
 /// One change to the pages, whoever makes it.
@@ -188,6 +215,10 @@ pub enum Refused {
     LastPage,
     NothingToUndo,
     UnknownPicture,
+    /// The Pencil's menu has as many actions as it can.
+    RingFull,
+    /// It has as few.
+    RingSmallest,
 }
 
 impl Book {
@@ -196,6 +227,7 @@ impl Book {
             version: VERSION,
             next: 1,
             pages: Vec::new(),
+            ring: None,
             rest: Map::new(),
         };
         // It is empty, so there is room.
@@ -208,15 +240,42 @@ impl Book {
         self.next - 1
     }
 
-    /// Takes the pages of `before` back. The numbers go on from here.
-    pub fn go_back(&mut self, before: Self) {
-        let next = self.next;
-        *self = before;
-        self.next = next;
+    /// With the first actions in the Pencil's menu, if it has none yet.
+    pub fn with_ring(mut self) -> Self {
+        if self.ring.is_none() {
+            self.ring = Some(Ring::new(|| self.number()));
+        }
+        self
     }
 
+    pub fn change_ring(&mut self, change: pencil::Change) -> Result<(), Refused> {
+        let mut ring = self.ring.take().ok_or(Refused::Gone)?;
+        let done = ring.change(change, || self.number());
+        self.ring = Some(ring);
+        done
+    }
+
+    /// The actions of the Pencil's menu, clockwise from the top.
+    pub fn places(&self) -> impl Iterator<Item = &Button> {
+        self.ring.iter().flat_map(|ring| &ring.places)
+    }
+
+    /// Takes the pages of `before` back. The numbers go on from here, and
+    /// the Pencil's menu stays as it is.
+    pub fn go_back(&mut self, before: Self) {
+        let (next, ring) = (self.next, self.ring.take());
+        *self = before;
+        (self.next, self.ring) = (next, ring);
+    }
+
+    /// Those on the pages.
     pub fn buttons(&self) -> impl Iterator<Item = &Button> {
         self.pages.iter().flat_map(|page| &page.buttons)
+    }
+
+    /// Those on the pages and in the Pencil's menu.
+    pub fn all(&self) -> impl Iterator<Item = &Button> {
+        self.buttons().chain(self.places())
     }
 
     pub fn button(&self, id: u32) -> Option<&Button> {
@@ -339,13 +398,7 @@ impl Book {
 
     fn add(&mut self, page: u32, at: usize, what: Do) -> Result<(), Refused> {
         let mut after = self.clone();
-        let button = Button {
-            id: after.number(),
-            name: None,
-            picture: None,
-            what,
-            rest: Map::new(),
-        };
+        let button = Button::new(after.number(), what);
         after.put(page, at, button)?;
         *self = after;
         Ok(())
@@ -694,6 +747,47 @@ mod tests {
         expected["pages"][0]["buttons"][0]["name"] = json!("Lamp");
         assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), expected);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Neither the menu nor the pages go back with a change to the other.
+    #[test]
+    fn the_pencils_menu_lies_beside_the_pages() {
+        let mut book = Book::new(vec![program("a")]).with_ring();
+        let ids = |book: &Book| book.places().map(|place| place.id).collect::<Vec<_>>();
+        let first = ids(&book);
+        assert_eq!(first.len(), 6);
+        assert_eq!(book.all().count(), 7);
+        let before = book.clone();
+        let button = book.pages[0].buttons[0].id;
+        assert_eq!(
+            book.change(Change::Remove { button: first[0] }),
+            Err(Refused::Gone)
+        );
+        book.change(Change::Remove { button }).unwrap();
+        let place = first[0];
+        book.change_ring(pencil::Change::Remove { place }).unwrap();
+        book.go_back(before);
+        assert!(book.button(button).is_some());
+        assert_eq!(ids(&book), first[1..]);
+        assert_eq!(book.clone().with_ring(), book);
+    }
+
+    #[test]
+    fn the_pencils_menu_is_saved_with_what_this_version_does_not_know() {
+        let place = |id: u32| json!({ "id": id, "do": { "by": "pencil", "what": "undo" } });
+        let mut saved = json!({
+            "version": 1, "next": 9, "pages": [{ "id": 1, "buttons": [] }],
+            "pencil": { "turned": 15, "places": [place(2), place(3), place(4), place(5)] },
+        });
+        let book: Book = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(book.places().count(), 4);
+        assert_eq!(serde_json::to_value(&book).unwrap(), saved);
+        for damaged in [json!(7), json!({ "places": [place(2)] }), json!({})] {
+            saved["pencil"] = damaged;
+            let book: Book = serde_json::from_value(saved.clone()).unwrap();
+            assert_eq!(book.pages.len(), 1);
+            assert_eq!(book.with_ring().places().count(), 6);
+        }
     }
 
     #[test]

@@ -2009,6 +2009,16 @@ impl Session {
             .map(|session| session.session_id)
     }
 
+    /// Whether that device may control this computer as well. One that shows
+    /// nothing but its buttons never does.
+    pub(crate) fn deck_controls(&self) -> bool {
+        self.active.as_ref().is_some_and(|session| {
+            session.has_deck()
+                && !session.info.only_deck()
+                && session.info.feature_caps & FEATURE_WANTS_INPUT != 0
+        })
+    }
+
     /// The device shows its buttons and no picture.
     pub fn only_deck(&self) -> bool {
         self.presence() == Presence::Buttons
@@ -6080,6 +6090,32 @@ mod tests {
             let heard = session.handle_control(peer, ack.session_id, said, &config, now);
             assert_eq!(heard.talk.is_some(), has, "{case}");
         }
+    }
+
+    /// The Pencil's menu presses keys, so the owner of the device has to have
+    /// said that it may control this computer.
+    #[test]
+    fn only_a_paired_device_that_controls_the_computer_has_a_pencils_menu() {
+        let now = Instant::now();
+        let peer = addr([192, 0, 2, 1], 50000);
+        let both = FEATURE_DECK | FEATURE_WANTS_INPUT;
+        for (token, asks, controls) in [
+            ([7; 16], both, true),
+            ([7; 16], both | FEATURE_TABLET, true),
+            ([7; 16], FEATURE_DECK, false),
+            ([7; 16], FEATURE_WANTS_INPUT, false),
+            ([7; 16], both | FEATURE_ONLY_DECK, false),
+            ([0; 16], both, false),
+        ] {
+            let config = pair_config(false);
+            let mut session = Session::new(10);
+            let mut hello = pair_hello(1);
+            hello.auth_token = token;
+            hello.feature_caps = asks;
+            pair_ack(&pair_send(&mut session, &config, peer, hello, now));
+            assert_eq!(session.deck_controls(), controls, "{token:?} {asks:#x}");
+        }
+        assert!(!Session::new(10).deck_controls());
     }
 
     /// Forgetting all devices takes the buttons away at once, also while

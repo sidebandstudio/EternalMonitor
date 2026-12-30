@@ -1105,6 +1105,23 @@ impl InputRelay {
         }
     }
 
+    /// The right mouse button, pressed and let go at `at` in `output`.
+    fn right_click(&mut self, session_id: u32, at: NormPoint, output: CaptureGeometry) {
+        // The Pencil hovers no more once its menu is open. If word of that was
+        // lost, it leaves now: Windows takes a pen before a mouse.
+        if self.held.pen.is_some() {
+            self.reset();
+        }
+        let screen = current_virtual_screen(output);
+        self.log_mapping(session_id, output, screen);
+        self.output = Some(output);
+        let injections: Vec<_> = neutral::right_click(at)
+            .into_iter()
+            .flat_map(|intent| windows_injections(intent, output, screen))
+            .collect();
+        self.inject(&injections);
+    }
+
     /// The Pencil's contact ends without a lift. If the tip is still where it
     /// came down, and nobody draws, it leaves nothing behind: no click, and no
     /// menu for a tip that rested. Otherwise false, and it ends where it is.
@@ -1589,6 +1606,42 @@ mod tests {
 
         // Nothing is held: dropping the relay releases nothing.
         drop(relay);
+        assert!(recorder::take().is_empty());
+    }
+
+    #[cfg(not(windows))]
+    /// Also when word that the Pencil stopped hovering was lost.
+    #[test]
+    fn a_right_click_comes_after_the_pencil_and_holds_nothing() {
+        let output = CaptureGeometry {
+            left: 0,
+            top: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let mut relay = InputRelay::default();
+        let mut hover = event(KIND_PENCIL, PHASE_MOVED, 100, 100);
+        (hover.input_ver, hover.buttons) = (2, 0);
+        relay.relay(1, &hover, output);
+        recorder::take();
+        relay.right_click(1, NormPoint { x: 0, y: 65_535 }, output);
+        let injected = recorder::take();
+        assert!(
+            matches!(
+                injected[..],
+                [
+                    Injection::Pen(PenSample {
+                        phase: PenPhase::Leave,
+                        ..
+                    }),
+                    Injection::MoveAbs { x, y },
+                    Injection::RightDown { x: down_x, y: down_y },
+                    Injection::RightUp { x: up_x, y: up_y },
+                ] if (x, y) == (down_x, down_y) && (x, y) == (up_x, up_y) && y > 65_000
+            ),
+            "{injected:?}"
+        );
+        relay.reset();
         assert!(recorder::take().is_empty());
     }
 
