@@ -88,14 +88,22 @@ stay off. The app does not install a driver or change your default devices.
    Open the controls at the top of the picture. Tap **Microphone**, then
    **Share this time** or **Share automatically with this PC**. Allow the
    system microphone request. Automatic sharing is off by default and applies
-   only to that paired PC.
+   only to that paired PC. It is saved only after recording starts successfully.
+   The camera has its own permission and Stop button.
 3. Select **Steam Streaming Microphone** in your call. Other apps with access
    to this input may hear you. Headphones help avoid echo.
 4. Tap **Microphone on · Stop** on the iPad to stop until the next connection.
    Choose **Turn off automatic sharing** to revoke that preference. On Windows,
    **Stop** pauses reception. Choose **Continue** and start sharing again on
    the iPad. If Windows shows **Unavailable**, close any other program writing
-   to the virtual device and check that the endpoint is enabled.
+   to the virtual device, check that both Steam endpoints are enabled, then
+   choose **Try again**. Confirm the DLL is the x64 WDM-KS build. If the
+   driver stops responding, restart the host after closing the other app.
+
+Leaving the app, losing the receiver or changing audio devices stops sharing.
+After a stop, a cable taking over from Wi-Fi or a change to Drawing mode
+cannot restart the microphone. If you chose automatic sharing, it can start
+again after you disconnect and connect to this PC again.
 
 The Windows host adjusts speech gain automatically and uses about 2 ms of
 lookahead to limit sudden peaks. It reads the Steam microphone's recording
@@ -133,6 +141,7 @@ You don't need code experience to help. Start with a typo in the docs, a transla
 <a href="https://github.com/Feycry"><img src=".github/contributors/feycry.webp" width="64" height="64" alt="Feycry" title="Feycry"></a>
 <a href="https://github.com/naman0r"><img src=".github/contributors/naman0r.webp" width="64" height="64" alt="Naman Rusia" title="Naman Rusia"></a>
 <a href="https://github.com/zhll6502-glitch"><img src=".github/contributors/zhll6502-glitch.webp" width="64" height="64" alt="zhll6502-glitch" title="zhll6502-glitch"></a>
+<a href="https://github.com/shijianover"><img src=".github/contributors/shijianover.webp" width="64" height="64" alt="shijianover" title="shijianover"></a>
 <a href="CONTRIBUTING.md"><img src=".github/contributors/you.svg" width="64" height="64" alt="You?" title="Join them"></a>
 <!-- contributors:end -->
 

@@ -363,22 +363,46 @@ from a compile or simulator pass.
 
 ## Microphone return path (experimental, Windows)
 
-Only a streaming v3 session advertising `FEATURE_MICROPHONE` (bit 15) with
-screen and camera rights can carry microphone data. Camera rights gate access
-to the private media channel. The iPad independently requires microphone
-permission and consent for the paired host identity. The host cannot turn
-capture on. A companion, deck-only or unsealed connection gets no offer.
+Only a streaming v3 session with screen and camera rights can carry microphone
+data. The camera right has always stood for pictures and sound of the device's
+own, so existing pairings need no new right. It only opens the way: the iPad
+independently requires microphone permission and consent for the paired host
+identity, and the host cannot turn capture on. A companion, deck-only, held or
+unsealed connection gets no offer.
 
 | Sealed type | Sender | Body |
 | --- | --- | --- |
 | 0x66 | Windows | Version 1 and availability bit, one byte each, refreshed about once a second |
-| 0x67 | iPad | Little-endian u32 sequence and 441 mono signed little-endian i16 samples at 44.1 kHz |
+| 0x67 | iPad | Little-endian u32 frame count and 441 mono signed little-endian i16 samples at 44.1 kHz |
 | 0x68 | iPad | Version 1, one byte, ends the stream |
+| 0x69 | iPad | Version 1, one byte, says that the app can send a microphone |
 
-The iPad stops sending after three seconds without a valid offer. Going into
-the background, ending the screen session or stopping locally ends capture.
-Windows rejects stale sequences, bounds the queues and drops the output on
-inactivity even if the stop packet is lost. The worker opens only the Steam
-Streaming Microphone WDM-KS output. There is no speaker fallback, additional
-listener, pairing secret or audio file. The camera and microphone have no
-shared presentation clock or dedicated echo cancellation.
+The iPad repeats 0x69 once a second until the first offer, at most ten times in
+a session. It takes no HELLO2 feature bit, as those are used up. Windows offers
+nothing to a session that has not said it. Both sides drop types they do not know,
+so with an older peer nothing further is sent.
+
+UDP can deliver records out of order, so samples and stops are ordered by the
+counter of their sealed record, which also covers a hold. Whatever is older than
+the newest one heard is dropped: late samples do not restart a stopped stream,
+and a late stop does not end one shared since. The iPad orders offers the same way.
+
+The iPad stops sending after three seconds without a valid offer. A late
+renewal cannot revive an expired capture. Going into the background, ending the
+screen session or stopping locally ends capture. A new automatic choice is
+persisted only after permission and engine startup succeed. Stop survives a
+transport handover and settings renegotiation. A deliberate disconnect allows
+the next connection to use the saved preference. The live microphone control
+shares the camera's top window so neither consent dialog hides the other Stop.
+Windows bounds the queues and drops the output on inactivity even if the stop
+packet is lost. It offers to take audio only after a thread of its own has loaded
+the optional PortAudio runtime and found the Steam Streaming Microphone, as a
+WDM-KS output and as an active recording device. A failed check is repeated every
+30 seconds and at once with Try again. One that takes over ten seconds counts as
+failed. The worker opens only that WDM-KS output. Each share has its own stop
+flag, checked by the output callback independently of the worker. The receiver
+reports live only when callbacks pull audio and withdraws its offer if output
+stalls for three seconds. A blocked driver never causes a second output worker
+to start. There is no speaker fallback,
+additional listener, pairing secret or audio file. The camera and microphone have
+no shared presentation clock or dedicated echo cancellation.

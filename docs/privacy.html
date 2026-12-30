@@ -210,8 +210,15 @@
       <article class="post" id="camera" aria-labelledby="camera-title">
         <h2 id="camera-title">Your iPad or iPhone as a camera</h2>
         <p>With version 0.4 or later, programs on a Windows 11 PC, such as Zoom, can use the camera of your iPad or iPhone. Your device asks you each time. The camera stays off until you choose <strong>Front</strong> or <strong>Back</strong>. It turns off when you tap <strong>Stop</strong>, leave the app or lose the connection, and when the program no longer uses it.</p>
-        <p>The pictures go over the private connection to your PC, and there to the program. No sound is sent. EternalMonitor doesn't save the pictures and doesn't send them to us. What the program does with them, such as showing them in your call, is up to that program.</p>
+        <p>The pictures go over the private connection to your PC, and there to the program. Turning on the camera does not turn on a microphone. EternalMonitor doesn't save the pictures and doesn't send them to us. What the program does with them, such as showing them in your call, is up to that program.</p>
         <p>To switch this off, open <strong>Settings</strong> in the app on your iPad or iPhone and turn off <strong>Camera for video calls</strong>.</p>
+      </article>
+
+      <article class="post" id="microphone" aria-labelledby="microphone-title">
+        <h2 id="microphone-title">Sharing your microphone in experimental Windows builds</h2>
+        <p>Microphone sharing is off by default. In a private screen session, you can choose <strong>Share this time</strong> or <strong>Share automatically with this PC</strong> on your iPad or iPhone. Both require microphone access on your device. Only after capture starts successfully does the app save an automatic choice on your device for that paired PC. It can then start sharing on a later connection without asking again.</p>
+        <p>Audio goes directly to the Steam Streaming Microphone input on your PC. Any app with access to that input may hear you, even when the camera is off. EternalMonitor does not save the audio or send it to us. Other apps may record it.</p>
+        <p>Tap <strong>Microphone on · Stop</strong> to end sharing for this connection. Leaving the app or losing the receiver also stops capture. To remove a saved choice, open the screen controls and choose <strong>Microphone</strong> and <strong>Turn off automatic sharing</strong>, or forget the paired PC.</p>
       </article>
 
       <article class="post" id="not-sent" aria-labelledby="not-sent-title">
