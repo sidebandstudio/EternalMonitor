@@ -68,6 +68,13 @@ fn hardware_encoders_open_at() {
             (2048, 2732),
             (2064, 2752),
             (2160, 3840),
+            // Smaller candidates for tall portrait and ultrawide displays.
+            // Measure these even on cards that take the full picture.
+            (1296, 2304),
+            (1600, 2304),
+            (4096, 1152),
+            (1152, 4096),
+            (1216, 4320),
             (4096, 4096),
             (4098, 1440),
             (5120, 1440),
