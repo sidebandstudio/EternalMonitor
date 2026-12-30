@@ -1,13 +1,82 @@
 //! The rules of `ETERNAL_E2E_VIRTUAL_ONLY=1` (see `super::e2e_virtual_only`):
 //! which display a test build may duplicate, and whether it is still that
-//! display before a frame goes out. Windows is read in the parent module;
-//! these rules are pure, so they are tested on any machine.
+//! display before a frame goes out. A managed second screen is bound by the
+//! same rules in every build, rechecked less often ([`Recheck`]). Windows is
+//! read in the parent module; these rules are pure, so they are tested on
+//! any machine.
 //!
 //! The display is named by what Windows' display configuration says of
 //! it, not by a GDI name saved earlier: a name read before Windows renumbered
 //! the screens can belong to the PC's own monitor by the time it is opened.
 
 use std::fmt;
+use std::time::Duration;
+
+/// How long a second screen's capture goes on without reading the display
+/// configuration while nothing says it changed.
+pub(super) const RECHECK_EVERY: Duration = Duration::from_secs(1);
+
+/// How closely capture watches the display it bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Recheck {
+    /// `ETERNAL_E2E_VIRTUAL_ONLY`: everything, before the open and every
+    /// frame and resend; a factory no longer current is refused.
+    Always,
+    /// A managed second screen: everything at each [`Moment`] but a frame,
+    /// and before a frame once the factory is no longer current (it is then
+    /// replaced) or [`RECHECK_EVERY`] has passed; else only the factory.
+    WhenStale,
+}
+
+/// When capture checks the bound display.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Moment {
+    /// Choosing the output, and just before its duplication is created.
+    BeforeOpen,
+    /// A duplication was just created, first or again after ACCESS_LOST.
+    Handoff,
+    /// A frame or resend is about to go out.
+    Frame,
+}
+
+/// Whether a check reads the configuration and the output afresh.
+/// `since_checked`: since the last check that read them and passed.
+pub(super) fn must_recheck(
+    recheck: Recheck,
+    moment: Moment,
+    factory_current: bool,
+    since_checked: Option<Duration>,
+) -> bool {
+    match (recheck, moment) {
+        (Recheck::Always, _) => true,
+        (Recheck::WhenStale, Moment::BeforeOpen | Moment::Handoff) => true,
+        (Recheck::WhenStale, Moment::Frame) => {
+            !factory_current || since_checked.is_none_or(|since| since >= RECHECK_EVERY)
+        }
+    }
+}
+
+/// What capture does once a check refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum After {
+    /// End the loop and open the display afresh at once.
+    Reopen,
+    /// Wait as for a display change, then open it afresh.
+    Retry,
+}
+
+pub(super) fn after(recheck: Recheck, moment: Moment, refusal: &Refusal) -> After {
+    match recheck {
+        // Creating the D3D device can invalidate a factory while Windows
+        // finishes a display change: enumerate again at once.
+        Recheck::Always if *refusal == Refusal::StaleFactory => After::Reopen,
+        Recheck::Always => After::Retry,
+        // An open display that changed is found again from scratch; one
+        // that can't be found yet is waited for.
+        Recheck::WhenStale if moment == Moment::BeforeOpen => After::Retry,
+        Recheck::WhenStale => After::Reopen,
+    }
+}
 
 /// A source's place on the desktop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -512,6 +581,191 @@ mod tests {
         assert_eq!(
             still_bound(&bound, VDD_ADAPTER, true, Some(&cloned), Some(opened)),
             Err(Refusal::Cloned)
+        );
+    }
+
+    /// Production's open: the second screen's name as reconciled, the
+    /// configuration, and what DXGI lists now. Some index only for the
+    /// virtual display's own output.
+    fn open(target: &str, paths: &[Path], outputs: &[Output]) -> Result<usize, Refusal> {
+        let display = sole_virtual(Some(paths))?;
+        reconciled(Some(target), &display)?;
+        bind(&display, outputs)
+    }
+
+    #[test]
+    fn a_second_screen_never_opens_a_renamed_monitor_or_the_primary_in_its_place() {
+        let paths = layout();
+        let pc = output(&paths[0]);
+        // As listed: the virtual display, rendered on the PC's GPU (mainpc).
+        let vdd = Output {
+            adapter: PHYSICAL_GPU,
+            ..output(&paths[1])
+        };
+        assert_eq!(open(r"\\.\DISPLAY2", &paths, &[pc, vdd]), Ok(1));
+        // Its name gone from the listing: a lookup by name fell back to the
+        // primary here; nothing is opened.
+        assert_eq!(
+            open(r"\\.\DISPLAY2", &paths, &[pc]),
+            Err(Refusal::NotListed)
+        );
+        // Windows gave the name to the PC's monitor between the reconcile
+        // and the listing: the listed output under that name is the panel.
+        let renamed = Output {
+            name: r"\\.\DISPLAY2",
+            ..pc
+        };
+        let moved = Output {
+            name: r"\\.\DISPLAY3",
+            ..vdd
+        };
+        assert_eq!(
+            open(r"\\.\DISPLAY2", &paths, &[renamed, moved]),
+            Err(Refusal::Mismatched)
+        );
+        // ... and the configuration says so too: the name is not the
+        // virtual display's any more.
+        let renumbered = vec![
+            physical(r"\\.\DISPLAY2", 0, rect(0, 0, 2560, 1440)),
+            virtual_display(r"\\.\DISPLAY3", rect(2560, 0, 2420, 1668)),
+        ];
+        assert_eq!(
+            open(r"\\.\DISPLAY2", &renumbered, &[renamed, moved]),
+            Err(Refusal::NotReconciled)
+        );
+        // The panel at the virtual display's place, under its name and
+        // interface but on its own render GPU's output, is still not it
+        // when its monitor interface is the panel's.
+        let impostor = Output {
+            interface: Some(&paths[0].interface),
+            ..vdd
+        };
+        assert_eq!(
+            open(r"\\.\DISPLAY2", &paths, &[pc, impostor]),
+            Err(Refusal::Mismatched)
+        );
+    }
+
+    #[test]
+    fn a_second_screen_reads_the_configuration_only_when_something_may_have_changed() {
+        use Moment::{BeforeOpen, Frame, Handoff};
+        let recent = Some(RECHECK_EVERY / 4);
+        // Every handoff, even with a current factory and a recent check.
+        for moment in [BeforeOpen, Handoff] {
+            assert!(must_recheck(Recheck::WhenStale, moment, true, recent));
+        }
+        // A frame: only once the factory is stale, never checked, or late.
+        assert!(!must_recheck(Recheck::WhenStale, Frame, true, recent));
+        assert!(!must_recheck(
+            Recheck::WhenStale,
+            Frame,
+            true,
+            Some(Duration::ZERO)
+        ));
+        assert!(must_recheck(Recheck::WhenStale, Frame, false, recent));
+        assert!(must_recheck(Recheck::WhenStale, Frame, true, None));
+        assert!(must_recheck(
+            Recheck::WhenStale,
+            Frame,
+            true,
+            Some(RECHECK_EVERY)
+        ));
+        // The test build reads everything, every time.
+        for moment in [BeforeOpen, Handoff, Frame] {
+            for current in [true, false] {
+                for since in [None, Some(Duration::ZERO), recent] {
+                    assert!(must_recheck(Recheck::Always, moment, current, since));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_second_screen_waits_before_it_opens_and_reopens_once_open() {
+        use Moment::{BeforeOpen, Frame, Handoff};
+        let every = [
+            Refusal::Unreadable,
+            Refusal::NoVirtual,
+            Refusal::SeveralVirtual(2),
+            Refusal::Incomplete,
+            Refusal::Primary,
+            Refusal::Cloned,
+            Refusal::Overlapped,
+            Refusal::NotReconciled,
+            Refusal::NotListed,
+            Refusal::ListedTwice,
+            Refusal::Mismatched,
+            Refusal::Changed,
+            Refusal::StaleFactory,
+        ];
+        for refusal in &every {
+            assert_eq!(after(Recheck::WhenStale, BeforeOpen, refusal), After::Retry);
+            for moment in [Handoff, Frame] {
+                assert_eq!(after(Recheck::WhenStale, moment, refusal), After::Reopen);
+            }
+            // The test build keeps its own rule at every moment.
+            let expected = if *refusal == Refusal::StaleFactory {
+                After::Reopen
+            } else {
+                After::Retry
+            };
+            for moment in [BeforeOpen, Handoff, Frame] {
+                assert_eq!(after(Recheck::Always, moment, refusal), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn a_second_screen_rechecked_after_access_lost_is_refused_once_its_name_moved() {
+        // mainpc: the display configuration names the driver's adapter, DXGI
+        // the GPU rendering it.
+        let paths = layout();
+        let bound = sole_virtual(Some(&paths)).unwrap();
+        let opened = Output {
+            adapter: PHYSICAL_GPU,
+            ..output(&paths[1])
+        };
+        // A handoff replaces a stale factory before it rechecks: the same
+        // layout passes on the fresh one.
+        assert_eq!(
+            still_bound(&bound, PHYSICAL_GPU, true, Some(&paths), Some(opened)),
+            Ok(())
+        );
+        // The PC's monitor now has the name, and the old output's monitor
+        // is the panel's: the re-created duplication is never used.
+        let renumbered = vec![
+            physical(r"\\.\DISPLAY2", 0, rect(0, 0, 2560, 1440)),
+            virtual_display(r"\\.\DISPLAY1", rect(2560, 0, 2420, 1668)),
+        ];
+        assert_eq!(
+            still_bound(&bound, PHYSICAL_GPU, true, Some(&renumbered), Some(opened)),
+            Err(Refusal::Changed)
+        );
+        let panel = Output {
+            interface: Some(&paths[0].interface),
+            ..opened
+        };
+        assert_eq!(
+            still_bound(&bound, PHYSICAL_GPU, true, Some(&paths), Some(panel)),
+            Err(Refusal::Changed)
+        );
+        // Off the desktop, or its monitor no longer readable.
+        assert_eq!(
+            still_bound(&bound, PHYSICAL_GPU, true, Some(&paths), None),
+            Err(Refusal::Changed)
+        );
+        let unreadable = Output {
+            interface: None,
+            ..opened
+        };
+        assert_eq!(
+            still_bound(&bound, PHYSICAL_GPU, true, Some(&paths), Some(unreadable)),
+            Err(Refusal::Changed)
+        );
+        // The virtual display gone: nothing to capture in its place.
+        assert_eq!(
+            still_bound(&bound, PHYSICAL_GPU, true, Some(&paths[..1]), Some(opened)),
+            Err(Refusal::NoVirtual)
         );
     }
 
