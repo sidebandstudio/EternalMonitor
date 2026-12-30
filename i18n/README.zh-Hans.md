@@ -73,6 +73,8 @@ scripts/setup.sh    # Mac or Linux
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # Windows
 ```
 
+用设置独立的 [EM Dev](../CONTRIBUTING.md#test-with-em-dev) 测试改动，也可以[不写代码就参与贡献](https://github.com/sidebandstudio/EternalMonitor/labels/no%20code%20needed)。
+
 Windows、macOS、iPad 应用、测试和环境变量的说明，请看[构建指南](https://eternalmonitor.dev/docs/build/)。想了解它的工作原理，请看 [ARCHITECTURE.md](../ARCHITECTURE.md)。
 
 ## 一起参与

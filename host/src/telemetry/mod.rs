@@ -67,6 +67,9 @@ fn default_enabled() -> bool {
 }
 impl Config {
     fn load() -> Option<Self> {
+        if crate::build_identity::DEVELOPER {
+            return None;
+        }
         let path = crate::settings::app_data_dir()?.join("diagnostics-upload.json");
         let mut config: Self =
             fs::read(&path)

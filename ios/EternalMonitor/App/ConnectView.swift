@@ -464,6 +464,17 @@ struct ConnectView: View {
                     }
                 }
             }
+            if Distribution.isDeveloper {
+                Text(verbatim: "DEV")
+                    .font(.app(13, .monoMedium, relativeTo: .caption))
+                    .tracking(1)
+                    .foregroundStyle(Theme.onAccent)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Color(hex: 0x54CFFF), in: RoundedRectangle(cornerRadius: 5))
+                    .accessibilityLabel(Text(verbatim: "EM Dev"))
+                    .accessibilityIdentifier("connect.dev")
+            }
             Spacer()
             if [.looking, .pcs, .none, .blocked, .trouble].contains(screen) {
                 CornerButton(symbol: "gearshape", label: L("Settings"), id: "settings.button") {
