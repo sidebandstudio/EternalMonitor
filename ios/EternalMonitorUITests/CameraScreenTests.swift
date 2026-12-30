@@ -4,7 +4,8 @@ import XCTest
 final class CameraScreenTests: UITestCase {
     private func open(_ preview: String, _ arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES"] + arguments
+        // This suite checks the English labels, including the camera-off notice.
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-appLanguage", "en"] + arguments
         app.launchEnvironment["EM_UI_PREVIEW"] = preview
         launchCleanly(app)
         return app
