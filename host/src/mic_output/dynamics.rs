@@ -1,7 +1,8 @@
 //! Mono speech at 44.1 kHz. The capture endpoint applies its own gain
 //! *after* the WDM-KS sink. Estimate the level there, without changing the
 //! system volume or turning up a device the listener has turned down.
-use super::SAMPLES;
+use super::{MAX_AGE, SAMPLES};
+use std::time::Instant;
 
 const AHEAD: usize = 88; // 2 ms at 44.1 kHz
 const CEILING: f32 = 0.794_328; // -2 dBFS sample peak
@@ -14,6 +15,7 @@ pub(super) struct Dynamics {
     gain: f32,
     idle: u32,
     delayed: [f32; AHEAD],
+    last: Option<Instant>,
     limiter: f32,
 }
 
@@ -24,6 +26,7 @@ impl Dynamics {
             gain: 1.0,
             idle: 0,
             delayed: [0.0; AHEAD],
+            last: None,
             limiter: 1.0,
         }
     }
@@ -34,7 +37,19 @@ impl Dynamics {
         self.endpoint = 10.0_f32.powf(db.clamp(0.0, MAX_STEAM_DB) / 20.0);
     }
 
-    pub(super) fn process(&mut self, frame: &mut [f32; SAMPLES]) {
+    pub(super) fn process_at(&mut self, frame: &mut [f32; SAMPLES], received: Instant) {
+        // A stall also invalidates the two milliseconds held for the limiter.
+        if self
+            .last
+            .replace(received)
+            .is_some_and(|last| received.duration_since(last) > MAX_AGE)
+        {
+            self.delayed.fill(0.0);
+        }
+        self.process(frame);
+    }
+
+    fn process(&mut self, frame: &mut [f32; SAMPLES]) {
         let power = frame.iter().map(|s| s * s).sum::<f32>() / SAMPLES as f32;
         let rms = power.sqrt() * self.endpoint;
         let previous = self.gain;
@@ -115,6 +130,16 @@ mod tests {
         let mut silence = [0.0; SAMPLES];
         d.process(&mut silence);
         assert_eq!(silence, [0.0; SAMPLES]);
+    }
+
+    #[test]
+    fn a_gap_also_expires_the_limiter_lookahead() {
+        let mut d = Dynamics::new();
+        let start = Instant::now();
+        d.process_at(&mut [0.5; SAMPLES], start);
+        let mut silence = [0.; SAMPLES];
+        d.process_at(&mut silence, start + MAX_AGE * 2);
+        assert_eq!(silence, [0.; SAMPLES]);
     }
 
     #[test]

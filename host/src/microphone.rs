@@ -9,8 +9,11 @@ use std::time::{Duration, Instant};
 use eternal_wire::microphone::{self as wire, Message};
 use parking_lot::{Condvar, Mutex};
 
+#[cfg(windows)]
 use crate::control::SharedControl;
-use crate::mic_output::{CheckResult, MicOutput, OutputGate, Problem};
+use crate::mic_output::{CheckResult, OutputGate, Problem};
+#[cfg(windows)]
+use crate::mic_output::{MicOutput, MAX_AGE};
 
 /// A check that takes longer counts as failed until its driver answers.
 const OUTPUT_LIMIT: Duration = Duration::from_secs(3);
@@ -44,6 +47,7 @@ struct State {
     /// The last one that could, also during a hold.
     known: Option<u32>,
     /// The session whose device said that it can send a microphone.
+    #[cfg(windows)]
     capable: Option<u32>,
     endpoint: Endpoint,
     checked: Option<Instant>,
@@ -229,6 +233,7 @@ impl State {
 /// Polled on the transport's liveness tick. No offer to an unsealed,
 /// buttons-only or held session, or to a device that didn't say it can send a
 /// microphone. Camera rights alone never start capture.
+#[cfg(windows)]
 pub(crate) fn follow(shared: &SharedControl) {
     let id = {
         let session = shared.session.lock();
@@ -296,7 +301,10 @@ impl Receiver {
         s.last_offer = None;
         self.wake.notify_one();
     }
+}
 
+#[cfg(windows)]
+impl Receiver {
     /// Looks for the virtual microphone, on a thread of its own.
     fn check(self: &Arc<Self>) {
         let receiver = self.clone();
@@ -378,7 +386,7 @@ impl Receiver {
                 self.wake.wait_for(&mut s, Duration::from_millis(100));
                 continue;
             };
-            if at.elapsed() > Duration::from_millis(160) {
+            if at.elapsed() > MAX_AGE {
                 continue;
             }
             let Some((gate, _)) = &s.playback else {
@@ -391,10 +399,10 @@ impl Receiver {
                 if output.is_none() {
                     output = Some(MicOutput::open(gate)?);
                 }
-                if self.state.lock().epoch != epoch || at.elapsed() > Duration::from_millis(160) {
+                if self.state.lock().epoch != epoch || at.elapsed() > MAX_AGE {
                     return Ok(());
                 }
-                output.as_mut().unwrap().push(&pcm)
+                output.as_mut().unwrap().push(&pcm, at)
             })();
             let mut s = self.state.lock();
             s.in_driver = None;
