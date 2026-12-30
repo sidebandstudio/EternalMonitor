@@ -6,6 +6,7 @@
 //! picture gone before PipeWire hands it a buffer.
 use super::Graph;
 use crate::camera::{Program, SIZES};
+use crate::pipewire_loop::Entered;
 use eternal_wire::camera::feed::{Size, FRAMES_PER_SECOND, STALE_AFTER_MS};
 use parking_lot::Mutex;
 use pipewire as pw;
@@ -14,7 +15,6 @@ use pw::{
     core::{CoreRc, PW_ID_CORE},
     link::{Link, LinkListener, LinkState},
     loop_::Timeout,
-    main_loop::MainLoopRc,
     properties::properties,
     spa::{
         param::{
@@ -192,33 +192,6 @@ impl Source {
 impl Drop for Source {
     fn drop(&mut self) {
         self.stop();
-    }
-}
-
-/// PipeWire 1.0 can call back at once, on its own data thread, while nobody
-/// entered the loop. As capture's, the loop is entered from before the first
-/// object until after the last one is gone, including while the node ends.
-struct Entered(MainLoopRc);
-
-impl Entered {
-    fn new() -> Result<Self, Error> {
-        let main = MainLoopRc::new(None)?;
-        // SAFETY: Drop pairs this with leave, on this thread, also when
-        // making the node fails.
-        unsafe { main.loop_().enter() };
-        Ok(Self(main))
-    }
-
-    fn iterate(&self, timeout: Timeout) -> i32 {
-        // SAFETY: entered in new until Drop.
-        unsafe { self.0.loop_().iterate_unguarded(timeout) }
-    }
-}
-
-impl Drop for Entered {
-    fn drop(&mut self) {
-        // SAFETY: new entered this loop once, on this thread.
-        unsafe { self.0.loop_().leave() };
     }
 }
 

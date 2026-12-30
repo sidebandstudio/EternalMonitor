@@ -1,10 +1,10 @@
 use super::source::{buffers, chosen, encode, frame, header, offer, pod, Picture, Shared, Source};
 use super::*;
+use crate::pipewire_loop::tests::nodes;
 use eternal_wire::camera::feed::{Size, STALE_AFTER_MS};
 use pipewire as pw;
 use pw::{
     context::ContextRc,
-    core::{CoreRc, PW_ID_CORE},
     link::{Link, LinkListener, LinkState},
     loop_::Timeout,
     main_loop::MainLoopRc,
@@ -545,72 +545,6 @@ fn node(camera: &LinuxCamera) -> u32 {
         node.is_some()
     });
     node.unwrap()
-}
-
-/// Waits until PipeWire did everything asked of `core` before.
-fn roundtrip(main: &MainLoopRc, core: &CoreRc) {
-    let done = Rc::new(Cell::new(false));
-    let pending = core.sync(0).unwrap();
-    let _events = core
-        .add_listener_local()
-        .done({
-            let done = done.clone();
-            move |id, seq| done.set(done.get() || (id == PW_ID_CORE && seq == pending))
-        })
-        .register();
-    for _ in 0..250 {
-        if done.get() {
-            return;
-        }
-        // SAFETY: the caller entered the loop, on this thread.
-        unsafe {
-            main.loop_()
-                .iterate_unguarded(Timeout::Finite(Duration::from_millis(20)))
-        };
-    }
-    panic!("PipeWire didn't answer");
-}
-
-/// The nodes of this name, as another program sees them, once it removed
-/// `remove`.
-fn nodes(name: &str, remove: Option<u32>) -> Vec<u32> {
-    let main = MainLoopRc::new(None).unwrap();
-    // SAFETY: left below, on this thread, after everything else is gone.
-    unsafe { main.loop_().enter() };
-    let core = ContextRc::new(&main, None)
-        .unwrap()
-        .connect_rc(None)
-        .unwrap();
-    let registry = core.get_registry_rc().unwrap();
-    let found = Rc::new(RefCell::new(Vec::new()));
-    let events = registry
-        .add_listener_local()
-        .global({
-            let (found, name) = (found.clone(), name.to_owned());
-            move |global| {
-                let named = global.props.and_then(|p| p.get(*pw::keys::NODE_NAME));
-                if matches!(global.type_, ObjectType::Node) && named == Some(name.as_str()) {
-                    found.borrow_mut().push(global.id);
-                }
-            }
-        })
-        .global_remove({
-            let found = found.clone();
-            move |id| found.borrow_mut().retain(|&node| node != id)
-        })
-        .register();
-    roundtrip(&main, &core);
-    if let Some(node) = remove {
-        let _ = registry.destroy_global(node);
-        roundtrip(&main, &core);
-    }
-    let found = found.borrow().clone();
-    drop(events);
-    drop(registry);
-    drop(core);
-    // SAFETY: entered above, on this thread.
-    unsafe { main.loop_().leave() };
-    found
 }
 
 #[derive(Debug)]

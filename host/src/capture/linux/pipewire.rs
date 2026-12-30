@@ -3,6 +3,7 @@
 //! as well as the bitmap, leaving an arrow baked into every pen stroke.
 mod cursor;
 use super::{copy_rows, Error, Picture, Size};
+use crate::pipewire_loop::Entered;
 use crate::supervisor::Publisher;
 use cursor::Cursor;
 pub(super) use cursor::Sprite;
@@ -10,7 +11,6 @@ use pipewire as pw;
 use pw::{
     context::ContextRc,
     loop_::Timeout,
-    main_loop::MainLoopRc,
     properties::properties,
     spa::{
         param::{
@@ -24,7 +24,13 @@ use pw::{
     },
     stream::{Stream, StreamFlags, StreamListener, StreamRc, StreamState},
 };
-use std::{cell::RefCell, os::fd::OwnedFd, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    cell::RefCell,
+    os::fd::OwnedFd,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 fn encode(object: Object) -> Result<Vec<u8>, Error> {
     Ok(
@@ -117,7 +123,6 @@ struct State {
     rejected_turn: Option<(u32, u32)>,
     next: Option<Picture>,
     cursor: Cursor,
-    cursor_updates: u64,
     error: Option<String>,
 }
 
@@ -162,7 +167,6 @@ impl State {
                 let bytes =
                     unsafe { std::slice::from_raw_parts(meta.data.cast(), meta.size as usize) };
                 self.cursor.read(bytes);
-                self.cursor_updates = self.cursor_updates.wrapping_add(1);
             }
         }
         if buf.n_datas == 0 {
@@ -230,31 +234,41 @@ fn turned_picture((w, h, pixels): &Picture, wanted: Size) -> bool {
             .any(|&b| b != 0)
 }
 
-/// PipeWire 1.0 can invoke a callback immediately on the data thread if
-/// nobody has entered the main loop. Loop::iterate enters and leaves on
-/// every call, so it cannot protect the Rc and RefCell between polls.
-/// Own the loop continuously, including while the monitor is resized.
-struct CaptureLoop(MainLoopRc);
-
-impl CaptureLoop {
-    fn new() -> Result<Self, Error> {
-        let main = MainLoopRc::new(None)?;
-        // SAFETY: Drop pairs this with leave, including on setup errors.
-        // MainLoopRc keeps both calls and every iteration on this thread.
-        unsafe { main.loop_().enter() };
-        Ok(Self(main))
-    }
-
-    fn iterate(&self, timeout: Duration) -> i32 {
-        // SAFETY: the guard is entered until after the stream is dropped.
-        unsafe { self.0.loop_().iterate_unguarded(Timeout::Finite(timeout)) }
-    }
+/// Mutter 46 can negotiate a mode, then send nothing but cursor
+/// metadata on a static screen. Pausing and resuming the same stream
+/// asks it to repaint the view, without closing the portal or changing
+/// any monitor. Try once per missing picture, within the existing wait.
+#[derive(Default)]
+enum Redraw {
+    #[default]
+    Idle,
+    Waiting(Instant),
+    Pausing(Instant),
+    Requested,
 }
 
-impl Drop for CaptureLoop {
-    fn drop(&mut self) {
-        // SAFETY: new entered this loop once on the same thread.
-        unsafe { self.0.loop_().leave() };
+impl Redraw {
+    fn active(&mut self, now: Instant, streaming: bool, missing: bool) -> Option<bool> {
+        match self {
+            // Always resume our own pause, even if the picture arrived in
+            // the meantime. A Paused signal can arrive within 2 ms. Give
+            // Mutter a frame interval after the last cursor-only update
+            // or its rate limit can discard the repaint on resume.
+            Self::Pausing(at) => {
+                if now.duration_since(*at) >= Duration::from_millis(100) {
+                    *self = Self::Requested;
+                    return Some(true);
+                }
+            }
+            _ if !missing => *self = Self::Idle,
+            Self::Idle if streaming => *self = Self::Waiting(now),
+            Self::Waiting(at) if streaming && now.duration_since(*at) >= Duration::from_secs(1) => {
+                *self = Self::Pausing(now);
+                return Some(false);
+            }
+            _ => {}
+        }
+        None
     }
 }
 
@@ -262,7 +276,8 @@ pub(super) struct Reader {
     // Drop the listener before its stream and the stream before its loop.
     _listener: StreamListener<Rc<RefCell<State>>>,
     stream: StreamRc,
-    main: CaptureLoop,
+    main: Entered,
+    redraw: Option<RefCell<Redraw>>,
     state: Rc<RefCell<State>>,
 }
 
@@ -274,7 +289,7 @@ impl Reader {
         size: Option<Size>,
         fps: u32,
     ) -> Result<Self, Error> {
-        let main = CaptureLoop::new()?;
+        let main = Entered::new()?;
         let core = ContextRc::new(&main.0, None)?.connect_fd_rc(remote, None)?;
         let state = Rc::new(RefCell::new(State::default()));
         let stream = StreamRc::new(
@@ -316,6 +331,7 @@ impl Reader {
             _listener: listener,
             stream,
             main,
+            redraw: (size.is_some() && super::gnome()).then(RefCell::default),
             state,
         })
     }
@@ -365,19 +381,34 @@ impl Reader {
     }
 
     pub(super) fn iterate(&self, timeout: Duration) -> Result<(), Error> {
-        let result = self.main.iterate(timeout);
+        let result = self.main.iterate(Timeout::Finite(timeout));
         if result < 0 && result != -libc::EINTR {
             return Err(std::io::Error::from_raw_os_error(-result).into());
         }
-        self.check()
+        self.check()?;
+        if let Some(redraw) = &self.redraw {
+            let missing = {
+                let state = self.state.borrow();
+                let Rectangle { width, height } = state.format.size();
+                width != 0 && height != 0 && state.size != Some((width, height))
+            };
+            let running = matches!(self.stream.state(), StreamState::Streaming);
+            let action = redraw.borrow_mut().active(Instant::now(), running, missing);
+            if let Some(active) = action {
+                tracing::debug!(active, "Requesting a GNOME desktop redraw");
+                self.stream.set_active(active)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn settle_pointer(&self, current: impl Fn() -> bool) -> Result<(), Error> {
-        // If the pointer was already offscreen Mutter can send no update.
-        // Cap the initial wait, never delay input during an active session.
-        let initial = self.state.borrow().cursor_updates;
-        let until = std::time::Instant::now() + Duration::from_millis(120);
-        while self.state.borrow().cursor_updates == initial {
+        // The first update can precede the addition of the new EIS touch
+        // device. Mutter hides the cursor on hotplug, even if the first
+        // motion has already reached its destination. Let the setup events
+        // drain for the full initial window. Never delay an active session.
+        let until = Instant::now() + Duration::from_millis(120);
+        loop {
             if !current() {
                 return Err("Viewer left during input setup".into());
             }
@@ -426,6 +457,37 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_negotiated_mode_missing_its_first_picture_requests_a_redraw() {
+        let mut redraw = Redraw::default();
+        let now = Instant::now();
+        let later = now + Duration::from_secs(2);
+        assert_eq!(redraw.active(now, true, false), None);
+        assert_eq!(redraw.active(now, false, true), None);
+        assert_eq!(redraw.active(later, true, true), None);
+        let pause = later + Duration::from_secs(1);
+        assert_eq!(redraw.active(pause, true, true), Some(false));
+        assert_eq!(redraw.active(pause, true, true), None);
+        // Pixels that arrive while pausing must not strand the stream.
+        assert_eq!(redraw.active(pause, false, false), None);
+        assert_eq!(
+            redraw.active(pause + Duration::from_millis(100), false, false),
+            Some(true)
+        );
+        let next = pause + Duration::from_secs(4);
+        assert_eq!(redraw.active(next, true, true), None);
+        assert_eq!(redraw.active(next, true, false), None);
+        assert_eq!(redraw.active(next, true, true), None);
+        let again = next + Duration::from_secs(1);
+        assert_eq!(redraw.active(again, true, true), Some(false));
+        let deadline = again + Duration::from_millis(100);
+        assert_eq!(redraw.active(deadline, true, true), Some(true));
+        assert_eq!(
+            redraw.active(deadline + Duration::from_secs(3), true, true),
+            None
+        );
+    }
+
     #[test]
     fn a_rotated_frame_needs_pixels_in_the_new_orientation() {
         let size = Size {

@@ -51,6 +51,8 @@ pub mod network;
 pub mod pairing;
 pub mod picture;
 pub mod pipeline;
+#[cfg(target_os = "linux")]
+mod pipewire_loop;
 pub mod power;
 pub mod refresh_rates;
 pub mod relaunch;

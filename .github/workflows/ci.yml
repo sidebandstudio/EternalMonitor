@@ -170,6 +170,10 @@ jobs:
           gnome-shell --version
           scripts/linux-cargo.sh test --locked -p eternal-host --lib --no-run
           scripts/test-linux-wayland.sh --touch
+      - name: Reopen and resize a GNOME second screen and change its refresh rate
+        run: |
+          scripts/test-linux-wayland.sh
+          scripts/test-linux-wayland.sh --refresh
 
   rust-windows:
     name: Rust (windows, ${{ matrix.part }})
