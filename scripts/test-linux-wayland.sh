@@ -57,9 +57,15 @@ cleanup() {
         wait "$shell" || ended=$?
         if (( ended != 0 && ended != 143 )); then
             echo "GNOME Shell exited with status $ended" >&2
-            tail -40 "$HOME/shell.log" >&2
             result=1
         fi
+    fi
+    if (( result != 0 )); then
+        for log in shell backend portal pipewire wireplumber; do
+            [[ -r "$HOME/$log.log" ]] || continue
+            echo "Last messages from $log" >&2
+            tail -40 "$HOME/$log.log" >&2
+        done
     fi
     jobs -pr | xargs -r kill 2>/dev/null || true
     wait || true
@@ -68,6 +74,10 @@ cleanup() {
 trap cleanup EXIT
 gsettings set org.gnome.desktop.session idle-delay 'uint32 0'
 gsettings set org.gnome.desktop.interface toolkit-accessibility true
+# GNOME 50 places the headless pointer at (0, 0). Its Activities corner
+# can intercept the very first motion and open the overview. Turn off that
+# shortcut only in this test's disposable home and private session bus.
+gsettings set org.gnome.desktop.interface enable-hot-corners false
 pipewire >"$HOME/pipewire.log" 2>&1 &
 for i in {1..80}; do [[ -S "$XDG_RUNTIME_DIR/pipewire-0" ]] && break; sleep .1; done
 wireplumber >"$HOME/wireplumber.log" 2>&1 &
@@ -118,9 +128,16 @@ def approve():
     for app in at.Registry.getDesktop(0):
         if app is None or app.name != "xdg-desktop-portal-gnome" or app.get_process_id() != int(sys.argv[1]):
             continue
-        # AT-SPI 2.56 reports "button" for the older "push button" role.
-        items = {("push button" if n.getRoleName() == "button" else n.getRoleName(), n.name): n
-                 for n in children(app)}
+        # AT-SPI 2.56 renamed "push button". GNOME 50 uses a switch
+        # instead of a checkbox for the same remote interaction grant.
+        roles = {"button": "push button", "switch": "check box"}
+        items = {}
+        for node in children(app):
+            role = node.getRoleName()
+            # GTK 4.14 exposes mnemonic markers in "_Share" and
+            # "Allow Remote _Interaction" over AT-SPI.
+            label = (node.name or "").replace("_", "")
+            items[(roles.get(role, role), label)] = node
         # The first, keyboard-only request has no monitor chooser.
         if keyboard_pending:
             remote = items.get(("check box", "Allow Remote Interaction"))

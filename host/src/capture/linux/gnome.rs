@@ -33,15 +33,43 @@ type State = (u32, Vec<Monitor>, Vec<Group>, Properties);
 type ModeChoice = (String, String, Properties);
 type Placement = (i32, i32, f64, u32, bool, Vec<ModeChoice>);
 
-/// Mutter 48 reloads the virtual monitor when the PipeWire size changes,
-/// then queues a second configuration on its idle loop. Closing the grant
-/// between them can make Mutter rebuild a view for a retired CRTC. A frame
-/// at the new size only proves the first change. Observe both notifications
-/// without blocking capture, and keep the grant alive during an immediate quit.
+// Up through Mutter 49, updating crtc-mode also queued a second
+// configuration on the native backend's idle loop. Mutter 50 replaces
+// the mode list and reloads once. Keep the longer guard if the desktop
+// cannot identify itself. The ScreenCast API version is 4 on both.
+fn expected_changes(version: Option<&str>) -> u8 {
+    match version.and_then(|s| s.split('.').next()?.parse::<u32>().ok()) {
+        Some(50..) => 1,
+        _ => 2,
+    }
+}
+
+fn shell_version(bus: &gio::DBusConnection) -> Option<String> {
+    let result = bus
+        .call_sync(
+            Some("org.gnome.Shell"),
+            "/org/gnome/Shell",
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            Some(&("org.gnome.Shell", "ShellVersion").to_variant()),
+            None,
+            gio::DBusCallFlags::NO_AUTO_START,
+            500,
+            gio::Cancellable::NONE,
+        )
+        .ok()?;
+    result.get::<(Variant,)>()?.0.get::<String>()
+}
+
+/// Closing the grant during a queued configuration can make Mutter
+/// rebuild a view for a retired CRTC. A frame at the new size only proves
+/// the first change. Observe the whole update without blocking capture,
+/// and keep the grant alive during an immediate quit.
 pub(super) struct ModeChange {
     _subscription: gio::SignalSubscription,
     context: gio::glib::MainContext,
     changes: Rc<Cell<u8>>,
+    expected: u8,
     started: Instant,
     first_change: Cell<Option<Instant>>,
     previous: Option<Layout>,
@@ -50,6 +78,7 @@ pub(super) struct ModeChange {
 impl ModeChange {
     pub fn watch(panel: Option<&Display>) -> Result<Self, Error> {
         let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)?;
+        let expected = expected_changes(shell_version(&bus).as_deref());
         let context = gio::glib::MainContext::new();
         let changes = Rc::new(Cell::new(0u8));
         let count = changes.clone();
@@ -68,6 +97,7 @@ impl ModeChange {
             _subscription: subscription,
             context,
             changes,
+            expected,
             started: Instant::now(),
             first_change: Cell::new(None),
             previous: panel.map(|p| p.layout.clone()),
@@ -75,25 +105,22 @@ impl ModeChange {
     }
 
     pub fn finished(&self) -> bool {
-        while self.changes.get() < 2 && self.context.iteration(false) {}
+        while !self.confirmed() && self.context.iteration(false) {}
+        if self.confirmed() {
+            return true;
+        }
         // Negotiation can itself take several seconds with software
         // rendering. Bound the idle pass from its first notification.
-        match self.changes.get() {
-            0 => self.started.elapsed() >= MODE_CHANGE_LIMIT,
-            1 => match self.first_change.get() {
-                Some(first) => first.elapsed() >= MODE_CHANGE_LIMIT,
-                None => {
-                    self.first_change.set(Some(Instant::now()));
-                    false
-                }
-            },
-            _ => true,
+        if self.changes.get() == 0 {
+            return self.started.elapsed() >= MODE_CHANGE_LIMIT;
         }
+        let first = self.first_change.get().unwrap_or_else(Instant::now);
+        self.first_change.set(Some(first));
+        first.elapsed() >= MODE_CHANGE_LIMIT
     }
 
-    #[cfg(test)]
-    pub fn notifications(&self) -> u8 {
-        self.changes.get()
+    pub fn confirmed(&self) -> bool {
+        self.changes.get() >= self.expected
     }
 
     pub fn restore(&self, panel: &mut Display) -> Result<(), Error> {
@@ -101,7 +128,7 @@ impl ModeChange {
             return Ok(());
         };
         // The first picture can precede the final positions. Read the
-        // current modes and serial after both configuration notifications.
+        // current modes and serial after the last configuration notification.
         let state = state()?;
         panel.layout = layout(&state)?;
         let Some(plan) = placement_after_resize(before, panel)? else {
@@ -131,6 +158,7 @@ impl ModeChange {
         );
         tracing::debug!(
             changes = self.changes.get(),
+            expected = self.expected,
             "Retiring the GNOME virtual monitor"
         );
     }
@@ -404,6 +432,23 @@ pub(super) fn move_to(panel: &mut Display, side: Side) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_shells_without_the_idle_resize_pass_finish_on_one_notification() {
+        for version in [
+            None,
+            Some(""),
+            Some("unknown"),
+            Some("46.0"),
+            Some("48.7"),
+            Some("49.4"),
+        ] {
+            assert_eq!(expected_changes(version), 2);
+        }
+        for version in ["50", "50.1", "50.2-1ubuntu2", "51.beta"] {
+            assert_eq!(expected_changes(Some(version)), 1);
+        }
+    }
 
     fn add(s: &mut State, name: &str, remote: bool, x: i32) {
         let spec: Spec = (

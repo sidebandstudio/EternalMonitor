@@ -1943,7 +1943,7 @@ mod tests {
                                 std::thread::sleep(Duration::from_millis(20));
                             }
                             if let Some(change) = &display.mode_change {
-                                assert!(change.notifications() >= 2, "Mutter did not settle");
+                                assert!(change.confirmed(), "Mutter did not settle");
                             }
                             display.finish_resize().unwrap();
                             let panel = display.wayland_display.as_ref().unwrap();
