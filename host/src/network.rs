@@ -488,9 +488,8 @@ impl HomeCache {
         self.fresh(&self.state.lock())
     }
 
-    /// Debug builds only: forgets the last listing, and any listing under
-    /// way, so the next one reads the adapters as they are now.
-    #[cfg(debug_assertions)]
+    /// Drops cached and pending results so the next lookup sees the new adapters.
+    #[cfg(any(test, debug_assertions))]
     fn clear(&self) {
         let mut state = self.state.lock();
         state.listed = None;
@@ -668,19 +667,17 @@ pub fn log_addresses() {
     info!("{}", summary(adapters().as_deref(), default_route()));
 }
 
-/// Debug builds only: the adapters a GUI test has the hint read.
-#[cfg(debug_assertions)]
+/// Adapters supplied by a test.
+#[cfg(any(test, debug_assertions))]
 static TEST_ADAPTERS: Mutex<Option<Vec<Adapter>>> = Mutex::new(None);
 
 /// Held by the tests that set them.
 #[cfg(test)]
 pub(crate) static TEST_ADAPTERS_IN_USE: Mutex<()> = Mutex::new(());
 
-/// Debug builds only: has the Address row's hint and the home network
-/// addresses read `adapters` instead of the PC's, until called with `None`.
-/// The last listing of home network addresses is forgotten each time, so no
-/// test hears another's.
-#[cfg(debug_assertions)]
+/// Uses these adapters for the Address hint and local networks until reset
+/// with `None`. Clear the previous listing so tests cannot see each other's results.
+#[cfg(any(test, debug_assertions))]
 #[doc(hidden)]
 pub fn set_test_adapters(adapters: Option<Vec<Adapter>>) {
     *TEST_ADAPTERS.lock() = adapters;
@@ -689,7 +686,7 @@ pub fn set_test_adapters(adapters: Option<Vec<Adapter>>) {
 
 /// The PC's network adapters. `None` when Windows can't say.
 pub(crate) fn listed() -> Option<Vec<Adapter>> {
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     if let Some(adapters) = TEST_ADAPTERS.lock().clone() {
         return Some(adapters);
     }
@@ -918,8 +915,6 @@ mod tests {
         assert_eq!(listen_ip(&ListenOn::Tailscale, &[tailscale]), None);
     }
 
-    /// Test adapters exist in debug builds only.
-    #[cfg(debug_assertions)]
     #[test]
     fn a_chosen_network_that_is_not_connected_listens_on_this_pc_only() {
         let _in_use = TEST_ADAPTERS_IN_USE.lock();
@@ -1384,7 +1379,6 @@ mod tests {
     /// Clearing forgets a fresh listing at once, and drops one that was
     /// under way when the adapters changed: a test never hears the
     /// addresses of the adapters it replaced.
-    #[cfg(debug_assertions)]
     #[test]
     fn a_cleared_cache_never_gives_the_old_addresses() {
         let cache = HomeCache::with(switched_home, HOME_TTL);

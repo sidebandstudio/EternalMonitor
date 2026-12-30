@@ -1056,8 +1056,8 @@ pub fn latest() -> Option<Report> {
     current.report.clone()
 }
 
-/// Debug builds only: the home page shows `report` as the last reading.
-#[cfg(debug_assertions)]
+/// Unit tests and debug builds can set the last reading on the home page.
+#[cfg(any(test, debug_assertions))]
 #[doc(hidden)]
 pub fn set_test_report(report: Option<Report>) {
     LATEST.lock().report = report;
