@@ -1436,9 +1436,18 @@ fn a_store_that_cant_open_leaves_pairings_unavailable_and_changes_nothing() {
 #[cfg(target_os = "macos")]
 #[test]
 fn a_mac_takes_only_v3() {
-    assert!(store_dir()
-        .unwrap()
-        .ends_with("Application Support/EternalMonitor/credentials"));
+    let base = std::env::var("APPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            std::path::PathBuf::from(std::env::var_os("HOME").unwrap())
+                .join("Library/Application Support")
+        });
+    let app = if cfg!(feature = "developer") {
+        "EternalMonitor Dev"
+    } else {
+        "EternalMonitor"
+    };
+    assert_eq!(store_dir().unwrap(), base.join(app).join("credentials"));
     let dir = std::env::temp_dir().join(format!("em-v3-mac-{}", std::process::id()));
     let shared = crate::control::SharedControl::new(0, 10_000_000);
     enable_in(&shared, &dir, MemKeyring::new());

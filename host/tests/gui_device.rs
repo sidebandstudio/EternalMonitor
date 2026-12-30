@@ -505,6 +505,9 @@ fn fingers_are_a_mouse_or_a_touchscreen(pc: &Pc, results: &mut SnapshotResults) 
     assert!(!shows(&app, "Fingers work as") && shows(&app, "Graphics tablet needs it."));
     results.extend_harness(&mut app);
 
+    // A fresh PC, so a delayed settings save from the tablet case can't
+    // turn the refusal into a "changed since last time" notice.
+    pc.afresh();
     // Windows gave no touch device.
     let mut shared = self::shared();
     shared.input = Arc::new(InputThread::recording_with(Touch::Refused).0);
@@ -520,6 +523,7 @@ fn fingers_are_a_mouse_or_a_touchscreen(pc: &Pc, results: &mut SnapshotResults) 
         std::thread::sleep(Duration::from_millis(20));
         app.run_steps(1);
     }
+    assert!(!shows(&app, CHANGED));
     snapshot(&mut app, "device-touchscreen-refused");
     press(&mut app, "Mouse");
     assert!(!shows(&app, REFUSED));

@@ -190,7 +190,7 @@ static CABLE: OnceLock<Arc<Cable>> = OnceLock::new();
 /// Our own way was turned off for everyone since the app started.
 static TURNED_OFF: AtomicBool = AtomicBool::new(false);
 
-#[cfg(debug_assertions)]
+#[cfg(any(test, debug_assertions))]
 thread_local! {
     /// Tests: the cable of the thread that runs one.
     static FOR_TEST: std::cell::RefCell<Option<Arc<Cable>>> = const { std::cell::RefCell::new(None) };
@@ -198,7 +198,7 @@ thread_local! {
 
 /// The cable of this PC, if it is looked after yet.
 fn this() -> Option<Arc<Cable>> {
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     if let Some(cable) = FOR_TEST.with_borrow(Clone::clone) {
         return Some(cable);
     }
@@ -282,7 +282,7 @@ pub fn key(serial: &str) -> String {
     serial.replace('-', "").to_ascii_lowercase()
 }
 
-#[cfg(debug_assertions)]
+#[cfg(any(test, debug_assertions))]
 #[doc(hidden)]
 impl Cable {
     /// Tests: a cable nobody looks after, which this thread takes for the
