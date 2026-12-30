@@ -27,6 +27,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eternal_host::agents::bridge::run_if_requested();
     #[cfg(any(windows, target_os = "macos"))]
     eternal_host::audio::quiet::run_if_requested();
+    // A fixture pointed at a regular build must not silently use the
+    // installed pairings instead of the temporary store it requested.
+    #[cfg(not(feature = "test-hooks"))]
+    if std::env::var_os("ETERNAL_KEYRING_IN_MEMORY").is_some() {
+        return Err("Temporary pairings require an EternalMonitor test build (test-hooks)".into());
+    }
     // Before anything below creates the settings folder or a file in it: a
     // folder that held nothing means a fresh install, which starts with its
     // own defaults. Upgrades keep what they have.
