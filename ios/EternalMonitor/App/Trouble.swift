@@ -34,7 +34,7 @@ struct Trouble: Equatable {
     var waiting: Phrase?
     /// The one main button. None while nothing but waiting helps.
     var action: Action?
-    /// A way on for when that one didn't help, which gives something up.
+    /// A second way forward, such as retrying without granting input.
     private(set) var otherwise: Action?
     /// The PC this is about, and the title with its name.
     private(set) var pc: Computer?
@@ -196,8 +196,8 @@ struct Trouble: Equatable {
         case .tabletNeedsInput:
             self.init("hand.tap", "Graphics tablet needs touch controls",
                       onlyDeck ? "Switch from Deck to Graphics tablet and let touch control your computer."
-                          : "Turn on touch controls to draw and tap on your computer.",
-                      action: .enableInput)
+                          : "To keep touch off, choose Mirror or Second screen on your computer, then try again.",
+                      action: .enableInput, otherwise: onlyDeck ? nil : .retry)
         case .pcBusy:
             self.init("rectangle.on.rectangle", "Your PC is busy with another screen",
                       "Disconnect that one first, then try again.",

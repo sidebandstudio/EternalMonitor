@@ -787,7 +787,7 @@ impl AnalyzerApp {
             self.paint_logo(ui.painter(), rect);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(heading("EternalMonitor"));
+                ui.label(heading(crate::build_identity::NAME));
                 widgets::wrapped(ui, tr("Built by Sideband Studio"), muted);
             });
         });

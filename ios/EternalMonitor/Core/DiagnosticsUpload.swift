@@ -11,6 +11,7 @@ final class DiagnosticsUpload: NSObject, URLSessionTaskDelegate, @unchecked Send
             (endpoint.scheme == "https" || (allowHTTP && endpoint.scheme == "http")) && endpoint.host != nil && endpoint.user == nil && endpoint.password == nil && endpoint.query == nil && !ingestKey.isEmpty && !ingestKey.contains("\r") && !ingestKey.contains("\n")
         }
         static func load() -> Configuration? {
+            guard !Distribution.isDeveloper else { return nil }
             let env = ProcessInfo.processInfo.environment
             let info = Bundle.main.infoDictionary ?? [:]
             guard let address = env["ETERNAL_DIAGNOSTICS_ENDPOINT"] ?? info["DiagnosticsEndpoint"] as? String,

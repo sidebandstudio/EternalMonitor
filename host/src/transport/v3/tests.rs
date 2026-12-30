@@ -1491,7 +1491,7 @@ fn on_windows_a_commit_goes_through_dpapi_and_the_writer() {
     let local = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap());
     assert_eq!(
         store_dir().unwrap(),
-        local.join("EternalMonitor").join("credentials")
+        local.join(crate::build_identity::NAME).join("credentials")
     );
     let dir = std::env::temp_dir().join(format!("em-v3-native-{}", std::process::id()));
     let _cleanup = Cleanup(dir.clone());
@@ -3826,4 +3826,86 @@ async fn a_devices_first_packets_go_before_others() {
         assert_eq!(from.addr, device.local_addr().ok(), "{what}");
         assert_eq!(first, datagram, "{what}");
     }
+}
+
+/// The scripts override APPDATA. On Windows that alone doesn't move the
+/// database out of LOCALAPPDATA. Run in a child so other tests in this process
+/// keep their own environment.
+#[cfg(all(feature = "test-hooks", any(windows, target_os = "macos")))]
+#[test]
+fn a_temporary_keyring_never_opens_the_installed_database() {
+    use std::{env, fs, process};
+
+    const CHILD: &str = "EM_TEST_PAIRING_SANDBOX";
+    if let Some(root) = env::var_os(CHILD) {
+        let root = std::path::PathBuf::from(root);
+        let settings = crate::settings::app_data_dir().unwrap();
+        assert!(settings.starts_with(&root));
+        let list = settings.join(crate::ipads::RECORD);
+        #[cfg(feature = "browser-viewer")]
+        let browsers = settings.join("browser-pairings");
+        fs::create_dir_all(&settings).unwrap();
+        fs::write(&list, b"saved devices").unwrap();
+        let local = if cfg!(windows) {
+            root.join("local").join(settings.file_name().unwrap())
+        } else {
+            settings
+        };
+        let db = local.join("credentials");
+        fs::create_dir_all(&db).unwrap();
+        let existing = [
+            ("host-id", vec![7u8; 16]),
+            ("older-apps", b"turned away".to_vec()),
+            ("credentials-1.db", b"installed database".to_vec()),
+        ];
+        for (name, bytes) in &existing {
+            fs::write(db.join(name), bytes).unwrap();
+        }
+        let shared = crate::control::SharedControl::new(0, 10_000_000);
+        shared.pairing.lock().ipads = crate::ipads::Ipads::open(list.clone(), true, 1, 2);
+        enable(&shared);
+        assert!(paired(&shared).unwrap().unwrap().is_empty());
+        #[cfg(feature = "browser-viewer")]
+        {
+            fs::write(&browsers, b"saved browsers").unwrap();
+            let door = shared.pairing.lock().browser_door();
+            door.open_book();
+            assert!(door.saved().is_empty());
+            assert!(door.remove(None));
+            assert_eq!(fs::read(browsers).unwrap(), b"saved browsers");
+        }
+        start_over(&shared).unwrap();
+        assert!(paired(&shared).unwrap().unwrap().is_empty());
+        for saver in shared.pairing.lock().ipads.savers() {
+            assert!(saver.flush(Duration::from_secs(5)));
+        }
+        assert_eq!(fs::read(list).unwrap(), b"saved devices");
+        for (name, bytes) in &existing {
+            assert_eq!(&fs::read(db.join(name)).unwrap(), bytes);
+        }
+        assert_eq!(fs::read_dir(&db).unwrap().count(), existing.len());
+        assert!(store_dir().is_none());
+        return;
+    }
+
+    let root = env::temp_dir().join(format!("em-pairings-{}", process::id()));
+    fs::create_dir(&root).unwrap();
+    let result = process::Command::new(env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "transport::v3::tests::a_temporary_keyring_never_opens_the_installed_database",
+        ])
+        .env(CHILD, &root)
+        .env("ETERNAL_KEYRING_IN_MEMORY", "1")
+        .env("APPDATA", root.join("roaming"))
+        .env("LOCALAPPDATA", root.join("local"))
+        .output()
+        .unwrap();
+    fs::remove_dir_all(root).unwrap();
+    let output = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success() && output.contains("1 passed"),
+        "{output}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
 }

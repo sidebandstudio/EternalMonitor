@@ -27,6 +27,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eternal_host::agents::bridge::run_if_requested();
     #[cfg(any(windows, target_os = "macos"))]
     eternal_host::audio::quiet::run_if_requested();
+    // A fixture pointed at a regular build must not silently use the
+    // installed pairings instead of the temporary store it requested.
+    #[cfg(not(feature = "test-hooks"))]
+    if std::env::var_os("ETERNAL_KEYRING_IN_MEMORY").is_some() {
+        return Err("Temporary pairings require an EternalMonitor test build (test-hooks)".into());
+    }
     // Before anything below creates the settings folder or a file in it: a
     // folder that held nothing means a fresh install, which starts with its
     // own defaults. Upgrades keep what they have.
@@ -125,6 +131,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    let listen_port: u16 = std::env::args()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(9876);
+
+    // The installed host has its own instance lock. Detect a live stream
+    // listener before Dev attempts to clean up the shared display driver.
+    if eternal_host::build_identity::DEVELOPER {
+        eternal_host::build_identity::check_port(listen_port)?;
+    }
+
     // Never leave a virtual display attached across runs. If a previous run crashed or was
     // force-killed while streaming the virtual extended display, the VDD device is still enabled
     // and shows up as a phantom monitor. Disabling it at startup, unless Windows already reports it
@@ -142,11 +159,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Before the renderer: a new version that fails to start still logs how
     // the update to it went.
     eternal_host::updates::report_previous_update();
-
-    let listen_port: u16 = std::env::args()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(9876);
 
     // Initialize FFmpeg early so encoder probing works during GPU detection
     if let Err(e) = ffmpeg_next::init() {
@@ -182,7 +194,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listen_ip = eternal_host::network::listen_ip_now(&persisted.listen_on);
 
     info!("══════════════════════════════════");
-    info!("  EternalMonitor v{}", env!("CARGO_PKG_VERSION"));
+    info!(
+        "  {} v{}",
+        eternal_host::build_identity::NAME,
+        eternal_host::build_identity::version()
+    );
     info!("  GPU:     {} ({})", gpu_info.name, gpu_info.vendor);
     info!("  VRAM:    {} MB", gpu_info.dedicated_vram_mb);
     info!("  Encoder: {}", gpu_info.codec_display_name);

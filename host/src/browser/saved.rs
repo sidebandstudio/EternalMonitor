@@ -72,10 +72,8 @@ struct Storage {
 }
 
 fn keyring() -> Option<Box<dyn Keyring + Send>> {
-    #[cfg(feature = "test-hooks")]
-    if std::env::var_os("ETERNAL_KEYRING_IN_MEMORY").is_some() {
-        return Some(Box::new(eternal_credstore::keyring::MemKeyring::flushing()));
-    }
+    #[cfg(test)]
+    assert!(!crate::transport::v3::temporary_pairings());
     #[cfg(windows)]
     let keys = eternal_credstore::keyring::DpapiRegistry::new(
         crate::transport::v3::KEYRING_SUBKEY,
@@ -83,7 +81,11 @@ fn keyring() -> Option<Box<dyn Keyring + Send>> {
     );
     #[cfg(target_os = "macos")]
     let keys = eternal_credstore::keyring::MacKeychain::new(
-        "com.sidebandstudio.eternalmonitor.machost.browser",
+        if crate::build_identity::DEVELOPER {
+            "com.sidebandstudio.eternalmonitor.machost.dev.browser"
+        } else {
+            "com.sidebandstudio.eternalmonitor.machost.browser"
+        },
         "browser-pairings",
     );
     #[cfg(any(windows, target_os = "macos"))]
@@ -120,6 +122,11 @@ impl Book {
         self.records.clear();
     }
     pub fn load(dir: Option<PathBuf>, token: &[u8; 16]) -> Self {
+        #[cfg(feature = "test-hooks")]
+        if crate::transport::v3::temporary_pairings() {
+            // A book without backing storage remembers browsers for this run.
+            return Self::default();
+        }
         Self::open(dir, token, keyring())
     }
 

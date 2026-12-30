@@ -398,15 +398,21 @@ final class MovedPCTests: XCTestCase {
         for end in End.allCases {
             let old = FakeUDPHost(), new = FakeUDPHost(), other = FakeUDPHost()
             let setup = try setUp(old: old, new: new, token: Self.token, connectTimeout: 10)
-            let manager = setup.manager
+            let manager = setup.manager, probe = IdentityLink()
             defer { manager.cancel() }
             manager.makeUDPLink = { port in
                 if port == old.port { return UnreachableLink() }
+                if port == new.port { return probe }
                 return UDPReceiver(port: port)
             }
             manager.connect(host: "127.0.0.1", port: old.port)
-            let initial = await Task.detached { new.received(within: 0.4) }.value
-            XCTAssertTrue(initial.contains(.identify))
+            // Selecting another PC and tapping the error card only work
+            // once the old socket is gone. The real probe may already have
+            // sent several questions before the main actor shows the card.
+            try await until("search behind the error card", seconds: 6) {
+                manager.state == .disconnected && probe.questions > 0
+            }
+            XCTAssertFalse(probe.stopped, "\(end) must interrupt a live search")
             switch end {
             case .cancel: manager.cancel()
             case .background: manager.handleAppBackgrounded()
@@ -414,8 +420,12 @@ final class MovedPCTests: XCTestCase {
             case .anotherPC:
                 manager.connect(host: "127.0.0.1", port: other.port)
             }
-            let after = await Task.detached { new.received(within: 0.8) }.value
-            XCTAssertTrue(after.isEmpty, "\(end) sent \(after)")
+            // Observe sends at their source. A packet already in a socket
+            // buffer before cancellation can still arrive afterwards.
+            let sent = probe.questions
+            XCTAssertTrue(probe.stopped, "\(end) did not close the probe")
+            try await Task.sleep(for: .milliseconds(800))
+            XCTAssertEqual(probe.questions, sent, "\(end) kept asking")
         }
     }
 
@@ -609,7 +619,7 @@ final class MovedPCTests: XCTestCase {
         for on in [false, true] {
             UserDefaults.standard.set(on, forKey: "privateConnection")
             let answer = await MovedPC.ask(host: "127.0.0.1", port: 9876, token: Self.token,
-                                           link: TwoAnswersLink(first: Data(2...17), second: Self.token))
+                                           link: IdentityLink(tokens: [Data(2...17), Self.token]))
             switch answer {
             case .other: XCTAssertFalse(on)
             case .same: XCTAssertTrue(on)
@@ -774,20 +784,24 @@ final class MovedPCTests: XCTestCase {
     }
 }
 
-/// Answers the first question twice in a row, with the proof of one pairing
-/// and then of another.
-private final class TwoAnswersLink: MediaLink {
+/// Stays silent or answers each question with a proof for each token.
+private final class IdentityLink: MediaLink {
     let datagrams = MediaDatagrams()
-    let controlQueue = DispatchQueue(label: "two-answers")
+    let controlQueue = DispatchQueue(label: "test.identity")
     var onConnectionEstablished: (() -> Void)?
     var onError: ((LinkError) -> Void)?
     var onListenerReady: ((UInt16) -> Void)?
     var onClosed: (() -> Void)?
     private let tokens: [Data]
-    init(first: Data, second: Data) { tokens = [first, second] }
+    private var sent = 0
+    private var closed = false
+    var questions: Int { controlQueue.sync { sent } }
+    var stopped: Bool { controlQueue.sync { closed } }
+    init(tokens: [Data] = []) { self.tokens = tokens }
     func start(host: String) -> Bool { onListenerReady?(9876); return true }
     func send(_ data: Data) {
         guard case .identify(let request)? = Wire.parseControl(data)?.message else { return }
+        sent += 1
         let addresses = [Data([127, 0, 0, 1])]
         for token in tokens {
             onControlDatagram?(Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identity(WireIdentity(
@@ -795,7 +809,7 @@ private final class TwoAnswersLink: MediaLink {
                 proof: MovedPC.proof(token: token, nonce: request.nonce, port: 9876, addresses: addresses)))))
         }
     }
-    func stop() {}
+    func stop() { closed = true }
 }
 
 private final class UnreachableLink: MediaLink {

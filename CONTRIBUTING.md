@@ -10,6 +10,26 @@ Thanks for helping. You don't need to know Rust or Git to contribute.
 - **Test your devices.** Send a [compatibility report](https://github.com/sidebandstudio/EternalMonitor/issues/new?template=compatibility.yml) with your computer, iPad or iPhone and how it ran. No code needed.
 - **Write code.** Pick a [good first issue](https://github.com/sidebandstudio/EternalMonitor/labels/good%20first%20issue) for something small, or check [ROADMAP.md](ROADMAP.md) for larger work. For big changes, open an issue or ask on the [Sideband Discord](https://discord.gg/Xc7NykBZ6z) first so we agree on the approach.
 
+## Find a place to start
+
+| What you can offer | Where to look |
+| --- | --- |
+| A few minutes in a browser | [No code needed](https://github.com/sidebandstudio/EternalMonitor/labels/no%20code%20needed) |
+| A language you speak | [Translation and wording](https://github.com/sidebandstudio/EternalMonitor/labels/area%3A%20localization) |
+| A device or a simulator | [Needs testing](https://github.com/sidebandstudio/EternalMonitor/labels/needs%20testing) |
+| Your first code change | [Good first issues](https://github.com/sidebandstudio/EternalMonitor/labels/good%20first%20issue) |
+
+You can also browse [Windows](https://github.com/sidebandstudio/EternalMonitor/labels/platform%3A%20Windows), [Mac](https://github.com/sidebandstudio/EternalMonitor/labels/platform%3A%20macOS), [iPhone and iPad](https://github.com/sidebandstudio/EternalMonitor/labels/platform%3A%20iOS) or [Linux](https://github.com/sidebandstudio/EternalMonitor/labels/platform%3A%20Linux).
+
+Read the latest comments and check for a linked pull request before starting. If someone
+is already working on it, a second test is welcome. For **needs testing**, check which
+build the author asked for. A change in a pull request may still be missing from Stable
+or from `main`.
+
+Stuck? Leave a comment with the step that blocked you. **needs info** means we're
+waiting for details about a report. **needs maintainer** means the next step is ours.
+You don't need permission to propose a small change or access to edit labels.
+
 ## Set up
 
 You don't need write access to this repository. [Fork EternalMonitor](https://github.com/sidebandstudio/EternalMonitor/fork), clone your fork and create a topic branch from `main`.
@@ -25,6 +45,66 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # Windows
 ```
 
 Full steps for Windows, macOS and the iPad app live in [Build from source](https://eternalmonitor.dev/docs/build/). You can do most work on a Mac using the synthetic capture source and the iPad simulator. Windows-only paths (DXGI capture, GPU encoders, input injection and the virtual display) need a Windows PC to test for real.
+
+## Test with EM Dev
+
+EM Dev is the blue app with **dev** under the bars. Use it when testing a change you built.
+It runs optimized code, keeps its own settings and pairings, and skips public update checks
+and automatic diagnostic uploads. Stable stays installed. **Quit the other desktop host first**,
+including its tray icon. Both use the same network port and Windows display driver.
+
+From the root of your checkout, after setup, pick the side you want to test.
+
+**Windows host** (PowerShell)
+
+```powershell
+cargo run --locked -p eternal-host --profile developer --features developer
+```
+
+This builds into `target/developer`. Rebuild with the same command after you pull changes.
+Settings and logs live under `%APPDATA%\EternalMonitor Dev`. Local credentials live
+under `%LOCALAPPDATA%\EternalMonitor Dev`. The build doesn't install a display driver.
+
+**Mac test host**
+
+```bash
+scripts/dev-host.sh
+```
+
+This launches a test pattern and synthetic audio. You can pair and stream without sharing
+your desktop or signing a Mac app. It uses the test suite's in-memory keyring and a fresh
+temporary folder. Pair again after each restart. Test Mac permissions, capture and input
+with the [signed Mac app](packaging/macos/README.md).
+
+**iPhone or iPad** (Mac with Xcode, XcodeGen and an iOS 17 or later simulator)
+
+```bash
+scripts/dev-ios.sh
+```
+
+The default simulator is iPad Pro 11-inch (M4). To choose another, run
+`EM_SIM_NAME="iPhone 16 Pro" scripts/dev-ios.sh` or set `EM_SIM_UDID`.
+Use `scripts/dev-ios.sh --build-only` to verify the app without booting a simulator.
+For hardware, run `xcodegen generate --spec ios/developer.yml`, open
+`ios/EternalMonitorDev.xcodeproj`, choose your signing team for the app and run the
+EternalMonitor scheme. The Dev project runs Release by default. Use the regular
+project and release scripts for distribution.
+
+### A quick check anyone can repeat
+
+1. Look for **DEV** on the connection screen. Pair the two apps. Confirm a picture appears.
+2. Try your change, then disconnect and reconnect. For a second screen, verify it goes away
+   when you stop. Skip steps unrelated to your change.
+3. Share the build, devices, steps and result in the pull request. On the computer, copy
+   the version in **Settings → Advanced → This app**. On iOS, select the version in
+   **Settings → About**. `+dirty` means tracked files changed locally. For a build marked
+   `local`, include `git rev-parse --short=12 HEAD` and mention any local changes.
+
+For example, “EM Dev 0.4.0, both at `abc123`. Mac test pattern to iPhone 16 Pro simulator
+over Wi-Fi. Disconnected and reconnected twice. Picture returned both times. USB untested.”
+
+Keep pairing codes, QR codes, tokens and personal desktop content out of public reports.
+If you have only one device, tell us what you could check. That still helps.
 
 ## Make a change
 

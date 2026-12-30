@@ -2485,12 +2485,24 @@ pub fn take_goodbye(shared: &crate::control::SharedControl, now: Instant) -> Opt
     })
 }
 
+/// A throwaway keyring must never be used to open a real pairing database.
+/// Recovery treats records without their matching keyring as discarded.
+#[cfg(feature = "test-hooks")]
+pub(crate) fn temporary_pairings() -> bool {
+    std::env::var_os("ETERNAL_KEYRING_IN_MEMORY").is_some()
+}
+
 /// Where the store and the host id live: `credentials` in
 /// `%LOCALAPPDATA%\EternalMonitor` (local, never roaming), on a Mac beside
 /// the settings.
 pub fn store_dir() -> Option<std::path::PathBuf> {
+    #[cfg(feature = "test-hooks")]
+    if temporary_pairings() {
+        return None;
+    }
     let app = if cfg!(windows) {
-        std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("EternalMonitor")
+        std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+            .join(crate::build_identity::NAME)
     } else {
         crate::settings::app_data_dir()?
     };
@@ -2617,13 +2629,18 @@ fn turn_on(
 /// profile, so an older copy of the blob can't come back from another
 /// machine (a keyring rollback), and it stays with the local database.
 #[cfg(windows)]
-pub const KEYRING_SUBKEY: &str =
-    r"Software\Classes\Local Settings\Software\EternalMonitor\credstore";
+pub const KEYRING_SUBKEY: &str = if crate::build_identity::DEVELOPER {
+    r"Software\Classes\Local Settings\Software\EternalMonitor Dev\credstore"
+} else {
+    r"Software\Classes\Local Settings\Software\EternalMonitor\credstore"
+};
 #[cfg(windows)]
 pub const KEYRING_VALUE: &str = "keyring";
 
 #[cfg(windows)]
 fn keyring() -> eternal_credstore::keyring::DpapiRegistry {
+    #[cfg(test)]
+    assert!(!temporary_pairings(), "a fixture reached the OS keyring");
     eternal_credstore::keyring::DpapiRegistry::new(KEYRING_SUBKEY, KEYRING_VALUE)
 }
 
@@ -2631,8 +2648,14 @@ fn keyring() -> eternal_credstore::keyring::DpapiRegistry {
 /// signed app can open it.
 #[cfg(target_os = "macos")]
 fn keyring() -> eternal_credstore::keyring::MacKeychain {
+    #[cfg(test)]
+    assert!(!temporary_pairings(), "a fixture reached the OS keyring");
     eternal_credstore::keyring::MacKeychain::new(
-        "com.sidebandstudio.eternalmonitor.machost.transport-v3",
+        if crate::build_identity::DEVELOPER {
+            "com.sidebandstudio.eternalmonitor.machost.dev.transport-v3"
+        } else {
+            "com.sidebandstudio.eternalmonitor.machost.transport-v3"
+        },
         "keyring",
     )
 }
@@ -2641,18 +2664,21 @@ fn keyring() -> eternal_credstore::keyring::MacKeychain {
 /// they can't be opened.
 #[cfg(any(windows, target_os = "macos"))]
 pub fn enable(shared: &crate::control::SharedControl) {
+    #[cfg(feature = "test-hooks")]
+    if temporary_pairings() {
+        let mut id = [0u8; 16];
+        eternal_wire::v3::SystemRandom::default().fill(&mut id);
+        return enable_with(
+            shared,
+            id,
+            eternal_credstore::disk::MemDisk::new(),
+            eternal_credstore::keyring::MemKeyring::flushing(),
+            || Box::new(eternal_wire::v3::SystemRandom::default()),
+        );
+    }
     let Some(dir) = store_dir() else {
         return turn_on_without_pairings(shared, "no folder for them".into());
     };
-    // The end-to-end scripts start with no pairings, and leave none behind.
-    #[cfg(feature = "test-hooks")]
-    if std::env::var_os("ETERNAL_KEYRING_IN_MEMORY").is_some() {
-        return enable_in(
-            shared,
-            &dir,
-            eternal_credstore::keyring::MemKeyring::flushing(),
-        );
-    }
     enable_in(shared, &dir, keyring());
 }
 
@@ -2677,6 +2703,13 @@ fn never_paired(dir: &std::path::Path, keyring: &impl eternal_credstore::Keyring
 /// iPad pairs again.
 #[cfg(any(windows, target_os = "macos"))]
 pub fn start_over(shared: &crate::control::SharedControl) -> std::io::Result<()> {
+    #[cfg(feature = "test-hooks")]
+    if temporary_pairings() {
+        // Starting a fresh in-memory host already replaces every record.
+        // In particular, never delete the installed host's system keyring.
+        enable(shared);
+        return remove(shared, None).map_err(std::io::Error::other);
+    }
     let never_paired = store_dir().is_some_and(|dir| never_paired(&dir, &keyring()));
     keyring().delete()?;
     if let Some(id) = store_dir().map(|dir| dir.join("host-id")) {

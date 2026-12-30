@@ -28,7 +28,7 @@ use crate::gui::theme::DANGER;
 use crate::gui::tray::IconStatus;
 
 const ICON_ID: u32 = 1;
-const TOOLTIP: &str = "EternalMonitor";
+const TOOLTIP: &str = crate::build_identity::NAME;
 // Take or publish window handles here, then call the shell outside the lock.
 static ICONS: Mutex<Icons> = parking_lot::const_mutex(Icons {
     shutdown: false,

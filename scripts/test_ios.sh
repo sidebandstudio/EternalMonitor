@@ -137,8 +137,6 @@ import json,pathlib,sys
 pathlib.Path(sys.argv[1]).write_text(json.dumps(dict(bitrate_mbps=15,target_fps=60,start_on_boot=False,require_pairing=True,
                                                          transport_v3=sys.argv[2]=="1")))
 PYPAIR
-        # The pairings of an earlier run: their keys went with it.
-        rm -rf "$ROOT/build/ui-pairing-state/EternalMonitor/credentials"
         APPDATA="$ROOT/build/ui-pairing-state" ETERNAL_KEYRING_IN_MEMORY=1 ETERNAL_HEADLESS=1 ETERNAL_CAPTURE=synthetic \
             ETERNAL_SYNTH_SIZE=640x360 ETERNAL_ENCODER=libx264 ETERNAL_FPS=60 \
             "$ROOT/target/release/eternal-host" 19878 > "$PAIR_HOST_LOG" 2>&1 &

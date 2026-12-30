@@ -353,6 +353,26 @@ final class TabletConnectionTests: XCTestCase {
         }
     }
 
+    func testRetryAfterThePCSwitchesToMirrorKeepsTouchOff() async throws {
+        preference("controlPC", false)
+        preference("drawingMode", false)
+        preference("onlyDeck", false)
+        let host = FakeUDPHost()
+        let manager = ConnectionManager()
+        defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let refused = await Task.detached { host.acceptSession(status: .tabletNeedsInput) }.value
+        XCTAssertTrue(refused)
+        try await until { manager.problem == .tabletNeedsInput }
+        manager.retry()
+        let accepted = await Task.detached { host.acceptSession() }.value
+        XCTAssertTrue(accepted)
+        try await until { manager.hostInfo != nil }
+        XCTAssertFalse(manager.sessionWantsInput)
+        XCTAssertFalse(UserDefaults.standard.bool(forKey: "controlPC"))
+        XCTAssertEqual(try XCTUnwrap(host.lastHello).featureCaps & Hello2.featureWantsInput, 0)
+    }
+
     func testTabletCannotForceInputWhenItWasDisabled() async throws {
         preference("controlPC", false)
         preference("drawingMode", false)
@@ -364,7 +384,8 @@ final class TabletConnectionTests: XCTestCase {
             let accepted = await Task.detached { host.acceptSession(status: status, hostCaps: HelloAck.hostCapTablet) }.value
             XCTAssertTrue(accepted)
             try await until { manager.state == .disconnected }
-            XCTAssertTrue(manager.connectionError?.contains("Touch controls the computer") == true)
+            XCTAssertEqual(manager.problem, .tabletNeedsInput)
+            XCTAssertEqual(manager.connectionError, Trouble(.tabletNeedsInput).detail.text)
             XCTAssertFalse(manager.sessionTabletMode)
             XCTAssertFalse(manager.sessionWantsInput)
         }

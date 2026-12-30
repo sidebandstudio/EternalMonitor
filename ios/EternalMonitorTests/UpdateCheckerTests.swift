@@ -117,7 +117,7 @@ final class UpdateCheckerTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let installed = InstalledApp(version: "0.3.1", build: 166)
 
-        let checker = UpdateChecker(defaults: defaults, source: .injected(manifest("0.3.2", 170)), installed: installed)
+        let checker = UpdateChecker(defaults: defaults, source: .injected(manifest("0.3.2", 170)), installed: installed, distribution: .testFlight)
         XCTAssertTrue(checker.automatic)
         XCTAssertNil(checker.available)
         checker.checkIfDue()
@@ -126,21 +126,21 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertEqual(checker.joinURL.absoluteString, "https://testflight.apple.com/join/ppc9QfXc")
 
         // Remembered across launches, even offline.
-        let relaunched = UpdateChecker(defaults: defaults, source: .disabled, installed: installed)
+        let relaunched = UpdateChecker(defaults: defaults, source: .disabled, installed: installed, distribution: .testFlight)
         XCTAssertEqual(relaunched.available?.version, "0.3.2")
         relaunched.dismissBanner()
         XCTAssertNil(relaunched.banner)
-        XCTAssertNil(UpdateChecker(defaults: defaults, source: .disabled, installed: installed).banner)
+        XCTAssertNil(UpdateChecker(defaults: defaults, source: .disabled, installed: installed, distribution: .testFlight).banner)
 
         // Once installed, the stored update no longer counts.
-        let updated = UpdateChecker(defaults: defaults, source: .disabled, installed: InstalledApp(version: "0.3.2", build: 170))
+        let updated = UpdateChecker(defaults: defaults, source: .disabled, installed: InstalledApp(version: "0.3.2", build: 170), distribution: .testFlight)
         XCTAssertNil(updated.available)
 
         // Turning automatic checks off hides it and stops checking.
-        let off = UpdateChecker(defaults: defaults, source: .injected(manifest("0.3.3", 180)), installed: installed)
+        let off = UpdateChecker(defaults: defaults, source: .injected(manifest("0.3.3", 180)), installed: installed, distribution: .testFlight)
         off.automatic = false
         XCTAssertNil(off.banner)
-        XCTAssertFalse(UpdateChecker(defaults: defaults, source: .disabled, installed: installed).automatic)
+        XCTAssertFalse(UpdateChecker(defaults: defaults, source: .disabled, installed: installed, distribution: .testFlight).automatic)
     }
 
     func testManifestGivesTheWindowsVersionOnItsOwn() {
@@ -164,7 +164,7 @@ final class UpdateCheckerTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let current = InstalledApp(version: "0.3.4", build: 698)
 
-        let checker = UpdateChecker(defaults: defaults, source: .injected(manifest("0.3.4", 698)), installed: current)
+        let checker = UpdateChecker(defaults: defaults, source: .injected(manifest("0.3.4", 698)), installed: current, distribution: .testFlight)
         XCTAssertFalse(checker.pcNeedsUpdate("0.3.2"), "before any check")
         checker.checkIfDue()
         XCTAssertNil(checker.available)
@@ -174,14 +174,14 @@ final class UpdateCheckerTests: XCTestCase {
             XCTAssertFalse(checker.pcNeedsUpdate(fine), fine ?? "nil")
         }
 
-        let relaunched = UpdateChecker(defaults: defaults, source: .disabled, installed: current)
+        let relaunched = UpdateChecker(defaults: defaults, source: .disabled, installed: current, distribution: .testFlight)
         XCTAssertTrue(relaunched.pcNeedsUpdate("0.3.3"))
 
         // A manifest without a Windows entry forgets it.
-        let without = UpdateChecker(defaults: defaults, source: .injected(Data(#"{"schema":1}"#.utf8)), installed: current)
+        let without = UpdateChecker(defaults: defaults, source: .injected(Data(#"{"schema":1}"#.utf8)), installed: current, distribution: .testFlight)
         without.checkIfDue()
         XCTAssertNil(without.windowsVersion)
-        XCTAssertFalse(UpdateChecker(defaults: defaults, source: .disabled, installed: current).pcNeedsUpdate("0.3.3"))
+        XCTAssertFalse(UpdateChecker(defaults: defaults, source: .disabled, installed: current, distribution: .testFlight).pcNeedsUpdate("0.3.3"))
     }
 
     @MainActor
@@ -190,7 +190,7 @@ final class UpdateCheckerTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let data = Data(#"{"schema":1,"ipad":{"version":"0.4.0","build":200,"testflight":"https://evil.example/join"}}"#.utf8)
-        let checker = UpdateChecker(defaults: defaults, source: .injected(data), installed: InstalledApp(version: "0.3.1", build: 166))
+        let checker = UpdateChecker(defaults: defaults, source: .injected(data), installed: InstalledApp(version: "0.3.1", build: 166), distribution: .testFlight)
         checker.checkIfDue()
         XCTAssertEqual(checker.joinURL, UpdateChecker.joinURL)
     }
@@ -204,13 +204,22 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertFalse(Trouble(VersionMismatch.pcLegacy).detail.english.contains("Update now"))
     }
 
+    func testDeveloperBuildKeepsItsIdentity() {
+        XCTAssertEqual(Distribution(infoValue: "Developer", environment: ["EM_DISTRIBUTION": "AppStore"]), .developer)
+        guard Distribution.isDeveloper else { return }
+        XCTAssertTrue(Distribution.buildLabel.contains("DEV"))
+        XCTAssertNil(DiagnosticsUpload.Configuration.load())
+        guard case .disabled = UpdateChecker.defaultSource else { return XCTFail("Dev checks for updates") }
+    }
+
     /// Apple turns away store builds that mention TestFlight.
     func testAnAppStoreBuildNeverMentionsTestFlight() {
         XCTAssertEqual(Distribution(infoValue: "AppStore"), .appStore)
         for other in ["TestFlight", "", "appstore", nil] as [String?] {
             XCTAssertEqual(Distribution(infoValue: other), .testFlight, other ?? "nil")
         }
-        XCTAssertEqual(Distribution.current, .testFlight, "test builds stay TestFlight")
+        let dev = Bundle.main.bundleIdentifier?.hasPrefix("com.eternal.monitor.dev") == true
+        XCTAssertEqual(Distribution.current, dev ? .developer : .testFlight)
         for mismatch in [VersionMismatch.iPadOlder, .pcOlder, .pcLegacy] {
             XCTAssertFalse(Trouble(mismatch).detail.english.contains("TestFlight"), "\(mismatch)")
         }
@@ -226,7 +235,7 @@ final class UpdateCheckerTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let installed = InstalledApp(version: "0.3.1", build: 166)
 
-        let beta = UpdateChecker(defaults: defaults, source: .injected(manifest("0.3.2", 170)), installed: installed)
+        let beta = UpdateChecker(defaults: defaults, source: .injected(manifest("0.3.2", 170)), installed: installed, distribution: .testFlight)
         beta.checkIfDue()
         XCTAssertEqual(beta.available?.build, 170, "saved by a TestFlight install")
 

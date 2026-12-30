@@ -26,6 +26,10 @@ cd EternalMonitor
 scripts\setup.ps1
 ```
 
+## Test a change with EM Dev
+
+The blue **EM Dev** app keeps its own settings and pairings. Quit the installed desktop host first, including its tray icon. Use the [EM Dev guide](https://github.com/sidebandstudio/EternalMonitor/blob/main/CONTRIBUTING.md#test-with-em-dev) to run the Windows host, a Mac test pattern or an iPhone or iPad simulator. Include the revision from each app and what happened when you share a result.
+
 ## Build on Windows
 
 You need Windows 10 version 1809 or later (64-bit) or Windows 11, Rust 1.98.0 (pinned by `rust-toolchain.toml`, MSVC toolchain), an FFmpeg **7.1 shared** SDK and LLVM/libclang for bindgen.
