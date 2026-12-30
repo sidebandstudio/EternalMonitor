@@ -101,8 +101,8 @@ features = ["codec", "format", "software-scaling", "software-resampling"]
 socket2 = { version = "0.5", features = ["all"] }
 # ScreenCast portal on Wayland, ximagesrc on X11. Both feed the same encoder.
 ashpd = "0.12"
-# Explicitly trigger each camera frame once its viewers are known.
-pipewire = { version = "0.10", features = ["v0_3_41"] }
+# Trigger camera frames explicitly and honor PipeWire’s requested microphone buffer size.
+pipewire = { version = "0.10", features = ["v0_3_49"] }
 # Resolve local album artwork below an open cache directory.
 rustix = { version = "1", features = ["fs"] }
 ksni = "0.3.9"

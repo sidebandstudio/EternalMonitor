@@ -3,7 +3,7 @@
 This source preview runs the desktop app on Linux. Use EternalMonitor 0.4 or
 later on your iPad or iPhone. You can pair, choose a screen, change picture
 and audio settings, arrange your displays, set up Deck and OBS, use an iOS
-camera, check performance and troubleshoot from the same window.
+camera or microphone, check performance and troubleshoot from the same window.
 
 ## Build and install
 
@@ -186,7 +186,7 @@ sets a preference for drawing the window and automatic video encoding.
 VA-API uses the selected card's render node. An explicit encoder choice
 takes priority, and an unavailable card or driver triggers a fallback.
 
-## Sound, Deck and camera
+## Sound, Deck, camera and microphone
 
 Audio uses PulseAudio or PipeWire-Pulse. When only the iPad should play,
 the host temporarily routes the default output to the iPad. Programs pinned
@@ -212,6 +212,31 @@ approval. An app that only lists V4L2 devices may not see a PipeWire source.
 On desktops with logind, the host requests a brief delay to tell a connected
 device when the computer goes to sleep or shuts down. Waking the computer
 or cancelling shutdown lets it accept connections again.
+
+### Share the iPad microphone (experimental)
+
+Build both apps from this branch. On Linux, start PipeWire and your
+usual session manager. Connect the iPad as a screen over a paired private
+connection. Open the controls above the picture, tap **Microphone**, and
+choose **Share this time** or **Share automatically with this PC**.
+Allow microphone access on the iPad. The camera can stay off.
+
+Choose **EternalMonitor Microphone** in the call app. The Dev build calls
+it **EternalMonitor Dev Microphone**. Other apps with access to this input
+can hear it too. EternalMonitor leaves your default input alone. The
+virtual input stays silent between shares so a call can keep it selected.
+
+- **Mute on PC** silences the input while the iPad keeps sending sound.
+  With the desktop app focused, **Ctrl+Shift+M** toggles mute.
+- **Stop** on either device ends sharing and leaves the screen connected.
+  To share again during this connection, tap **Microphone** on the iPad.
+  Automatic sharing is off by default. If you enabled it for this PC,
+  it can start again the next time you connect.
+- Under **Settings → Advanced → Performance**, **Pause microphone** blocks
+  sharing until you choose **Continue**. **Check microphone** checks the
+  PipeWire input without starting the iPad microphone. If a call is
+  silent, also check the input and mute controls in the desktop sound
+  settings and in the call app.
 
 ## Terminal and maintenance
 
@@ -293,7 +318,8 @@ Use disposable test sessions for desktop integration tests. The
 - `scripts/test-linux-media.sh` uses a separate PipeWire graph. Run it in
   a test VM without physical audio devices to check audio, volume, mute,
   silence on the original speaker, audio recovery after a helper crash
-  or server restart, camera size selection and viewer changes.
+  or server restart, camera size selection, viewer changes and the
+  microphone signal through a separate recording app.
 - `scripts/test-linux-uninstall.sh` checks a release install in a disposable
   home directory. It verifies which agent entries are removed, including
   when the app and uninstaller use different profiles.

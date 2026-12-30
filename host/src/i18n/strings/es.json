@@ -1533,5 +1533,8 @@
   "Checks the stream for two seconds without starting the camera.": "Comprueba la transmisión durante dos segundos sin activar la cámara.",
   "No new frames. Move a window and check again.": "No hay fotogramas nuevos. Mueve una ventana y vuelve a comprobarlo.",
   "Software encoding in use. Check your graphics driver.": "Se usa codificación por software. Revisa el controlador de gráficos.",
-  "No device names, addresses or pairing codes.": "Sin nombres de dispositivos, direcciones ni códigos de enlace."
+  "No device names, addresses or pairing codes.": "Sin nombres de dispositivos, direcciones ni códigos de enlace.",
+  "Check that PipeWire is running, then try the microphone again.": "Comprueba que PipeWire esté en ejecución y vuelve a probar el micrófono.",
+  "The microphone is muted in your desktop’s sound settings.": "El micrófono está silenciado en los ajustes de sonido del escritorio.",
+  "Microphone peak": "Pico del micrófono"
 }

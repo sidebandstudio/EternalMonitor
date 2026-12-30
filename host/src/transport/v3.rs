@@ -565,7 +565,7 @@ pub struct V3Host {
     /// What devices said about their camera, for [`on_datagram`] to hand on.
     from_camera: Vec<(Device, u8, Vec<u8>)>,
     /// The same of their microphone, each with its record's counter.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     from_mic: Vec<(u32, u64, u8, Vec<u8>)>,
     /// QR pairing: the window and the pairing in flight.
     pairing: PairingHost<PeerId>,
@@ -679,7 +679,7 @@ impl V3Host {
             companion: None,
             outbox: VecDeque::new(),
             from_camera: Vec::new(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             from_mic: Vec::new(),
             pairing: pairing(PairMethod::Qr),
             pairing_before: pairing(PairMethod::Qr),
@@ -1336,7 +1336,7 @@ impl V3Host {
                     body,
                 } => {
                     let from = Live { dev_id, session_id };
-                    #[cfg(windows)]
+                    #[cfg(any(windows, target_os = "linux"))]
                     if matches!(
                         inner_type,
                         eternal_wire::microphone::PCM
@@ -2263,10 +2263,10 @@ pub fn on_datagram(
     };
     runtime.flush();
     let from_camera = std::mem::take(&mut runtime.host.from_camera);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let from_mic = std::mem::take(&mut runtime.host.from_mic);
     drop(v3);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     for (session_id, counter, kind, body) in from_mic {
         shared.microphone.hear(session_id, counter, kind, &body);
     }

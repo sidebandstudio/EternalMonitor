@@ -713,6 +713,78 @@
         }
       }
     },
+    "Apps on this PC can hear you through PipeWire. If you share automatically, the mic starts each time you connect. Stop keeps it off until you share again or reconnect." : {
+      "comment" : "Optional microphone sharing with a paired Linux PC",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن لتطبيقات هذا الكمبيوتر سماعك عبر PipeWire. إذا اخترت المشاركة التلقائية، يعمل الميكروفون عند كل اتصال. بعد إيقافه، يظل متوقفًا حتى تشاركه مجددًا أو تعيد الاتصال."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apps auf diesem PC können dich über PipeWire hören. Bei automatischer Freigabe startet das Mikrofon bei jeder Verbindung. Nach „Stopp“ bleibt es aus, bis du es erneut freigibst oder dich neu verbindest."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apps on this PC can hear you through PipeWire. If you share automatically, the mic starts each time you connect. Stop keeps it off until you share again or reconnect."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las apps de este PC pueden oírte a través de PipeWire. Si eliges compartir el micrófono automáticamente, se activa cada vez que te conectas. Al detenerlo, queda apagado hasta que vuelvas a compartirlo o a conectarte."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les apps de ce PC peuvent vous entendre via PipeWire. Si vous activez le partage automatique, le micro démarre à chaque connexion. Après l’arrêt, il reste coupé jusqu’au prochain partage ou à la prochaine connexion."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इस पीसी के ऐप्स PipeWire के ज़रिए आपको सुन सकते हैं। अगर आप अपने आप शेयर करने का विकल्प चुनते हैं, तो हर बार कनेक्ट होने पर माइक चालू होगा। रोकने के बाद यह तब तक बंद रहेगा जब तक आप इसे फिर से शेयर नहीं करते या दोबारा कनेक्ट नहीं होते।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このPCのアプリは PipeWire を通してあなたの声を聞くことができます。自動共有を選ぶと、接続するたびにマイクがオンになります。停止すると、もう一度共有するか再接続するまでオフのままです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 PC의 앱에서 PipeWire을 통해 내 목소리를 들을 수 있습니다. 자동 공유를 선택하면 연결할 때마다 마이크가 켜집니다. 중지하면 다시 공유하거나 재연결할 때까지 마이크가 꺼진 상태로 유지됩니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os apps deste PC podem ouvir você pelo PipeWire. Se você escolher o compartilhamento automático, o microfone será ligado a cada conexão. Ao parar, ele fica desligado até você compartilhar de novo ou se reconectar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приложения на этом ПК могут слышать вас через PipeWire. Если включить автоматический доступ, микрофон будет включаться при каждом подключении. После остановки он останется выключенным, пока вы снова не разрешите доступ или не подключитесь заново."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此电脑上的应用可以通过 PipeWire 听到你的声音。如果选择自动共享，每次连接时都会打开麦克风。停止后，麦克风会保持关闭，直到你再次共享或重新连接。"
+          }
+        }
+      }
+    },
     "Apps on this PC can hear you through Steam Streaming Microphone. If you share automatically, the mic starts each time you connect. Stop keeps it off until you share again or reconnect." : {
       "comment" : "Optional microphone sharing with a paired Windows PC",
       "extractionState" : "manual",

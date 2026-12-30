@@ -1533,5 +1533,8 @@
   "Checks the stream for two seconds without starting the camera.": "カメラを起動せずに配信を2秒間確認します。",
   "No new frames. Move a window and check again.": "新しいフレームがありません。ウィンドウを動かして再確認してください。",
   "Software encoding in use. Check your graphics driver.": "ソフトウェアでエンコード中です。グラフィックドライバを確認してください。",
-  "No device names, addresses or pairing codes.": "デバイス名、アドレス、ペアリングコードは含まれません。"
+  "No device names, addresses or pairing codes.": "デバイス名、アドレス、ペアリングコードは含まれません。",
+  "Check that PipeWire is running, then try the microphone again.": "PipeWire が実行中であることを確認し、もう一度マイクをお試しください。",
+  "The microphone is muted in your desktop’s sound settings.": "デスクトップのサウンド設定でマイクがミュートになっています。",
+  "Microphone peak": "マイクのピークレベル"
 }

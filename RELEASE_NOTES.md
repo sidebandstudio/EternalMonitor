@@ -3,7 +3,9 @@
 - The [Linux preview](LINUX.md) now opens the full desktop window. Pair over
   Wi-Fi or USB, arrange a second screen, pick an iPad resolution and change
   Pencil, audio, Deck and camera settings. The host waits for a connected
-  viewer before creating a virtual display. Build and install from source.
+  viewer before creating a virtual display. The experimental **EternalMonitor
+  Microphone** input lets a paired iPad share audio with PipeWire apps.
+  Build and install from source.
 
 - Experimental Windows builds with PortAudio and Steam Streaming Microphone
   can receive audio from a paired iPad during a screen session. Choose

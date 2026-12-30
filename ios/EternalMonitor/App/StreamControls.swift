@@ -414,12 +414,16 @@ struct StreamControls: View {
     }
 
     private func facts(in geometry: GeometryProxy) -> ControlPanel.Facts {
-        ControlPanel.Facts(
+        // The name may come from a previous connection. Use the live
+        // session for platform-specific controls and microphone instructions.
+        var pc = connection.sessionComputer
+        pc?.kind = connection.sessionKind
+        return ControlPanel.Facts(
             screen: connection.screen,
             pcDecides: connection.state == .connected && !connection.sessionChangesScreen && !connection.sessionHostIsMac,
             isTablet: connection.sessionTabletMode,
             hasDeck: connection.sessionHasDeck,
-            pc: connection.sessionComputer,
+            pc: pc,
             link: connection.modeOnItsWay != nil ? .changing
                 : connection.state != .connected || connection.signalLost ? .lost
                 : connection.transportMode == "USB" ? .cable : .wifi(bars: connection.stats.bars),

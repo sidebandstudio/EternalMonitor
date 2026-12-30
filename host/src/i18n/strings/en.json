@@ -1533,5 +1533,8 @@
   "Checks the stream for two seconds without starting the camera.": "Checks the stream for two seconds without starting the camera.",
   "No new frames. Move a window and check again.": "No new frames. Move a window and check again.",
   "Software encoding in use. Check your graphics driver.": "Software encoding in use. Check your graphics driver.",
-  "No device names, addresses or pairing codes.": "No device names, addresses or pairing codes."
+  "No device names, addresses or pairing codes.": "No device names, addresses or pairing codes.",
+  "Check that PipeWire is running, then try the microphone again.": "Check that PipeWire is running, then try the microphone again.",
+  "The microphone is muted in your desktop’s sound settings.": "The microphone is muted in your desktop’s sound settings.",
+  "Microphone peak": "Microphone peak"
 }

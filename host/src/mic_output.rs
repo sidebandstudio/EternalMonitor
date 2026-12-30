@@ -1,4 +1,4 @@
-//! Bounded playout for the optional Windows virtual microphone. Keep the
+//! Bounded playout for the virtual microphone. Keep the
 //! queue, speech processing and Stop independent of the platform driver.
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -6,6 +6,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod dynamics;
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{LinuxSource, MicOutput, LINUX_DEVICE};
 #[cfg(windows)]
 mod portaudio;
 #[cfg(windows)]
@@ -351,12 +355,13 @@ pub(crate) enum Found {
     /// The optional runtime isn't installed.
     Nothing,
     Ready,
-    /// Ready, but Windows mutes its recording side.
+    /// Ready, but the desktop mutes its recording side.
     Muted,
 }
 
 pub(crate) type CheckResult = Result<Found, (Problem, String)>;
 
+#[cfg(any(windows, test))]
 fn is_steam_output(name: &str) -> bool {
     name.ends_with("(Steam Streaming Microphone Wave)")
         || name.ends_with("(Steam Streaming Microphone)")

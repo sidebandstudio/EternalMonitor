@@ -1533,5 +1533,8 @@
   "Checks the stream for two seconds without starting the camera.": "Проверка потока в течение двух секунд без включения камеры.",
   "No new frames. Move a window and check again.": "Нет новых кадров. Переместите окно и повторите проверку.",
   "Software encoding in use. Check your graphics driver.": "Используется программное кодирование. Проверьте видеодрайвер.",
-  "No device names, addresses or pairing codes.": "Без имён устройств, адресов и кодов сопряжения."
+  "No device names, addresses or pairing codes.": "Без имён устройств, адресов и кодов сопряжения.",
+  "Check that PipeWire is running, then try the microphone again.": "Убедитесь, что PipeWire запущен, и снова проверьте микрофон.",
+  "The microphone is muted in your desktop’s sound settings.": "Микрофон отключён в настройках звука рабочего стола.",
+  "Microphone peak": "Пиковый уровень микрофона"
 }

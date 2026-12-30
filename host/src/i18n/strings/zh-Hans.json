@@ -1533,5 +1533,8 @@
   "Checks the stream for two seconds without starting the camera.": "采样串流状态两秒，不会开启摄像头。",
   "No new frames. Move a window and check again.": "未检测到新帧。请移动窗口后复测。",
   "Software encoding in use. Check your graphics driver.": "正在使用软件编码，请检查显卡驱动。",
-  "No device names, addresses or pairing codes.": "不含设备名、地址或配对码。"
+  "No device names, addresses or pairing codes.": "不含设备名、地址或配对码。",
+  "Check that PipeWire is running, then try the microphone again.": "请确认 PipeWire 正在运行，然后重试麦克风。",
+  "The microphone is muted in your desktop’s sound settings.": "麦克风已在桌面的声音设置中静音。",
+  "Microphone peak": "麦克风峰值"
 }

@@ -2120,12 +2120,12 @@ fn the_cameras_way_ends_with_its_session() {
 }
 
 /// An iPad's words about its microphone, sealed as it sends them.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn from_mic(pad: &mut Pad, kind: u8, body: &[u8]) -> Vec<u8> {
     pad.client.seal(Duration::ZERO, kind, body).unwrap()
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn microphone_only_offered_on_negotiated_private_screen() {
     use crate::microphone::{follow, Status};
@@ -2173,3 +2173,6 @@ fn microphone_only_offered_on_negotiated_private_screen() {
     follow(&pc.shared);
     assert!(pc.shared.microphone.status().is_none());
 }
+
+#[cfg(target_os = "linux")]
+mod microphone_linux;

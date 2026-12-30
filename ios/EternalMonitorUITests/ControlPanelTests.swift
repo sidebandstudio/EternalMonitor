@@ -30,6 +30,22 @@ final class ControlPanelTests: UITestCase {
         add(shot)
     }
 
+    func testLinuxExplainsTheMicrophoneBeforeItStarts() {
+        let app = launch("mirror", ["EM_UI_MIC": "ready", "EM_UI_PC_LINUX": "1"])
+        app.openControls()
+        let setup = app.buttons["mic.setup"]
+        XCTAssertTrue(app.swipeUp(toReveal: setup))
+        setup.tap()
+        let linux = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "PipeWire")).firstMatch
+        XCTAssertTrue(linux.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Steam Streaming Microphone")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["mic.stop"].exists)
+        capture("microphone-consent-linux", app: app)
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(linux.waitForNonExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["mic.stop"].exists)
+    }
+
     func testMicrophoneRequiresAChoiceAndStopStaysAboveSettings() {
         let app = launch("mirror", ["EM_UI_MIC": "ready"])
         let setup = app.buttons["mic.setup"], stop = app.buttons["mic.stop"]

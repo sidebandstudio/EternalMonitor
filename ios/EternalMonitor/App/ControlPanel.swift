@@ -212,7 +212,7 @@ struct ControlPanel: View, Equatable {
                           both ? L("The sound plays on both") : L("If possible, the sound plays only on this iPad"),
                           on: both, id: "display.soundOnBoth")
             }
-            MicControl(mic: microphone, choice: $microphoneChoice, focus: focus == .microphone, frames: frames) { act(.microphone) }
+            MicControl(mic: microphone, choice: $microphoneChoice, linux: kind == .linux, focus: focus == .microphone, frames: frames) { act(.microphone) }
             if let touch = facts.touch {
                 switchRow(.touch, mac ? L("Touch controls your Mac") : L("Touch controls your PC"), touch ? L("Tap to click, drag to move") : L("Off. You can only look"),
                           on: touch, id: "display.touch")

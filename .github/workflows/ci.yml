@@ -135,7 +135,7 @@ jobs:
         run: scripts/test-linux-power.sh
       - name: Exercise tray actions and notifications on a private session bus
         run: scripts/test-linux-tray.sh
-      - name: Stream sound and camera over a private PipeWire graph
+      - name: Stream sound, camera and a paired microphone over a private PipeWire graph
         run: scripts/test-linux-media.sh
       - name: Test browser viewing on Linux
         run: |

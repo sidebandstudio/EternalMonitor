@@ -399,7 +399,7 @@ The physical iPad runbook covers device decoding, cable trust, LAN discovery,
 latency/input feel and ProMotion. None of those hardware results are inferred
 from a compile or simulator pass.
 
-## Microphone return path (experimental, Windows)
+## Microphone return path (experimental, Windows and Linux)
 
 Only a streaming v3 session with screen and camera rights can carry microphone
 data. The camera right has always stood for pictures and sound of the device's
@@ -441,8 +441,8 @@ persisted only after permission and engine startup succeed. Stop survives a
 transport handover and settings renegotiation. A deliberate disconnect allows
 the next connection to use the saved preference. The live microphone control
 shares the camera's top window so neither consent dialog hides the other Stop.
-Windows bounds the queues and drops the output on inactivity even if the stop
-packet is lost. It offers to take audio only after a thread of its own has loaded
+Both hosts bound the queues and discard audio on inactivity even if the stop
+packet is lost. Windows offers to take audio only after a worker has loaded
 the optional PortAudio runtime and found the Steam Streaming Microphone, as a
 WDM-KS output and as an active recording device. A failed check is repeated every
 30 seconds and at once with Try again. One that takes over ten seconds counts as
@@ -452,16 +452,24 @@ reports live only when callbacks pull audio and withdraws its offer if output
 stalls for three seconds. A blocked driver never causes a second output worker
 to start.
 
-The Windows output callback discards queued packets older than 160 ms, even
+Linux offers a virtual mono PipeWire source after a microphone check or a
+capable private screen connection. It waits for PipeWire to publish the
+node before reporting it ready. The desktop session manager and each
+recording app choose the input. The host never asks to change the default.
+Any local app with permission to record that input can hear the share.
+The same node provides silence before the first share, on mute, after
+Stop and between sessions, so a selected input can stay connected.
+
+The shared output callback discards queued packets older than 160 ms, even
 after a partial read or a driver stall. It measures how much audio remains
 when each burst arrives. When the input and output clocks drift apart, it
 stretches or trims at most one sample per 1,024 on average. There is no
 speaker fallback, additional listener, pairing secret or audio file.
 
-Windows **Mute on PC** closes the output and discards incoming samples while
-still advancing the sealed counter. Capture continues on the iPad. Windows
+**Mute on PC** closes the playout gate and discards incoming samples while
+still advancing the sealed counter. Capture continues on the iPad.
 **Stop** immediately closes the output gate and withdraws the offer. The iPad
-ends capture and sends Stop. Windows offers again after that acknowledgment
+ends capture and sends Stop. The host offers again after that acknowledgment
 or three seconds without microphone packets. Starting again in the same
 connection takes a new tap on the iPad. **Pause microphone** blocks offers
 until **Continue**.
@@ -473,6 +481,6 @@ restart cannot start a new share or interrupt its replacement. The iPad
 tries to resume a stalled input, rebuild it and fall back to original audio
 before ending the share. Each attempt checks the current permission to send.
 Ten seconds of healthy audio restores the retry budget. The input meter stays local
-to the iPad. Windows measures output separately, after filtering low
+to the iPad. The host measures output separately, after filtering low
 frequencies, adjusting speech gain and limiting peaks. The camera and
 microphone have independent presentation clocks.

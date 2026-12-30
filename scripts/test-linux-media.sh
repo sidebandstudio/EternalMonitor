@@ -55,6 +55,23 @@ dbus-run-session -- bash -euc '
         pipewire_readers_need_individual_approval_and_stop_together \
         connected_viewer_receives_only_requested_frames --test-threads=1
 
+    # Establish a deliberate default input inside the private server.
+    # Sharing the iPad microphone must leave this choice alone.
+    input=$(pactl load-module module-remap-source master=auto_null.monitor source_name=test_input)
+    for i in {1..100}; do
+        pactl list short sources | cut -f2 | grep -qx test_input && break
+        sleep .1
+    done
+    pactl set-default-source test_input
+    for i in {1..100}; do
+        [[ $(pactl get-default-source) == test_input ]] && break
+        sleep .1
+    done
+    [[ $(pactl get-default-source) == test_input ]]
+    ETERNAL_TEST_AUDIO=mic scripts/linux-cargo.sh test --locked -p eternal-host --lib -- \
+        --ignored pipewire_microphone_needs_fresh_audio_and_stays_silent_after_stop --test-threads=1
+    pactl unload-module "$input"
+
     # Device-only sound. A speaker in PipeWire itself outlives a restart of
     # pipewire-pulse, as a sound card would; the tests plug in others.
     pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=test_speaker node.description=Speaker media.class=Audio/Sink object.linger=true audio.position=[ FL FR ] }" >/dev/null

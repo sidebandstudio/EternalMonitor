@@ -2,7 +2,7 @@
 //! for pictures and sound. The sealed messages have types that a peer without
 //! the extension drops. The device says first that it can send one ([`CAPABLE`]);
 //! only then does the host offer to take it. An offer advertises support, never
-//! consent. The iPad decides whether to send audio and stops if the Windows
+//! consent. The iPad decides whether to send audio and stops if the host's
 //! offer expires. One frame is 10 ms.
 //!
 //! Records can arrive out of order. The order of [`PCM`] and [`STOP`] is their

@@ -1533,5 +1533,8 @@
   "Checks the stream for two seconds without starting the camera.": "يفحص البث لمدة ثانيتين دون تشغيل الكاميرا.",
   "No new frames. Move a window and check again.": "لا توجد إطارات جديدة. حرّك نافذة وأعد الفحص.",
   "Software encoding in use. Check your graphics driver.": "الترميز البرمجي قيد الاستخدام. تحقق من برنامج تشغيل الرسومات.",
-  "No device names, addresses or pairing codes.": "لا يتضمن أسماء الأجهزة أو العناوين أو رموز الاقتران."
+  "No device names, addresses or pairing codes.": "لا يتضمن أسماء الأجهزة أو العناوين أو رموز الاقتران.",
+  "Check that PipeWire is running, then try the microphone again.": "تأكد من تشغيل PipeWire، ثم جرّب الميكروفون مرة أخرى.",
+  "The microphone is muted in your desktop’s sound settings.": "الميكروفون مكتوم في إعدادات الصوت على الكمبيوتر.",
+  "Microphone peak": "ذروة صوت الميكروفون"
 }

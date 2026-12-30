@@ -43,9 +43,9 @@ pub mod local_network;
 pub mod local_time;
 pub mod log_repeat;
 pub mod logging;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 mod mic_output;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 mod microphone;
 pub mod network;
 pub mod pairing;

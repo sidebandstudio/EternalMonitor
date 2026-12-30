@@ -77,7 +77,7 @@ impl AnalyzerApp {
         });
         ui.add_space(GAP - 10.0);
 
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         self.microphone_performance(ui);
 
         if self.tablet_mode() {
