@@ -128,7 +128,8 @@ jobs:
         run: |
           scripts/test-linux-wayland.sh
           scripts/test-linux-wayland.sh --refresh
-          scripts/test-linux-wayland.sh --touch
+          # Mutter 46 grants touchscreen access but lacks EIS touch devices.
+          scripts/test-linux-wayland.sh --touch-fallback
       - name: Verify Linux sleep, wake and cancelled shutdown on a private bus
         run: scripts/test-linux-power.sh
       - name: Exercise tray actions and notifications on a private session bus
@@ -149,6 +150,25 @@ jobs:
           test ! -e "$XDG_DATA_HOME/com.eternal.monitor"
       - name: Check agent cleanup on uninstall with separate test profiles
         run: scripts/test-linux-uninstall.sh
+
+  linux-touch:
+    name: Linux Wayland multitouch and Deck shortcuts
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: 4
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/linux-host
+      - name: Check two fingers on a real EIS touchscreen
+        run: |
+          gnome-shell --version
+          scripts/linux-cargo.sh test --locked -p eternal-host --lib --no-run
+          scripts/test-linux-wayland.sh --touch
 
   rust-windows:
     name: Rust (windows, ${{ matrix.part }})
@@ -210,7 +230,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Check EM Dev identity and storage
         if: matrix.lint
-        run: cargo test --locked -p eternal-host --features developer --lib -- build_identity:: agents:: clean_up::
+        run: |
+          cargo test --locked -p eternal-host --features developer --lib -- build_identity:: agents:: clean_up::
       - name: Connect an independent agent to EM Dev
         if: matrix.lint
         run: cargo test --locked -p eternal-host --features developer --test agent_helper
@@ -297,7 +318,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Check EM Dev identity and storage
         if: matrix.lint
-        run: cargo test --locked -p eternal-host --features developer --lib -- build_identity:: agents:: clean_up::
+        run: |
+          cargo test --locked -p eternal-host --features developer --lib -- build_identity:: agents:: clean_up::
       - name: Connect an independent agent to EM Dev
         if: matrix.lint
         run: cargo test --locked -p eternal-host --features developer,test-hooks --test agent_helper

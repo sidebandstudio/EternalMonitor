@@ -69,6 +69,7 @@ class CiChangesTest(unittest.TestCase):
     def test_every_job_waits_for_its_group(self):
         expected = {
             'rust-windows': 'rust', 'rust-macos': 'rust', 'browser-viewer': 'rust', 'linux-host': 'rust',
+            'linux-touch': 'rust',
             'ios-app': 'ios stream', 'ios-build': 'ios', 'ios-iphone': 'ios',
             'duo-app': 'ios stream', 'pc-current': 'ios stream', 'pc-older': 'ios stream',
             'ios-duo': 'ios', 'duo-pc': 'ios stream',

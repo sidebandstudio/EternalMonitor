@@ -289,6 +289,19 @@ pub(crate) fn test_stream_config(
     .stream_config()
 }
 
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn test_advertises_touch(shared: &SharedControl) -> bool {
+    SharedConfigSource {
+        shared,
+        stream_epoch: 1,
+        pen_available: false,
+        listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+    }
+    .more()
+        & eternal_wire::v2::control::MORE_TOUCH
+        != 0
+}
+
 /// Connects an iPad that decodes H.265 to `shared`'s session.
 #[cfg(test)]
 pub(crate) fn test_hevc_session(shared: &SharedControl) {

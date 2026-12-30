@@ -33,6 +33,12 @@ struct Active {
     symbols: HashMap<u32, (u32, bool)>,
 }
 
+fn has_touch(active: &[Active], viewport: &Viewport) -> bool {
+    active
+        .iter()
+        .any(|a| a.device.has_capability(Cap::Touch) && viewport.region(&a.device).is_some())
+}
+
 fn symbols(device: &Device) -> Option<HashMap<u32, (u32, bool)>> {
     let map = device.keymap()?;
     if map.size > 4 * 1024 * 1024 {
@@ -246,10 +252,29 @@ impl Eis {
         viewport.pixels = pixels;
     }
 
+    /// Exercise the gap between a region disappearing and its replacement
+    /// resuming without relying on the compositor's event timing.
+    #[cfg(test)]
+    pub(crate) fn without_region(&self, check: impl FnOnce()) {
+        let (mapping, area) = {
+            let mut view = self.viewport.lock();
+            (view.mapping.take(), view.area.take())
+        };
+        check();
+        let mut view = self.viewport.lock();
+        view.mapping = mapping;
+        view.area = area;
+    }
+
     pub(super) fn supports_touch(&self) -> bool {
-        self.devices.lock().iter().any(|a| {
-            a.device.has_capability(Cap::Touch) && self.viewport.lock().region(&a.device).is_some()
-        })
+        let active = self.devices.lock();
+        has_touch(&active, &self.viewport.lock())
+    }
+
+    pub(super) fn try_supports_touch(&self) -> Option<bool> {
+        let active = self.devices.try_lock()?;
+        let viewport = self.viewport.try_lock()?;
+        Some(has_touch(&active, &viewport))
     }
 
     pub(crate) fn relative(&self, dx: i32, dy: i32) -> Result<()> {

@@ -7,14 +7,18 @@ case "${1:-}" in
     '') export EM_WAYLAND_TEST=wayland_moves_resizes_closes_and_reopens ;;
     --pencil) export EM_WAYLAND_TEST=pencil_reaches_the_shared_wayland_monitor_without_keyboard_access ;;
     --refresh) export EM_WAYLAND_TEST=gnome_changes_only_the_rate_of_the_second_screen ;;
-    --touch)
+    --touch|--touch-fallback)
         # A native GTK3 window on the granted virtual monitor receives the
         # fingers and Deck shortcuts. It runs only in the session below.
         python3 -I -c 'import gi; gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0")' \
             || { echo "The touch test needs python3-gi with GTK 3" >&2; exit 1; }
         export EM_WAYLAND_MODULE=wayland_touch
-        export EM_WAYLAND_TEST=two_fingers_and_deck_shortcuts_reach_a_gtk_window_on_the_granted_second_screen ;;
-    *) echo "Usage: $0 [--pencil | --refresh | --touch]" >&2; exit 2 ;;
+        if [[ $1 == --touch ]]; then
+            export EM_WAYLAND_TEST=two_fingers_and_deck_shortcuts_reach_a_gtk_window_on_the_granted_second_screen
+        else
+            export EM_WAYLAND_TEST=a_grant_without_a_touchscreen_keeps_the_pointer_and_shortcuts
+        fi ;;
+    *) echo "Usage: $0 [--pencil | --refresh | --touch | --touch-fallback]" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -70,7 +74,12 @@ wireplumber >"$HOME/wireplumber.log" 2>&1 &
 # Only the GTK portal needs the test's AT-SPI driver. Registering the
 # private shell as well can crash ATK 2.56 when its object leases expire
 # after a monitor is removed. Keep accessibility on for the actual chooser.
-NO_AT_BRIDGE=1 gnome-shell --no-x11 --headless --wayland --virtual-monitor 1024x600 >"$HOME/shell.log" 2>&1 &
+# Mutter builds without X11 may omit the backend selection flags.
+backends=()
+help=$(NO_AT_BRIDGE=1 gnome-shell --help-all)
+if grep -Eq -- '^[[:space:]]+--wayland[[:space:]]' <<<"$help"; then backends+=(--wayland); fi
+if grep -Eq -- '^[[:space:]]+--no-x11[[:space:]]' <<<"$help"; then backends+=(--no-x11); fi
+NO_AT_BRIDGE=1 gnome-shell "${backends[@]}" --headless --virtual-monitor 1024x600 >"$HOME/shell.log" 2>&1 &
 shell=$!
 export WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland
 dbus-update-activation-environment WAYLAND_DISPLAY GDK_BACKEND

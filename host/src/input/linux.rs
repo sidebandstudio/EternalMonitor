@@ -477,6 +477,10 @@ impl Channel {
         self.0.lock().tablet_tool().is_some()
     }
 
+    pub(crate) fn try_touch(&self) -> Option<Touch> {
+        self.0.try_lock()?.check_touch(Eis::try_supports_touch)
+    }
+
     pub fn attach(
         &self,
         session: u32,
@@ -680,6 +684,25 @@ struct Desktop {
 }
 
 impl Desktop {
+    fn check_touch(&self, ready: impl FnOnce(&Eis) -> Option<bool>) -> Option<Touch> {
+        if !self.control || self.contacts.is_none() {
+            return Some(Touch::Missing);
+        }
+        let Target::Portal(remote) = &self.target else {
+            return Some(Touch::Ready);
+        };
+        let Some(remote) = remote.upgrade().filter(|r| r.touch) else {
+            return Some(Touch::Missing);
+        };
+        // A portal without EIS takes NotifyTouch over D-Bus. Once EIS
+        // owns input, a grant alone cannot deliver a finger.
+        let available = remote.eis.get().map_or(Some(true), ready)?;
+        Some(if available {
+            Touch::Ready
+        } else {
+            Touch::Missing
+        })
+    }
     fn new(pen_capable: bool) -> Self {
         Self {
             owner: None,
@@ -933,6 +956,9 @@ impl Sink for Desktop {
     }
     fn fingers(&mut self, session: u32, frame: &Fingers, rect: CaptureGeometry, late: bool) {
         if self.touch() != Touch::Ready {
+            if let Some(contacts) = &mut self.contacts {
+                contacts.reset();
+            }
             return;
         }
         if locked() {
@@ -971,21 +997,10 @@ impl Sink for Desktop {
         self.dedup = EventDeduper::default();
     }
     fn touch(&self) -> Touch {
-        if !self.control || self.contacts.is_none() {
-            return Touch::Missing;
-        }
-        let Target::Portal(remote) = &self.target else {
-            return Touch::Ready;
-        };
-        if remote
-            .upgrade()
-            .is_some_and(|r| r.touch && r.eis.get().is_none_or(Eis::supports_touch))
-        {
-            Touch::Ready
-        } else {
-            Touch::Missing
-        }
+        self.check_touch(|eis| Some(eis.supports_touch()))
+            .unwrap_or(Touch::Missing)
     }
+
     fn pen_available(&self) -> bool {
         self.pen_capable
     }

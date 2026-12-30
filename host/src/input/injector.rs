@@ -430,6 +430,8 @@ impl Shared {
 #[derive(Default)]
 pub struct InputThread {
     shared: OnceLock<Arc<Shared>>,
+    #[cfg(target_os = "linux")]
+    desktop: Option<super::linux::Channel>,
 }
 
 impl std::fmt::Debug for InputThread {
@@ -565,7 +567,10 @@ impl InputThread {
 
     #[cfg(target_os = "linux")]
     pub(crate) fn desktop(sink: super::linux::Channel) -> Self {
-        Self::with_sink(Limits::default(), move || sink)
+        let desktop = sink.clone();
+        let mut thread = Self::with_sink(Limits::default(), move || sink);
+        thread.desktop = Some(desktop);
+        thread
     }
 
     #[cfg(any(test, feature = "test-hooks", target_os = "macos", target_os = "linux"))]
@@ -591,12 +596,19 @@ impl InputThread {
             .map_or(0, |shared| shared.state.lock().relays_queued)
     }
 
-    /// Whether fingers can be a touchscreen's, as of the last input.
+    /// EIS can resume or pause a touchscreen while the iPad is idle.
+    /// Refresh the heartbeat without waiting for the input worker or for
+    /// the compositor. If either is busy, use the last observation.
     pub fn touch(&self) -> Touch {
-        let touch = self
-            .shared
-            .get()
-            .map_or(0, |shared| shared.touch.load(Ordering::SeqCst));
+        let Some(shared) = self.shared.get() else {
+            return Touch::Missing;
+        };
+        #[cfg(target_os = "linux")]
+        if let Some(touch) = self.desktop.as_ref().and_then(|d| d.try_touch()) {
+            shared.touch.store(touch as u8, Ordering::SeqCst);
+            return touch;
+        }
+        let touch = shared.touch.load(Ordering::SeqCst);
         [Touch::Missing, Touch::Ready, Touch::Refused][usize::from(touch)]
     }
 

@@ -2,7 +2,7 @@
 """Test receiver for scripts/test-linux-wayland.sh --touch only.
 
 A native GTK3 window fills the monitor at LEFT TOP WIDTH HEIGHT and prints
-one JSON object per line for every touch, key and focus change GNOME
+one JSON object per line for every touch, click, key and focus change GNOME
 delivers to it. It never sends input. It exits on "quit" or a closed stdin,
 and by itself after LIMIT seconds, so a lost test cannot leave it behind.
 """
@@ -56,7 +56,11 @@ window = Gtk.Window(title="Eternal Monitor touch receiver")
 window.set_decorated(False)
 area = Gtk.DrawingArea()
 area.set_can_focus(True)
-area.add_events(Gdk.EventMask.TOUCH_MASK)
+area.add_events(
+    Gdk.EventMask.TOUCH_MASK
+    | Gdk.EventMask.BUTTON_PRESS_MASK
+    | Gdk.EventMask.BUTTON_RELEASE_MASK
+)
 window.add(area)
 window.add_events(
     Gdk.EventMask.KEY_PRESS_MASK
@@ -102,6 +106,12 @@ def on_key(_widget, event):
     return True
 
 
+def on_click(_widget, event):
+    say("click", down=event.type == Gdk.EventType.BUTTON_PRESS,
+        button=event.button, x=event.x, y=event.y)
+    return True
+
+
 def on_focus(_widget, event):
     say("focus", focused=bool(event.in_))
     return False
@@ -109,6 +119,8 @@ def on_focus(_widget, event):
 
 area.connect("draw", on_draw)
 area.connect("touch-event", on_touch)
+area.connect("button-press-event", on_click)
+area.connect("button-release-event", on_click)
 window.connect("key-press-event", on_key)
 window.connect("key-release-event", on_key)
 window.connect("focus-in-event", on_focus)

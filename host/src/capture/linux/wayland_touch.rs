@@ -123,7 +123,7 @@ impl Receiver {
         eprintln!("receiver: {value}");
         let kind = value["event"].as_str().unwrap_or_default();
         assert!(
-            matches!(kind, "ready" | "touch" | "key" | "focus" | "bye"),
+            matches!(kind, "ready" | "touch" | "click" | "key" | "focus" | "bye"),
             "The receiver reported {value}"
         );
         if kind == "focus" {
@@ -296,6 +296,16 @@ fn wait_for_original(original: &layout::Layout) {
 #[test]
 #[ignore = "scripts/test-linux-wayland.sh --touch starts a private compositor, portal and GTK window"]
 fn two_fingers_and_deck_shortcuts_reach_a_gtk_window_on_the_granted_second_screen() {
+    exercise_input(Touch::Ready);
+}
+
+#[test]
+#[ignore = "scripts/test-linux-wayland.sh --touch-fallback uses GNOME without an EIS touchscreen"]
+fn a_grant_without_a_touchscreen_keeps_the_pointer_and_shortcuts() {
+    exercise_input(Touch::Missing);
+}
+
+fn exercise_input(expected: Touch) {
     use FingerPhase::{Cancelled, Down, Lifted};
     guard();
     let mut shared = SharedControl::new(0, 5_000_000);
@@ -311,9 +321,11 @@ fn two_fingers_and_deck_shortcuts_reach_a_gtk_window_on_the_granted_second_scree
     assert_eq!(original.0[0].name, "Meta-0");
     assert_eq!(original.bounds(), (1024, 600));
     let input = host.input.clone();
+    let advertised = || crate::transport::test_advertises_touch(&shared);
     // Without a grant there is no keyboard and no touchscreen on Wayland.
     assert!(!input.shortcut(&[29, 42], None, Some('k')));
     assert_eq!(input.touch(), Touch::Missing);
+    assert!(!advertised());
 
     let deadline = Instant::now() + Duration::from_secs(30);
     let display = Mirror::open(host, &options, None, None, || Instant::now() < deadline).unwrap();
@@ -330,16 +342,35 @@ fn two_fingers_and_deck_shortcuts_reach_a_gtk_window_on_the_granted_second_scree
         assert!(grant.touch, "The portal granted no touchscreen");
         assert!(grant.eis.get().is_some(), "Mutter gave the session no EIS");
     }
-    input
-        .attach(SESSION, &options, portal.controls(), None)
-        .unwrap();
-    display.retarget(&input, area);
-    assert_eq!(
-        input.touch(),
-        Touch::Ready,
-        "Mutter offered no EIS touchscreen on the virtual monitor"
-    );
+    let sharing = Sharing {
+        host,
+        shared: &shared,
+        display,
+    };
+    sharing.attach(SESSION, &options).unwrap();
+    sharing.display.retarget(&input, area);
+    // A touchscreen can resume later than a keyboard or pointer. Observe
+    // exactly the capability used in MORE_TOUCH, before any input is sent.
+    let until = Instant::now() + EVENT;
+    while advertised() != (expected == Touch::Ready) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(advertised(), expected == Touch::Ready);
+    assert_eq!(input.touch(), expected);
 
+    if expected == Touch::Ready {
+        let remote = sharing.display.portal.as_ref().unwrap().controls().unwrap();
+        let grant = remote.upgrade().unwrap();
+        // Neither a new grant nor any input command refreshes the cached
+        // capability here. Both changes must reach the next heartbeat.
+        grant
+            .eis
+            .get()
+            .unwrap()
+            .without_region(|| assert!(!advertised()));
+        assert!(advertised());
+        drop(grant);
+    }
     let mut receiver = Receiver::start(monitor);
     // GTK starts and paints with software rendering here.
     let ready = receiver.next_within("ready", "the window on the monitor", READY);
@@ -350,62 +381,98 @@ fn two_fingers_and_deck_shortcuts_reach_a_gtk_window_on_the_granted_second_scree
         number: 0,
     };
 
-    // Two independent fingers come down, each moves alone, then one lifts
-    // while the other stays down and still moves.
-    let (a, b) = ((16384, 16384), (49151, 49151));
-    hand.say(&[(41, Down, a.0, a.1), (77, Down, b.0, b.1)]);
-    let [first, second] = receiver.pair("begin", "two fingers down");
-    assert_ne!(first.id, second.id);
-    assert!(first.at(hand.at(a.0, a.1)), "{first:?}");
-    assert!(second.at(hand.at(b.0, b.1)), "{second:?}");
-    let a = (24576, 16384);
-    hand.say(&[(41, Down, a.0, a.1), (77, Down, b.0, b.1)]);
-    let moved = receiver.touch("the first finger moves");
-    assert_eq!((moved.phase.as_str(), moved.id), ("update", first.id));
-    assert!(moved.at(hand.at(a.0, a.1)), "{moved:?}");
-    receiver.quiet("the second finger stays");
-    let b = (49151, 32768);
-    hand.say(&[(41, Down, a.0, a.1), (77, Down, b.0, b.1)]);
-    let moved = receiver.touch("the second finger moves");
-    assert_eq!((moved.phase.as_str(), moved.id), ("update", second.id));
-    assert!(moved.at(hand.at(b.0, b.1)), "{moved:?}");
-    hand.say(&[(41, Lifted, a.0, a.1), (77, Down, b.0, b.1)]);
-    let lifted = receiver.touch("the first finger lifts");
-    assert_eq!((lifted.phase.as_str(), lifted.id), ("end", first.id));
-    receiver.quiet("the second finger stays down");
-    assert!(input.tick_needed(), "The second finger is no longer held");
-    let b = (40000, 40000);
-    hand.say(&[(77, Down, b.0, b.1)]);
-    let moved = receiver.touch("the remaining finger moves");
-    assert_eq!((moved.phase.as_str(), moved.id), ("update", second.id));
-    assert!(moved.at(hand.at(b.0, b.1)), "{moved:?}");
-    hand.say(&[(77, Lifted, b.0, b.1)]);
-    let lifted = receiver.touch("the second finger lifts");
-    assert_eq!((lifted.phase.as_str(), lifted.id), ("end", second.id));
-    assert!(!input.tick_needed());
+    assert_eq!(advertised(), expected == Touch::Ready);
+    if expected == Touch::Missing {
+        hand.say(&[(1, Down, 32768, 32768)]);
+        hand.say(&[(1, Lifted, 32768, 32768)]);
+        receiver.quiet("a grant is not an EIS touchscreen");
+        assert!(!input.tick_needed());
+    }
 
-    // A cancelled finger releases every finger that is down. Those still
-    // named stay out until they lift; the next new touch works.
-    let (c, d) = ((8000, 50000), (57000, 12000));
-    hand.say(&[(90, Down, c.0, c.1), (91, Down, d.0, d.1)]);
-    let down = receiver.pair("begin", "two more fingers down");
-    hand.say(&[(90, Cancelled, c.0, c.1), (91, Down, d.0, d.1)]);
-    let up = receiver.pair("end", "a cancel releases both");
-    assert_eq!([up[0].id, up[1].id], [down[0].id, down[1].id]);
-    assert!(!input.tick_needed());
-    hand.say(&[(91, Down, 30000, 30000)]);
-    receiver.quiet("a released finger stays out");
-    hand.say(&[(91, Lifted, 30000, 30000)]);
-    receiver.quiet("its lift sends nothing");
-    let e = (32768, 32768);
-    hand.say(&[(92, Down, e.0, e.1)]);
-    let tap = receiver.touch("the next touch");
-    assert_eq!(tap.phase, "begin");
-    assert!(tap.at(hand.at(e.0, e.1)), "{tap:?}");
-    hand.say(&[(92, Lifted, e.0, e.1)]);
-    let end = receiver.touch("the next touch lifts");
-    assert_eq!((end.phase.as_str(), end.id), ("end", tap.id));
+    // On GNOME without EIS touch the iPad sends pointer events. Verify
+    // press, release and coordinates on the granted display on both versions.
+    let mut pointer = input.clone();
+    for (i, (x, y)) in [(16384, 32768), (49151, 52000)].into_iter().enumerate() {
+        let at = hand.at(x, y);
+        for (down, phase) in [
+            (true, crate::input::PHASE_BEGAN),
+            (false, crate::input::PHASE_ENDED),
+        ] {
+            let mut event = super::tests::movement((i as u32 + 1) * 2 + u32::from(!down), x, y);
+            event.phase = phase;
+            event.buttons = 1;
+            pointer.relay(SESSION, &event, area, false);
+            let click = receiver.next("click", "the iPad pointer");
+            assert_eq!(click["down"], down);
+            assert_eq!(click["button"], 1);
+            assert!(
+                (click["x"].as_f64().unwrap() - f64::from(at.0)).abs() <= 1.5,
+                "{click}"
+            );
+            assert!(
+                (click["y"].as_f64().unwrap() - f64::from(at.1)).abs() <= 1.5,
+                "{click}"
+            );
+        }
+    }
+    if expected == Touch::Ready {
+        // Two independent fingers come down, each moves alone, then one lifts
+        // while the other stays down and still moves.
+        let (a, b) = ((16384, 16384), (49151, 49151));
+        hand.say(&[(41, Down, a.0, a.1), (77, Down, b.0, b.1)]);
+        let [first, second] = receiver.pair("begin", "two fingers down");
+        assert_ne!(first.id, second.id);
+        assert!(first.at(hand.at(a.0, a.1)), "{first:?}");
+        assert!(second.at(hand.at(b.0, b.1)), "{second:?}");
+        let a = (24576, 16384);
+        hand.say(&[(41, Down, a.0, a.1), (77, Down, b.0, b.1)]);
+        let moved = receiver.touch("the first finger moves");
+        assert_eq!((moved.phase.as_str(), moved.id), ("update", first.id));
+        assert!(moved.at(hand.at(a.0, a.1)), "{moved:?}");
+        receiver.quiet("the second finger stays");
+        let b = (49151, 32768);
+        hand.say(&[(41, Down, a.0, a.1), (77, Down, b.0, b.1)]);
+        let moved = receiver.touch("the second finger moves");
+        assert_eq!((moved.phase.as_str(), moved.id), ("update", second.id));
+        assert!(moved.at(hand.at(b.0, b.1)), "{moved:?}");
+        hand.say(&[(41, Lifted, a.0, a.1), (77, Down, b.0, b.1)]);
+        let lifted = receiver.touch("the first finger lifts");
+        assert_eq!((lifted.phase.as_str(), lifted.id), ("end", first.id));
+        receiver.quiet("the second finger stays down");
+        assert!(input.tick_needed(), "The second finger is no longer held");
+        let b = (40000, 40000);
+        hand.say(&[(77, Down, b.0, b.1)]);
+        let moved = receiver.touch("the remaining finger moves");
+        assert_eq!((moved.phase.as_str(), moved.id), ("update", second.id));
+        assert!(moved.at(hand.at(b.0, b.1)), "{moved:?}");
+        hand.say(&[(77, Lifted, b.0, b.1)]);
+        let lifted = receiver.touch("the second finger lifts");
+        assert_eq!((lifted.phase.as_str(), lifted.id), ("end", second.id));
+        assert!(!input.tick_needed());
 
+        // A cancelled finger releases every finger that is down. Those still
+        // named stay out until they lift; the next new touch works.
+        let (c, d) = ((8000, 50000), (57000, 12000));
+        hand.say(&[(90, Down, c.0, c.1), (91, Down, d.0, d.1)]);
+        let down = receiver.pair("begin", "two more fingers down");
+        hand.say(&[(90, Cancelled, c.0, c.1), (91, Down, d.0, d.1)]);
+        let up = receiver.pair("end", "a cancel releases both");
+        assert_eq!([up[0].id, up[1].id], [down[0].id, down[1].id]);
+        assert!(!input.tick_needed());
+        hand.say(&[(91, Down, 30000, 30000)]);
+        receiver.quiet("a released finger stays out");
+        hand.say(&[(91, Lifted, 30000, 30000)]);
+        receiver.quiet("its lift sends nothing");
+        let e = (32768, 32768);
+        hand.say(&[(92, Down, e.0, e.1)]);
+        let tap = receiver.touch("the next touch");
+        assert_eq!(tap.phase, "begin");
+        assert!(tap.at(hand.at(e.0, e.1)), "{tap:?}");
+        hand.say(&[(92, Lifted, e.0, e.1)]);
+        let end = receiver.touch("the next touch lifts");
+        assert_eq!((end.phase.as_str(), end.id), ("end", tap.id));
+    }
+    assert_eq!(advertised(), expected == Touch::Ready);
     // The Deck presses its chords through this call when the device shares
     // a screen: the portal's keyboard, not uinput or another session.
     receiver.wait_for_focus();
@@ -439,12 +506,17 @@ fn two_fingers_and_deck_shortcuts_reach_a_gtk_window_on_the_granted_second_scree
 
     // Ending the session lifts what is still down, and nothing more
     // reaches the window: neither fingers nor keys.
-    let (f, g) = ((12000, 12000), (52000, 52000));
-    hand.say(&[(100, Down, f.0, f.1), (101, Down, g.0, g.1)]);
-    let down = receiver.pair("begin", "two fingers before detach");
-    input.detach();
-    let up = receiver.pair("end", "detach releases both");
-    assert_eq!([up[0].id, up[1].id], [down[0].id, down[1].id]);
+    if expected == Touch::Ready {
+        let (f, g) = ((12000, 12000), (52000, 52000));
+        hand.say(&[(100, Down, f.0, f.1), (101, Down, g.0, g.1)]);
+        let down = receiver.pair("begin", "two fingers before detach");
+        sharing.release_input();
+        let up = receiver.pair("end", "detach releases both");
+        assert_eq!([up[0].id, up[1].id], [down[0].id, down[1].id]);
+    } else {
+        sharing.release_input();
+    }
+    assert!(!advertised());
     assert_eq!(input.touch(), Touch::Missing);
     assert!(!input.tick_needed());
     assert!(!input.shortcut(&[29], Some(102), None));
@@ -452,6 +524,6 @@ fn two_fingers_and_deck_shortcuts_reach_a_gtk_window_on_the_granted_second_scree
     receiver.quiet("nothing after detach");
 
     receiver.finish();
-    drop(display);
+    drop(sharing);
     wait_for_original(&original);
 }

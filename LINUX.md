@@ -152,7 +152,7 @@ display scaling where the session supports it, or a different resolution.
 | Desktop | Mirror and second screen | Pointer and touch |
 | --- | --- | --- |
 | Plasma Wayland | Share one monitor or choose **New Virtual Output**. With a single fixed mode, the host tries to rotate that output. If Plasma supplies empty frames after rotation, the host restores the working orientation and reports the actual size. You can retry without reconnecting. | Grant remote input. **Ease cursor crossing** uses a temporary KWin script during second screen sessions. |
-| GNOME Wayland | Select **Virtual Monitor** to extend. Use **Allow Remote Interaction** for input. The host uses Mutter's display configuration for supported sizes and positions. | Native touches need a touchscreen grant. A virtual monitor described only by mapping ID also needs portal EIS support. |
+| GNOME Wayland | Select **Virtual Monitor** to extend. Use **Allow Remote Interaction** for input. The host uses Mutter's display configuration for supported sizes and positions. | On an EIS connection the desktop must grant access and supply a touchscreen for the shared monitor. Where the desktop supplies only a pointer, as on GNOME 46, use fingers as a mouse. |
 | Other Wayland | The portal must offer the requested source. The compositor controls display placement and mode changes. | The compositor and portal decide which input types are allowed. |
 | X11 | Mirror shares the primary monitor by default. Choose a specific monitor in Advanced. Interactive extension needs a spare `VIRTUAL` or `DUMMY` output. A logical RandR monitor alone may only support viewing. | Pointer and keyboard use XTest. Direct multi-touch needs a working XInput touchscreen and access to `/dev/uinput`. |
 
@@ -274,7 +274,9 @@ Use disposable test sessions for desktop integration tests. The
   during a temporary slowdown, and verifies teardown after disconnect.
   With GTK 3 and its Python bindings, `--touch` checks the coordinates of
   two independent fingers, cancellation, release on detach and Deck
-  keyboard shortcuts at a native Wayland window on that monitor.
+  keyboard shortcuts at a native Wayland window on that monitor. On GNOME
+  46, use `--touch-fallback` to check the same window receives mouse clicks
+  and shortcuts while the host reports no touchscreen to the device.
 - `scripts/test-linux-power.sh` tests sleep, wake, shutdown and cancellation
   on a private D-Bus with a simulated logind. The computer stays awake.
 - `scripts/test-linux-tray.sh` uses a private D-Bus session to check

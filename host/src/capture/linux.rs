@@ -1981,7 +1981,11 @@ mod tests {
         }
     }
 
-    fn movement(event_id: u32, x_norm: u16, y_norm: u16) -> eternal_wire::v2::control::InputEvent {
+    pub(super) fn movement(
+        event_id: u32,
+        x_norm: u16,
+        y_norm: u16,
+    ) -> eternal_wire::v2::control::InputEvent {
         eternal_wire::v2::control::InputEvent {
             input_ver: 1,
             kind: crate::input::KIND_MOUSE_ABS,
