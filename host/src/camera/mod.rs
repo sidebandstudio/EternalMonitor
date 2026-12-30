@@ -44,10 +44,23 @@ use wishes::{Device, Other, Status, Wishes};
 pub const IS_OFFERED: bool = true;
 
 // One virtual camera service per host. Keep only delivery timestamps and size.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 static DELIVERY: Mutex<VecDeque<(Instant, usize)>> = Mutex::new(VecDeque::new());
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+fn note_delivery(at: Instant, size: usize) {
+    let mut frames = lock(&DELIVERY);
+    // PipeWire can ask for the same picture several times.
+    if frames.back() == Some(&(at, size)) {
+        return;
+    }
+    if frames.len() == 90 {
+        frames.pop_front();
+    }
+    frames.push_back((at, size));
+}
+
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn delivered() -> Option<(u32, u32, usize)> {
     let recent = lock(&DELIVERY);
     let size = SIZES[recent.back()?.1];
@@ -746,13 +759,7 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
                 warn!(%error, "A picture of the camera could not be drawn");
             } else {
                 #[cfg(windows)]
-                {
-                    let mut frames = lock(&DELIVERY);
-                    if frames.len() == 90 {
-                        frames.pop_front();
-                    }
-                    frames.push_back((Instant::now(), size));
-                }
+                note_delivery(Instant::now(), size);
             }
         });
     }

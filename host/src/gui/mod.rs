@@ -86,7 +86,7 @@ mod settings_advanced;
 mod sign_in;
 mod star_ask;
 mod store_code;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod stream_monitor;
 mod streaming;
 #[cfg(all(debug_assertions, feature = "test-hooks"))]
@@ -495,7 +495,7 @@ impl History {
 /// Which "copy" button last succeeded, to show a check mark briefly.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Copied {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     Diagnostics,
     Address,
     Logs,
@@ -646,7 +646,7 @@ pub struct AnalyzerApp {
     restart_refused: Option<Reason>,
     update_refused: bool,
     quit_ask: quit_ask::QuitAsk,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     monitor: stream_monitor::Dashboard,
     history: History,
     quality: QualityMeter,
@@ -943,7 +943,7 @@ impl AnalyzerApp {
             #[cfg(target_os = "macos")]
             quit: None,
             update_refused: false,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             monitor: stream_monitor::Dashboard::default(),
             history: History::new(),
             quality: QualityMeter::default(),
@@ -1985,7 +1985,7 @@ impl eframe::App for AnalyzerApp {
         }
 
         self.draw_bar(ui, &snap);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if self.page != Page::Performance {
             self.monitor.leave();
         }
@@ -2318,7 +2318,7 @@ impl AnalyzerApp {
                                             open = Some(Page::Settings);
                                         }
                                         self.help_menu(ui, snap);
-                                        #[cfg(windows)]
+                                        #[cfg(any(windows, target_os = "linux"))]
                                         if self.welcome.is_none()
                                             && widgets::tool_button(
                                                 ui,
@@ -2358,7 +2358,7 @@ impl AnalyzerApp {
             Page::Fix => return self.leave_fix(),
             Page::WhatsNew => return self.leave_whats_new(),
             Page::Changes => return self.leave_changes(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Page::Performance if self.monitor.from_home => {
                 self.monitor.from_home = false;
                 self.page = Page::Home;

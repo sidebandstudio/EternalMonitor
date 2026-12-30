@@ -90,6 +90,19 @@ H.264 software encoding needs libx264. H.265 software encoding needs libx265.
    If the desktop has no StatusNotifier tray, use the normal window controls.
    **Settings → Help → Fix a problem** and **Settings → Help → Check connection** provide diagnostics.
 
+### Check a live stream
+
+Choose **Live performance** on Home or **Settings → Advanced → Performance**.
+**Run diagnostics** checks the screen, connection and camera for two seconds.
+It does not start the camera. While the desktop is waiting for permission,
+the dashboard shows the approval request. Once sharing starts it shows
+the capture mode, size and codec. The camera rate counts fresh pictures
+sent to PipeWire, excluding repeats and black frames during approval.
+
+Use **Copy** on the diagnostics card to share the short report. It omits
+device names and network addresses. **Copy logs** provides the longer
+support report.
+
 ### If the cable works but Wi-Fi doesn't
 
 Use **Settings → Advanced → Address** to find the computer's LAN address.

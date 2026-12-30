@@ -984,6 +984,7 @@ impl Drop for Sharing<'_> {
         self.release_input();
         *self.host.kde_kept_size.lock() = None;
         self.host.fresh.lock().take();
+        *self.shared.display_monitor.lock() = None;
         *self.shared.vdd_output.lock() = None;
         *self.shared.vdd_live.lock() = Default::default();
         self.shared.sharp_text.stands(None);
@@ -1510,6 +1511,7 @@ fn stream(
         video_cursor = next_cursor;
         marker = here;
         let cached = sample.is_none() && !moved;
+        let first = last.is_none();
         if let Some(frame) = sample {
             if scaling {
                 text.picture(shared);
@@ -1559,6 +1561,12 @@ fn stream(
         };
         if !super::note_frame(publisher, (*width, *height)) {
             break;
+        }
+        // Publish the route only after recording a real desktop frame.
+        // The portal's 1280 × 720 instruction card uses the same pipeline.
+        if first {
+            *shared.display_monitor.lock() =
+                Some((publisher.generation, options.extend.is_some(), 0));
         }
         *frame_number += 1;
         sent = Instant::now();
@@ -1746,6 +1754,7 @@ mod tests {
                 original,
                 "no monitor without a viewer"
             );
+            assert_eq!(*shared.display_monitor.lock(), None);
             super::super::tests::connect_ipad_at(&shared, 488, size, 120);
             let desired = (u32::from(size.0), u32::from(size.1));
             let wait = |hz| {
@@ -1771,6 +1780,8 @@ mod tests {
                         if (area.width, area.height) == desired
                             && active == Some(hz)
                             && *shared.vdd_status.lock() == VddStatus::Active
+                            && *shared.display_monitor.lock()
+                                == Some((publisher.generation, true, 0))
                         {
                             break;
                         }
@@ -1796,6 +1807,7 @@ mod tests {
             drop(_stop);
             running.join().unwrap();
         });
+        assert_eq!(*shared.display_monitor.lock(), None);
         wait_for_original(&original);
     }
 

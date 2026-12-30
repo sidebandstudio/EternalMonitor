@@ -40,6 +40,8 @@ use std::{
 };
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
+/// When a picture was drawn and which negotiated size it used.
+type PictureStamp = (Instant, usize);
 
 /// A picture older than this is not shown: black is.
 const STALE: Duration = Duration::from_millis(STALE_AFTER_MS);
@@ -84,7 +86,9 @@ impl Shared {
 
     /// Nothing shown so far goes out again.
     pub fn revoke(&mut self) {
-        self.picture = None;
+        if self.picture.take().is_some() {
+            crate::camera::lock(&crate::camera::DELIVERY).clear();
+        }
         self.revoked = self.revoked.wrapping_add(1);
     }
 
@@ -763,8 +767,13 @@ fn fill(stream: &Stream, node: &Node) {
     let sent = node.sent.get().wrapping_add(1);
     node.sent.set(sent);
     // SAFETY: dequeued, so only this thread uses it until Lent queues it.
-    unsafe { write(lent.buffer.as_ptr(), &shared, sent, permitted) };
+    let live = unsafe { write(lent.buffer.as_ptr(), &shared, sent, permitted) };
     drop(lent);
+    // Count only a fresh picture handed to the graph. A prepared picture
+    // can be superseded or revoked without ever reaching a buffer.
+    if let Some((at, size)) = live {
+        crate::camera::note_delivery(at, size);
+    }
     drop(shared);
 }
 
@@ -782,10 +791,14 @@ unsafe fn plane<'b>(buffer: *mut pw::sys::pw_buffer) -> Option<&'b mut sys::spa_
 
 /// # Safety
 /// As [`plane`], and the buffer's memory is mapped.
-unsafe fn write(buffer: *mut pw::sys::pw_buffer, shared: &Shared, sent: u64, permitted: bool) {
-    let Some(data) = (unsafe { plane(buffer) }) else {
-        return;
-    };
+unsafe fn write(
+    buffer: *mut pw::sys::pw_buffer,
+    shared: &Shared,
+    sent: u64,
+    permitted: bool,
+) -> Option<PictureStamp> {
+    let data = unsafe { plane(buffer) }?;
+    let mut live = None;
     let written = if data.data.is_null() {
         None
     } else {
@@ -793,7 +806,10 @@ unsafe fn write(buffer: *mut pw::sys::pw_buffer, shared: &Shared, sent: u64, per
             std::slice::from_raw_parts_mut(data.data.cast::<u8>(), data.maxsize as usize)
         };
         if permitted {
-            frame(shared, to)
+            frame(shared, to).map(|(size, stamp)| {
+                live = stamp;
+                size
+            })
         } else {
             shared
                 .size
@@ -803,11 +819,10 @@ unsafe fn write(buffer: *mut pw::sys::pw_buffer, shared: &Shared, sent: u64, per
         }
     };
     // An empty chunk, never what the buffer held before.
-    if let Some(chunk) = unsafe { data.chunk.as_mut() } {
-        chunk.offset = 0;
-        chunk.size = written.map_or(0, |size| size.bytes() as u32);
-        chunk.stride = written.map_or(0, |size| size.width as i32);
-    }
+    let chunk = unsafe { data.chunk.as_mut() }?;
+    chunk.offset = 0;
+    chunk.size = written.map_or(0, |size| size.bytes() as u32);
+    chunk.stride = written.map_or(0, |size| size.width as i32);
     let spa = unsafe { (*buffer).buffer };
     let size = std::mem::size_of::<sys::spa_meta_header>();
     let header = unsafe { sys::spa_buffer_find_meta_data(spa, sys::SPA_META_Header, size) };
@@ -818,6 +833,7 @@ unsafe fn write(buffer: *mut pw::sys::pw_buffer, shared: &Shared, sent: u64, per
         header.dts_offset = 0;
         header.seq = sent;
     }
+    live
 }
 
 /// PipeWire's clock, in nanoseconds.
@@ -837,16 +853,18 @@ fn monotonic() -> i64 {
 
 /// Writes the picture for the viewers' size into `to`, or black when there is
 /// none, it is old, or it is of another size. The size written, if any.
-pub(super) fn frame(shared: &Shared, to: &mut [u8]) -> Option<Size> {
+/// Only a live picture carries its timestamp and size index.
+pub(super) fn frame(shared: &Shared, to: &mut [u8]) -> Option<(Size, Option<PictureStamp>)> {
     let index = shared.size?;
     let size = SIZES[index];
     let to = to.get_mut(..size.bytes())?;
     let picture = shared.picture.as_ref();
-    match picture.filter(|picture| picture.size == index && picture.at.elapsed() < STALE) {
+    let live = picture.filter(|picture| picture.size == index && picture.at.elapsed() < STALE);
+    match live {
         Some(picture) => to.copy_from_slice(&picture.pixels),
         None => black(to, size),
     }
-    Some(size)
+    Some((size, live.map(|pic| (pic.at, index))))
 }
 
 pub(super) fn black(to: &mut [u8], size: Size) {

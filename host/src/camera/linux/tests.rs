@@ -395,7 +395,7 @@ fn a_buffer_gets_the_fresh_picture_of_its_size_or_black() {
     assert_eq!(frame(&shared, &mut to), None);
     shared.chose(Some(1));
     let size = SIZES[1];
-    assert_eq!(frame(&shared, &mut to), Some(size));
+    assert_eq!(frame(&shared, &mut to), Some((size, None)));
     assert!(is_black(&to[..size.bytes()], size));
 
     let pixels = pattern(size, 3);
@@ -404,13 +404,14 @@ fn a_buffer_gets_the_fresh_picture_of_its_size_or_black() {
         at: Instant::now(),
         pixels: pixels.clone(),
     });
-    assert_eq!(frame(&shared, &mut to), Some(size));
+    let at = shared.picture.as_ref().unwrap().at;
+    assert_eq!(frame(&shared, &mut to), Some((size, Some((at, 1)))));
     assert_eq!(to[..size.bytes()], pixels);
 
     // Too old to show.
     let old = Duration::from_millis(STALE_AFTER_MS + 1);
     shared.picture.as_mut().unwrap().at = Instant::now().checked_sub(old).unwrap();
-    frame(&shared, &mut to);
+    assert_eq!(frame(&shared, &mut to), Some((size, None)));
     assert!(is_black(&to[..size.bytes()], size));
 
     // Drawn for another size.
@@ -1017,6 +1018,11 @@ fn connected_viewer_receives_only_requested_frames() {
     });
     // Black at its own size until there is a picture.
     viewer.black("The viewer got no black picture", None);
+    assert_eq!(
+        crate::camera::delivered(),
+        None,
+        "black is not a live camera"
+    );
     let white = pattern(SIZES[1], 0);
     assert!(
         shows(&mut camera, &mut viewer, 1, &white),
@@ -1033,9 +1039,17 @@ fn connected_viewer_receives_only_requested_frames() {
         }
         live >= 12
     });
+    let (width, height, rate) = crate::camera::delivered().expect("no live camera measurement");
+    assert_eq!((width, height), (SIZES[1].width, SIZES[1].height));
+    assert!(rate > 0);
     // A picture of another size is never drawn, and the viewer sees black.
     camera.show(0, &mut |_| panic!("drew a size nobody asked for"));
     viewer.black("The picture stayed", Some(&white));
+    assert_eq!(
+        crate::camera::delivered(),
+        None,
+        "withdrawn pictures are not live"
+    );
     // PipeWire 1.0 also pauses a stream when it flushes. The same link
     // must keep sending black and resume with only the new approval's
     // picture, even if the service keeps clearing while it waits.

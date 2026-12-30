@@ -106,6 +106,16 @@ fn settings(language: &str, access: Option<Access>) -> SettingsFile {
 fn permissions_and_full_settings_fit_the_linux_window_in_every_language() {
     let work = std::env::temp_dir().join(format!("em-linux-tests-{:x}", getrandom::u64().unwrap()));
     std::fs::create_dir(&work).unwrap();
+    // Include the PipeWire microphone setup without contacting a desktop.
+    let runtime = work.join("runtime");
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&runtime)
+        .unwrap();
+    std::env::set_var("XDG_RUNTIME_DIR", &runtime);
+    std::env::set_var("PIPEWIRE_RUNTIME_DIR", &runtime);
+    std::env::remove_var("PIPEWIRE_REMOTE");
     // A private test process. No desktop grants and no user's autostart file.
     for key in ["APPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "HOME"] {
         std::env::set_var(key, &work);
@@ -243,6 +253,19 @@ fn permissions_and_full_settings_fit_the_linux_window_in_every_language() {
             h.run_steps(10);
             assert_eq!(SettingsFile::load().linux_default_size, Some((2360, 1240)));
         }
+        click(&mut h, "Performance", Role::Button);
+        for button in ["Run diagnostics", "Copy logs", "Check microphone"] {
+            assert!(
+                h.query(id(button).role(Role::Button)).is_some(),
+                "{code}: {button}"
+            );
+        }
+        nothing_is_covered(&h, WIDTH, &format!("{code} Performance"));
+        click(&mut h, "Back", Role::Button);
+        assert!(
+            h.query(id("Advanced").role(Role::Button)).is_some(),
+            "{code}: back to Settings"
+        );
         drop(h);
         let mut connected = show(
             SettingsFile {
@@ -263,6 +286,16 @@ fn permissions_and_full_settings_fit_the_linux_window_in_every_language() {
                 "{code}: {label}"
             );
         }
+        click(&mut connected, "Live performance", Role::Button);
+        assert!(connected.query(id("Run diagnostics")).is_some());
+        if lang == Lang::En {
+            check_diagnostics(&mut connected);
+        }
+        click(&mut connected, "Back", Role::Button);
+        assert!(
+            connected.query(id("Disconnect")).is_some(),
+            "{code}: back to Home"
+        );
         click(&mut connected, "iPad settings", Role::Button);
         assert!(
             connected.query_all(id("Picture")).count() > 0,
@@ -280,6 +313,57 @@ fn permissions_and_full_settings_fit_the_linux_window_in_every_language() {
     }
     exercise_desktop_links(access, &work);
     std::fs::remove_dir_all(work).unwrap();
+}
+
+/// Run the actual two-second scan and inspect the copy action in egui.
+/// The host is paired, but no desktop has delivered a picture yet.
+fn check_diagnostics(h: &mut Window) {
+    use std::time::{Duration, Instant};
+    click(h, "Run diagnostics", Role::Button);
+    let until = Instant::now() + Duration::from_secs(4);
+    while h.query(id("Copy").role(Role::Button)).is_none() {
+        assert!(Instant::now() < until, "diagnostics never finished");
+        std::thread::sleep(Duration::from_millis(30));
+        h.run_steps(1);
+    }
+    let copy = || id("Copy").role(Role::Button);
+    h.get(copy()).scroll_to_me();
+    h.run_steps(6);
+    nothing_is_covered(h, WIDTH, "Diagnostics report");
+    h.get(copy()).click();
+    let mut copies = vec![];
+    for _ in 0..6 {
+        h.run_steps(1);
+        for command in &h.output().platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = command {
+                copies.push(text.clone());
+            }
+        }
+    }
+    assert_eq!(copies.len(), 1);
+    let report = &copies[0];
+    for field in [
+        "Diagnostics",
+        "Screen",
+        "Waiting for frames",
+        "Network",
+        "USB",
+        "3.2 ms",
+        "Camera",
+    ] {
+        assert!(report.contains(field), "missing {field:?} in {report}");
+    }
+    for wrong in [
+        "Test iPad Pro",
+        "Reference PC",
+        "192.0.2.10",
+        "1920 × 1080",
+        "0.00%",
+        "Windows",
+    ] {
+        assert!(!report.contains(wrong), "unexpected {wrong:?} in {report}");
+    }
+    assert!(h.query(id("Check connection").role(Role::Button)).is_some());
 }
 
 /// Only the stand-ins are on PATH. The desktop buttons can never start a

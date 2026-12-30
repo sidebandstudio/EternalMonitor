@@ -51,7 +51,7 @@ pub struct SharedControl {
     /// per-frame keyframe requests (see `encoder::ignores_forced_keyframes`).
     pub force_next_idr: Arc<AtomicBool>,
     /// Capture generation, virtual screen, SDR reference white in nits (0 for BGRA).
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub(crate) display_monitor: Arc<Mutex<Option<(u64, bool, u32)>>>,
     /// Capture timestamp of the last NVENC key picture, for DXGI stills.
     #[cfg(windows)]
@@ -363,7 +363,7 @@ impl SharedControl {
                 listen_port,
             ))))),
             force_next_idr: Arc::new(AtomicBool::new(false)),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             display_monitor: Arc::default(),
             #[cfg(windows)]
             desktop_key_picture: Default::default(),

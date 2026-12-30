@@ -174,7 +174,7 @@ impl AnalyzerApp {
             },
         );
         if clicked {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             {
                 self.monitor.from_home = false;
             }
