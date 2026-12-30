@@ -166,7 +166,12 @@ final class TroubleTests: XCTestCase {
             for isPrivate in [false, true] {
                 let trouble = Trouble(problem, isPrivate: isPrivate)
                 XCTAssertFalse(trouble.action.map(gives.contains) ?? false, "\(problem)")
-                if let otherwise = trouble.otherwise { XCTAssertEqual(trouble.action, .retry, "\(problem): \(otherwise)") }
+                if problem == .tabletNeedsInput {
+                    XCTAssertEqual(trouble.action, .enableInput)
+                    XCTAssertEqual(trouble.otherwise, .retry)
+                } else if let otherwise = trouble.otherwise {
+                    XCTAssertEqual(trouble.action, .retry, "\(problem): \(otherwise)")
+                }
             }
         }
         XCTAssertEqual(Trouble(.pairingsUnreadable).otherwise, .forgetAll)

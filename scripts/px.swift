@@ -57,14 +57,15 @@ pixels.withUnsafeMutableBytes { bytes in
 if dimmed {
     for i in pixels.indices { pixels[i] = UInt8(min(255, max(0, (Double(pixels[i]) - 0.66 * 10) / 0.34))) }
 }
-var luminance = 0.0, black = 0, white = 0, amber = 0, lime = 0, yellow = 0, red = 0, count = 0
+var luminance = 0.0, bright = 0, black = 0, white = 0, amber = 0, lime = 0, yellow = 0, red = 0, count = 0
 for y in Int(rect.minY)..<Int(rect.maxY) {
     for x in Int(rect.minX)..<Int(rect.maxX) {
         let i = (y * width + x) * 4
         let r = Double(pixels[i]), g = Double(pixels[i + 1]), b = Double(pixels[i + 2])
         luminance += 0.2126 * r + 0.7152 * g + 0.0722 * b
-        if max(r, max(g, b)) < 16 { black += 1 }
+        if min(r, min(g, b)) > 175 { bright += 1 }
         if min(r, min(g, b)) > 225 { white += 1 }
+        if max(r, max(g, b)) < 16 { black += 1 }
         if r > 200 && g > 80 && g < 170 && b < 90 { amber += 1 }
         // Also behind a question of iOS 17, which takes a fifth of its light.
         if r > 150 && g > 180 && g > r && b < 140 { lime += 1 }
@@ -81,6 +82,7 @@ let accentFraction = amberFraction + limeFraction + yellowFraction
 var metrics: [String: Any] = ["width": width, "height": height, "pixels": count,
     "mean_luminance": mean, "near_black_fraction": blackFraction, "amber_fraction": amberFraction,
     "lime_fraction": limeFraction, "yellow_fraction": yellowFraction, "accent_fraction": accentFraction,
+    "bright_fraction": Double(bright) / Double(count),
     "red_fraction": Double(red) / Double(count), "white_fraction": Double(white) / Double(count)]
 if quadrants {
     // A small interior patch avoids UI, borders and the encoded counter. The

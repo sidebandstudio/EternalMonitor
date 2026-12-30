@@ -820,7 +820,7 @@ struct TroubleScreen: View {
     private func title(_ action: Trouble.Action) -> String {
         switch action {
         case .wake: return trouble.pc.map { L("Wake \($0.inText)") } ?? L("Wake computer")
-        case .enableInput: return L("Turn on and connect")
+        case .enableInput: return L("Turn on touch and connect")
         case .retry: return L("Try again")
         case .useCable: return L("Use a cable")
         case .useWiFi: return L("Use Wi-Fi instead")

@@ -244,6 +244,7 @@ final class UpdateChecker: ObservableObject {
     }
 
     nonisolated static var defaultSource: Source {
+        if Distribution.isDeveloper { return .disabled }
         #if DEBUG
         if let text = ProcessInfo.processInfo.environment["EM_UPDATE_MANIFEST"] {
             return .injected(Data(text.utf8))

@@ -482,7 +482,7 @@ struct AboutPage: View {
     static var version: String {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "–"
-        let build = info?["CFBundleVersion"] as? String ?? "–"
+        let build = Distribution.buildLabel
         return "\(version) (\(build))"
     }
 
@@ -490,7 +490,8 @@ struct AboutPage: View {
         SettingsPage(title: L("About"), done: done) {
             VStack(spacing: 10) {
                 LogoMark(size: 64)
-                Text(verbatim: "EternalMonitor").font(.app(22, .semibold, relativeTo: .title2)).foregroundStyle(Theme.text)
+                Text(verbatim: Distribution.isDeveloper ? "EternalMonitor Dev" : "EternalMonitor")
+                    .font(.app(22, .semibold, relativeTo: .title2)).foregroundStyle(Theme.text)
                     .lineLimit(DeviceNoun.isPhone ? 1 : nil)
                     .minimumScaleFactor(DeviceNoun.isPhone ? 0.5 : 1)
                 Text(L("Version \(Self.version)"))
@@ -500,7 +501,7 @@ struct AboutPage: View {
                     .accessibilityIdentifier("settings.version")
             }
             .padding(.vertical, 14)
-            UpdateSettings()
+            if !Distribution.isDeveloper { UpdateSettings() }
             SettingsCard {
                 SettingsLink(title: L("Website"), detail: "eternalmonitor.dev", url: "https://eternalmonitor.dev", id: "settings.website")
                 SettingsLine()
