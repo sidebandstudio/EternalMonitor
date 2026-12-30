@@ -211,13 +211,11 @@ fn same_pc(before: &[Monitor], screens: &[Monitor]) -> bool {
         && before.iter().all(|old| {
             !old.ipad
                 && !old.id.is_empty()
-                && screens
-                    .iter()
-                    .filter(|m| {
-                        !m.ipad && m.id == old.id && m.place == old.place && m.size == old.size
-                    })
-                    .count()
-                    == 1
+                && before.iter().filter(|m| m.id == old.id).count() == 1
+                && screens.iter().filter(|m| m.id == old.id).count() == 1
+                && screens.iter().any(|m| {
+                    !m.ipad && m.id == old.id && m.place == old.place && m.size == old.size
+                })
         })
 }
 
@@ -230,6 +228,7 @@ pub(crate) fn after_disable<M: Monitors>(
     monitors: &mut M,
     before: &[Monitor],
     extended: &[Monitor],
+    mut reconnecting: impl FnMut() -> bool,
 ) {
     let (Some((old, saved)), Some((active, _))) = (primary(before), primary(extended)) else {
         return;
@@ -243,7 +242,20 @@ pub(crate) fn after_disable<M: Monitors>(
         return;
     }
 
-    monitors.sleep(SETTLES);
+    // The driver turn serializes all display changes. Yield it promptly
+    // when another Enable needs the display we just took away.
+    let mut left = SETTLES;
+    while !left.is_zero() {
+        if reconnecting() {
+            return;
+        }
+        let delay = left.min(LOOK_EVERY);
+        monitors.sleep(delay);
+        left -= delay;
+    }
+    if reconnecting() {
+        return;
+    }
     let Some(now) = monitors.read() else { return };
     let Some((current, _)) = primary(&now) else {
         return;
@@ -259,7 +271,7 @@ pub(crate) fn after_disable<M: Monitors>(
     }
     // A profile or a device name still in flux isn't safe to change.
     monitors.sleep(LOOK_EVERY);
-    if monitors.read().as_deref() != Some(&now) {
+    if monitors.read().as_deref() != Some(&now) || reconnecting() {
         return;
     }
     let (device, from, to) = (&current.device, current.hz, old.hz);
@@ -463,6 +475,7 @@ mod tests {
         keeps: bool,
         /// How many of the next reads after a change fail.
         blind: u32,
+        waited: Duration,
         late_profile: Option<u32>,
         next_profile: Option<u32>,
     }
@@ -481,6 +494,7 @@ mod tests {
                 side_effect: |_| {},
                 keeps: true,
                 blind: 0,
+                waited: Duration::ZERO,
                 late_profile: None,
                 next_profile: None,
             };
@@ -551,7 +565,10 @@ mod tests {
         }
 
         fn sleep(&mut self, duration: Duration) {
-            let profile = if duration >= Duration::from_millis(600) {
+            self.waited += duration;
+            let profile = if self.waited < SETTLES {
+                None
+            } else if self.late_profile.is_some() {
                 self.late_profile.take()
             } else {
                 self.next_profile.take()
@@ -596,6 +613,7 @@ mod tests {
         let extended = windows.read().unwrap();
         windows.turn_off();
         windows.pick(LEFT, hz);
+        windows.waited = Duration::ZERO;
         windows.late_profile = Some(59);
         windows.changes.clear();
         (windows, before, extended)
@@ -608,7 +626,7 @@ mod tests {
             extended.reverse();
             windows.now[0].device = "renumbered".into();
             assert_eq!(windows.hz(LEFT), hz);
-            after_disable(&mut windows, &before, &extended);
+            after_disable(&mut windows, &before, &extended, || false);
             assert_eq!(
                 windows.changes,
                 [(LEFT.into(), hz, false), (LEFT.into(), hz, true)]
@@ -620,9 +638,29 @@ mod tests {
     }
 
     #[test]
+    fn reconnect_preempts_the_wait_and_the_last_check_before_a_rate_change() {
+        for delay in [
+            Duration::ZERO,
+            LOOK_EVERY * 3,
+            SETTLES,
+            SETTLES + LOOK_EVERY,
+        ] {
+            let (mut windows, before, extended) = cycle(144, 144);
+            let mut elapsed = Duration::ZERO;
+            after_disable(&mut windows, &before, &extended, || {
+                let pending = elapsed >= delay;
+                elapsed += LOOK_EVERY;
+                pending
+            });
+            assert_eq!(windows.waited, delay);
+            assert!(windows.changes.is_empty());
+        }
+    }
+
+    #[test]
     fn a_temporary_high_rate_is_restored_but_never_saved() {
         let (mut windows, before, extended) = cycle(165, 60);
-        after_disable(&mut windows, &before, &extended);
+        after_disable(&mut windows, &before, &extended, || false);
         assert_eq!(windows.changes, [(LEFT.into(), 165, false)]);
         let now = windows.read().unwrap();
         assert_eq!((now[0].hz, now[0].saved), (165, Some(59)));
@@ -644,7 +682,7 @@ mod tests {
             extended[0].hz = active;
             extended[0].saved = profile;
             windows.late_profile = Some(returned);
-            after_disable(&mut windows, &before, &extended);
+            after_disable(&mut windows, &before, &extended, || false);
             assert!(windows.changes.is_empty());
         }
     }
@@ -654,10 +692,18 @@ mod tests {
         let changes = |modify: fn(&mut Desktop, &mut Vec<Monitor>, &mut Vec<Monitor>)| {
             let (mut windows, mut before, mut extended) = cycle(144, 144);
             modify(&mut windows, &mut before, &mut extended);
-            after_disable(&mut windows, &before, &extended);
+            after_disable(&mut windows, &before, &extended, || false);
             windows.changes
         };
         assert_eq!(changes(|_, b, _| b[0].saved = None), []);
+        assert_eq!(
+            changes(|w, b, e| {
+                w.now[1].id = LEFT.into();
+                b[1].id = LEFT.into();
+                e[1].id = LEFT.into();
+            }),
+            []
+        );
         assert_eq!(changes(|_, _, e| e.retain(|m| !m.ipad)), []);
         assert_eq!(changes(|_, _, e| e[1].device = LEFT.into()), []);
         assert_eq!(changes(|w, _, _| w.now[0].id = "another".into()), []);
@@ -672,12 +718,12 @@ mod tests {
     fn disable_leaves_a_changing_profile_or_temporary_mode_alone() {
         let (mut windows, before, extended) = cycle(144, 144);
         windows.next_profile = Some(120);
-        after_disable(&mut windows, &before, &extended);
+        after_disable(&mut windows, &before, &extended, || false);
         assert_eq!(windows.hz(LEFT), 120);
         assert!(windows.changes.is_empty());
 
         windows.now[0].hz = 50;
-        after_disable(&mut windows, &before, &extended);
+        after_disable(&mut windows, &before, &extended, || false);
         assert_eq!(windows.hz(LEFT), 50);
         assert!(windows.changes.is_empty());
     }
@@ -686,11 +732,11 @@ mod tests {
     fn disable_checks_support_and_undoes_unexpected_changes() {
         let (mut windows, before, extended) = cycle(144, 144);
         windows.highest = 120;
-        after_disable(&mut windows, &before, &extended);
+        after_disable(&mut windows, &before, &extended, || false);
         assert!(windows.changes.is_empty());
         windows.highest = 240;
         windows.side_effect = |now| now[1].place.1 ^= 1;
-        after_disable(&mut windows, &before, &extended);
+        after_disable(&mut windows, &before, &extended, || false);
         assert_eq!(
             windows.changes,
             [(LEFT.into(), 144, false), (LEFT.into(), 59, false)]

@@ -215,6 +215,9 @@ struct DriverTasks {
     /// does not queue behind one. The display worker keeps the cleanup
     /// pending without delaying the Mirror stream's first frame.
     disabling: std::sync::atomic::AtomicUsize,
+    /// A reconnect takes priority over waiting for Windows to restore
+    /// the old desktop's refresh rate after a successful Disable.
+    enabling: std::sync::atomic::AtomicUsize,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))] // Driver tasks exist only on Windows.
@@ -226,6 +229,7 @@ impl DriverTasks {
             #[cfg(windows)]
             before_enable: parking_lot::Mutex::new(None),
             disabling: std::sync::atomic::AtomicUsize::new(0),
+            enabling: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -318,24 +322,25 @@ impl DriverTasks {
         run: impl FnOnce(bool, &mut dyn FnMut()) -> TaskOutcome,
     ) -> Result<(), TaskFailure> {
         use std::sync::atomic::Ordering::SeqCst;
-        struct Pending<'a>(Option<&'a std::sync::atomic::AtomicUsize>);
+        struct Pending<'a>(&'a std::sync::atomic::AtomicUsize);
         impl Drop for Pending<'_> {
             fn drop(&mut self) {
-                if let Some(count) = self.0 {
-                    count.fetch_sub(1, SeqCst);
-                }
+                self.0.fetch_sub(1, SeqCst);
             }
         }
-        if !enabled {
+        let pending = if enabled {
+            &self.enabling
+        } else {
             if purpose == Purpose::Attempt && self.disabling.load(SeqCst) > 0 {
                 tracing::debug!("A Disable is already pending; not waiting for it");
                 // The other request can still fail. Only a confirmed
                 // Disable lets the caller forget the display.
                 return Err(TaskFailure::Unknown);
             }
-            self.disabling.fetch_add(1, SeqCst);
-        }
-        let _pending = Pending((!enabled).then_some(&self.disabling));
+            &self.disabling
+        };
+        pending.fetch_add(1, SeqCst);
+        let _pending = Pending(pending);
         let _serial = loop {
             if let Some(guard) = self.serial.try_lock_for(Duration::from_millis(50)) {
                 break guard;
@@ -614,6 +619,10 @@ fn run_on_turn(enabled: bool, purpose: Purpose, progress: &mut dyn FnMut()) -> T
                     &mut crate::refresh_rates::Windows,
                     &original,
                     &extended,
+                    || {
+                        progress();
+                        TASKS.enabling.load(std::sync::atomic::Ordering::SeqCst) != 0
+                    },
                 );
             }
         }
@@ -1532,6 +1541,32 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("set_enabled deadlocked on the gate mutex");
         assert!(!ran);
+    }
+
+    #[test]
+    fn a_queued_enable_is_visible_during_cleanup_and_clears_on_failure() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let tasks = DriverTasks::new();
+        let (waiting, queued) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let turn = tasks.serial.lock();
+            let request = scope.spawn(|| {
+                tasks.set_enabled(
+                    true,
+                    Purpose::Connect,
+                    || {
+                        let _ = waiting.send(());
+                    },
+                    |_, _| TaskOutcome::Failed(None),
+                )
+            });
+            queued.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(tasks.enabling.load(SeqCst), 1);
+            assert_eq!(tasks.disabling.load(SeqCst), 0);
+            drop(turn);
+            assert!(!request.join().unwrap());
+        });
+        assert_eq!(tasks.enabling.load(SeqCst), 0);
     }
 
     #[test]
