@@ -77,7 +77,7 @@ function Get-Failures([string]$Text) {
     if ($exitCode -notmatch '(?s)Result := 0;\s*if VddInstallFailed then\s*Result := 20\s*else if VddTasksFailed and WizardSilent then\s*Result := 21;') {
         $failures += 'Setup does not report task failure only to a silent caller or preserve driver failure priority'
     }
-    if ($finish -notmatch "(?s)Log\('Both virtual display tasks were verified\.'\);\s*(?:\{[^}]*\}\s*)*RunVddTaskStep\('vdd-toggle\.ps1', '-Action disable'" -or
+    if ($finish -notmatch "(?s)Log\('Both virtual display tasks were verified\.'\);\s*if VddOtherAppUnavailable then\s*exit;\s*(?:\{[^}]*\}\s*)*RunVddTaskStep\('vdd-toggle\.ps1', '-Action disable'" -or
         [regex]::Matches($finish, "RunVddTaskStep\('vdd-toggle\.ps1'").Count -ne 2) {
         $failures += 'Setup does not attempt one device disable after the task registration outcome, and one more before a restart or after a failed update'
     }
@@ -91,9 +91,10 @@ function Get-Failures([string]$Text) {
     # Repair, update and verify run their scripts on every Windows, with nothing before them, and hand
     # every failure to FailVddStep: a script that can't start (-1) or exits non-zero. Repair: any code
     # but 0, 12 (extra devices kept), 14 (a restart is needed) and 16 (refused before), with its
-    # message for 10 and 13. Update: any but 0, 13 (Windows didn't take the package) and 14.
+    # own message for 13. Exit 10 is an unavailable third-party driver: only an interactive
+    # install reports it. Update: any but 0, 13 (Windows didn't take the package) and 14.
     $steps = [ordered]@{
-        'procedure RepairVddDriver;' = '(?s)\nbegin\s*(?:\{[^}]*\}\s*)*ExitCode := RunVddDriverStep\([^;]*;\s*if ExitCode = 0 then\s*exit;\s*(?:\{[^}]*\}\s*)*if ExitCode = 12 then begin\s*Log\([^;]*\);\s*exit;\s*end;\s*(?:\{[^}]*\}\s*)*VddNeedsRestart := ExitCode = 14;\s*VddRefusedBefore := ExitCode = 16;\s*if VddNeedsRestart or VddRefusedBefore then\s*exit;\s*case ExitCode of\s*10: Message := [^\n]*\n\s*13: Message := VddNotBoundMessage;\s*else\s*Message := [^\n]*\n\s*end;\s*FailVddStep\(Message\);\s*end;$'
+        'procedure RepairVddDriver;' = '(?s)\nbegin\s*(?:\{[^}]*\}\s*)*ExitCode := RunVddDriverStep\([^;]*;\s*if ExitCode = 0 then\s*exit;\s*(?:\{[^}]*\}\s*)*if ExitCode = 12 then begin\s*Log\([^;]*\);\s*exit;\s*end;\s*(?:\{[^}]*\}\s*)*VddNeedsRestart := ExitCode = 14;\s*VddRefusedBefore := ExitCode = 16;\s*if VddNeedsRestart or VddRefusedBefore then\s*exit;\s*(?:\{[^}]*\}\s*)*VddOtherAppUnavailable := ExitCode = 10;\s*if VddOtherAppUnavailable then begin\s*Log\([^\n]*\);\s*if not WizardSilent then\s*FailVddStep\(''ProblemOtherApp''\);\s*exit;\s*end;\s*case ExitCode of\s*13: Message := VddNotBoundMessage;\s*else\s*Message := [^\n]*\n\s*end;\s*FailVddStep\(Message\);\s*end;$'
         'procedure UpdateVddDriver;' = '(?s)\nbegin\s*ExitCode := RunVddDriverStep\([^;]*-Update[^;]*;\s*VddNeedsRestart := ExitCode = 14;\s*VddUpdateFailed := \(ExitCode <> 0\) and \(ExitCode <> 13\) and not VddNeedsRestart;\s*if VddUpdateFailed then\s*FailVddStep\([^\n]*\);\s*end;$'
         'procedure VerifyVddDriver;' = '(?s)\nbegin\s*(?:\{[^}]*\}\s*)*if RunVddScript\([^;]*?vdd-driver-verify\.ps1[^;]*?\) <> 0 then\s*FailVddStep\(VddNotBoundMessage\);\s*end;$'
     }
@@ -129,6 +130,9 @@ $broken = [ordered]@{
     'marker paths differ' = $iss.Replace("Marker := ExpandConstant('{tmp}\vdd-tasks-verified');", "Marker := ExpandConstant('{tmp}\other-marker');")
     'task exit code missing' = $iss.Replace('Result := 21;', 'Result := 0;')
     'task exit code during interactive setup' = $iss.Replace('VddTasksFailed and WizardSilent', 'VddTasksFailed')
+    'unavailable third-party driver is disabled' = $iss.Replace('  if VddOtherAppUnavailable then', '  if False then')
+    'unavailable third-party driver blocks an in-app update' = $iss.Replace("    if not WizardSilent then", "    if True then")
+    'another driver error is treated as a third-party problem' = $iss.Replace('VddOtherAppUnavailable := ExitCode = 10;', 'VddOtherAppUnavailable := ExitCode = 13;')
     'disable skipped after failed registration' = $iss.Replace("  RunVddTaskStep('vdd-toggle.ps1'", "  if not VddTasksFailed then RunVddTaskStep('vdd-toggle.ps1'")
     'repair skipped on Windows 10' = Add-AfterBegin $iss 'procedure RepairVddDriver;' '  if not IsWindows11 then exit;'
     'verify skipped on Windows 10' = Add-AfterBegin $iss 'procedure VerifyVddDriver;' '  if not IsWindows11 then exit;'

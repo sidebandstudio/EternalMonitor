@@ -770,10 +770,8 @@ begin
       Text := T(Problem);
       if Problem = 'ProblemNotAllowed' then
         MainText := T('TryAgainButton')
-      else if Problem = 'ProblemRestart' then
-        MainText := T('CloseButton')
       else
-        MainText := T('SettingsButton');
+        MainText := T('CloseButton');
       QuietText := T('OpenWithout');
     end;
     shRestart: begin
@@ -1646,13 +1644,9 @@ begin
           OpenApp;
       shRestart: WizardForm.YesRadio.Checked := True;
       shProblem:
-        case Problem of
-          'ProblemNotAllowed':
-            { As the person at the screen: Windows asks again, and the app opens as them. }
-            ShellExecAsOriginalUser('', ExpandConstant('{srcexe}'), '', '', SW_SHOWNORMAL, ewNoWait, Error);
-          'ProblemOtherApp':
-            ShellExecAsOriginalUser('', 'ms-settings:appsfeatures', '', '', SW_SHOWNORMAL, ewNoWait, Error);
-        end;
+        if Problem = 'ProblemNotAllowed' then
+          { Windows asks again and the app opens as the person at the screen. }
+          ShellExecAsOriginalUser('', ExpandConstant('{srcexe}'), '', '', SW_SHOWNORMAL, ewNoWait, Error);
     end;
   end;
 end;

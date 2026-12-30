@@ -288,6 +288,7 @@ var
 #ifdef IncludeDriver
   VddNeedsRestart: Boolean;
   VddRefusedBefore: Boolean;
+  VddOtherAppUnavailable: Boolean;
   VddUpdateFailed: Boolean;
 #endif
 
@@ -776,8 +777,16 @@ begin
   VddRefusedBefore := ExitCode = 16;
   if VddNeedsRestart or VddRefusedBefore then
     exit;
+  { Exit 10 means no working device, and the driver is not ours. An app
+    update cannot repair it. Keep the update and leave that driver alone. }
+  VddOtherAppUnavailable := ExitCode = 10;
+  if VddOtherAppUnavailable then begin
+    Log('Another application owns the unavailable virtual display. Skipping driver changes.');
+    if not WizardSilent then
+      FailVddStep('ProblemOtherApp');
+    exit;
+  end;
   case ExitCode of
-    10: Message := 'ProblemOtherApp';
     13: Message := VddNotBoundMessage;
   else
     Message := 'ProblemRestart';
@@ -826,6 +835,8 @@ begin
     Log('Virtual display task registration could not be verified after two attempts.')
   else
     Log('Both virtual display tasks were verified.');
+  if VddOtherAppUnavailable then
+    exit;
   { Stopping an old toggle can leave the device enabled. Disable it once
     after the registration attempts, even if neither succeeded. }
   RunVddTaskStep('vdd-toggle.ps1', '-Action disable', 'Virtual display device disable');

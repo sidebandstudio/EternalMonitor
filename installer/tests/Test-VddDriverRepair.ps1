@@ -98,7 +98,11 @@ function Get-SetupFailures([string]$Text) {
     }
     # Each message is the name of a text on Setup's last page.
     $says = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot '..\texts.iss')
-    if ($repair -notmatch "10: Message := 'ProblemOtherApp';" -or $says -notmatch "(?m)^ProblemOtherApp_english=Another app's " -or
+    $window = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot '..\window.iss')
+    if ($window -match 'ms-settings:appsfeatures|SettingsButton' -or $says -match '(?m)^ProblemOtherApp_\w+=.*Virtual Display Driver') {
+        $failures += 'Setup tells users to remove a driver that may have no uninstaller'
+    }
+    if ($repair -notmatch "(?s)VddOtherAppUnavailable := ExitCode = 10;.*if not WizardSilent then\s*FailVddStep\('ProblemOtherApp'\);" -or $says -notmatch "(?m)^ProblemOtherApp_english=Another app's " -or
         $repair -notmatch "else\s+Message := 'ProblemRestart';" -or $says -notmatch '(?m)^ProblemRestart_english=Restart your PC, ' -or
         $repair -notmatch 'FailVddStep\(Message\);' -or $repair -notmatch '(?s)if ExitCode = 12 then begin\s*Log\([^;]*\);\s*exit;\s*end;' -or
         $repair -notmatch '(?s)VddNeedsRestart := ExitCode = 14;\s*VddRefusedBefore := ExitCode = 16;\s*if VddNeedsRestart or VddRefusedBefore then\s*exit;' -or
@@ -217,6 +221,7 @@ try {
     # Nor is one another app added without the vendor's setup, or with it after Setup's own install.
     Reset-PC; $global:EMPC.Registration = $null; Add-Vdd 'oem77.inf' 43 | Out-Null
     Expect 'not registered, driver error' 10 '' '' { @(Get-Vdd).Count -eq 1 }
+    Expect 'silent update, unregistered driver error' 10 '' '' { On 'oem77.inf' 43 } $silent
     Reset-NewPC; Add-Vdd 'oem77.inf' 22 | Out-Null; Add-Vdd $null 0 | Out-Null
     Expect 'not registered, working' 0 '' $d1 { @(Get-Vdd).Count -eq 2 }
     Reset-PC; [IO.File]::WriteAllText($markerFile, 'EternalMonitor')
