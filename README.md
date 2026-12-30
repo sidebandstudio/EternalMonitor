@@ -77,7 +77,8 @@ See the [build guide](https://eternalmonitor.dev/docs/build/) for Windows, macOS
 
 This source build can send microphone audio to an existing **Steam Streaming
 Microphone** input. It needs both the Windows and iOS changes. The camera can
-stay off. The app does not install a driver or change your default devices.
+stay off. Once the driver is installed, Steam can be closed. EternalMonitor
+does not install the driver or change your default devices.
 
 1. On x64 Windows, open **Sound** > **More sound settings**. Check that
    **Steam Streaming Microphone** is enabled on both the **Playback** and
@@ -92,22 +93,33 @@ stay off. The app does not install a driver or change your default devices.
    only to that paired PC. It is saved only after recording starts successfully.
    The camera has its own permission and Stop button.
 3. Select **Steam Streaming Microphone** in your call. Other apps with access
-   to this input may hear you. Headphones help avoid echo. If the Windows
-   host shows **On** but your call is silent, check the call app's selected
-   input, mute switch and microphone permissions under **Privacy & security**
-   > **Microphone**. Desktop apps have a separate permission there.
-4. Tap **Microphone on · Stop** on the iPad to stop until the next connection.
-   Choose **Turn off automatic sharing** to revoke that preference. On Windows,
-   **Stop** pauses reception. Choose **Continue** and start sharing again on
-   the iPad. If Windows shows **Unavailable**, close any other program writing
-   to the virtual device, check that both Steam endpoints are enabled, then
-   choose **Try again**. Confirm the DLL is the x64 WDM-KS build. If the
-   driver stops responding, restart the host after closing the other app.
+   to this input may hear you. Headphones help avoid echo. The iPad meter
+   shows your input before Windows processes it.
+4. To end sharing, tap **Microphone on · Stop** on the iPad or **Stop** on
+   Windows. Your screen stays connected. To start again now, open
+   **Microphone** on the iPad and tap **Share this time**.
 
-Leaving the app, losing the receiver or changing audio devices stops sharing.
-After a stop, a cable taking over from Wi-Fi or a change to Drawing mode
-cannot restart the microphone. If you chose automatic sharing, it can start
-again after you disconnect and connect to this PC again.
+After Stop, switching cables or changing Drawing mode keeps the microphone
+off. If you chose automatic sharing, it can start again the next time you
+disconnect and reconnect to that PC. To revoke that choice, open
+**Microphone** and tap **Turn off automatic sharing**.
+
+- **Mute on PC** silences the virtual input while the iPad keeps sending
+  audio. Press **Ctrl+Shift+M** with the Windows app in front to toggle mute.
+  It stays muted across reconnects until you unmute or quit the Windows app.
+- **Pause microphone** in **Settings → Advanced → Performance** blocks sharing
+  until you choose **Continue**. Start sharing again on the iPad.
+- The iPad uses voice processing to reduce echo and noise when available.
+  To turn it off, choose **Use original audio** while sharing is off.
+  If voice processing is unavailable, the iPad can use original audio.
+
+If a call is silent, check the app's selected input, its mute switch and
+desktop app access under **Privacy & security → Microphone**. On the PC,
+**Settings → Advanced → Performance → Check microphone** checks the library
+and Steam devices without starting capture. If you see **Unavailable**, check
+the DLL and both Steam endpoints, close other programs writing to the virtual
+device, then choose **Try again**. If the audio driver stopped responding,
+restart the host.
 
 The Windows host adjusts speech gain automatically and uses about 2 ms of
 lookahead to limit sudden peaks. It reads the Steam microphone's recording

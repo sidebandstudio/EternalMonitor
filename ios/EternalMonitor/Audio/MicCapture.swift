@@ -52,6 +52,61 @@ final class DisplayMic: @unchecked Sendable {
     }
 }
 
+/// Peak envelope in dBFS. No PCM is retained. Decay follows wall time even
+/// when the UI skips a refresh, without slowing down the attack.
+struct MicLevel: Equatable {
+    static let floor = -60.0
+    private(set) var db = floor
+
+    mutating func update(peak: UInt16, elapsed: TimeInterval) {
+        let input = peak == 0 ? Self.floor : 20 * log10(Double(peak) / 32768)
+        db = min(0, max(Self.floor, input, db - 60 * max(0, elapsed)))
+    }
+}
+
+/// The packets of one opening of the input. A retired one must not forward a
+/// late buffer into its replacement.
+private final class MicPackets: @unchecked Sendable {
+    private struct State {
+        var closed = false
+        var last: TimeInterval?
+        var level = MicLevel()
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    var last: TimeInterval? { state.withLock { $0.last } }
+    func close() { state.withLock { $0.closed = true } }
+
+    /// Reading takes nothing away: several views can show it.
+    func level(at time: TimeInterval) -> MicLevel {
+        state.withLock { s in
+            guard !s.closed, let last = s.last else { return MicLevel() }
+            var level = s.level
+            level.update(peak: 0, elapsed: time - last)
+            return level
+        }
+    }
+
+    func accept(_ packet: Data, route: (Data) -> Void) {
+        guard packet.count == 882 else { return }
+        // The resampler's serial worker, never the hardware input callback.
+        let peak = packet.withUnsafeBytes { bytes -> UInt16 in
+            var maximum: UInt16 = 0
+            for offset in stride(from: 0, to: bytes.count, by: 2) {
+                let sample = bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self)
+                maximum = max(maximum, Int16(littleEndian: sample).magnitude)
+            }
+            return maximum
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        state.withLockUnchecked { s in
+            guard !s.closed else { return }
+            s.level.update(peak: peak, elapsed: now - (s.last ?? now))
+            s.last = now
+            route(packet)
+        }
+    }
+}
+
 @MainActor
 final class MicCapture: ObservableObject {
     enum Phase { case off, permission, live }
@@ -66,9 +121,23 @@ final class MicCapture: ObservableObject {
     @Published private(set) var available = false
     @Published private(set) var offer: Offer?
     @Published var error: String?
+    /// The person's choice, and whether the input that runs has it. Not every
+    /// input can.
+    @Published private(set) var enhancement: Bool
+    @Published private(set) var enhanced = false
+    /// The input is open and no audio has come from it yet.
+    @Published private(set) var preparing = false
 
     private var generation = UUID()
     private var leaseTimer: Task<Void, Never>?
+    private let driver: MicDriver
+    private var packets: MicPackets?
+    private var watch: Task<Void, Never>?
+    private var path: MicPath = .raw
+    private var started: TimeInterval = 0
+    /// What was tried already for an input that stopped.
+    private var resumed = false
+    private var rebuilt = false
     private var expires: TimeInterval = 0
     private var display: DisplayMic?
     private var hostKey: String?
@@ -76,24 +145,32 @@ final class MicCapture: ObservableObject {
     private var computer = ""
     /// A transport change (including a cable taking over) must respect Stop.
     private var pausedHost: String?
-    private let input: MicrophoneInput
     private let defaults: UserDefaults
     private let active: @MainActor () -> Bool
     private let permission: @MainActor () async -> Bool
     private static let preference = "mic.autoStart.privateHosts.v1"
+    private static let enhancementKey = "mic.voiceEnhancement.v1"
     private let uptime: @MainActor () -> TimeInterval
     private var now: TimeInterval { uptime() }
 
-    init(defaults: UserDefaults = .standard,
+    init(defaults: UserDefaults = .standard, driver: MicDriver = .system,
          active: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active },
          permission: @escaping @MainActor () async -> Bool = { await AVAudioApplication.requestRecordPermission() },
-         input: MicrophoneInput? = nil,
          uptime: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        enhancement = defaults.object(forKey: Self.enhancementKey) as? Bool ?? true
+        self.driver = driver
         self.uptime = uptime
         self.defaults = defaults
         self.active = active
         self.permission = permission
-        self.input = input ?? DeviceMicrophone()
+    }
+
+    var level: MicLevel { packets?.level(at: ProcessInfo.processInfo.systemUptime) ?? MicLevel() }
+
+    func setEnhancement(_ enabled: Bool) {
+        guard phase == .off else { return }
+        enhancement = enabled
+        defaults.set(enabled, forKey: Self.enhancementKey)
     }
 
     func connect(host: Data, name: String, session: UUID = UUID(), send: @escaping CameraFeed.Send) {
@@ -209,32 +286,92 @@ final class MicCapture: ObservableObject {
             stop(L("Allow microphone access in Settings."))
             return
         }
-        guard active(), let display, available, now < expires else { stop(); return }
+        resumed = false
+        rebuilt = false
+        guard startInput(enhancement ? .voice : .raw) else { return }
+        pausedHost = nil
+        if requested { remember(true) }
+        watch = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                guard !Task.isCancelled, let self, self.generation == current else { return }
+                self.checkInput(at: self.now)
+            }
+        }
+    }
+
+    /// Opens the input, or replaces the one that runs. It ends in `live` or
+    /// `off`, never with an input that nobody asked for.
+    private func startInput(_ requested: MicPath) -> Bool {
+        guard let display, available, now < expires, active() else { stop(); return false }
+        packets?.close()
+        let token = UUID(), current = MicPackets()
+        packets = current
+        preparing = true
         do {
-            try input.start(send: { [weak display] packet in
-                display?.send(packet, generation: current)
-            }, failed: { [weak self] message in
-                guard self?.generation == current else { return }
-                self?.stop(message)
-            })
-            // Opening the audio device can take longer than the receiver lease.
-            guard generation == current, active(), now < expires else { stop(); return }
-            display.start(current)
-            phase = .live
-            pausedHost = nil
-            if requested { remember(true) }
-        } catch DeviceMicrophone.Failure.noInput {
+            path = try driver.record(requested) { [weak display] packet in
+                current.accept(packet) { display?.send($0, generation: token) }
+            }
+        } catch MicDriver.Failure.noInput {
             stop(L("No audio input is available."))
+            return false
         } catch {
             stop(L("Could not start the microphone. Check your audio input."))
+            return false
+        }
+        // Opening the audio device can take longer than the receiver lease.
+        guard now < expires, active() else { stop(); return false }
+        display.start(token)
+        enhanced = path.enhanced
+        started = now
+        phase = .live
+        return true
+    }
+
+    /// An engine can report that it runs after its route has stopped
+    /// delivering, so this looks for packets. Silence is one too. It resumes
+    /// each way to read once, rebuilds one, falls back, and then ends sharing.
+    func checkInput(at time: TimeInterval) {
+        guard phase == .live, let packets else { return }
+        guard available, now < expires, active() else { stop(); return }
+        let last = packets.last
+        if preparing, last != nil { preparing = false }
+        // A change of configuration can stop the engine for a moment while
+        // audio still arrives.
+        let gap = time - max(started, last ?? started)
+        guard gap >= 0.5 else { return }
+        let running = driver.running()
+        guard !running || gap >= 2 else { return }
+        if !running, !resumed {
+            resumed = true
+            if driver.restart() {
+                started = now
+                return
+            }
+        }
+        if !running, !rebuilt {
+            rebuilt = true
+            _ = startInput(path)
+        } else if let fallback = path.fallback {
+            // Another way to read may need the same nudge when it opens.
+            resumed = false
+            _ = startInput(fallback)
+        } else {
+            stop(L("Microphone capture was interrupted."))
         }
     }
 
     func stop(_ message: String? = nil) {
         if let hostKey { pausedHost = hostKey }
+        packets?.close()
+        packets = nil
         display?.stop()
         generation = UUID()
-        input.stop()
+        watch?.cancel()
+        watch = nil
+        if phase != .off { driver.stop() }
+        preparing = false
+        enhanced = false
         phase = .off
         error = message
     }
@@ -243,27 +380,45 @@ final class MicCapture: ObservableObject {
 extension MicCapture {
     static func make() -> MicCapture {
         #if DEBUG
-        if ProcessInfo.processInfo.environment["EM_UI_MIC"] != nil {
-            return MicCapture(defaults: UserDefaults(suiteName: "em.ui.mic")!, active: { true },
-                              permission: { true }, input: PreviewMicrophone())
+        if isPreview {
+            return MicCapture(defaults: UserDefaults(suiteName: "em.ui.mic")!, driver: .preview(),
+                              active: { true }, permission: { true })
         }
         #endif
         return MicCapture()
     }
 
     #if DEBUG
-    private final class PreviewMicrophone: MicrophoneInput {
-        func start(send: @escaping @Sendable (Data) -> Void, failed: @escaping @MainActor @Sendable (String) -> Void) {}
-        func stop() {}
-    }
+    private static var isPreview: Bool { ProcessInfo.processInfo.environment["EM_UI_MIC"] != nil }
 
     /// Exercise the real choice and Stop controls without a PC or any audio.
     func preview(live: Bool) {
-        guard input is PreviewMicrophone else { return }
+        guard Self.isPreview else { return }
         forgetHosts()
+        setEnhancement(true)
         connect(host: Data([3]) + Data(repeating: 1, count: 16), name: "STUDIO-PC") { _, _ in }
         hear(Data([1, 1]), received: now + 3600)
         if live { startDisplay() }
     }
     #endif
 }
+
+#if DEBUG
+private extension MicDriver {
+    /// A steady level, without a microphone.
+    static func preview() -> MicDriver {
+        var speech: Task<Void, Never>?
+        let packet = Data((0..<441).flatMap { _ in [UInt8(0), 0x10] })
+        return MicDriver(record: { path, send in
+            speech?.cancel()
+            speech = Task { @MainActor in
+                while !Task.isCancelled {
+                    send(packet)
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+            }
+            return path
+        }, running: { true }, restart: { true }, stop: { speech?.cancel() })
+    }
+}
+#endif

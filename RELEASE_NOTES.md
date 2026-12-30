@@ -3,7 +3,9 @@
 - Experimental Windows builds with PortAudio and Steam Streaming Microphone
   can receive audio from a paired iPad during a screen session. Choose
   **Microphone** on the iPad to share once or automatically with that PC.
-  You can stop sharing without disconnecting the screen or camera. Thanks to
+  Check your input level and choose voice processing or original audio.
+  You can mute on Windows or stop sharing from either device while the
+  screen and camera stay connected. Thanks to
   [shijianover](https://github.com/shijianover) for the original implementation.
 
 ## EternalMonitor v0.4.0

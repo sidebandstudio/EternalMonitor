@@ -1,4 +1,4 @@
-@preconcurrency import AVFoundation
+import Foundation
 
 protocol AudioOutputDevice: AnyObject {
     func start(pcm: AudioPCMBuffer) throws
@@ -8,36 +8,11 @@ protocol AudioOutputDevice: AnyObject {
 /// Session and engine operations belong to the player's output queue. They can
 /// wait on the audio service, so packet decoding must not share that queue.
 final class AudioOutput: AudioOutputDevice {
-    private var engine: AVAudioEngine?
+    private let session: DuplexSession
     private let player = UUID()
 
-    func start(pcm: AudioPCMBuffer) throws {
-        try DuplexSession.shared.beginPlayback(player)
-        let output = AVAudioEngine()
-        let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
-        let source = AVAudioSourceNode(format: format) { silence, _, frameCount, list in
-            let buffers = UnsafeMutableAudioBufferListPointer(list)
-            pcm.render(frames: Int(frameCount), buffers: buffers, nowUs: ControlChannel.clientNowUs())
-            silence.pointee = false
-            return noErr
-        }
-        output.attach(source)
-        output.connect(source, to: output.mainMixerNode, format: format)
-        output.prepare()
-        do {
-            try output.start()
-        } catch {
-            // A failed start must not leave playback holding the shared session.
-            output.stop()
-            stop(deactivate: true)
-            throw error
-        }
-        engine = output
-    }
+    init(session: DuplexSession = .shared) { self.session = session }
 
-    func stop(deactivate: Bool) {
-        engine?.stop()
-        engine = nil
-        DuplexSession.shared.endPlayback(player, deactivate: deactivate)
-    }
+    func start(pcm: AudioPCMBuffer) throws { try session.play(pcm, player: player) }
+    func stop(deactivate: Bool) { session.stopPlayback(player, deactivate: deactivate) }
 }

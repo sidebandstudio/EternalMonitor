@@ -411,6 +411,20 @@ The Windows output callback discards queued packets older than 160 ms, even
 after a partial read or a driver stall. It measures how much audio remains
 when each burst arrives. When the input and output clocks drift apart, it
 stretches or trims at most one sample per 1,024 on average. There is no
-speaker fallback, additional listener, pairing secret or audio file. The
-camera and microphone have no shared presentation clock or dedicated echo
-cancellation.
+speaker fallback, additional listener, pairing secret or audio file.
+
+Windows **Mute on PC** closes the output and discards incoming samples while
+still advancing the sealed counter. Capture continues on the iPad. Windows
+**Stop** immediately closes the output gate and withdraws the offer. The iPad
+ends capture and sends Stop. Windows offers again after that acknowledgment
+or three seconds without microphone packets. Starting again in the same
+connection takes a new tap on the iPad. **Pause microphone** blocks offers
+until **Continue**.
+
+Playback and recording share an AVAudioEngine so voice processing can use
+PC sound as an echo reference. The iPad tries to resume a stalled input,
+rebuild it and fall back to original audio before ending the share. Each
+attempt checks the current permission to send. The input meter stays local
+to the iPad. Windows measures output separately, after filtering low
+frequencies, adjusting speech gain and limiting peaks. The camera and
+microphone have independent presentation clocks.

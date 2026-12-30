@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::{
-    dynamics::Dynamics, is_steam_output, CheckResult, OutputBuffer, OutputGate, Problem, MAX_AGE,
-    RATE, SAMPLES,
+    dynamics::Dynamics, is_steam_output, CheckResult, Found, Meter, OutputBuffer, OutputGate,
+    Problem, MAX_AGE, RATE, SAMPLES,
 };
 use crate::audio::wasapi::CaptureLevel;
 
@@ -224,35 +224,39 @@ pub(crate) struct MicOutput {
     level: Option<CaptureLevel>,
     next_check: Instant,
     dynamics: Dynamics,
+    pub(crate) meter: Meter,
+    /// Windows itself mutes the recording side, so programs hear nothing.
+    pub(crate) muted: bool,
     _exclusive: parking_lot::MutexGuard<'static, ()>,
 }
 
 impl MicOutput {
     /// Whether the optional runtime works and Windows has both ends of the
-    /// Steam microphone. `Ok(false)` without the runtime. Plays nothing. Can
+    /// Steam microphone. [`Found::Nothing`] without the runtime. Plays nothing. Can
     /// take as long as the sound drivers do.
     pub(crate) fn check() -> CheckResult {
         let dll = std::env::current_exe()
             .map_err(|e| (Problem::Driver, e.to_string()))?
             .with_file_name(DLL);
         if !dll.is_file() {
-            return Ok(false);
+            return Ok(Found::Nothing);
         }
         let _exclusive = exclusive().map_err(|e| (Problem::Driver, e))?;
         let api = PortAudio::load().map_err(|e| (Problem::Driver, e))?;
         let output = api.endpoint();
         // Programs can't choose it while its recording side is switched off.
-        let input = CaptureLevel::find(is_steam_output).is_some();
+        let input = CaptureLevel::find(is_steam_output).map(|level| level.muted());
         // SAFETY: balances the Pa_Initialize in load. No stream was opened.
         unsafe { (api.terminate)() };
         output.map_err(|e| (Problem::Playback, e))?;
-        if !input {
-            return Err((
+        match input {
+            None => Err((
                 Problem::Recording,
                 "Steam Streaming Microphone recording device unavailable".into(),
-            ));
+            )),
+            Some(Some(true)) => Ok(Found::Muted),
+            Some(_) => Ok(Found::Ready),
         }
-        Ok(true)
     }
 
     pub(crate) fn open(gate: Arc<OutputGate>) -> Result<Self, String> {
@@ -264,6 +268,8 @@ impl MicOutput {
             level: None,
             next_check: Instant::now(),
             dynamics: Dynamics::new(),
+            meter: Meter::default(),
+            muted: false,
             _exclusive: exclusive,
         };
         // The recording endpoint may have been switched off since the offer.
@@ -330,6 +336,8 @@ impl MicOutput {
             }
             let db = self.level.as_ref().and_then(CaptureLevel::db);
             self.dynamics.set_endpoint(db);
+            self.meter.endpoint_db = db;
+            self.muted = self.level.as_ref().and_then(CaptureLevel::muted) == Some(true);
             self.next_check = now
                 + if db.is_some() {
                     Duration::from_millis(200)
@@ -343,6 +351,7 @@ impl MicOutput {
             return Ok(());
         }
         self.dynamics.process_at(&mut frame, received);
+        self.meter.note(&frame, self.dynamics.levels());
         self.buffer.push(frame, received)
     }
 }

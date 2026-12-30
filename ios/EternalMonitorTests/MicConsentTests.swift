@@ -4,18 +4,18 @@ import os
 
 @MainActor
 final class MicConsentTests: XCTestCase {
-    private final class Input: MicrophoneInput {
-        var send: (@Sendable (Data) -> Void)?
-        var failed: (@MainActor @Sendable (String) -> Void)?
+    private final class Input {
+        var send: ((Data) -> Void)?
         var starts = 0
         var broken = false
-        func start(send: @escaping @Sendable (Data) -> Void, failed: @escaping @MainActor @Sendable (String) -> Void) throws {
-            starts += 1
-            self.send = send
-            self.failed = failed
-            if broken { throw DeviceMicrophone.Failure.noInput }
+        var driver: MicDriver {
+            MicDriver(record: { path, send in
+                self.starts += 1
+                if self.broken { throw MicDriver.Failure.noInput }
+                self.send = send
+                return path
+            }, running: { true }, restart: { true }, stop: { self.send = nil })
         }
-        func stop() { send = nil; failed = nil }
     }
 
     private let first = Data([3]) + Data(repeating: 1, count: 16)
@@ -37,7 +37,7 @@ final class MicConsentTests: XCTestCase {
     }
 
     private func configure(_ permission: @escaping @MainActor () async -> Bool) {
-        mic = MicCapture(defaults: UserDefaults(suiteName: suite)!, active: { true }, permission: permission, input: input)
+        mic = MicCapture(defaults: UserDefaults(suiteName: suite)!, driver: input.driver, active: { true }, permission: permission)
     }
 
     private func connect(_ id: Data, session: UUID = UUID()) {
@@ -142,7 +142,6 @@ final class MicConsentTests: XCTestCase {
         mic.startDisplay()
         try await until { mic.phase == .live }
         let oldSend = try XCTUnwrap(input.send)
-        let oldFailure = try XCTUnwrap(input.failed)
         oldSend(packet)
         connect(first, session: session)
         XCTAssertEqual(mic.phase, .live, "a repeated hello does not mute the mic")
@@ -151,7 +150,6 @@ final class MicConsentTests: XCTestCase {
         mic.startDisplay()
         try await until { mic.phase == .live }
         oldSend(packet)
-        oldFailure("A callback from the first engine")
         XCTAssertEqual(mic.phase, .live)
         XCTAssertNil(mic.error)
         input.send?(packet)
@@ -240,8 +238,8 @@ final class MicConsentTests: XCTestCase {
 
     func testFreshOfferCannotReviveAnExpiredCaptureBeforeItsTimerRuns() async throws {
         var now = ProcessInfo.processInfo.systemUptime
-        mic = MicCapture(defaults: UserDefaults(suiteName: suite)!, active: { true },
-                         permission: { true }, input: input, uptime: { now })
+        mic = MicCapture(defaults: UserDefaults(suiteName: suite)!, driver: input.driver, active: { true },
+                         permission: { true }, uptime: { now })
         connect(first)
         mic.hear(Data([1, 1]), received: now)
         mic.setAutomatic(true)
@@ -269,54 +267,182 @@ final class MicConsentTests: XCTestCase {
 }
 
 final class DuplexSessionTests: XCTestCase {
+    private final class Unit: DuplexUnit {
+        var isRunning = true
+        var closed: () -> Void
+        init(closed: @escaping () -> Void) { self.closed = closed }
+        func restart() -> Bool { isRunning = true; return true }
+        func close() {
+            isRunning = false
+            closed()
+            closed = {}
+        }
+    }
+
+    /// Fails the test as soon as two units are open.
+    private final class Hardware: @unchecked Sendable {
+        enum Failure: Error { case denied }
+        private struct State {
+            var routes = [DuplexSession.Route]()
+            var opened = [MicPath?]()
+            var units = [Unit]()
+            var open = 0
+        }
+        private let state = OSAllocatedUnfairLock(uncheckedState: State())
+        var refuses: (DuplexSession.Route) -> Bool = { _ in false }
+        var breaks: (MicPath?) -> Bool = { _ in false }
+        var routes: [DuplexSession.Route] { state.withLockUnchecked { $0.routes } }
+        var opened: [MicPath?] { state.withLockUnchecked { $0.opened } }
+        var open: Int { state.withLockUnchecked { $0.open } }
+        var unit: Unit? { state.withLockUnchecked { $0.units.last } }
+        private(set) var speaker: DuplexSession.Speaker?
+
+        lazy var session = DuplexSession(configure: { [unowned self] route in
+            state.withLockUnchecked { $0.routes.append(route) }
+            if refuses(route) { throw Failure.denied }
+        }, open: { [unowned self] recording, speaker in
+            self.speaker = speaker
+            let path = recording?.path
+            state.withLockUnchecked { $0.opened.append(path) }
+            if breaks(path) { throw Failure.denied }
+            let unit = Unit { [unowned self] in state.withLockUnchecked { $0.open -= 1 } }
+            let open = state.withLockUnchecked { s in
+                s.units.append(unit)
+                s.open += 1
+                return s.open
+            }
+            XCTAssertEqual(open, 1, "two units at once")
+            return unit
+        })
+
+        var isHeard: Bool { speaker?.withLock { $0 != nil } == true }
+    }
+
+    private let pcm = AudioPCMBuffer()
+
     func testDisconnectAfterRouteChangeBeforeTheNextPacket() throws {
         for recording in [false, true] {
-            let routes = OSAllocatedUnfairLock(initialState: [DuplexSession.Route]())
-            let session = DuplexSession { route in routes.withLock { $0.append(route) } }
-            let player = UUID()
-            try session.beginPlayback(player)
-            if recording { try session.beginRecording() }
-            session.endPlayback(player, deactivate: false)
-            session.endPlayback(player, deactivate: true)
-            session.endPlayback(player, deactivate: true)
+            let hardware = Hardware(), session = hardware.session, player = UUID()
+            try session.play(pcm, player: player)
+            if recording { XCTAssertEqual(try session.record(.voice) { _ in }, .voice) }
+            session.stopPlayback(player, deactivate: false)
+            XCTAssertFalse(hardware.isHeard)
+            session.stopPlayback(player, deactivate: true)
+            session.stopPlayback(player, deactivate: true)
             if recording {
-                XCTAssertEqual(routes.withLock { $0 }, [.playback, .duplex])
-                session.endRecording()
+                XCTAssertEqual(hardware.routes, [.playback, .duplex(voice: true)])
+                XCTAssertTrue(session.isRecording, "the player's end is not the microphone's")
+                session.stopRecording()
+                session.stopRecording()
             }
-            XCTAssertEqual(routes.withLock { $0 }, recording ? [.playback, .duplex, .inactive] : [.playback, .inactive])
+            XCTAssertEqual(hardware.routes, recording ? [.playback, .duplex(voice: true), .inactive] : [.playback, .inactive])
+            XCTAssertEqual(hardware.open, 0)
         }
     }
 
     func testPlaybackReplacementAndRetriedStartsDoNotStealTheSession() throws {
-        let routes = OSAllocatedUnfairLock(initialState: [DuplexSession.Route]())
-        let session = DuplexSession { route in routes.withLock { $0.append(route) } }
+        let hardware = Hardware(), session = hardware.session
         let first = UUID(), next = UUID()
-        try session.beginRecording()
-        try session.beginPlayback(first)
-        try session.beginPlayback(next)
-        session.endPlayback(first, deactivate: true)
-        session.endPlayback(next, deactivate: false)
-        try session.beginPlayback(next)
-        session.endRecording()
-        session.endPlayback(next, deactivate: true)
-        XCTAssertEqual(routes.withLock { $0 }, [.duplex, .playback, .inactive])
+        _ = try session.record(.raw) { _ in }
+        try session.play(pcm, player: first)
+        try session.play(pcm, player: next)
+        session.stopPlayback(first, deactivate: true)
+        XCTAssertTrue(hardware.isHeard, "the replacement is heard on")
+        session.stopPlayback(next, deactivate: false)
+        try session.play(pcm, player: next)
+        XCTAssertEqual(hardware.opened, [.raw], "playback joins the microphone's unit")
+        session.stopRecording()
+        XCTAssertEqual(hardware.open, 0)
+        try session.play(pcm, player: next)
+        XCTAssertEqual(hardware.opened, [.raw, nil])
+        session.stopPlayback(next, deactivate: true)
+        XCTAssertEqual(hardware.routes, [.duplex(voice: false), .playback, .playback, .inactive])
+        XCTAssertEqual(hardware.open, 0)
+    }
+
+    func testAStoppedPlaybackUnitIsReplacedButARecordingIsLeftToTheMicrophone() throws {
+        let hardware = Hardware(), session = hardware.session, player = UUID()
+        try session.play(pcm, player: player)
+        hardware.unit?.isRunning = false
+        try session.play(pcm, player: player)
+        XCTAssertEqual(hardware.opened, [nil, nil])
+        _ = try session.record(.voice) { _ in }
+        hardware.unit?.isRunning = false
+        XCTAssertFalse(session.isRecording)
+        try session.play(pcm, player: player)
+        XCTAssertEqual(hardware.opened, [nil, nil, .voice])
+        XCTAssertTrue(session.restartRecording())
+        XCTAssertTrue(session.isRecording && hardware.isHeard)
+        session.stopRecording()
+        XCTAssertFalse(session.restartRecording())
+    }
+
+    func testARecordingFallsBackAndReplacesItself() throws {
+        let hardware = Hardware(), session = hardware.session, player = UUID()
+        try session.play(pcm, player: player)
+        hardware.breaks = { $0?.enhanced == true }
+        XCTAssertEqual(try session.record(.voice) { _ in }, .rawTap)
+        XCTAssertEqual(hardware.opened, [nil, .voice, .voiceTap, .rawTap])
+        XCTAssertEqual(hardware.routes, [.playback, .duplex(voice: true), .duplex(voice: true), .duplex(voice: false)])
+        XCTAssertTrue(hardware.isHeard, "the sound goes on in the microphone's unit")
+        hardware.breaks = { _ in false }
+        XCTAssertEqual(try session.record(.raw) { _ in }, .raw)
+        XCTAssertEqual(hardware.open, 1)
+        XCTAssertTrue(session.isRecording && hardware.isHeard)
     }
 
     func testFailedRecordingRestoresPlaybackOrDeactivates() throws {
-        enum Failure: Error { case denied }
         for playing in [false, true] {
-            let routes = OSAllocatedUnfairLock(initialState: [DuplexSession.Route]())
-            let session = DuplexSession { route in
-                routes.withLock { $0.append(route) }
-                if route == .duplex { throw Failure.denied }
-            }
-            let player = UUID()
-            if playing { try session.beginPlayback(player) }
-            XCTAssertThrowsError(try session.beginRecording())
-            session.endRecording()
-            session.endPlayback(player, deactivate: true)
-            let expected: [DuplexSession.Route] = playing ? [.playback, .duplex, .playback, .inactive] : [.duplex, .inactive]
-            XCTAssertEqual(routes.withLock { $0 }, expected)
+            let hardware = Hardware(), session = hardware.session, player = UUID()
+            if playing { try session.play(pcm, player: player) }
+            hardware.refuses = { $0 == .duplex(voice: false) }
+            XCTAssertThrowsError(try session.record(.rawTap) { _ in })
+            XCTAssertFalse(session.isRecording)
+            XCTAssertEqual(hardware.open, 0)
+            session.stopRecording()
+            session.stopPlayback(player, deactivate: true)
+            XCTAssertEqual(hardware.routes, playing ? [.playback, .duplex(voice: false), .playback, .inactive] : [.duplex(voice: false), .inactive])
         }
+    }
+
+    func testFailedPlaybackLetsGoOfTheSessionOnce() throws {
+        let hardware = Hardware(), session = hardware.session, player = UUID()
+        hardware.breaks = { _ in true }
+        XCTAssertThrowsError(try session.play(pcm, player: player))
+        session.stopPlayback(player, deactivate: true)
+        XCTAssertEqual(hardware.routes, [.playback, .inactive])
+        XCTAssertEqual(hardware.open, 0)
+    }
+
+    /// The microphone takes the player's unit along. The player has to open
+    /// one of its own again, though nothing told it that it had stopped.
+    func testThePCsSoundGoesOnAfterTheMicrophoneStops() throws {
+        let hardware = Hardware()
+        let player = AudioPlayer(output: AudioOutput(session: hardware.session))
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "tone_1khz_20ms",
+            withExtension: "opus", subdirectory: "Fixtures"))
+        let opus = try Data(contentsOf: url)
+        var seq: UInt32 = 0
+        func hears(in path: MicPath?, line: UInt = #line) {
+            func isHeard() -> Bool { hardware.isHeard && hardware.opened.last == .some(path) }
+            let end = Date() + 5
+            while !isHeard(), Date() < end {
+                seq += 1
+                player.receive(header: AudioHeader(sessionId: 7, streamEpoch: 1, audioSeq: seq,
+                    captureTimestampUs: UInt64(seq) * 20_000, discontinuity: seq == 1), opus: opus)
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            XCTAssertTrue(isHeard(), "\(hardware.opened)", line: line)
+        }
+        hears(in: nil)
+        _ = try hardware.session.record(.voice) { _ in }
+        hears(in: .voice)
+        hardware.session.stopRecording()
+        XCTAssertFalse(hardware.isHeard)
+        hears(in: nil)
+        player.stop()
+        XCTAssertEqual(hardware.open, 0)
+        XCTAssertEqual(hardware.routes.last, .inactive)
+        XCTAssertNil(player.stats.error)
     }
 }

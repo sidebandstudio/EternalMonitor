@@ -127,6 +127,13 @@ impl CaptureLevel {
         unsafe { self.device.GetState() }.is_ok_and(|state| state == DEVICE_STATE_ACTIVE)
     }
 
+    pub(crate) fn muted(&self) -> Option<bool> {
+        // SAFETY: the endpoint is owned by this worker's COM apartment.
+        unsafe { self.volume.GetMute() }
+            .ok()
+            .map(|mute| mute.as_bool())
+    }
+
     pub(crate) fn db(&self) -> Option<f32> {
         // SAFETY: the endpoint is owned by this worker's COM apartment.
         unsafe { self.volume.GetMasterVolumeLevel() }

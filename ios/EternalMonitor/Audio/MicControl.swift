@@ -11,56 +11,71 @@ struct MicControl: View {
 
     var body: some View {
         if mic.offer != nil {
-            Button(action: open) {
-                HStack(spacing: 12) {
-                    Image(systemName: mic.phase == .live ? "mic.fill" : "mic")
-                        .font(.system(size: 18))
-                        .foregroundStyle(mic.phase == .live ? Theme.danger : Theme.textMuted)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(L("Microphone")).font(.app(15, .medium, relativeTo: .subheadline))
-                        Text(detail).font(.app(13.5, relativeTo: .footnote)).foregroundStyle(Theme.textMuted)
+            VStack(alignment: .leading, spacing: 8) {
+                Button(action: open) {
+                    HStack(spacing: 12) {
+                        Image(systemName: mic.phase == .live ? "mic.fill" : "mic")
+                            .font(.system(size: 18))
+                            .foregroundStyle(mic.phase == .live ? Theme.danger : Theme.textMuted)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(L("Microphone")).font(.app(15, .medium, relativeTo: .subheadline))
+                            Text(detail).font(.app(13.5, relativeTo: .footnote)).foregroundStyle(Theme.textMuted)
+                        }
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.forward").foregroundStyle(Theme.textMuted)
                     }
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.forward").foregroundStyle(Theme.textMuted)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .frame(maxWidth: .infinity, minHeight: 62)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 11)
-                .frame(maxWidth: .infinity, minHeight: 62)
-            }
-            .buttonStyle(PanelButtonStyle(fill: Theme.surfaceRaised, focused: focus))
-            .accessibilityIdentifier("mic.setup")
-            .panelItem(.microphone, frames)
-            .confirmationDialog(choice?.computer ?? "", isPresented: Binding(
-                get: { choice != nil }, set: { if !$0 { choice = nil } }
-            ), titleVisibility: .visible, presenting: choice) { offer in
-                if mic.phase != .off {
-                    Button(L("Stop"), role: .destructive) { if mic.offer == offer { mic.stop() } }
-                } else if mic.available {
-                    Button(L("Share this time")) { if mic.offer == offer { mic.startDisplay() } }
-                    if !mic.automatic {
-                        Button(L("Share automatically with this PC")) { if mic.offer == offer { mic.setAutomatic(true) } }
+                .buttonStyle(PanelButtonStyle(fill: Theme.surfaceRaised, focused: focus))
+                .accessibilityIdentifier("mic.setup")
+                .panelItem(.microphone, frames)
+                .confirmationDialog(choice?.computer ?? "", isPresented: Binding(
+                    get: { choice != nil }, set: { if !$0 { choice = nil } }
+                ), titleVisibility: .visible, presenting: choice) { offer in
+                    if mic.phase != .off {
+                        Button(L("Stop"), role: .destructive) { if mic.offer == offer { mic.stop() } }
+                    } else if mic.available {
+                        Button(L("Share this time")) { if mic.offer == offer { mic.startDisplay() } }
+                        if !mic.automatic {
+                            Button(L("Share automatically with this PC")) { if mic.offer == offer { mic.setAutomatic(true) } }
+                        }
+                        Button(mic.enhancement ? L("Use original audio") : L("Use voice processing")) {
+                            if mic.offer == offer { mic.setEnhancement(!mic.enhancement) }
+                        }
                     }
-                }
-                if mic.automatic {
-                    Button(L("Turn off automatic sharing"), role: .destructive) {
-                        if mic.offer == offer { mic.setAutomatic(false) }
+                    if mic.automatic {
+                        Button(L("Turn off automatic sharing"), role: .destructive) {
+                            if mic.offer == offer { mic.setAutomatic(false) }
+                        }
                     }
+                    Button(L("Cancel"), role: .cancel) {}
+                } message: { _ in
+                    Text(L("Apps on this PC can hear you through Steam Streaming Microphone. Automatic sharing starts when you connect to this PC. Stop ends sharing for this connection.")
+                         + "\n\n" + L("Voice processing reduces echo and noise."))
                 }
-                Button(L("Cancel"), role: .cancel) {}
-            } message: { _ in
-                Text(L("Apps on this PC can hear you through Steam Streaming Microphone. Automatic sharing starts when you connect to this PC. Stop ends sharing for this connection."))
+                .onChange(of: mic.offer) { _, current in
+                    if current != choice { choice = nil }
+                }
+                .onDisappear { choice = nil }
+                if mic.phase == .live, !mic.preparing {
+                    // Beside the button, so that VoiceOver reads it by itself.
+                    MicLevelReader(mic: mic) { MicMeter(level: $0) }
+                        .padding(.horizontal, 16)
+                }
             }
-            .onChange(of: mic.offer) { _, current in
-                if current != choice { choice = nil }
-            }
-            .onDisappear { choice = nil }
         }
     }
 
     private var detail: String {
-        if mic.phase == .live { return L("Microphone on") }
+        if mic.phase == .live {
+            if mic.preparing { return L("Starting microphone…") }
+            if mic.enhanced { return L("Microphone on · Voice processing") }
+            return mic.enhancement ? L("Microphone on · Voice processing unavailable") : L("Microphone on · Original audio")
+        }
         if mic.automatic { return L("Automatic sharing is on") }
         return L("Off")
     }
@@ -74,14 +89,19 @@ struct MicStop: View {
     var body: some View {
         if mic.phase != .off {
             Button { mic.stop() } label: {
-                Label(mic.phase == .live ? L("Microphone on · Stop") : L("Cancel microphone"),
-                      systemImage: mic.phase == .live ? "mic.fill" : "stop.fill")
-                    .font(.app(15, .semibold, relativeTo: .subheadline))
-                    .multilineTextAlignment(.leading)
-                    .padding(.horizontal, 14).padding(.vertical, 6)
-                    .frame(minHeight: 44)
-                    .background(mic.phase == .live ? Color(hex: 0xAC1B32) : Theme.surfaceRaised, in: Capsule())
-                    .foregroundStyle(.white)
+                HStack(spacing: 8) {
+                    if mic.phase == .live {
+                        MicLevelReader(mic: mic) { MicBadge(level: $0) }
+                    }
+                    Image(systemName: "stop.fill").accessibilityHidden(true)
+                    Text(mic.phase == .live ? L("Microphone on · Stop") : L("Cancel microphone"))
+                }
+                .font(.app(15, .semibold, relativeTo: .subheadline))
+                .multilineTextAlignment(.leading)
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .frame(minHeight: 44)
+                .background(mic.phase == .live ? Color(hex: 0xAC1B32) : Theme.surfaceRaised, in: Capsule())
+                .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("mic.stop")
@@ -124,5 +144,69 @@ struct MicLifetime: ViewModifier {
                 if mic.phase != .off { mic.stop(L("Microphone capture was interrupted.")) }
             }
             .onDisappear { mic.stop() }
+    }
+}
+
+/// Bars beside a microphone that follow its level and rest in silence. The
+/// outer pair follows louder syllables.
+struct MicBadge: View {
+    let level: MicLevel
+
+    var waveHeights: (inner: CGFloat, outer: CGFloat) {
+        let amplitude = CGFloat(1 - level.db / MicLevel.floor)
+        return (1 + 10 * amplitude, 0.5 + 6 * amplitude * amplitude)
+    }
+
+    var body: some View {
+        let waves = waveHeights
+        HStack(spacing: 1.5) {
+            bar(waves.outer)
+            bar(waves.inner)
+            Image(systemName: "mic.fill").padding(.horizontal, 1)
+            bar(waves.inner)
+            bar(waves.outer)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func bar(_ height: CGFloat) -> some View {
+        Capsule().frame(width: 1.55, height: height)
+    }
+}
+
+/// The input on the iPad, before the PC processes it.
+struct MicMeter: View {
+    let level: MicLevel
+
+    var body: some View {
+        Canvas { context, size in
+            let count = 20, gap: CGFloat = 1.5
+            let step = (size.width + gap) / CGFloat(count)
+            for i in 0..<count {
+                let threshold = MicLevel.floor + Double(i) * 3
+                let color = i == 19 ? Theme.danger : (i >= 17 ? Theme.warning : Theme.accent)
+                let bar = CGRect(x: CGFloat(i) * step, y: 0, width: step - gap, height: size.height)
+                context.fill(Path(roundedRect: bar, cornerRadius: 1.2),
+                             with: .color(level.db > threshold ? color : Theme.text.opacity(0.18)))
+            }
+        }
+        .frame(height: 5)
+        .flipsForRightToLeftLayoutDirection(true)
+        .accessibilityElement()
+        .accessibilityLabel(L("Microphone input level"))
+        .accessibilityValue(Text(verbatim: "\(Int(level.db.rounded())) dBFS"))
+        .accessibilityAddTraits(.updatesFrequently)
+        .accessibilityIdentifier("mic.level")
+    }
+}
+
+/// Reads the level only in the small view that shows it, never through the
+/// shared connection model or the screen's renderer.
+struct MicLevelReader<Content: View>: View {
+    let mic: MicCapture
+    @ViewBuilder let content: (MicLevel) -> Content
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.05)) { _ in content(mic.level) }
     }
 }

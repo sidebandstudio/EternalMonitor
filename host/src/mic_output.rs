@@ -17,6 +17,8 @@ const CAPACITY: usize = PACKETS * SAMPLES;
 /// Includes all time on the PC, even time waiting to open a virtual device.
 pub(super) const MAX_AGE: Duration = Duration::from_millis(160);
 const RATE: f64 = 44_100.0;
+/// One millisecond, to join two samples that don't follow each other.
+const FADE: usize = 44;
 
 /// The iPad and the virtual device run at slightly different rates. When
 /// the buffer drifts out of range, correct by one sample per 1024. Most
@@ -81,6 +83,9 @@ struct Playout {
     // The callback need not ask for a whole number of packets. Packet
     // boundaries stay aligned in the ring, even through a partial read.
     received: [Option<Instant>; PACKETS],
+    /// The last sample the device got, and whether the next one follows it.
+    last: f32,
+    jump: bool,
 }
 
 impl Playout {
@@ -92,6 +97,8 @@ impl Playout {
             len: 0,
             buffering_since: None,
             received: [None; PACKETS],
+            last: 0.0,
+            jump: false,
         }
     }
 
@@ -104,6 +111,7 @@ impl Playout {
         let excess = (self.len + SAMPLES).saturating_sub(CAPACITY);
         self.head = (self.head + excess) % CAPACITY;
         self.len -= excess;
+        self.jump |= excess != 0;
         let tail = (self.head + self.len) % CAPACITY;
         debug_assert_eq!(tail % SAMPLES, 0);
         self.received[tail / SAMPLES] = Some(received);
@@ -121,6 +129,7 @@ impl Playout {
             let skip = SAMPLES - self.head % SAMPLES;
             self.head = (self.head + skip) % CAPACITY;
             self.len -= skip;
+            self.jump = true;
         }
         if self.len == 0 {
             self.clock = PlayoutClock::default();
@@ -142,13 +151,20 @@ impl Playout {
             let leading = (delay.as_secs_f64() * RATE).round() as usize;
             if leading >= out.len() || self.len < (4 * SAMPLES).max(out.len() - leading) {
                 out.fill(0.0);
+                fade(std::mem::take(&mut self.last), out);
                 return false;
             }
-            out[..leading].fill(0.0);
-            out = &mut out[leading..];
+            let (quiet, rest) = out.split_at_mut(leading);
+            quiet.fill(0.0);
+            if leading != 0 {
+                fade(std::mem::take(&mut self.last), quiet);
+            }
+            out = rest;
             self.buffering_since = None;
+            self.jump = true;
         }
         let count = self.clock.take(self.len, out.len(), now);
+        let played = self.len.min(out.len());
         if self.len >= out.len() && count != out.len() {
             // Spread the correction across the callback to avoid a click
             // from duplicating or skipping one sample.
@@ -168,7 +184,52 @@ impl Playout {
         }
         self.head = (self.head + count) % CAPACITY;
         self.len -= count;
+        // Smooth only known gaps and cuts, never ordinary packet boundaries.
+        if self.jump && played != 0 {
+            fade(self.last, &mut out[..played]);
+        }
+        self.jump = played < out.len();
+        if self.jump {
+            let last = out[..played].last().copied().unwrap_or(self.last);
+            fade(last, &mut out[played..]);
+        }
+        self.last = out.last().copied().unwrap_or(self.last);
         count != 0
+    }
+}
+
+/// Leads from one sample into the first millisecond of others.
+fn fade(from: f32, samples: &mut [f32]) {
+    let n = samples.len().min(FADE);
+    for (i, sample) in samples[..n].iter_mut().enumerate() {
+        let weight = (i + 1) as f32 / n as f32;
+        *sample = from * (1.0 - weight) + *sample * weight;
+    }
+}
+
+/// The levels on the Performance page. Never sound itself.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub(crate) struct Meter {
+    /// What programs get at most, after the endpoint's own gain.
+    pub(crate) peak: f32,
+    pub(crate) gain: f32,
+    pub(crate) limiter: f32,
+    pub(crate) endpoint_db: Option<f32>,
+}
+
+impl Meter {
+    fn note(&mut self, frame: &[f32; SAMPLES], levels: (f32, f32, f32)) {
+        let (factor, gain, limiter) = levels;
+        // Processing never raises an endpoint that was turned down.
+        let factor = self
+            .endpoint_db
+            .filter(|db| *db < 0.0)
+            .map_or(factor, |db| 10.0_f32.powf(db / 20.0));
+        let peak = frame.iter().map(|v| v.abs()).fold(0.0, f32::max) * factor;
+        // Falls gradually, so that a short peak can be read.
+        self.peak = peak.max(self.peak * 0.982);
+        self.gain = gain;
+        self.limiter = limiter;
     }
 }
 
@@ -213,6 +274,11 @@ impl ToneObservation {
 impl OutputGate {
     pub(crate) fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
     }
 
     pub(crate) fn progressed(&self) -> bool {
@@ -279,7 +345,17 @@ pub(crate) enum Problem {
     Recording,
 }
 
-pub(crate) type CheckResult = Result<bool, (Problem, String)>;
+/// What a look at the virtual microphone found, short of a [`Problem`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Found {
+    /// The optional runtime isn't installed.
+    Nothing,
+    Ready,
+    /// Ready, but Windows mutes its recording side.
+    Muted,
+}
+
+pub(crate) type CheckResult = Result<Found, (Problem, String)>;
 
 fn is_steam_output(name: &str) -> bool {
     name.ends_with("(Steam Streaming Microphone Wave)")
@@ -304,7 +380,7 @@ mod tests {
         let later = now + Duration::from_millis(40);
         buffer.render(&mut out, later);
         assert!(gate.progressed());
-        assert!(out.iter().all(|&value| value == 0.3));
+        assert!(out[FADE..].iter().all(|&value| value == 0.3));
         gate.stop();
         buffer.render(&mut out, later);
         assert_eq!(out, [0.; SAMPLES]);
@@ -326,7 +402,7 @@ mod tests {
         }
         let mut out = [0.; 3 * SAMPLES];
         buffer.render(&mut out, now + Duration::from_millis(40));
-        assert_eq!(out, [0.25; 3 * SAMPLES]);
+        assert_eq!(out[FADE..], [0.25; 3 * SAMPLES - FADE]);
         assert!(gate.progressed());
         let _writer = buffer.pending.lock().unwrap();
         buffer.render(&mut out, now + Duration::from_millis(70));
@@ -385,7 +461,7 @@ mod tests {
         assert!(!q.render(&mut out, later));
         assert_eq!(out, [0.; SAMPLES]);
         assert!(q.render(&mut out, later + Duration::from_millis(40)));
-        assert_eq!(out, [0.1; SAMPLES]);
+        assert_eq!(out[FADE..], [0.1; SAMPLES - FADE]);
     }
 
     #[test]
@@ -397,14 +473,15 @@ mod tests {
         }
         let mut first = [1.; 157];
         assert!(q.render(&mut first, start + Duration::from_millis(40)));
-        assert_eq!(first, [0.8; 157]);
+        assert_eq!(first[FADE..], [0.8; 157 - FADE]);
         for millis in [85, 150, 175] {
             q.push(&[0.1; SAMPLES], start + Duration::from_millis(millis));
         }
         let mut next = [1.; 3 * SAMPLES + 73];
         assert!(q.render(&mut next, start + Duration::from_millis(200)));
-        assert_eq!(next[..3 * SAMPLES], [0.1; 3 * SAMPLES]);
-        assert_eq!(next[3 * SAMPLES..], [0.; 73]);
+        assert!(next[0] < 0.8, "led over from what was cut");
+        assert_eq!(next[FADE..3 * SAMPLES], [0.1; 3 * SAMPLES - FADE]);
+        assert_eq!(next[3 * SAMPLES + FADE..], [0.; 73 - FADE]);
     }
 
     #[test]
@@ -412,30 +489,85 @@ mod tests {
         // Three minutes in virtual time, enough for a 72 ms mismatch in
         // either direction. Ten packets arrive together every 100 ms.
         // Also exercise the three-packet callback of the Steam device.
-        for (period_us, packets) in [(9_996, 1), (10_004, 1), (29_988, 3), (30_012, 3)] {
+        // Paced packets, which arrive one by one, need the same care.
+        let periods = [(9_996, 1), (10_004, 1), (29_988, 3), (30_012, 3)];
+        for ((period_us, packets), burst) in periods
+            .into_iter()
+            .flat_map(|period| [(period, 10), (period, 1)])
+        {
             let buffer = OutputBuffer::new(Arc::new(OutputGate::default()));
             let start = Instant::now();
+            // One by one it takes a moment longer until enough are there.
+            let playing_us = if burst == 1 { 80_000 } else { 45_000 };
             let mut packet_us = 0;
             let mut out = vec![0.; SAMPLES * packets];
             for tick in 0..18_000 / packets as u64 {
                 let us = tick * period_us;
-                if us >= packet_us {
+                while us >= packet_us {
                     let at = start + Duration::from_micros(packet_us);
-                    for _ in 0..10 {
+                    for _ in 0..burst {
                         buffer.push([0.125; SAMPLES], at).unwrap();
                     }
-                    packet_us += 100_000;
+                    packet_us += 10_000 * burst;
                 }
                 buffer.render(&mut out, start + Duration::from_micros(us));
-                if us >= 40_000 {
+                if us >= playing_us {
                     assert!(
                         out.iter().all(|&x| x == 0.125),
-                        "{period_us} us at tick {tick}"
+                        "{period_us} us at tick {tick}, {burst} at once"
                     );
                 }
             }
             assert!(buffer.ring.lock().unwrap().len < 15 * SAMPLES);
         }
+    }
+
+    #[test]
+    fn a_dropout_and_the_speech_after_it_start_without_a_click() {
+        let mut q = Playout::new();
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        let mut heard = vec![0.];
+        for _ in 0..4 {
+            q.push(&[0.7; SAMPLES], t);
+        }
+        let mut out = [0.; SAMPLES + 100];
+        for ms in [40, 52, 64, 76] {
+            q.render(&mut out, at(ms));
+            heard.extend(out);
+        }
+        assert_eq!(out[SAMPLES + 99], 0.);
+        for _ in 0..4 {
+            q.push(&[-0.7; SAMPLES], at(80));
+        }
+        for ms in [88, 100, 112, 124] {
+            q.render(&mut out, at(ms));
+            heard.extend(out);
+        }
+        assert!(heard.contains(&0.7) && heard.contains(&-0.7));
+        let step = 0.7 / FADE as f32 + 1e-4;
+        assert!(heard.windows(2).all(|s| (s[1] - s[0]).abs() <= step));
+    }
+
+    #[test]
+    fn the_meter_follows_the_endpoint_and_falls_slowly() {
+        let mut frame = [0.; SAMPLES];
+        frame[7] = -0.25;
+        let mut meter = Meter {
+            endpoint_db: Some(6.0),
+            ..Meter::default()
+        };
+        meter.note(&frame, (2.0, 1.5, 0.5));
+        assert_eq!((meter.peak, meter.gain, meter.limiter), (0.5, 1.5, 0.5));
+        meter.note(&[0.; SAMPLES], (2.0, 1.0, 1.0));
+        assert!(meter.peak < 0.5 && meter.peak > 0.48);
+        // Turned down in Windows, so programs get less than was sent.
+        let mut meter = Meter {
+            endpoint_db: Some(-20.0),
+            ..Meter::default()
+        };
+        meter.note(&frame, (1.0, 1.0, 1.0));
+        assert!((meter.peak - 0.025).abs() < 1e-6);
     }
 
     #[test]
@@ -461,7 +593,8 @@ mod tests {
                 }
             }
             q.render(&mut out, now);
-            assert!(out.iter().all(|x| *x == tick.saturating_sub(3) as f32));
+            let shown = tick.saturating_sub(3) as f32;
+            assert!(out[FADE..].iter().all(|x| *x == shown), "tick {tick}");
         }
     }
 
@@ -475,11 +608,12 @@ mod tests {
         }
         let mut first = [0.; 17];
         q.render(&mut first, later);
-        assert_eq!(first, [5.; 17]);
+        assert_eq!(first[16], 5.);
         let mut rest = [0.; CAPACITY];
         q.render(&mut rest, later);
         assert_eq!(rest[CAPACITY - 18], 20.);
-        assert_eq!(rest[CAPACITY - 17], 0.);
+        assert!(rest[CAPACITY - 17] < 20. && rest[CAPACITY - 17] > 18.);
+        assert_eq!(rest[CAPACITY - 1], 0.);
         q.push(&[0.5; SAMPLES], later);
         q.render(&mut first, later);
         assert_eq!(first, [0.; 17]);
@@ -489,8 +623,9 @@ mod tests {
     #[test]
     #[ignore = "writes a 997 Hz test signal only to the Steam virtual microphone"]
     fn virtual_tone() {
-        assert!(
+        assert_ne!(
             MicOutput::check().unwrap(),
+            Found::Nothing,
             "both Steam endpoints must be present"
         );
         let gate = Arc::new(OutputGate::default());
