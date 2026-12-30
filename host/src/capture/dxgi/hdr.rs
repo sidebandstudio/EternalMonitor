@@ -264,7 +264,7 @@ mod tests {
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 
     // Use software D3D and the real shader and staging format without a display.
-    fn render_row(format: DXGI_FORMAT, bytes: &[u8], hdr: bool) -> Result<Vec<[u8; 4]>> {
+    fn render_row(format: DXGI_FORMAT, bytes: &[u8], level: Option<u32>) -> Result<Vec<[u8; 4]>> {
         let mut device = None;
         unsafe {
             D3D11CreateDevice(
@@ -312,11 +312,17 @@ mod tests {
             )?;
         }
         let (src, dst) = (src.unwrap(), dst.unwrap());
-        let white = DISPLAYCONFIG_SDR_WHITE_LEVEL {
-            SDRWhiteLevel: 2250,
-            ..Default::default()
-        };
-        let mut mapper = hdr.then(|| Mapper::new(&device, white)).transpose()?;
+        let mut mapper = level
+            .map(|level| {
+                Mapper::new(
+                    &device,
+                    DISPLAYCONFIG_SDR_WHITE_LEVEL {
+                        SDRWhiteLevel: level,
+                        ..Default::default()
+                    },
+                )
+            })
+            .transpose()?;
         unsafe {
             ctx.UpdateSubresource(&src, 0, None, bytes.as_ptr().cast(), bytes.len() as u32, 0);
         }
@@ -340,9 +346,41 @@ mod tests {
             [180, 180, 180, 255],
             [255, 255, 255, 255],
         ];
-        for hdr in [false, true] {
-            let result = render_row(DXGI_FORMAT_B8G8R8A8_UNORM, pixels.as_flattened(), hdr)?;
+        for level in [None, Some(2250)] {
+            let result = render_row(DXGI_FORMAT_B8G8R8A8_UNORM, pixels.as_flattened(), level)?;
             assert_eq!(result, pixels);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sc_rgb_tracks_desktop_white_and_keeps_channels_in_order() -> Result<()> {
+        // The same half-white and white at 80, 160 and 320 nits. FP16 can
+        // also represent negative light; the SDR output must clamp it to 0.
+        for (level, half, white) in [
+            (1000, 0x3800u16, 0x3c00u16),
+            (2000, 0x3c00, 0x4000),
+            (4000, 0x4000, 0x4400),
+        ] {
+            let bytes: Vec<_> = [
+                [half, half, half, 0],
+                [white, white, white, 0x3c00],
+                [0xbc00, half, 0, 0],
+                [0, 0, white, 0x3c00],
+            ]
+            .into_iter()
+            .flatten()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+            let pixels = render_row(DXGI_FORMAT_R16G16B16A16_FLOAT, &bytes, Some(level))?;
+            let gray = pixels[0][0];
+            let brightest = pixels[1][0];
+            assert!(gray.abs_diff(188) <= 1, "{pixels:?}");
+            assert!(brightest.abs_diff(250) <= 1, "{pixels:?}");
+            assert_eq!(pixels[0], [gray, gray, gray, 255]);
+            assert_eq!(pixels[1], [brightest, brightest, brightest, 255]);
+            assert_eq!(pixels[2], [0, gray, 0, 255]);
+            assert_eq!(pixels[3], [brightest, 0, 0, 255]);
         }
         Ok(())
     }
@@ -362,7 +400,7 @@ mod tests {
             .flatten()
             .flat_map(u16::to_le_bytes)
             .collect();
-        let pixels = render_row(DXGI_FORMAT_R16G16B16A16_FLOAT, &bytes, true)?;
+        let pixels = render_row(DXGI_FORMAT_R16G16B16A16_FLOAT, &bytes, Some(2250))?;
         for (pixel, gray) in pixels
             .iter()
             .zip([0, 64, 128, 160, 180, 200, 220, 235, 245])
