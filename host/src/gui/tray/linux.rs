@@ -210,6 +210,34 @@ impl ksni::Tray for Item {
     }
 }
 
+// ksni starts monitoring the panel after registration. A panel can
+// disappear between those two calls, leaving a live item with no icon.
+// Subscribe before registration and confirm there was one uninterrupted
+// owner through the end of ksni's setup.
+async fn register(item: Item) -> Option<ksni::Handle<Item>> {
+    use ashpd::zbus::{fdo::DBusProxy, names::BusName, Connection};
+    use futures_util::{FutureExt, StreamExt};
+    const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+    let bus = Connection::session().await.ok()?;
+    let dbus = DBusProxy::new(&bus).await.ok()?;
+    let mut changes = dbus
+        .receive_name_owner_changed_with_args(&[(0, WATCHER)])
+        .await
+        .ok()?;
+    let name = BusName::from_static_str(WATCHER).ok()?;
+    let handle = item.spawn().await.ok()?;
+    // A round trip on the connection receiving the ownership signals.
+    let watching = dbus.name_has_owner(name).await;
+    if !matches!(watching, Ok(true))
+        || changes.next().now_or_never().is_some()
+        || handle.is_closed()
+    {
+        handle.shutdown().await;
+        return None;
+    }
+    Some(handle)
+}
+
 async fn serve(
     mut views: watch::Receiver<Option<View>>,
     events: mpsc::Sender<Action>,
@@ -232,7 +260,7 @@ async fn serve(
         };
         // A successful spawn verifies that a desktop notifier is registered.
         // In particular GNOME may have no AppIndicator extension.
-        let Ok(handle) = item.spawn().await else {
+        let Some(handle) = register(item).await else {
             answered.store(true, Ordering::Release);
             ctx.request_repaint();
             tokio::select! {
@@ -278,8 +306,8 @@ pub(in crate::gui) struct Tray {
     last_view: Option<Instant>,
     wayland: bool,
     hidden: Cell<bool>,
-    // Wayland restoration is asynchronous. Keep tracking a minimized
-    // window until the compositor reports visibility or focus.
+    // Wayland has no reliable minimized state. Only focus confirms that
+    // the compositor has restored this window.
     restoring: Cell<Option<Instant>>,
     // Keep a finished offer until the next user action too. A desktop
     // without a notification service must not get a request every frame.
@@ -342,6 +370,58 @@ impl Tray {
             ctx.send_viewport_cmd(ViewportCommand::Focus);
         }
         ctx.request_repaint();
+    }
+
+    /// True when the tray went away and a hidden window needs to reopen.
+    /// On Wayland, egui can report minimized=false even while the window is
+    /// minimized. Keep the fallback available until the window gets focus.
+    fn recover(&self, ctx: &egui::Context, activate: impl FnOnce(&str)) -> bool {
+        let needs_open = self.hidden.get() && !self.available();
+        if !self.wayland {
+            return needs_open;
+        }
+        let offer = self.offer.take();
+        if ctx.input(|input| input.viewport().focused == Some(true))
+            && (self.restoring.get().is_some() || needs_open || offer.is_some())
+        {
+            self.restoring.set(None);
+            self.hidden.set(false);
+        } else if let Some(mut offer) = offer {
+            if let Ok(token) = offer.try_recv() {
+                activate(&token);
+                ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
+                    egui::UserAttentionType::Informational,
+                ));
+            }
+            self.offer.set(Some(offer));
+        } else if let Some(start) = self.restoring.get() {
+            let wait = Duration::from_secs(2).saturating_sub(start.elapsed());
+            if wait.is_zero() {
+                self.restoring.set(None);
+                self.offer.set(Some(activation::offer(ctx)));
+            } else {
+                ctx.request_repaint_after(wait);
+            }
+        } else {
+            return needs_open;
+        }
+        false
+    }
+
+    fn quit(&mut self, ctx: &egui::Context, question: &mut QuitAsk) {
+        // A tray Quit while the first-close hint is up must still go
+        // through the microphone and pending update checks.
+        if matches!(
+            question,
+            QuitAsk::Open {
+                about: About::Tray,
+                ..
+            }
+        ) {
+            *question = QuitAsk::No;
+        }
+        self.quitting = true;
+        ctx.send_viewport_cmd(ViewportCommand::Close);
     }
 
     fn hide(&self, ctx: &egui::Context) {
@@ -446,8 +526,7 @@ impl AnalyzerApp {
                 self.tray.hide(ctx);
             }
         } else {
-            self.tray.quitting = true;
-            ctx.send_viewport_cmd(ViewportCommand::Close);
+            self.tray.quit(ctx, &mut self.quit_ask);
         }
     }
 
@@ -489,39 +568,9 @@ impl AnalyzerApp {
             .as_ref()
             .and_then(|s| s.recv(&mut message).ok())
             .and_then(|len| message[..len].strip_prefix(b"show"));
-        let mut recover = self.tray.hidden.get() && !self.tray.available();
-        if self.tray.wayland {
-            let offer = self.tray.offer.take();
-            let restored = ctx.input(|input| {
-                let view = input.viewport();
-                view.minimized == Some(false) || view.focused == Some(true)
-            });
-            if restored && (self.tray.restoring.get().is_some() || recover || offer.is_some()) {
-                self.tray.restoring.set(None);
-                self.tray.hidden.set(false);
-                recover = false;
-            } else if let Some(mut offer) = offer {
-                if let Ok(token) = offer.try_recv() {
-                    activation::activate(frame, &token);
-                    ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
-                        egui::UserAttentionType::Informational,
-                    ));
-                }
-                self.tray.offer.set(Some(offer));
-                recover = false;
-            } else if let Some(start) = self.tray.restoring.get() {
-                // Give the compositor time to process the activation token.
-                // Do not repeatedly steal focus from an intervening window.
-                let elapsed = start.elapsed();
-                if elapsed < Duration::from_secs(2) {
-                    ctx.request_repaint_after(Duration::from_secs(2) - elapsed);
-                } else {
-                    self.tray.restoring.set(None);
-                    self.tray.offer.set(Some(activation::offer(ctx)));
-                }
-                recover = false;
-            }
-        }
+        let recover = self
+            .tray
+            .recover(ctx, |token| activation::activate(frame, token));
         if raised.is_some() || recover {
             self.sign_in = None;
             self.tray.open(ctx);
@@ -550,9 +599,8 @@ impl AnalyzerApp {
             match action.event {
                 TrayAction::Open => self.tray.open(ctx),
                 TrayAction::Quit => {
-                    self.tray.quitting = true;
                     self.tray.open(ctx);
-                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                    self.tray.quit(ctx, &mut self.quit_ask);
                 }
                 TrayAction::Mode(mode) => {
                     // Settings opens and says what the mode needs.
@@ -598,6 +646,32 @@ mod tests {
         tray.available.store(false, Ordering::Release);
         assert!(tray.missing());
     }
+    #[test]
+    fn tray_quit_dismisses_only_the_first_close_hint() {
+        let ctx = egui::Context::default();
+        for about in [About::Tray, About::Microphone, About::Update] {
+            for opening in [true, false] {
+                let mut tray = Tray::default();
+                let before = QuitAsk::Open {
+                    about,
+                    opening,
+                    failed: false,
+                };
+                let mut question = before;
+                tray.quit(&ctx, &mut question);
+                assert!(tray.quitting);
+                assert_eq!(
+                    question,
+                    if about == About::Tray {
+                        QuitAsk::No
+                    } else {
+                        before
+                    }
+                );
+            }
+        }
+    }
+
     fn item(
         now: crate::gui::tray::menu::Now,
         language: crate::i18n::Lang,

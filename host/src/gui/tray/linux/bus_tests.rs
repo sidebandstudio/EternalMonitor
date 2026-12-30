@@ -177,6 +177,10 @@ struct Watcher {
 
 impl Watcher {
     fn start(address: &str) -> Self {
+        Self::register(address, false)
+    }
+
+    fn register(address: &str, leave_during_setup: bool) -> Self {
         let bus = connect(address);
         let info = DBusNodeInfo::for_xml(WATCHER_XML)
             .unwrap()
@@ -195,14 +199,21 @@ impl Watcher {
                 }
                 invocation.return_value(None);
             })
-            .property(move |_, _, _, _, property| match property {
+            .property(move |connection, _, _, _, property| match property {
                 "RegisteredStatusNotifierItems" => listed
                     .borrow()
                     .iter()
                     .map(|(_, service)| service.clone())
                     .collect::<Vec<_>>()
                     .to_variant(),
-                "IsStatusNotifierHostRegistered" => true.to_variant(),
+                "IsStatusNotifierHostRegistered" => {
+                    if leave_during_setup {
+                        // After registration, before ksni can install its own
+                        // watcher. The property's original answer is in flight.
+                        bus_call(&connection, "ReleaseName", &(WATCHER,).to_variant());
+                    }
+                    true.to_variant()
+                }
                 _ => 0i32.to_variant(),
             })
             .build()
@@ -769,6 +780,22 @@ fn tray(context: &MainContext, address: &str) {
     settle(context, Duration::from_secs(1));
     assert!(!is(&available));
 
+    // Registration can succeed after the panel has gone. A successful
+    // method reply alone must never make closing hide the window.
+    let transient = Watcher::register(address, true);
+    let (_, abandoned) = transient
+        .first(context, Duration::from_secs(8))
+        .expect("registration with the short-lived panel");
+    assert!(
+        until(context, Duration::from_secs(3), || {
+            (!has_owner(&host, WATCHER) && !has_owner(&host, &abandoned)).then_some(())
+        })
+        .is_some(),
+        "the incomplete registration is released"
+    );
+    assert!(!is(&available));
+    transient.stop();
+
     // It comes back: the item registers again by itself, as the window now
     // stands.
     let watcher = Watcher::start(address);
@@ -899,5 +926,58 @@ fn notifications(context: &MainContext, address: &str) {
         notifier.notified.borrow().is_empty(),
         "one notification each"
     );
+    // The next server can reuse an ID for a different application.
+    // No action or close from this offer belongs to the new server.
+    let mut orphan = activation::offer(&ctx);
+    let old = notifier.next(context);
     notifier.stop();
+    let replacement = Notifier::start(address);
+    settle(context, QUIET);
+    replacement.emit("ActivationToken", (old, "someone else's"));
+    replacement.emit("ActionInvoked", (old, "default"));
+    settle(context, QUIET);
+    assert!(orphan.try_recv().is_err());
+    drop(orphan);
+    settle(context, QUIET);
+    assert!(!replacement.was_closed(old));
+
+    // winit can report minimized=false on an unfocused Wayland window
+    // even when it has just been minimized. Losing the panel must still
+    // offer an activation and keep it available until focus comes back.
+    let tray = super::Tray {
+        wayland: true,
+        ..Default::default()
+    };
+    let focus = |focused| {
+        ctx.input_mut(|input| {
+            let view = input.raw.viewports.get_mut(&input.raw.viewport_id).unwrap();
+            view.minimized = Some(false);
+            view.focused = Some(focused);
+        })
+    };
+    focus(false);
+    tray.hide(&ctx);
+    assert!(tray.recover(&ctx, |_| unreachable!()));
+    tray.open(&ctx);
+    tray.restoring
+        .set(Some(Instant::now() - Duration::from_secs(3)));
+    assert!(!tray.recover(&ctx, |_| unreachable!()));
+    let id = replacement.next(context);
+    assert!(!tray.recover(&ctx, |_| unreachable!()));
+    assert!(tray.hidden.get());
+    replacement.emit("ActivationToken", (id, "bring-back"));
+    replacement.emit("ActionInvoked", (id, "default"));
+    let mut got = None;
+    assert!(until(context, wait, || {
+        assert!(!tray.recover(&ctx, |token| got = Some(token.to_owned())));
+        got.as_ref().map(|_| ())
+    })
+    .is_some());
+    assert_eq!(got.as_deref(), Some("bring-back"));
+    assert!(tray.hidden.get());
+    focus(true);
+    assert!(!tray.recover(&ctx, |_| unreachable!()));
+    assert!(!tray.hidden.get());
+    assert!(tray.offer.take().is_none());
+    replacement.stop();
 }

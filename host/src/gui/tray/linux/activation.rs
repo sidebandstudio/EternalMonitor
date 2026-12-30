@@ -62,8 +62,8 @@ async fn notify(
         return Ok(());
     }
     let hints = HashMap::<&str, Value<'_>>::new();
-    let id: u32 = proxy
-        .call(
+    let response = proxy
+        .call_method(
             "Notify",
             &(
                 crate::build_identity::NAME,
@@ -77,6 +77,20 @@ async fn notify(
             ),
         )
         .await?;
+    // IDs are local to the daemon that returned them. A replacement can
+    // reuse this ID for a completely unrelated notification.
+    let id: u32 = response.body().deserialize()?;
+    let reply = response.header();
+    let Some(daemon) = reply.sender() else {
+        return Ok(());
+    };
+    let owner = Proxy::new(
+        &bus,
+        daemon.as_str(),
+        "/org/freedesktop/Notifications",
+        SERVICE,
+    )
+    .await?;
     let mut token = None;
     let timeout = tokio::time::sleep(Duration::from_secs(30));
     tokio::pin!(timeout);
@@ -87,6 +101,9 @@ async fn notify(
             Some(message) = signals.next() => message,
         };
         let header = message.header();
+        if header.sender() != Some(daemon) {
+            continue;
+        }
         let member = header.member().map(|s| s.as_str());
         if member == Some("NotificationClosed") {
             if let Ok((closed, _)) = message.body().deserialize::<(u32, u32)>() {
@@ -113,7 +130,7 @@ async fn notify(
             _ => {}
         }
     }
-    let _ = proxy.call_noreply("CloseNotification", &(id,)).await;
+    let _ = owner.call_noreply("CloseNotification", &(id,)).await;
     Ok(())
 }
 
