@@ -7,14 +7,17 @@ import SwiftUI
 /// and touches beside its controls go to the window below.
 struct CameraLayer: ViewModifier {
     @ObservedObject var model: CameraModel
+    @ObservedObject var microphone: MicCapture
     /// The PC's screen is on this device. Else the camera has it all.
     let overPicture: Bool
     @State private var notice: CameraNotice?
 
     func body(content: Content) -> some View {
         content
-            .background(CameraWindowHolder(isShown: hasItAll || model.phase.isFilming || notice != nil, hasItAll: hasItAll,
-                                           overlay: CameraOverlay(model: model, overPicture: overPicture, notice: $notice))
+            .background(CameraWindowHolder(isShown: hasItAll || model.phase.isFilming || notice != nil || microphone.phase != .off,
+                                           hasItAll: hasItAll,
+                                           overlay: CameraOverlay(model: model, microphone: microphone, overPicture: overPicture,
+                                                                  notice: $notice))
                 .accessibilityHidden(true))
             .onChange(of: model.phase) { old, new in
                 notice = CameraNotice(from: old, to: new, overPicture: overPicture)

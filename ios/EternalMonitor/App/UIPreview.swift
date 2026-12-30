@@ -115,6 +115,7 @@ enum UIPreview {
     }
 
     @MainActor static func apply(to manager: ConnectionManager) {
+        if let mic = ProcessInfo.processInfo.environment["EM_UI_MIC"] { manager.microphone.preview(live: mic == "on") }
         if !mode.isEmpty { ComputerNames.shared.forgetAll() }
         if let givenName {
             for network in hasTwin ? ["STUDIO-PC", "DESKTOP-K41"] : ["STUDIO-PC"] {

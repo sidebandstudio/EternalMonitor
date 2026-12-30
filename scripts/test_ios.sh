@@ -246,6 +246,7 @@ if (shots/'manifest.json').is_file():
                 plain.add(attachment['exportedFileName'])
             if shot in [('CameraScreenTests/testATapStartsTheCameraAndStopEndsIt()', 'camera-sideways'),
                         ('CameraScreenTests/testAnotherProgramAsksWhileTheCameraIsOn()', 'camera-other-stays'),
+                        ('CameraScreenTests/testCameraStopLeavesTheMicrophoneAlone()', 'microphone-camera-both'),
                         ('CameraScreenTests/testNotNowLeavesTheScreenAsItWas()', 'camera-over-the-screen')]:
                 red.add(attachment['exportedFileName'])
             if shot == ('DisplayStateTests/testTabletAreaBlankAndReturn()', 'tablet-blank'):

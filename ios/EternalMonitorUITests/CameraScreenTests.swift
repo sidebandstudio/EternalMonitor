@@ -2,10 +2,11 @@ import XCTest
 
 /// The question about the camera, and Stop, with a test picture and no PC.
 final class CameraScreenTests: UITestCase {
-    private func open(_ preview: String, _ arguments: [String] = []) -> XCUIApplication {
+    private func open(_ preview: String, _ arguments: [String] = [], mic: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES"] + arguments
         app.launchEnvironment["EM_UI_PREVIEW"] = preview
+        app.launchEnvironment["EM_UI_MIC"] = mic
         launchCleanly(app)
         return app
     }
@@ -40,6 +41,41 @@ final class CameraScreenTests: UITestCase {
             if red.allSatisfy({ $0 == isThere }) { return }
         } while Date() < end
         XCTFail("\(what): left, right, top, bottom \(red)", file: file, line: line)
+    }
+
+    /// The camera's modal window intercepts all taps. Stop must be in it.
+    func testMicrophoneStopDuringCameraConsentDoesNotAnswerTheCamera() {
+        continueAfterFailure = false
+        let app = open("camera-over", ["-allowUSB", "NO", "-controlsFound", "YES"], mic: "on")
+        let stop = app.buttons["mic.stop"], front = app.buttons["camera.front"]
+        XCTAssertTrue(front.waitForExistence(timeout: 15))
+        XCTAssertTrue(stop.waitForExistence(timeout: 8))
+        XCTAssertTrue(stop.isHittable)
+        XCTAssertFalse(says(app, "No sound is sent").exists)
+        XCTAssertTrue(says(app, "Microphone sharing is separate").exists)
+        capture("microphone-camera-question")
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(front.isHittable)
+        XCTAssertFalse(app.buttons["camera.stop"].exists)
+        front.tap()
+        XCTAssertTrue(app.buttons["camera.stop"].waitForExistence(timeout: 10))
+        XCTAssertFalse(stop.exists)
+    }
+
+    func testCameraStopLeavesTheMicrophoneAlone() {
+        continueAfterFailure = false
+        let app = open("camera-over-on", ["-allowUSB", "NO", "-controlsFound", "YES"], mic: "on")
+        let mic = app.buttons["mic.stop"], camera = app.buttons["camera.stop"]
+        XCTAssertTrue(mic.waitForExistence(timeout: 10))
+        XCTAssertTrue(camera.waitForExistence(timeout: 10))
+        XCTAssertTrue(mic.isHittable && camera.isHittable)
+        capture("microphone-camera-both")
+        camera.tap()
+        XCTAssertTrue(camera.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(mic.isHittable)
+        mic.tap()
+        XCTAssertTrue(mic.waitForNonExistence(timeout: 5))
     }
 
     func testATapStartsTheCameraAndStopEndsIt() {

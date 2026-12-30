@@ -30,6 +30,48 @@ final class ControlPanelTests: UITestCase {
         add(shot)
     }
 
+    func testMicrophoneRequiresAChoiceAndStopStaysAboveSettings() {
+        let app = launch("mirror", ["EM_UI_MIC": "ready"])
+        let setup = app.buttons["mic.setup"], stop = app.buttons["mic.stop"]
+        XCTAssertFalse(stop.exists)
+        app.openControls()
+        XCTAssertTrue(app.swipeUp(toReveal: setup))
+        capture("microphone-controls", app: app)
+        setup.tap()
+        let once = app.buttons["Share this time"]
+        XCTAssertTrue(once.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Share automatically with this PC"].exists)
+        XCTAssertFalse(stop.exists)
+        capture("microphone-consent", app: app)
+        once.tap()
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        app.tapControl("display.settings", until: app.buttons["settings.done"])
+        XCTAssertTrue(stop.isHittable)
+        capture("microphone-settings", app: app)
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings.done"].exists)
+    }
+
+    func testAutomaticMicrophoneSharingCanBeRevokedWhileLive() {
+        let app = launch("mirror", ["EM_UI_MIC": "ready"])
+        let setup = app.buttons["mic.setup"], stop = app.buttons["mic.stop"]
+        app.openControls()
+        XCTAssertTrue(app.swipeUp(toReveal: setup))
+        setup.tap()
+        let automatic = app.buttons["Share automatically with this PC"]
+        XCTAssertTrue(automatic.waitForExistence(timeout: 8))
+        automatic.tap()
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        setup.tap()
+        let revoke = app.buttons["Turn off automatic sharing"]
+        XCTAssertTrue(revoke.waitForExistence(timeout: 8))
+        revoke.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        setup.tap()
+        XCTAssertTrue(automatic.waitForExistence(timeout: 8))
+    }
+
     /// Hidden in Settings, the bar says once how to get it back. Then a tap in
     /// its place is the PC's, and a finger held there opens the panel.
     func testAHiddenBarSaysTheWayBackAndAlwaysOpens() {

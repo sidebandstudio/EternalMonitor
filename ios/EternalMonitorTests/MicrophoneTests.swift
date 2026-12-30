@@ -3,24 +3,19 @@ import XCTest
 @testable import EternalMonitor
 
 final class MicrophoneTests: XCTestCase {
-    func testMicFeatureOnlyOnDisplaySessions() {
-        for usb in [true, false] {
-            let caps = ConnectionManager.featureCaps(wantsInput: false, wantsAudio: false, isUSB: usb)
-            let deck = ConnectionManager.featureCaps(wantsInput: true, wantsAudio: true, isUSB: usb, onlyDeck: true)
-            XCTAssertEqual(caps & Hello2.featureMicrophone, 0x8000)
-            XCTAssertEqual(deck & Hello2.featureMicrophone, 0)
-        }
-    }
-
     func testMicrophoneWireVectors() throws {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "mic_vectors", withExtension: "txt", subdirectory: "testdata"))
         let lines = try String(contentsOf: url, encoding: .utf8).split(whereSeparator: \.isNewline).map(String.init)
         func line(_ kind: UInt8, _ body: Data) -> String {
             String(format: "%02x ", kind) + body.map { String(format: "%02x", $0) }.joined()
         }
-        let payload = DisplayMic.payload(Data(repeating: 0, count: 882), sequence: 0x12345678)
+        let pcm = (0..<441).reduce(into: Data()) { data, i in
+            withUnsafeBytes(of: Int16((i - 220) * 148).littleEndian) { data.append(contentsOf: $0) }
+        }
+        let payload = DisplayMic.payload(pcm, sequence: 0x12345678)
         XCTAssertEqual(lines, [line(DisplayMic.capability, Data([1, 1])), line(DisplayMic.capability, Data([1, 0])),
-                               line(DisplayMic.ended, Data([1])), line(DisplayMic.pcm, payload)])
+                               line(DisplayMic.ended, Data([1])), line(DisplayMic.pcm, payload),
+                               line(DisplayMic.capable, Data([1]))])
         XCTAssertEqual(DisplayMic.availability(Data([1, 1])), true)
         XCTAssertEqual(DisplayMic.availability(Data([1, 0])), false)
         for bad in [Data(), Data([1]), Data([1, 1, 0]), Data([2, 1]), Data([1, 2])] {
@@ -47,48 +42,6 @@ final class MicrophoneTests: XCTestCase {
         mic.send(f, generation: next, now: 6)
         XCTAssertEqual(sent.map { $0.0 }, [0x67, 0x68, 0x67])
         XCTAssertEqual(sent.map { $0.1 }, [Data([0, 0, 0, 0]) + f, Data([1]), Data([1, 0, 0, 0]) + f])
-    }
-
-    @MainActor
-    func testOnlyConsentingHostMayAutostartUntilStopOrForget() throws {
-        let suite = UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let mic = MicCapture(defaults: defaults, active: { true }, permission: { false })
-        let first = Data([3]) + Data(repeating: 1, count: 16)
-        let second = Data([3]) + Data(repeating: 2, count: 16)
-        func connect(_ id: Data) {
-            mic.connect(host: id, name: "Same display name") { _, _ in XCTFail("No capture in this test") }
-        }
-        func ready() { mic.hear(Data([1, 1]), received: ProcessInfo.processInfo.systemUptime) }
-        connect(first)
-        mic.setAutomatic(true)
-        XCTAssertFalse(mic.automatic)
-        ready()
-        XCTAssertEqual(mic.phase, .off)
-        mic.setAutomatic(true)
-        XCTAssertEqual(mic.phase, .permission)
-        mic.stop()
-        ready()
-        XCTAssertEqual(mic.phase, .off)
-        connect(second)
-        ready()
-        XCTAssertFalse(mic.automatic)
-        XCTAssertEqual(mic.phase, .off)
-        connect(first)
-        XCTAssertTrue(mic.automatic)
-        ready()
-        XCTAssertEqual(mic.phase, .permission)
-        mic.hear(Data([1, 0]), received: ProcessInfo.processInfo.systemUptime)
-        XCTAssertFalse(mic.available)
-        XCTAssertEqual(mic.phase, .off)
-        mic.forgetHosts([first])
-        mic.disconnect()
-        connect(first)
-        ready()
-        XCTAssertFalse(mic.automatic)
-        XCTAssertEqual(mic.phase, .off)
-        mic.disconnect()
     }
 
     func testResamplingAndPacketization() throws {

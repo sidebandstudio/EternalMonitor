@@ -9,7 +9,7 @@ struct ControlPanel: View, Equatable {
     /// Everything that can be pressed, also what the keyboard moves between.
     enum Action: Hashable {
         case mode(ScreenControls.Mode), side(ScreenControls.Side), text(ScreenControls.TextSize)
-        case turn, position, sound, soundOnBoth, keyboard, fit, stayAwake, touch, drawingMode
+        case turn, position, sound, soundOnBoth, microphone, keyboard, fit, stayAwake, touch, drawingMode
         case tool, area, dim, moveOnly, grid, strokes, matchDisplay, resetArea
         case slider(Slider)
         case settings, disconnect, done
@@ -73,6 +73,8 @@ struct ControlPanel: View, Equatable {
 
     let facts: Facts
     let deck: DeckModel
+    let microphone: MicCapture
+    @Binding var microphoneChoice: MicCapture.Offer?
     let page: Page
     /// The control the hardware keyboard is on.
     let focus: Action?
@@ -85,7 +87,7 @@ struct ControlPanel: View, Equatable {
     let slide: (Slider, Double) -> Void
 
     static func == (a: Self, b: Self) -> Bool {
-        a.facts == b.facts && a.page == b.page && a.focus == b.focus && a.width == b.width && a.low == b.low
+        a.facts == b.facts && a.microphone === b.microphone && a.page == b.page && a.focus == b.focus && a.width == b.width && a.low == b.low
     }
 
     @ObservedObject private var language = LanguageStore.shared
@@ -210,6 +212,7 @@ struct ControlPanel: View, Equatable {
                           both ? L("The sound plays on both") : L("If possible, the sound plays only on this iPad"),
                           on: both, id: "display.soundOnBoth")
             }
+            MicControl(mic: microphone, choice: $microphoneChoice, focus: focus == .microphone, frames: frames) { act(.microphone) }
             if let touch = facts.touch {
                 switchRow(.touch, mac ? L("Touch controls your Mac") : L("Touch controls your PC"), touch ? L("Tap to click, drag to move") : L("Off. You can only look"),
                           on: touch, id: "display.touch")

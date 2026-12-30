@@ -84,12 +84,13 @@ struct ConnectionDebugState {
 final class ConnectionManager: ObservableObject {
     /// Only a private connection carries it: see `cameraWay`.
     let camera: CameraModel
-    let microphone = MicCapture()
+    let microphone: MicCapture
     @Published var state: ConnectionState = .disconnected {
         didSet {
             #if DEBUG
             if state == .connected && oldValue != .connected { UITestProbe.shared.connected() }
             #endif
+            if state != .connected, oldValue == .connected { microphone.invalidate() }
             if state == .connected, isSwitchingDeck {
                 switchingDeck?.cancel()
                 isSwitchingDeck = false
@@ -182,7 +183,7 @@ final class ConnectionManager: ObservableObject {
             | (isUSB ? 0 : Hello2.featureSupportsNack | Hello2.featureMediaSize) | Hello2.featureChecksUpdates
             | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureTablet | Hello2.featureLiveHostCaps
             | Hello2.featureScreenControls | Hello2.featureDeviceSettings | Hello2.featureComputer | Hello2.featureDeck
-            | Hello2.featureMicrophone | (E2E.drawsPointer ? Hello2.featureDrawsPointer : 0)
+            | (E2E.drawsPointer ? Hello2.featureDrawsPointer : 0)
     }
     private var awaitingPairing = false
     /// The PC answered that it isn't streaming; the attempt waits for it.
@@ -200,7 +201,9 @@ final class ConnectionManager: ObservableObject {
     /// Live stream health for the HUD, recomputed at the 4 Hz flush.
     @Published private(set) var stats = StreamStats()
     /// Host heartbeats/frames stopped arriving; the frozen frame is stale.
-    @Published private(set) var signalLost = false
+    @Published private(set) var signalLost = false {
+        didSet { if signalLost { microphone.invalidate() } }
+    }
     /// The PC's screen, as this iPad may change it.
     @Published private(set) var screen = ScreenControls() { didSet { watchTheChange() } }
     /// The PC couldn't do what was asked, for as long as the iPad says so.
@@ -215,7 +218,9 @@ final class ConnectionManager: ObservableObject {
     @Published var wifiIsWeak = false
     /// The PC is locked or shows a permission prompt, so it can't capture and
     /// the picture is held. Its heartbeats say so until capture works again.
-    @Published var pcLocked = false
+    @Published var pcLocked = false {
+        didSet { if pcLocked { microphone.invalidate() } }
+    }
     /// The Mac isn't allowed to show its screen yet; its picture says so.
     @Published var macNeedsScreenRecording = false
     /// The PC has no display turned on, so there is nothing to capture and
@@ -567,8 +572,9 @@ final class ConnectionManager: ObservableObject {
 
     init(timing: Timing = Timing(), udpReceiver: @escaping (UInt16) -> any MediaLink = { UDPReceiver(port: $0) },
          pairingStore: PairingStore? = nil, computers: ComputerNames? = nil, privateKeys: any KeyStore = KeychainKeyStore(),
-         camera: CameraModel? = nil) {
+         camera: CameraModel? = nil, microphone: MicCapture? = nil) {
         self.camera = camera ?? .make()
+        self.microphone = microphone ?? .make()
         self.privateKeys = privateKeys
         self.timing = timing
         self.makeUDPLink = udpReceiver
@@ -2234,7 +2240,8 @@ final class ConnectionManager: ObservableObject {
                 if let cameraWay {
                     self.camera.connected(to: self.sessionComputer?.fullInText ?? info.hostName, send: cameraWay)
                     if let pairing, !self.sessionHostIsMac, !self.sessionWantsOnlyDeck {
-                        self.microphone.connect(host: pairing, name: self.sessionComputer?.fullInText ?? info.hostName, send: cameraWay)
+                        self.microphone.connect(host: pairing, name: self.sessionComputer?.fullInText ?? info.hostName,
+                                                session: connectionID, send: cameraWay)
                     }
                 }
                 self.notPrivate = pairing != nil || !PrivateConnection.isOn ? nil : NotPrivate(info)
@@ -2744,6 +2751,7 @@ final class ConnectionManager: ObservableObject {
         connection.onDiagnostic = { [weak self] message in
             Task { @MainActor in self?.record(.info, "private", message) }
         }
+        connection.announcesMicrophone = true
         connection.onCamera = { [weak self, weak connection] kind, body in
             let received = ProcessInfo.processInfo.systemUptime
             Task { @MainActor in
@@ -4063,7 +4071,7 @@ final class ConnectionManager: ObservableObject {
     private func startOver() {
         let isUSB = mediaLink?.isUSB == true
         let target = lastTarget
-        disconnect()
+        disconnect(renegotiating: true)
         if !isUSB, let target { connect(host: target.host, port: target.port) }
     }
 
@@ -4077,10 +4085,7 @@ final class ConnectionManager: ObservableObject {
         } else if state != .disconnected {
             // Audio is negotiated in HELLO2. Enabling it after an audio-free
             // session needs a new handshake; USB's listener accepts the retry.
-            let isUSB = mediaLink?.isUSB == true
-            let target = lastTarget
-            disconnect()
-            if !isUSB, let target { connect(host: target.host, port: target.port) }
+            startOver()
         }
     }
 
@@ -4249,8 +4254,10 @@ final class ConnectionManager: ObservableObject {
     /// Ends the attempt. `end` says why; only the user's own action is
     /// `.userDisconnect`. `forTheMode`: the PC ends the session to change its
     /// mode, and comes back.
-    func disconnect(_ end: AttemptEnd = .userDisconnect, forTheMode: Bool = false) {
-        microphone.disconnect()
+    /// An internal change of settings uses the same goodbye on the wire, but
+    /// it must never clear the person's decision to stop the microphone.
+    func disconnect(_ end: AttemptEnd = .userDisconnect, forTheMode: Bool = false, renegotiating: Bool = false) {
+        microphone.disconnect(reconnecting: renegotiating || end != .userDisconnect)
         // Still checking the remembered address: nothing went out yet.
         if redirectCheck != nil {
             redirectCheck = nil

@@ -9,11 +9,10 @@ protocol AudioOutputDevice: AnyObject {
 /// wait on the audio service, so packet decoding must not share that queue.
 final class AudioOutput: AudioOutputDevice {
     private var engine: AVAudioEngine?
-    private var sessionActive = false
+    private let player = UUID()
 
     func start(pcm: AudioPCMBuffer) throws {
-        try DuplexSession.begin(recording: false)
-        sessionActive = true
+        try DuplexSession.shared.beginPlayback(player)
         let output = AVAudioEngine()
         let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
         let source = AVAudioSourceNode(format: format) { silence, _, frameCount, list in
@@ -39,9 +38,6 @@ final class AudioOutput: AudioOutputDevice {
     func stop(deactivate: Bool) {
         engine?.stop()
         engine = nil
-        if sessionActive {
-            DuplexSession.end(recording: false, deactivate: deactivate)
-            sessionActive = false
-        }
+        DuplexSession.shared.endPlayback(player, deactivate: deactivate)
     }
 }
