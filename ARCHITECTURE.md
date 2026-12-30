@@ -384,8 +384,10 @@ so with an older peer nothing further is sent.
 
 UDP can deliver records out of order, so samples and stops are ordered by the
 counter of their sealed record, which also covers a hold. Whatever is older than
-the newest one heard is dropped: late samples do not restart a stopped stream,
-and a late stop does not end one shared since. The iPad orders offers the same way.
+the newest one heard is dropped. Late samples cannot restart a stopped stream,
+and a late stop cannot end one shared since. On Wi-Fi the iPad sends the same
+sealed Stop record again after 30 and 90 ms, so each copy has the original
+counter. The iPad orders offers the same way.
 
 The iPad stops sending after three seconds without a valid offer. A late
 renewal cannot revive an expired capture. Going into the background, ending the
@@ -403,6 +405,12 @@ failed. The worker opens only that WDM-KS output. Each share has its own stop
 flag, checked by the output callback independently of the worker. The receiver
 reports live only when callbacks pull audio and withdraws its offer if output
 stalls for three seconds. A blocked driver never causes a second output worker
-to start. There is no speaker fallback,
-additional listener, pairing secret or audio file. The camera and microphone have
-no shared presentation clock or dedicated echo cancellation.
+to start.
+
+The Windows output callback discards queued packets older than 160 ms, even
+after a partial read or a driver stall. It measures how much audio remains
+when each burst arrives. When the input and output clocks drift apart, it
+stretches or trims at most one sample per 1,024 on average. There is no
+speaker fallback, additional listener, pairing secret or audio file. The
+camera and microphone have no shared presentation clock or dedicated echo
+cancellation.

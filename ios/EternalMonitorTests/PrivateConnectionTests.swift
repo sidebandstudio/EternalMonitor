@@ -1519,6 +1519,36 @@ final class PrivateConnectionTests: XCTestCase {
         }
     }
 
+    func testOnlyWifiRepeatsTheOriginalMicrophoneStop() throws {
+        let key = clientKey(1, 2)
+        try hold(key)
+        for wired in [false, true] {
+            open(to: host, isUSB: wired)
+            queue.sync { connection.sendFromApp(hello()) }
+            let pc = try take(key, id: 41, rights: [.screen, .camera])
+            try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), pc.sealer)
+            let offer = try pc.sealer.seal(innerType: DisplayMic.capability, body: [1, 1])
+            queue.sync { connection.receive(Data(offer)) }
+            _ = sent()
+            let write = try XCTUnwrap(queue.sync { connection.cameraWay })
+            write(DisplayMic.ended, Data([1]))
+            let stop = try XCTUnwrap(sent().first)
+            // Start sharing again before the first retry. Even if the PC
+            // missed Stop entirely, its counter precedes these samples.
+            write(DisplayMic.pcm, DisplayMic.payload(Data(repeating: 7, count: 882), sequence: 8))
+            let waitForCopies = expectation(description: "Wi-Fi retry window elapsed")
+            queue.asyncAfter(deadline: .now() + .milliseconds(150)) { waitForCopies.fulfill() }
+            wait(for: [waitForCopies], timeout: 3)
+            let packets = sent()
+            XCTAssertEqual(packets.filter { $0 == stop }.count, wired ? 0 : 2)
+            let first = try pc.opener.open(stop)
+            XCTAssertEqual(first.innerType, DisplayMic.ended)
+            let newer = try packets.filter { $0 != stop }.map(pc.opener.open)
+            XCTAssertEqual(newer.map(\.innerType), [DisplayMic.pcm])
+            XCTAssertGreaterThan(try XCTUnwrap(newer.first?.counter), first.counter)
+        }
+    }
+
     /// The PC withdraws its offer, and an earlier one comes after that.
     func testALateOfferDoesNotMakeTheMicrophoneAvailableAgain() throws {
         let key = clientKey(1, 2)

@@ -92,7 +92,10 @@ stay off. The app does not install a driver or change your default devices.
    only to that paired PC. It is saved only after recording starts successfully.
    The camera has its own permission and Stop button.
 3. Select **Steam Streaming Microphone** in your call. Other apps with access
-   to this input may hear you. Headphones help avoid echo.
+   to this input may hear you. Headphones help avoid echo. If the Windows
+   host shows **On** but your call is silent, check the call app's selected
+   input, mute switch and microphone permissions under **Privacy & security**
+   > **Microphone**. Desktop apps have a separate permission there.
 4. Tap **Microphone on · Stop** on the iPad to stop until the next connection.
    Choose **Turn off automatic sharing** to revoke that preference. On Windows,
    **Stop** pauses reception. Choose **Continue** and start sharing again on

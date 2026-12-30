@@ -291,7 +291,19 @@ final class PrivateConnection {
         let mayGetLost = kind == CameraMessage.piece || kind == CameraMessage.spare
         guard !stopped, carriesCamera, !mayGetLost || hasRoom(),
               let record = client?.seal(now: now, innerType: kind, body: [UInt8](body)) else { return }
-        send(Data(record))
+        let datagram = Data(record)
+        send(datagram)
+        // A dropped Stop would leave Windows playing the rest of its queue.
+        // Repeat the exact sealed record on Wi-Fi. Giving a retry a fresh
+        // counter could stop a subsequent share.
+        guard kind == DisplayMic.ended, !isUSB, carriesMicrophone,
+              let session = client?.liveSession else { return }
+        for delay in [30, 90] {
+            queue.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
+                guard let self, !stopped, carriesMicrophone, client?.liveSession == session else { return }
+                send(datagram)
+            }
+        }
     }
 
     /// The app asks for a session, and asks again until it has an answer.
