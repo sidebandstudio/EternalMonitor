@@ -29,6 +29,8 @@ use std::{
 use tokio::sync::watch;
 
 mod activation;
+#[cfg(test)]
+mod bus_tests;
 
 struct Action {
     event: TrayAction,
