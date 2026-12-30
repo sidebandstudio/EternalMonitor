@@ -1,4 +1,5 @@
-param([int]$Seconds = 600, [switch]$VirtualDisplay, [string]$DisplayName = '')
+param([int]$Seconds = 600, [switch]$VirtualDisplay, [string]$DisplayName = '',
+      [ValidatePattern('^([a-f0-9]{32})?$')][string]$Owner = '')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $root = Split-Path -Parent $PSScriptRoot
@@ -58,7 +59,7 @@ public class EMTestPattern : Form {
             throw new InvalidOperationException("Could not keep the test display awake");
         timer.Interval = 4;
         timer.Tick += delegate {
-            if (clock.Elapsed.TotalSeconds >= seconds || File.Exists(@"__ROOT__\pattern.stop")) { Close(); return; }
+            if (clock.Elapsed.TotalSeconds >= seconds || File.Exists(@"__ROOT__\__FLAG__")) { Close(); return; }
             if (this.virtualDisplay && clock.ElapsedMilliseconds >= nextCheck) {
                 nextCheck = clock.ElapsedMilliseconds + 100;
                 // The one screen whose only monitor is the virtual display, by
@@ -130,20 +131,30 @@ public class EMTestPattern : Form {
 }
 '@
 $source += (& (Join-Path $PSScriptRoot 'Virtual-Monitor.ps1'))
-Add-Type -TypeDefinition $source.Replace('__ROOT__', $root) -ReferencedAssemblies System.Windows.Forms,System.Drawing
+$flag = if ($Owner) { "pattern.$Owner.stop" } else { 'pattern.stop' }
+Add-Type -TypeDefinition $source.Replace('__ROOT__', $root).Replace('__FLAG__', $flag) -ReferencedAssemblies System.Windows.Forms,System.Drawing
 # Match capture dimensions in physical pixels, including secondary screens
 # with a different scale from the primary monitor. PowerShell is system-aware.
 if ([EMTestPattern]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero) {
     throw "Could not enable per-monitor DPI awareness for the test pattern"
 }
 [Windows.Forms.Application]::EnableVisualStyles()
-$window = New-Object EMTestPattern $Seconds,([bool]$VirtualDisplay),$DisplayName
-# remote.py removes pattern.stop before launching this, waits for this record
-# to start, and for its process to exit to confirm the pattern stopped.
+# Claim this run before touching the window or its display record. Move
+# without replacement so two delayed launches cannot both claim the slot.
 $record = Join-Path $root 'pattern.pid.json'
 $self = Get-Process -Id $PID
-@{id=$PID; start=$self.StartTime.ToUniversalTime().Ticks.ToString(); path=$self.Path} | ConvertTo-Json | Set-Content $record
-try { [Windows.Forms.Application]::Run($window) } finally {
-    $window.Dispose()
+$candidate = "$record.$PID"
+try {
+    @{owner=$Owner; id=$PID; start=$self.StartTime.ToUniversalTime().Ticks.ToString(); path=$self.Path} |
+        ConvertTo-Json | Set-Content $candidate
+    [IO.File]::Move($candidate, $record)
+} finally {
+    Remove-Item $candidate -ErrorAction SilentlyContinue
+}
+try {
+    if (Test-Path (Join-Path $root $flag)) { return }
+    $window = New-Object EMTestPattern $Seconds,([bool]$VirtualDisplay),$DisplayName
+    try { [Windows.Forms.Application]::Run($window) } finally { $window.Dispose() }
+} finally {
     Remove-Item $record -ErrorAction SilentlyContinue
 }

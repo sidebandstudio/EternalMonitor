@@ -56,7 +56,8 @@ class FakePC:
         elif self.host:
             self.events += f'E2E_VIRTUAL_CAPTURE_IDLE session=1-{self.number}\nE2E_VIRTUAL_CAPTURE_WAITING pid=1\n'
         else:
-            self.events += (f'E2E_VIRTUAL_CAPTURE_SHUTDOWN session=1-{self.number}\n'
+            self.events += (f'E2E_VIRTUAL_HOST_QUIT viewer={30+self.number}\n'
+                            f'E2E_VIRTUAL_CAPTURE_SHUTDOWN session=1-{self.number}\n'
                             f'session_summary v=1 role=pc session_id={30+self.number} transport=wifi end=shutdown\n')
 
     def screens(self):
@@ -98,6 +99,24 @@ class FakePC:
 
 @unittest.skipIf(os.name == "nt", "The simulator runs on macOS")
 class PatternCaptureTests(unittest.TestCase):
+    def test_only_a_new_device_of_the_selected_type_can_be_used(self):
+        template = 'd9472a43-aab4-4e0b-a099-999998882222'
+        fresh = '1ef78165-c242-4cf2-8493-556611223344'
+        runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-18-0'
+        devices = json.dumps({'devices': {runtime: [{'udid': template, 'deviceTypeIdentifier': 'tablet'}]}})
+        for output in [template.upper(), '', 'booted', fresh]:
+            with patch.object(subprocess, 'run', side_effect=[
+                    subprocess.CompletedProcess([], 0, devices),
+                    subprocess.CompletedProcess([], 0, output)]) as simctl:
+                if output == fresh:
+                    self.assertEqual(e2e_real.ios_simulator.fresh_device(template, {}), fresh)
+                else:
+                    with self.assertRaises(ValueError):
+                        e2e_real.ios_simulator.fresh_device(template, {})
+                command = simctl.call_args.args[0]
+                self.assertEqual(command[:3], ['xcrun', 'simctl', 'create'])
+                self.assertEqual(command[-2:], ['tablet', runtime])
+
     def test_invalid_simulator_image_is_discarded_before_publication(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
@@ -235,6 +254,8 @@ class RealRunnerCleanupTests(unittest.TestCase):
 
             with patch.dict(os.environ, {'EM_EVIDENCE_DIR': directory}), \
                     patch('sys.argv', ['e2e_real.py', '--rows', 'R-vdd']), \
+                    patch.object(e2e_real.ios_simulator, 'fresh_device', return_value='EMPTY-SIM'), \
+                    patch.object(e2e_real.ios_simulator, 'delete_device') as delete_device, \
                     patch.object(e2e_real, 'remote', side_effect=remote), \
                     patch.object(e2e_real, 'run', side_effect=run), \
                     patch.object(e2e_real, 'verify_vdd_host_exit', side_effect=host_exit), \
@@ -410,6 +431,9 @@ class RealRunnerVddTests(unittest.TestCase):
                 if Path(command[0]).name == 'screenshot.sh':
                     self.assertTrue(pc.host and pc.client)
                     self.assertIn('--assert-pattern', command)
+                    self.assertIn('--assert-vdd-pattern', command)
+                    self.assertEqual(command[-2:], ['--video', '2420x1668'])
+                    self.assertEqual(command[1], 'EMPTY-SIM')
                     self.pixels.append(Path(command[2]).name)
                 return ''
 
@@ -446,6 +470,8 @@ class RealRunnerVddTests(unittest.TestCase):
             with patch.dict(os.environ, dict(environment, EM_EVIDENCE_DIR=directory, EM_SIM_UDID='SIM-TEST',
                                              **(settings or {})), clear=True), \
                     patch('sys.argv', ['e2e_real.py', '--rows', 'R-vdd']), \
+                    patch.object(e2e_real.ios_simulator, 'fresh_device', return_value='EMPTY-SIM'), \
+                    patch.object(e2e_real.ios_simulator, 'delete_device') as delete_device, \
                     patch.object(e2e_real, 'remote', side_effect=remote), \
                     patch.object(e2e_real, 'run', side_effect=run), \
                     patch.object(e2e_real, 'time', Clock()), \
@@ -540,6 +566,7 @@ class RealRunnerVddTests(unittest.TestCase):
             ('session=1-2 viewer=32', 'session=1-1 viewer=32', 'fresh capture'),
             ('SHUTDOWN session=1-2', 'CLOSED session=1-2', 'not active'),
             ('end=shutdown', 'end=liveness', 'did not end'),
+            ('E2E_VIRTUAL_HOST_QUIT viewer=32', 'mode changed', 'host quit'),
             ('session_id=32 ', 'session_id=31 ', 'did not end'),
         ):
             with self.subTest(marker=marker, replacement=replacement):
@@ -659,6 +686,8 @@ class RealRunnerSimulatorTests(unittest.TestCase):
             output = io.StringIO()
             with patch.dict(os.environ, dict(environment, EM_EVIDENCE_DIR=directory, **settings), clear=True), \
                     patch('sys.argv', ['e2e_real.py', '--rows', *rows]), \
+                    patch.object(e2e_real.ios_simulator, 'fresh_device', return_value='EMPTY-SIM'), \
+                    patch.object(e2e_real.ios_simulator, 'delete_device') as delete_device, \
                     patch.object(e2e_real, 'remote', side_effect=remote), \
                     patch.object(e2e_real, 'run', side_effect=run), \
                     patch.object(e2e_real, 'check_stream'), \
@@ -668,11 +697,14 @@ class RealRunnerSimulatorTests(unittest.TestCase):
                     patch.object(e2e_real.subprocess, 'Popen', Process), \
                     contextlib.redirect_stdout(output):
                 code = e2e_real.main()
+            if code == 0 and 'R-vdd' in rows:
+                delete_device.assert_called_once()
+                self.assertEqual(delete_device.call_args.args[0], 'EMPTY-SIM')
             results = {row: json.loads((Path(directory) / 'real' / row / 'result.json').read_text()) for row in rows}
         self.output = output.getvalue()
         return code, results, used, remotes, lists
 
-    def test_every_step_of_every_row_uses_one_simulator(self):
+    def test_vdd_alone_uses_a_new_simulator_and_reconnects_on_that_device(self):
         rows = ['R-baseline', 'R-pairing', 'R-reconnect', 'R-vdd', 'R-input']
         for settings, expected, listed in [
             ({}, 'default', 1),
@@ -683,7 +715,7 @@ class RealRunnerSimulatorTests(unittest.TestCase):
                 code, results, used, _, lists = self.run_rows(rows, settings)
                 self.assertEqual(code, 0, self.output)
                 self.assertEqual(len(lists), listed)
-                self.assertEqual({udid for _, udid in used}, {expected})
+                self.assertEqual([udid for _, udid in used], [expected] * 5 + ['EMPTY-SIM'] * 5 + [expected] * 2)
                 # Five rows, the logs of three and the virtual display's host exit.
                 self.assertEqual([step for step, _ in used], [
                     'test', 'test', 'get_app_container', 'test', 'get_app_container',

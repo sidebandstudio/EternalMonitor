@@ -154,6 +154,7 @@ class VddIsolationTests(unittest.TestCase):
         with patch.object(remote, 'session') as launch, patch.object(remote, 'ps') as direct:
             remote.main(['display-state'])
         self.assertIn('Display-State.ps1', launch.call_args.args[0])
+        self.assertTrue(launch.call_args.kwargs['quiet'])
         self.assertIn('display-state.json', direct.call_args_list[-1].args[0])
         self.assertIn('Remove-Item', direct.call_args_list[0].args[0])
 
@@ -169,6 +170,22 @@ class VddIsolationTests(unittest.TestCase):
         self.assertIn('pattern.pid.json', order[2][1])
         pattern = (Path(__file__).parent / 'win/Pattern-Window.ps1').read_text()
         self.assertNotIn("Remove-Item (Join-Path $root 'pattern.stop')", pattern)
+
+    def test_stop_flag_and_process_belong_to_our_pattern(self):
+        owner = 'ce' * 16
+        with patch.dict(remote.os.environ, EM_PATTERN_OWNER=owner), patch.object(remote, 'ps') as direct, \
+                patch.object(remote, 'session') as session:
+            remote.main(['pattern', 'start', 'virtual'])
+            self.assertIn('-Owner ' + remote.quote(owner), session.call_args.args[0])
+            self.assertIn('Pattern belongs to a different run', direct.call_args.args[0])
+            remote.main(['pattern', 'stop'])
+            command = direct.call_args.args[0]
+            self.assertLess(command.index('$r.owner'), command.index('pattern.' + owner + '.stop'))
+            self.assertNotIn('Remove-Item', command)
+        with patch.dict(remote.os.environ, EM_PATTERN_OWNER="../another"), patch.object(remote, 'ps') as direct:
+            with self.assertRaises(ValueError):
+                remote.main(['pattern', 'stop'])
+            direct.assert_not_called()
 
     def test_pattern_stop_confirms_the_pattern_process_exited(self):
         with patch.object(remote, 'ps') as direct:

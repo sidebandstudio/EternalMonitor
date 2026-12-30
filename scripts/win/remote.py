@@ -55,7 +55,7 @@ def script(name, arguments=""):
     return "& " + quote(ROOT + "\\scripts\\" + name + ".ps1") + " " + arguments
 
 
-def session(command, detach=False, idle=False, timeout=600, run_level="Highest"):
+def session(command, detach=False, idle=False, timeout=600, run_level="Highest", quiet=False):
     if run_level not in ("Highest", "Limited"):
         raise ValueError("Run level must be Highest or Limited")
     options = "-Command " + quote(command) + " -TimeoutSec " + str(timeout)
@@ -66,7 +66,7 @@ def session(command, detach=False, idle=False, timeout=600, run_level="Highest")
     # idle guard for unattended runs and never persist this on the PC.
     if idle and os.environ.get("EM_PC_AVAILABLE") != "1":
         options += " -RequireIdle"
-    ps(script("Invoke-InSession", options))
+    ps(script("Invoke-InSession", options) + (" | Out-Null" if quiet else ""))
 
 
 def pull(remote, destination):
@@ -208,7 +208,8 @@ def main(args):
         # goes through a file.
         path = quote(ROOT + r"\display-state.json")
         ps("if (Test-Path " + path + ") { Remove-Item " + path + " }")
-        session(script("Display-State", "-Path " + path), timeout=60)
+        session(script("Display-State", "-Path " + path), timeout=60, quiet=True,
+                run_level=os.environ.get("EM_RUN_LEVEL", "Highest"))
         ps("Get-Content " + path + " -Raw -Encoding UTF8")
     elif action == "log" and (not args or (len(args) == 2 and args[0] == "-n" and args[1].isdigit())):
         ps("Get-Content " + quote(ROOT + r"\host.log") + " -Encoding UTF8" + (" -Tail " + args[1] if args else ""))
@@ -266,8 +267,13 @@ def main(args):
     elif action in ("pattern", "probe") and args in (["start"], ["stop"], ["start", "virtual"], ["start", "fullscreen"]):
         if len(args) == 2 and (action, args[1]) not in (("pattern", "virtual"), ("probe", "fullscreen")):
             raise ValueError("Only pattern supports virtual; only probe supports fullscreen")
-        flag = ROOT + "\\" + action + ".stop"
+        owner = os.environ.get("EM_PATTERN_OWNER", "") if action == "pattern" else ""
+        if owner and not re.fullmatch("[0-9a-f]{32}", owner):
+            raise ValueError("Invalid test pattern owner")
+        flag = ROOT + "\\" + action + ("." + owner if owner else "") + ".stop"
         record = quote(ROOT + r"\pattern.pid.json")
+        check_owner = ("if ([string]$r.owner -cne " + quote(owner)
+                       + ") { throw 'Pattern belongs to a different run' }; ")
         if args == ["stop"]:
             if action == "probe":
                 ps(script("Stop-Probe"))
@@ -275,14 +281,12 @@ def main(args):
                 # Keep the process handle. Its PID file disappears during
                 # window disposal, before PowerShell has actually exited.
                 ps("$pattern=$null; if (Test-Path " + record + ") { "
-                   "$r=Get-Content " + record + " -Raw | ConvertFrom-Json; "
+                   "$r=Get-Content " + record + " -Raw | ConvertFrom-Json; " + check_owner +
                    "$pattern=Get-Process -Id $r.id -ErrorAction SilentlyContinue; "
                    "if ($pattern) { $null=$pattern.Handle; if ($pattern.Path -ne $r.path -or "
                    "$pattern.StartTime.ToUniversalTime().Ticks.ToString() -ne $r.start) { throw 'Pattern identity changed' } } }; "
                    "New-Item -ItemType File -Force " + quote(flag) + " | Out-Null; "
                    "if ($pattern -and !$pattern.WaitForExit(20000)) { throw 'The test pattern window did not exit' }; "
-                   "Remove-Item " + record + " -ErrorAction SilentlyContinue; "
-                   "Remove-Item " + quote(ROOT + r"\pattern.display") + " -ErrorAction SilentlyContinue; "
                    "Write-Output 'Test pattern exited'")
         else:
             if action == "pattern":
@@ -292,10 +296,12 @@ def main(args):
                    "$p=Get-Process -Id $r.id -ErrorAction SilentlyContinue; "
                    "if ($p -and $p.StartTime.ToUniversalTime().Ticks.ToString() -eq $r.start) { "
                    "throw 'A test pattern is already running; stop it first' }; Remove-Item " + record + " }; "
-                   "Remove-Item " + quote(flag) + " -ErrorAction SilentlyContinue")
+                   "if (Test-Path " + quote(flag) + ") { Remove-Item " + quote(flag) + " }")
             if action == "probe":
                 ps("if (Test-Path " + quote(ROOT + r"\input-probe.log") + ") { Remove-Item " + quote(ROOT + r"\input-probe.log") + " }")
             options = "-Seconds 7200"
+            if owner:
+                options += " -Owner " + quote(owner)
             if len(args) == 2:
                 options += " -VirtualDisplay" if action == "pattern" else " -FullScreen"
             elif action == "pattern" and os.environ.get("EM_CAPTURE_DISPLAY") == "virtual":
@@ -307,7 +313,8 @@ def main(args):
                     run_level=os.environ.get("EM_RUN_LEVEL", "Highest"))
             if action == "pattern":
                 ps("$deadline=(Get-Date).AddSeconds(60); while (!(Test-Path " + record + ")) { "
-                   "if ((Get-Date) -gt $deadline) { throw 'Test pattern did not start' }; Start-Sleep -Milliseconds 100 }")
+                   "if ((Get-Date) -gt $deadline) { throw 'Test pattern did not start' }; Start-Sleep -Milliseconds 100 }; "
+                   "$r=Get-Content " + record + " -Raw | ConvertFrom-Json; " + check_owner)
             if action == "probe":
                 ps("$deadline=(Get-Date).AddSeconds(60); while (!(Test-Path " + quote(ROOT + r"\input-probe.log") + ")) { "
                    "if ((Get-Date) -gt $deadline) { throw 'Probe did not start' }; Start-Sleep -Milliseconds 100 }; "

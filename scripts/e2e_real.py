@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import shutil
 import tempfile
@@ -161,7 +162,8 @@ def verify_vdd_host_exit(row, env, baseline, pid, previous):
         # A clean shutdown takes the simulator back to the connect page.
         # Validate the live pattern before stopping and retaining the image.
         run([str(ROOT / 'scripts/screenshot.sh'), udid, str(row / 'vdd-host-exit.png'),
-             '--assert-pattern'], env=env, output=row / 'vdd-host-exit-pixels.json')
+             '--assert-pattern', '--assert-vdd-pattern', '--video', '2420x1668'],
+            env=env, output=row / 'vdd-host-exit-pixels.json')
         # The tracked host is alive; --live fails unless this stop ends it.
         if check_capture_viewer(remote('log'), milestone.read_text(), pid, previous) != active:
             raise ValueError('The capture changed before shutdown')
@@ -234,6 +236,7 @@ def main():
         save(result_path, dict(scenario=scenario, status='FAIL', errors=['Run did not finish']))
         started = time.monotonic()
         pattern_started = host_started = probe_started = False
+        fresh_device = None
         tone = None
         tone_log = None
         controller = None
@@ -295,7 +298,8 @@ def main():
             host_args[0] = 'ETERNAL_HEADLESS=0'
         print('==> ' + scenario, flush=True)
         try:
-            # Every row, and what is collected after it, uses the same simulator.
+            # Use the selected model and OS throughout. For R-vdd the selected
+            # simulator supplies only the type, never the app data or keychain.
             udid = udid or ios_simulator.select(env)
             env['EM_SIM_UDID'] = udid
             if scenario == 'R-vdd' and env.get('EM_INSTALLED_HOST') == '1':
@@ -304,6 +308,9 @@ def main():
             if json.loads(remote('host-info')) is not None:
                 raise ValueError('Another host run is already tracked; finish it before starting this matrix')
             if scenario == 'R-vdd':
+                fresh_device = ios_simulator.fresh_device(udid, env)
+                env.update(EM_SIM_UDID=fresh_device, SIMCTL_CHILD_EM_USB_PORT='0')
+                save(row / 'temporary-simulator.json', {'udid': fresh_device})
                 state = json.loads(remote('vdd-state'))
                 save(row / 'vdd-before.json', state)
                 if not state['disabled']:
@@ -323,8 +330,10 @@ def main():
                 host_args += ['ETERNAL_INPUT_WINDOW_PID=' + str(probe['pid']), 'ETERNAL_INPUT_RECORDER_LOG=1']
                 env.update(EM_INPUT_WIDTH=str(width), EM_INPUT_HEIGHT=str(height))
             else:
+                env['EM_PATTERN_OWNER'] = secrets.token_hex(16)
                 pattern_started = True
-                remote('pattern', 'start', *(['virtual'] if scenario == 'R-vdd' else []), output=row / 'pattern-start.log')
+                remote('pattern', 'start', *(['virtual'] if scenario == 'R-vdd' else []),
+                       env=env, output=row / 'pattern-start.log')
             host_started = True
             remote('run-host', *host_args, env=env, output=row / 'host-start.log')
             if scenario == 'R-vdd':
@@ -523,7 +532,7 @@ def main():
                     row_failed = True
             if pattern_started:
                 try:
-                    remote('pattern', 'stop', output=row / 'pattern-stop.log')
+                    remote('pattern', 'stop', env=env, output=row / 'pattern-stop.log')
                 except (OSError, subprocess.SubprocessError):
                     row_failed = True
                     result = json.loads(result_path.read_text())
@@ -563,6 +572,12 @@ def main():
                 except (OSError, subprocess.SubprocessError) as error:
                     fail(result_path, 'App milestone evidence: ' + str(error))
                     row_failed = True
+            if fresh_device is not None:
+                try:
+                    ios_simulator.delete_device(fresh_device, env)
+                except (OSError, subprocess.SubprocessError) as error:
+                    row_failed = True
+                    fail(result_path, 'Temporary simulator cleanup: ' + str(error))
             result = finish(result_path, checked and not row_failed)
             result['elapsed'] = round(time.monotonic() - started, 2)
             save(result_path, result)

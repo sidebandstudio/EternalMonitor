@@ -308,7 +308,9 @@ def check_capture_shutdown(log, active):
     events = capture_events(log)
     if events[-2:] != [('ACTIVE', capture, viewer), ('SHUTDOWN', capture, '')]:
         raise ValueError('The measured reconnect was not active when the host stopped')
-    # An encoder restart can stop DXGI too. Only the session's own summary
-    # proves the host ended that specific stream as part of its shutdown.
+    # Mode changes and pipeline restarts also stop DXGI and can produce
+    # end=shutdown. Require a live session under the quit handler's lock.
+    if re.findall(r'\bE2E_VIRTUAL_HOST_QUIT viewer=(\d+)\b', clean(log)) != [viewer]:
+        raise ValueError('The host quit did not end the live simulator connection')
     if not re.search(rf'\bsession_summary v=1 role=pc session_id={viewer}\b[^\n]*\bend=shutdown\b', clean(log)):
         raise ValueError('The host did not end the reconnected simulator session on shutdown')

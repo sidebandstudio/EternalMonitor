@@ -411,7 +411,11 @@ if not rates or any(rate!=expected for rate in rates):
 PYBITRATE
 fi
 
-"$ROOT/scripts/screenshot.sh" "$UDID" "$SHOT" --assert-pattern --video "${VIDEO_W}x${VIDEO_H}" > "$OUT/pixels.json"
+pattern=(--assert-pattern)
+if [ "$SCENARIO" = R-vdd ]; then
+    pattern+=(--assert-vdd-pattern)
+fi
+"$ROOT/scripts/screenshot.sh" "$UDID" "$SHOT" "${pattern[@]}" --video "${VIDEO_W}x${VIDEO_H}" > "$OUT/pixels.json"
 python3 "$ROOT/scripts/e2e_stats.py" "$MEASURED_LOG" --output "$OUT/result.json" \
     --scenario "$SCENARIO" --screenshot "$SHOT" --elapsed "$((SECONDS - STARTED))" \
     --min-frames "$WANT_DECODED" --duration "$MIN_SECONDS" --min-fps "$MIN_FPS" \

@@ -515,6 +515,20 @@ pub fn stop_session(shared: &SharedControl, why: StreamStop) {
 /// (`Session::transport_resumed`).
 pub fn end_stream(shared: &SharedControl, why: StreamStop) -> Option<SessionEnd> {
     let mut session = shared.session.lock();
+    // Pipeline restarts and mode changes also stop capture. Only the quit
+    // path, under this lock, can prove which viewer it actually ended.
+    #[cfg(windows)]
+    if why == StreamStop::Quit
+        && crate::capture::dxgi::e2e_virtual_only()
+        && matches!(
+            session.presence(),
+            crate::control::Presence::Watching { heard: true }
+        )
+    {
+        if let Some(viewer) = session.session_id() {
+            info!("E2E_VIRTUAL_HOST_QUIT viewer={viewer}");
+        }
+    }
     let end = session.shut_down(std::time::Instant::now(), why);
     shared.stop();
     end

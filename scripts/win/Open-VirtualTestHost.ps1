@@ -20,7 +20,7 @@ try {
     }
     # Inspect the artifact, never run an unknown executable to ask its version.
     $bytes = [IO.File]::ReadAllBytes($Path)
-    if (![Text.Encoding]::ASCII.GetString($bytes).Contains('EM_FIXTURE_USB_DIRECT_VIRTUAL_ONLY_V2')) {
+    if (![Text.Encoding]::ASCII.GetString($bytes).Contains('EM_FIXTURE_USB_DIRECT_VIRTUAL_ONLY_V3')) {
         throw 'Missing usb-direct virtual-only test hooks'
     }
     if ($PublishFrom) {
