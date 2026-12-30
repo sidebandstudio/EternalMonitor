@@ -20,8 +20,8 @@ try {
     }
     # Inspect the artifact, never run an unknown executable to ask its version.
     $bytes = [IO.File]::ReadAllBytes($Path)
-    if (![Text.Encoding]::ASCII.GetString($bytes).Contains('EM_FIXTURE_USB_DIRECT_VIRTUAL_ONLY_V3')) {
-        throw 'Missing usb-direct virtual-only test hooks'
+    if (![Text.Encoding]::ASCII.GetString($bytes).Contains('EM_FIXTURE_USB_DIRECT_VIRTUAL_ONLY_V4')) {
+        throw 'Missing USB, virtual-only capture or temporary pairing test hooks'
     }
     if ($PublishFrom) {
         [IO.File]::WriteAllText($hashFile, $hash)

@@ -109,9 +109,10 @@ reports the driver state and mode XML. The VDD row verifies both client
 disconnect and host exit while streaming, then verifies the display is
 disabled. `vdd-disable` runs the installed cleanup task when needed.
 
-The VDD row never streams or saves the PC's own screens. It needs the
-`usb-direct` test build from `build`: it refuses `EM_INSTALLED_HOST=1`, and
-it starts no client until the host logs that it obeys `ETERNAL_USB_DIRECT`
+The VDD row never streams or saves the PC's own screens. It uses the
+`usb-direct,test-hooks` build with an in-memory identity, keyring and
+pairing database. It refuses `EM_INSTALLED_HOST=1` and starts no client
+until the host logs that it obeys `ETERNAL_USB_DIRECT`
 and `ETERNAL_E2E_VIRTUAL_ONLY`. With that variable, a test build captures
 only a screen whose one active monitor is the virtual display (`MTT1337`
 hardware ID, not cloned), and sends no picture until then. Shipped builds

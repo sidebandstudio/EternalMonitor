@@ -203,6 +203,7 @@ class VddIsolationTests(unittest.TestCase):
                 patch.object(remote, 'ps') as direct, patch.object(remote, 'session') as launch:
             remote.main(args)
             command = launch.call_args.args[0]
+            self.assertIn("$env:ETERNAL_KEYRING_IN_MEMORY='1'", command.split("Start-Process")[0])
             self.assertIn('Open-VirtualTestHost.ps1', direct.call_args_list[1].args[0])
             self.assertLess(command.index('Open-VirtualTestHost.ps1'), command.index('Start-Process'))
             self.assertLess(command.index('Start-Process'), command.index('$verified.Dispose()'))

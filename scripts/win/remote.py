@@ -93,8 +93,8 @@ def main(args):
         paths = " -Repository " + quote(REPO) + " -RunnerRoot " + quote(ROOT) + " -FFmpegBin " + quote(FFMPEG_BIN)
         ps(script("Build-Host", "-Test -Lint" + paths + (" -Release" if args else "")))
     elif action == "run-host":
-        # Roaming preferences and local pairings live in different Windows
-        # folders. In-memory test keyrings do not redirect the on-disk store.
+        # Keep both Windows data folders in the fixture, even for builds
+        # that support a temporary in-memory identity and pairing store.
         environment = {"APPDATA": ROOT + r"\state", "LOCALAPPDATA": ROOT + r"\local-state",
                        "ETERNAL_HEADLESS": "1", "ETERNAL_FPS": "60",
                        "ETERNAL_TRANSPORT_V3": "0"}
@@ -111,6 +111,8 @@ def main(args):
         if virtual_only and (os.environ.get("EM_CAPTURE_DISPLAY") != "virtual" or
                              environment.get("ETERNAL_USB_DIRECT") != "127.0.0.1:0"):
             raise ValueError("The virtual-only test requires the virtual display and an isolated USB endpoint")
+        if virtual_only:
+            environment["ETERNAL_KEYRING_IN_MEMORY"] = "1"
         pidfile = ROOT + r"\host.pid.json"
         ps("if (Test-Path " + quote(pidfile) + ") { throw 'A host run is already tracked; stop it before starting another' }")
         command = "; ".join("$env:" + k + "=" + quote(v) for k, v in environment.items())

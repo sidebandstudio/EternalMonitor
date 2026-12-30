@@ -31,7 +31,7 @@ Start-Transcript -Path $log -Force | Out-Null
 try {
     rustc --version
     # usb-direct: the remote runs keep a cabled iPad off with ETERNAL_USB_DIRECT.
-    $buildArgs = @('build','-p','eternal-host','--features','usb-direct','--locked')
+    $buildArgs = @('build','-p','eternal-host','--features','usb-direct,test-hooks','--locked')
     if ($Release) { $buildArgs += '--release' }
     & cargo @buildArgs
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
