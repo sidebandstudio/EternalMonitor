@@ -18,6 +18,12 @@ impl AnalyzerApp {
             Status::Paused => (tr("Paused"), tr("Continue"), false),
             Status::Failed => (tr("Unavailable"), tr("Try again"), false),
         };
+        let detail = match status {
+            Status::Failed => {
+                tr("Check PortAudio and enable both Steam Streaming Microphone devices.")
+            }
+            _ => "Steam Streaming Microphone",
+        };
         let title = format!("{} · {state}", tr("Microphone"));
         let mut pressed = false;
         raised_card(ui, "microphone", |ui| {
@@ -26,7 +32,7 @@ impl AnalyzerApp {
                 widgets::button_width(ui, None, button),
                 |ui| {
                     widgets::wrapped(ui, &title, strong);
-                    widgets::wrapped(ui, "Steam Streaming Microphone", muted);
+                    widgets::wrapped(ui, detail, muted);
                 },
                 |ui| {
                     pressed = widgets::button(ui, Tone::Secondary, None, button).clicked();

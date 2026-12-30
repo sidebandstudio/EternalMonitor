@@ -531,8 +531,9 @@ pub struct V3Host {
     outbox: VecDeque<StoreJob>,
     /// What devices said about their camera, for [`on_datagram`] to hand on.
     from_camera: Vec<(Device, u8, Vec<u8>)>,
+    /// The same of their microphone, each with its record's counter.
     #[cfg(windows)]
-    from_mic: Vec<CameraMessage>,
+    from_mic: Vec<(u32, u64, u8, Vec<u8>)>,
     /// QR pairing: the window and the pairing in flight.
     pairing: PairingHost<PeerId>,
     /// The QR shown before this one, for a scan just before it changed.
@@ -1286,12 +1287,14 @@ impl V3Host {
                     #[cfg(windows)]
                     if matches!(
                         inner_type,
-                        eternal_wire::microphone::PCM | eternal_wire::microphone::STOP
+                        eternal_wire::microphone::PCM
+                            | eternal_wire::microphone::STOP
+                            | eternal_wire::microphone::CAPABLE
                     ) {
                         // Never accept companion, replaced, or unprivileged sessions.
                         if self.streaming == Some(from) && self.camera_device(session_id).is_some()
                         {
-                            self.from_mic.push((session_id, inner_type, body));
+                            self.from_mic.push((session_id, counter, inner_type, body));
                         }
                         continue;
                     }
@@ -2170,8 +2173,8 @@ pub fn on_datagram(
     let from_mic = std::mem::take(&mut runtime.host.from_mic);
     drop(v3);
     #[cfg(windows)]
-    for (session_id, kind, body) in from_mic {
-        shared.microphone.hear(session_id, kind, &body);
+    for (session_id, counter, kind, body) in from_mic {
+        shared.microphone.hear(session_id, counter, kind, &body);
     }
     if let Some(camera) = shared.camera.get() {
         for (device, kind, body) in from_camera {

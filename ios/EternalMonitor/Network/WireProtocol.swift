@@ -306,8 +306,6 @@ struct Hello2: Equatable {
     /// This app shows the name its owner gave the computer, and whether it
     /// is a Windows PC or a Mac (`WireComputer`).
     static let featureComputer: UInt16 = 1 << 14
-    /// Can return mic audio on a private display connection, after device consent.
-    static let featureMicrophone: UInt16 = 1 << 15
     static let maxNameLength = 64
 
     var protoMin: UInt8 = 2

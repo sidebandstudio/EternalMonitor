@@ -1,16 +1,24 @@
 //! iPad microphone over the same sealed v3 connection as the screen.
-//! Only the audio worker touches PortAudio. Never block the transport on a
-//! sound driver or let old samples spill into a new session.
+//! Only the audio worker plays through PortAudio, and one short-lived thread
+//! at a time looks for its device. Never block the transport on a sound driver
+//! or let old samples spill into a new session.
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eternal_wire::microphone::{self as wire, Message};
-use eternal_wire::v2::control::FEATURE_MICROPHONE;
 use parking_lot::{Condvar, Mutex};
 
 use crate::control::SharedControl;
-use crate::mic_output::MicOutput;
+use crate::mic_output::{MicOutput, OutputGate};
+
+/// A check that takes longer counts as failed until its driver answers.
+const OUTPUT_LIMIT: Duration = Duration::from_secs(3);
+/// A sound driver can take longer to enumerate devices than to play audio.
+const CHECK_LIMIT: Duration = Duration::from_secs(10);
+const CHECK_AGAIN: Duration = Duration::from_secs(30);
+/// How long a new session trusts what was found for an earlier one.
+const CHECK_LASTS: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 pub(crate) struct Receiver {
@@ -18,15 +26,39 @@ pub(crate) struct Receiver {
     wake: Condvar,
 }
 
+/// What the last look for the virtual microphone found.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+enum Endpoint {
+    #[default]
+    Unknown,
+    /// Without the optional runtime nothing is offered or shown.
+    NotInstalled,
+    Missing,
+    Ready,
+}
+
 #[derive(Default)]
 struct State {
+    /// The session that may carry the microphone now: none during a hold.
     session: Option<u32>,
+    /// The last one that could, also during a hold.
+    known: Option<u32>,
+    /// The session whose device said that it can send a microphone.
+    capable: Option<u32>,
+    endpoint: Endpoint,
+    checked: Option<Instant>,
+    checking: Option<Instant>,
     paused: bool,
     failed: bool,
     last_offer: Option<Instant>,
-    sequence: Option<u32>,
+    /// The newest PCM or STOP of a session, by its sealed record's counter.
+    newest: Option<(u32, u64)>,
     last_audio: Option<Instant>,
     worker: bool,
+    /// Calls into PortAudio, including closing a previous stream, may block.
+    in_driver: Option<Instant>,
+    /// Only the callback can confirm that the driver pulled audio.
+    playback: Option<(Arc<OutputGate>, Instant)>,
     epoch: u64,
     live: bool,
     frames: VecDeque<(Instant, Vec<u8>)>,
@@ -34,6 +66,9 @@ struct State {
 
 impl State {
     fn stop(&mut self) {
+        if let Some((gate, _)) = self.playback.take() {
+            gate.stop();
+        }
         if self.live {
             tracing::info!("iPad microphone stopped");
         }
@@ -43,47 +78,138 @@ impl State {
         self.epoch = self.epoch.wrapping_add(1);
     }
 
+    fn watch_output(&mut self, now: Instant) {
+        let blocked = self
+            .in_driver
+            .is_some_and(|since| now.duration_since(since) > OUTPUT_LIMIT);
+        let silent = self.playback.as_mut().is_some_and(|(gate, last)| {
+            if gate.progressed() {
+                *last = now;
+                if !self.live {
+                    tracing::info!("iPad microphone receiving on private screen");
+                    self.live = true;
+                }
+            }
+            now.duration_since(*last) > OUTPUT_LIMIT
+        });
+        if (blocked || silent) && !self.failed {
+            tracing::warn!("The virtual microphone stopped responding");
+            self.stop();
+            self.failed = true;
+            self.last_offer = None;
+        }
+    }
+
     fn follow(&mut self, session: Option<u32>, now: Instant) -> Option<[u8; 2]> {
         if self.session != session {
             self.stop();
             self.session = session;
-            self.sequence = None;
             self.last_offer = None;
-            self.failed = false;
         }
-        session?;
+        let session = session?;
+        // The same session after a hold keeps its order and its failure.
+        if self.known != Some(session) {
+            self.known = Some(session);
+            self.failed = false;
+            let fresh = |at| now.duration_since(at) < CHECK_LASTS;
+            if self.endpoint != Endpoint::Ready || !self.checked.is_some_and(fresh) {
+                self.endpoint = Endpoint::Unknown;
+            }
+        }
+        self.watch_output(now);
         if self
             .last_audio
             .is_some_and(|t| now.duration_since(t) > Duration::from_secs(1))
         {
             self.stop();
         }
-        if self
-            .last_offer
-            .is_some_and(|t| now.duration_since(t) < Duration::from_millis(800))
+        if matches!(self.endpoint, Endpoint::Unknown | Endpoint::NotInstalled)
+            || self
+                .last_offer
+                .is_some_and(|t| now.duration_since(t) < Duration::from_millis(800))
         {
             return None;
         }
         self.last_offer = Some(now);
-        Some(wire::offer(!self.paused && !self.failed))
+        Some(wire::offer(self.takes_audio()))
     }
 
-    fn accept(&mut self, id: u32, message: Message<'_>, now: Instant) -> bool {
-        if self.session != Some(id) || self.paused || self.failed {
+    fn takes_audio(&self) -> bool {
+        self.endpoint == Endpoint::Ready && !self.paused && !self.failed
+    }
+
+    /// Whether to look for the virtual microphone now. Never twice at once,
+    /// even when a driver hangs.
+    fn starts_check(&mut self, now: Instant) -> bool {
+        if let Some(since) = self.checking {
+            if now.duration_since(since) > CHECK_LIMIT && self.endpoint != Endpoint::Missing {
+                tracing::warn!("The virtual microphone's driver doesn't answer");
+                self.endpoint = Endpoint::Missing;
+                self.last_offer = None;
+            }
             return false;
         }
-        let Message::Samples(seq, pcm) = message else {
-            self.stop();
-            return false;
+        let due = self.session.is_some()
+            && !self.worker
+            && match self.endpoint {
+                Endpoint::Unknown => true,
+                Endpoint::Ready => false,
+                Endpoint::NotInstalled | Endpoint::Missing => self
+                    .checked
+                    .is_none_or(|at| now.duration_since(at) >= CHECK_AGAIN),
+            };
+        if due {
+            self.checking = Some(now);
+        }
+        due
+    }
+
+    /// `Ok(false)`: the optional runtime isn't installed.
+    fn found(&mut self, result: Result<bool, String>, now: Instant) {
+        self.checking = None;
+        self.checked = Some(now);
+        let endpoint = match result {
+            Ok(true) => Endpoint::Ready,
+            Ok(false) => Endpoint::NotInstalled,
+            Err(error) => {
+                if self.endpoint != Endpoint::Missing {
+                    tracing::warn!(%error, "No virtual microphone for the iPad's");
+                }
+                Endpoint::Missing
+            }
         };
+        if self.endpoint != endpoint {
+            self.endpoint = endpoint;
+            self.last_offer = None;
+        }
+    }
+
+    /// `counter` is the sealed record's: records arrive out of order, and the
+    /// sender numbers them in the order it sent them. What is older than the
+    /// newest PCM or STOP belongs to audio that is over: samples don't start
+    /// it again after a STOP, and a STOP doesn't end what was shared since.
+    fn accept(&mut self, id: u32, counter: u64, message: Message<'_>, now: Instant) -> bool {
+        if self.session.is_some_and(|session| session != id) {
+            return false;
+        }
         if self
-            .sequence
-            .is_some_and(|old| seq.wrapping_sub(old) as i32 <= 0)
+            .newest
+            .is_some_and(|(session, newest)| session == id && counter <= newest)
         {
             return false;
         }
-        self.sequence = Some(seq);
+        // Also while on hold or paused, so that nothing from then counts later.
+        self.newest = Some((id, counter));
+        if self.session != Some(id) || !self.takes_audio() {
+            return false;
+        }
+        let Message::Samples(_, pcm) = message else {
+            self.stop();
+            return false;
+        };
         self.last_audio = Some(now);
+        self.playback
+            .get_or_insert_with(|| (Arc::new(OutputGate::default()), now));
         if self.frames.len() == 16 {
             self.frames.pop_front();
         }
@@ -92,28 +218,29 @@ impl State {
     }
 }
 
-/// Polled on the transport's liveness tick. No offer to an older, unsealed,
-/// buttons-only or held session. Camera rights alone never start capture.
+/// Polled on the transport's liveness tick. No offer to an unsealed,
+/// buttons-only or held session, or to a device that didn't say it can send a
+/// microphone. Camera rights alone never start capture.
 pub(crate) fn follow(shared: &SharedControl) {
     let id = {
         let session = shared.session.lock();
-        session.v3_session_id().filter(|_| {
-            !shared.tablet_mode
-                && !session.on_hold()
-                && !session.only_deck()
-                && session
-                    .client_info()
-                    .is_some_and(|info| info.feature_caps & FEATURE_MICROPHONE != 0)
-        })
+        session
+            .v3_session_id()
+            .filter(|_| !shared.tablet_mode && !session.on_hold() && !session.only_deck())
     };
     let route = id
+        .filter(|id| shared.microphone.state.lock().capable == Some(*id))
         .filter(|_| shared.capture_block.lock().is_none())
         .and_then(|id| crate::transport::camera::way(shared, id).map(|(_, send)| (id, send)));
-    let offer = shared
-        .microphone
-        .state
-        .lock()
-        .follow(route.as_ref().map(|r| r.0), Instant::now());
+    let now = Instant::now();
+    let (offer, check) = {
+        let mut state = shared.microphone.state.lock();
+        let offer = state.follow(route.as_ref().map(|r| r.0), now);
+        (offer, state.starts_check(now))
+    };
+    if check {
+        shared.microphone.check();
+    }
     if let (Some((_, send)), Some(body)) = (route, offer) {
         send(wire::OFFER, &body);
     }
@@ -130,7 +257,10 @@ impl Receiver {
     pub(crate) fn status(&self) -> Option<Status> {
         let s = self.state.lock();
         s.session?;
-        Some(if s.failed {
+        if matches!(s.endpoint, Endpoint::Unknown | Endpoint::NotInstalled) {
+            return None;
+        }
+        Some(if s.failed || s.endpoint == Endpoint::Missing {
             Status::Failed
         } else if s.paused {
             Status::Paused
@@ -145,17 +275,47 @@ impl Receiver {
         let mut s = self.state.lock();
         s.stop();
         s.paused = paused;
-        s.failed = false;
+        if s.failed || s.endpoint == Endpoint::Missing {
+            // Unavailable until a new check says otherwise.
+            s.failed = false;
+            s.endpoint = Endpoint::Missing;
+            s.checked = None;
+        }
         s.last_offer = None;
         self.wake.notify_one();
     }
 
-    pub(crate) fn hear(self: &Arc<Self>, id: u32, kind: u8, body: &[u8]) {
+    /// Looks for the virtual microphone, on a thread of its own.
+    fn check(self: &Arc<Self>) {
+        let receiver = self.clone();
+        let started = std::thread::Builder::new()
+            .name("ipad-microphone-check".into())
+            .spawn(move || {
+                let result = MicOutput::check();
+                receiver.state.lock().found(result, Instant::now());
+            });
+        if let Err(error) = started {
+            let result = Err(error.to_string());
+            self.state.lock().found(result, Instant::now());
+        }
+    }
+
+    /// As if a check had just found the virtual microphone.
+    #[cfg(test)]
+    pub(crate) fn pretend_ready(&self) {
+        self.state.lock().found(Ok(true), Instant::now());
+    }
+
+    pub(crate) fn hear(self: &Arc<Self>, id: u32, counter: u64, kind: u8, body: &[u8]) {
         let Some(message) = wire::parse(kind, body) else {
             return;
         };
         let mut s = self.state.lock();
-        let accepted = s.accept(id, message, Instant::now());
+        if message == Message::Capable {
+            s.capable = Some(id);
+            return;
+        }
+        let accepted = s.accept(id, counter, message, Instant::now());
         self.wake.notify_one();
         if !accepted || s.worker {
             return;
@@ -181,8 +341,10 @@ impl Receiver {
             let mut s = self.state.lock();
             if epoch != s.epoch {
                 epoch = s.epoch;
+                s.in_driver = Some(Instant::now());
                 drop(s);
                 output = None;
+                self.state.lock().in_driver = None;
                 continue;
             }
             let Some((at, pcm)) = s.frames.pop_front() else {
@@ -190,9 +352,11 @@ impl Receiver {
                     .is_none_or(|at| at.elapsed() > Duration::from_secs(1))
                 {
                     s.stop();
+                    s.in_driver = Some(Instant::now());
                     drop(s);
                     drop(output.take());
                     let mut s = self.state.lock();
+                    s.in_driver = None;
                     if !s.frames.is_empty() {
                         continue;
                     }
@@ -202,32 +366,28 @@ impl Receiver {
                 self.wake.wait_for(&mut s, Duration::from_millis(100));
                 continue;
             };
-            drop(s);
             if at.elapsed() > Duration::from_millis(160) {
                 continue;
             }
+            let Some((gate, _)) = &s.playback else {
+                continue;
+            };
+            let gate = gate.clone();
+            s.in_driver = Some(Instant::now());
+            drop(s);
             let result = (|| {
                 if output.is_none() {
-                    output = Some(MicOutput::open()?);
+                    output = Some(MicOutput::open(gate)?);
                 }
                 if self.state.lock().epoch != epoch || at.elapsed() > Duration::from_millis(160) {
-                    return Ok(false);
+                    return Ok(());
                 }
-                output.as_mut().unwrap().push(&pcm)?;
-                Ok::<_, String>(true)
+                output.as_mut().unwrap().push(&pcm)
             })();
             let mut s = self.state.lock();
-            if s.epoch != epoch {
-                continue;
-            }
-            match result {
-                Ok(sent) => {
-                    if sent && !s.live {
-                        tracing::info!("iPad microphone receiving on private screen");
-                    }
-                    s.live |= sent;
-                }
-                Err(error) => {
+            s.in_driver = None;
+            if s.epoch == epoch {
+                if let Err(error) = result {
                     tracing::warn!(%error, "iPad microphone output unavailable");
                     s.stop();
                     s.failed = true;
@@ -242,48 +402,184 @@ impl Receiver {
 mod tests {
     use super::*;
 
+    const PCM: Message<'_> = Message::Samples(0, &[0; 882]);
+
+    fn ready(session: u32, now: Instant) -> State {
+        let mut s = State::default();
+        s.found(Ok(true), now);
+        assert_eq!(s.follow(Some(session), now), Some([1, 1]));
+        s
+    }
+
     #[test]
     fn microphone_session_switch_and_mute() {
         let rx = Receiver::default();
         let now = Instant::now();
-        let packet = Message::Samples(1, &[0; 882]);
-        assert!(!rx.state.lock().accept(7, packet, now));
+        assert!(!rx.state.lock().accept(7, 1, PCM, now));
         {
             let mut s = rx.state.lock();
+            s.found(Ok(true), now);
             assert_eq!(s.follow(Some(7), now), Some([1, 1]));
             assert_eq!(s.follow(Some(7), now), None);
-            for n in 0..25 {
-                assert!(s.accept(7, Message::Samples(n, &[0; 882]), now));
+            for n in 10..35 {
+                assert!(s.accept(7, n, PCM, now));
             }
             assert_eq!(s.frames.len(), 16);
-            assert!(!s.accept(7, Message::Samples(3, &[0; 882]), now));
-            assert!(!s.accept(8, Message::Stop, now));
+            assert!(!s.accept(7, 13, PCM, now));
+            assert!(!s.accept(8, 90, Message::Stop, now));
             assert_eq!(s.frames.len(), 16);
             assert_eq!(s.follow(Some(8), now), Some([1, 1]));
             assert!(s.frames.is_empty());
-            assert!(!s.accept(7, Message::Samples(25, &[0; 882]), now));
-            assert!(s.accept(8, Message::Samples(0, &[0; 882]), now));
+            assert!(!s.accept(7, 35, PCM, now));
+            // Each session counts its records from the start.
+            assert!(s.accept(8, 0, PCM, now));
         }
         rx.set_paused(true);
         let mut s = rx.state.lock();
         assert!(s.frames.is_empty());
         assert_eq!(s.follow(Some(8), now), Some([1, 0]));
-        assert!(!s.accept(8, Message::Samples(1, &[0; 882]), now));
+        assert!(!s.accept(8, 1, PCM, now));
         assert_eq!(s.follow(None, now), None);
     }
 
     #[test]
     fn microphone_expires_and_stops() {
-        let mut s = State::default();
         let now = Instant::now();
-        s.follow(Some(1), now);
-        for n in [u32::MAX, 0, 1] {
-            assert!(s.accept(1, Message::Samples(n, &[0; 882]), now));
-        }
+        let mut s = ready(1, now);
+        assert!(s.accept(1, 5, PCM, now));
         s.follow(Some(1), now + Duration::from_secs(2));
+        assert!(s.frames.is_empty() && s.last_audio.is_none());
+        assert!(s.accept(1, 6, PCM, now));
+        s.accept(1, 7, Message::Stop, now);
+        assert!(s.frames.is_empty() && s.last_audio.is_none());
+    }
+
+    #[test]
+    fn reordered_samples_do_not_start_a_stopped_microphone() {
+        let now = Instant::now();
+        let mut s = ready(1, now);
+        assert!(s.accept(1, 10, PCM, now));
+        assert!(!s.accept(1, 13, Message::Stop, now));
+        for late in [11, 12] {
+            assert!(!s.accept(1, late, PCM, now));
+        }
+        assert!(s.frames.is_empty() && s.last_audio.is_none());
+        assert!(s.accept(1, 14, PCM, now), "shared again");
+    }
+
+    #[test]
+    fn a_late_stop_does_not_end_what_is_shared_since() {
+        let now = Instant::now();
+        let mut s = ready(1, now);
+        assert!(s.accept(1, 10, PCM, now));
+        assert!(s.accept(1, 12, PCM, now), "shared again");
+        let epoch = s.epoch;
+        assert!(!s.accept(1, 11, Message::Stop, now));
+        assert_eq!((s.epoch, s.frames.len()), (epoch, 2));
+    }
+
+    /// The same session goes on after a hold, and so does its order.
+    #[test]
+    fn a_hold_ends_the_audio_and_keeps_the_order() {
+        let now = Instant::now();
+        let mut s = ready(1, now);
+        assert!(s.accept(1, 10, PCM, now));
+        s.follow(None, now);
         assert!(s.frames.is_empty());
-        assert!(s.accept(1, Message::Samples(2, &[0; 882]), now));
-        s.accept(1, Message::Stop, now);
+        // Sent and heard while on hold.
+        assert!(!s.accept(1, 12, PCM, now));
+        assert!(!s.accept(1, 14, Message::Stop, now));
+        assert_eq!(s.follow(Some(1), now), Some([1, 1]), "offered at once");
+        for late in [9, 11, 13] {
+            assert!(!s.accept(1, late, PCM, now));
+        }
+        assert!(s.accept(1, 15, PCM, now));
+        // A new session of the same iPad begins afresh.
+        s.failed = true;
+        s.follow(None, now);
+        assert_eq!(s.follow(Some(1), now), Some([1, 0]), "still failed");
+        assert_eq!(s.follow(Some(2), now), Some([1, 1]));
+        assert!(s.accept(2, 0, PCM, now));
+    }
+
+    #[test]
+    fn nothing_is_offered_or_taken_before_the_device_is_found() {
+        let rx = Receiver::default();
+        let t = Instant::now();
+        let mut s = rx.state.lock();
+        assert!(!s.starts_check(t), "no session");
+        assert_eq!(s.follow(Some(1), t), None);
+        assert!(!s.accept(1, 1, PCM, t));
+        assert!(s.starts_check(t) && !s.starts_check(t));
+        s.found(Ok(false), t);
+        assert_eq!(s.follow(Some(1), t), None);
+        assert!(!s.starts_check(t + CHECK_AGAIN / 2));
+        assert!(s.starts_check(t + CHECK_AGAIN), "installed meanwhile?");
+        drop(s);
+        assert!(rx.status().is_none());
+
+        // The wrong DLL, or no such device.
+        let mut s = rx.state.lock();
+        s.found(Err("missing".into()), t);
+        assert_eq!(s.follow(Some(1), t), Some([1, 0]));
+        assert!(!s.accept(1, 2, PCM, t));
+        assert!(!s.starts_check(t));
+        drop(s);
+        assert!(matches!(rx.status(), Some(Status::Failed)));
+        rx.set_paused(false);
+        assert!(matches!(rx.status(), Some(Status::Failed)));
+        let mut s = rx.state.lock();
+        assert!(s.starts_check(t), "asked to try again");
+        s.found(Ok(true), t);
+        assert_eq!(s.follow(Some(1), t), Some([1, 1]), "offered at once");
+        assert!(!s.starts_check(t + CHECK_AGAIN));
+        // A later session looks again, and one right after doesn't.
+        assert_eq!(s.follow(Some(2), t + CHECK_LASTS / 2), Some([1, 1]));
+        assert_eq!(s.follow(Some(3), t + CHECK_LASTS), None);
+        assert!(s.starts_check(t + CHECK_LASTS));
+    }
+
+    #[test]
+    fn a_driver_that_does_not_pull_audio_never_reports_live() {
+        let now = Instant::now();
+        let mut s = ready(1, now);
+        assert!(s.accept(1, 1, PCM, now));
+        let later = now + OUTPUT_LIMIT + Duration::from_millis(10);
+        assert!(s.accept(1, 2, PCM, later));
+        assert_eq!(s.follow(Some(1), later), Some([1, 0]));
+        assert!(s.failed && !s.live && s.playback.is_none());
         assert!(s.frames.is_empty());
+    }
+
+    #[test]
+    fn a_worker_stuck_in_the_driver_blocks_reuse_even_across_sessions() {
+        let now = Instant::now();
+        let mut s = ready(1, now);
+        assert!(s.accept(1, 1, PCM, now));
+        s.worker = true;
+        s.in_driver = Some(now);
+        let later = now + OUTPUT_LIMIT + Duration::from_millis(10);
+        assert_eq!(s.follow(Some(1), later), Some([1, 0]));
+        assert_eq!(s.follow(Some(2), later), Some([1, 0]));
+        assert!(!s.accept(2, 1, PCM, later));
+        assert!(!s.starts_check(later + CHECK_AGAIN));
+        assert!(s.failed && !s.live);
+        s.in_driver = None;
+        s.worker = false;
+        assert_eq!(s.follow(Some(3), later), Some([1, 1]));
+    }
+
+    #[test]
+    fn a_driver_that_hangs_is_unavailable_and_asked_once() {
+        let t = Instant::now();
+        let mut s = State::default();
+        s.follow(Some(1), t);
+        assert!(s.starts_check(t));
+        let later = t + CHECK_LIMIT + Duration::from_secs(1);
+        assert!(!s.starts_check(later));
+        assert_eq!(s.follow(Some(1), later), Some([1, 0]));
+        assert!(!s.starts_check(later + CHECK_AGAIN));
+        s.found(Ok(true), later);
+        assert_eq!(s.follow(Some(1), later), Some([1, 1]));
     }
 }

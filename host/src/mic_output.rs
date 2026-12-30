@@ -3,7 +3,8 @@
 use std::ffi::{c_char, c_void, CStr};
 use std::os::windows::ffi::OsStrExt;
 use std::ptr;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::audio::wasapi::CaptureLevel;
@@ -16,12 +17,21 @@ const CAPACITY: usize = 16 * SAMPLES;
 const RATE: f64 = 44_100.0;
 const PA_FLOAT32: u32 = 1;
 const PA_WDMKS: i32 = 11;
+/// PortAudio startup/teardown must not overlap on different threads.
+static EXCLUSIVE: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+fn exclusive() -> Result<parking_lot::MutexGuard<'static, ()>, String> {
+    EXCLUSIVE
+        .try_lock_for(Duration::from_secs(5))
+        .ok_or_else(|| "Microphone already in use".into())
+}
 
 struct Playout {
     samples: [f32; CAPACITY],
     head: usize,
     len: usize,
     buffering_since: Option<Instant>,
+    last_push: Option<Instant>,
 }
 
 impl Playout {
@@ -31,10 +41,12 @@ impl Playout {
             head: 0,
             len: 0,
             buffering_since: None,
+            last_push: None,
         }
     }
 
     fn push(&mut self, frame: &[f32; SAMPLES], now: Instant) {
+        self.last_push = Some(now);
         if self.len == 0 {
             self.buffering_since = Some(now);
         }
@@ -48,13 +60,20 @@ impl Playout {
         self.len += SAMPLES;
     }
 
-    fn render(&mut self, out: &mut [f32], now: Instant) {
+    fn render(&mut self, out: &mut [f32], now: Instant) -> bool {
+        if self
+            .last_push
+            .is_some_and(|at| now.duration_since(at) > Duration::from_millis(160))
+        {
+            self.len = 0;
+            self.buffering_since = None;
+        }
         // A single iPad audio tap can deliver ten frames together. Allow
         // scheduling jitter even when the first burst fills the queue.
         if let Some(since) = self.buffering_since {
             if self.len < 4 * SAMPLES || now.duration_since(since) < Duration::from_millis(35) {
                 out.fill(0.0);
-                return;
+                return false;
             }
             self.buffering_since = None;
         }
@@ -65,6 +84,49 @@ impl Playout {
         out[count..].fill(0.0);
         self.head = (self.head + count) % CAPACITY;
         self.len -= count;
+        count != 0
+    }
+}
+
+/// A new gate for every share. The receiver closes it immediately on Stop,
+/// even if the output worker is stuck in a driver call. Never reopen a gate.
+#[derive(Default)]
+pub(crate) struct OutputGate {
+    stopped: AtomicBool,
+    rendered: AtomicBool,
+}
+
+impl OutputGate {
+    pub(crate) fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn progressed(&self) -> bool {
+        self.rendered.swap(false, Ordering::Relaxed)
+    }
+}
+
+struct OutputBuffer {
+    ring: Mutex<Playout>,
+    gate: Arc<OutputGate>,
+}
+
+impl OutputBuffer {
+    fn render(&self, samples: &mut [f32], now: Instant) {
+        // The callback never waits on the producer or a driver. Check the
+        // gate after copying too, so a concurrent Stop discards this buffer.
+        if !self.gate.stopped.load(Ordering::Acquire) {
+            if let Ok(mut queue) = self.ring.try_lock() {
+                let played = queue.render(samples, now);
+                if !self.gate.stopped.load(Ordering::Acquire) {
+                    if played {
+                        self.gate.rendered.store(true, Ordering::Relaxed);
+                    }
+                    return;
+                }
+            }
+        }
+        samples.fill(0.0);
     }
 }
 
@@ -256,45 +318,55 @@ unsafe extern "C" fn output(
     // SAFETY: Pa_OpenStream requested interleaved mono float32. MicOutput
     // holds the Arc alive until Pa_CloseStream has stopped all callbacks.
     let samples = unsafe { std::slice::from_raw_parts_mut(buffer.cast::<f32>(), frames as usize) };
-    let ring = unsafe { &*context.cast::<Mutex<Playout>>() };
-    if let Ok(mut queue) = ring.try_lock() {
-        queue.render(samples, Instant::now());
-    } else {
-        // Never wait for a producer in the audio callback.
-        samples.fill(0.0);
-    }
+    let output = unsafe { &*context.cast::<OutputBuffer>() };
+    output.render(samples, Instant::now());
     0 // paContinue
 }
 
 pub(crate) struct MicOutput {
     api: PortAudio,
     stream: Handle,
-    ring: Arc<Mutex<Playout>>,
+    buffer: Arc<OutputBuffer>,
     level: Option<CaptureLevel>,
     next_check: Instant,
     dynamics: Dynamics,
-    _exclusive: MutexGuard<'static, ()>,
+    _exclusive: parking_lot::MutexGuard<'static, ()>,
 }
 
 impl MicOutput {
-    /// Only installations with the optional runtime advertise this extension.
-    pub(crate) fn installed() -> bool {
-        static INSTALLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *INSTALLED.get_or_init(|| {
-            std::env::current_exe().is_ok_and(|exe| exe.with_file_name(DLL).is_file())
-        })
+    /// Whether the optional runtime works and Windows has both ends of the
+    /// Steam microphone. `Ok(false)` without the runtime. Plays nothing. Can
+    /// take as long as the sound drivers do.
+    pub(crate) fn check() -> Result<bool, String> {
+        let dll = std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .with_file_name(DLL);
+        if !dll.is_file() {
+            return Ok(false);
+        }
+        let _exclusive = exclusive()?;
+        let api = PortAudio::load()?;
+        let output = api.endpoint();
+        // Programs can't choose it while its recording side is switched off.
+        let input = CaptureLevel::find(PortAudio::is_steam_output).is_some();
+        // SAFETY: balances the Pa_Initialize in load. No stream was opened.
+        unsafe { (api.terminate)() };
+        output?;
+        if !input {
+            return Err("Steam Streaming Microphone recording device unavailable".into());
+        }
+        Ok(true)
     }
 
-    pub(crate) fn open() -> Result<Self, String> {
-        // PortAudio startup/teardown must not overlap on different workers.
-        static EXCLUSIVE: Mutex<()> = Mutex::new(());
-        let exclusive = EXCLUSIVE
-            .try_lock()
-            .map_err(|_| "Microphone already in use")?;
+    pub(crate) fn open(gate: Arc<OutputGate>) -> Result<Self, String> {
+        let exclusive = exclusive()?;
         let mut output = Self {
             api: PortAudio::load()?,
             stream: ptr::null_mut(),
-            ring: Arc::new(Mutex::new(Playout::new())),
+            buffer: Arc::new(OutputBuffer {
+                ring: Mutex::new(Playout::new()),
+                gate,
+            }),
             level: None,
             next_check: Instant::now(),
             dynamics: Dynamics::new(),
@@ -319,7 +391,7 @@ impl MicOutput {
                 0,
                 0,
                 self::output,
-                Arc::as_ptr(&output.ring).cast_mut().cast(),
+                Arc::as_ptr(&output.buffer).cast_mut().cast(),
             )
         };
         if result < 0 {
@@ -365,7 +437,8 @@ impl MicOutput {
                 };
         }
         self.dynamics.process(&mut frame);
-        self.ring
+        self.buffer
+            .ring
             .lock()
             .map_err(|_| "Mic buffer unavailable")?
             .push(&frame, Instant::now());
@@ -390,6 +463,46 @@ impl Drop for MicOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stop_silences_even_a_callback_whose_worker_cannot_close_the_driver() {
+        let gate = Arc::new(OutputGate::default());
+        let buffer = OutputBuffer {
+            ring: Mutex::new(Playout::new()),
+            gate: gate.clone(),
+        };
+        let now = Instant::now();
+        for _ in 0..10 {
+            buffer.ring.lock().unwrap().push(&[0.3; SAMPLES], now);
+        }
+        let mut out = [0.; SAMPLES];
+        let later = now + Duration::from_millis(40);
+        buffer.render(&mut out, later);
+        assert!(gate.progressed());
+        assert!(out.iter().all(|&value| value == 0.3));
+        gate.stop();
+        buffer.render(&mut out, later);
+        assert_eq!(out, [0.; SAMPLES]);
+        assert!(!gate.progressed());
+        assert_ne!(
+            buffer.ring.lock().unwrap().len,
+            0,
+            "the worker has not cleaned up yet"
+        );
+    }
+
+    #[test]
+    fn an_audio_callback_does_not_play_a_stale_backlog() {
+        let mut q = Playout::new();
+        let now = Instant::now();
+        for _ in 0..10 {
+            q.push(&[0.3; SAMPLES], now);
+        }
+        let mut out = [1.; SAMPLES];
+        assert!(!q.render(&mut out, now + Duration::from_secs(1)));
+        assert_eq!(out, [0.; SAMPLES]);
+        assert_eq!(q.len, 0);
+    }
 
     #[test]
     fn no_speaker_fallback() {
@@ -445,7 +558,12 @@ mod tests {
     #[test]
     #[ignore = "writes a 997 Hz test signal only to the Steam virtual microphone"]
     fn virtual_tone() {
-        let mut sink = MicOutput::open().unwrap();
+        assert!(
+            MicOutput::check().unwrap(),
+            "both Steam endpoints must be present"
+        );
+        let gate = Arc::new(OutputGate::default());
+        let mut sink = MicOutput::open(gate.clone()).unwrap();
         assert!(sink.push(&[0; 2]).is_err());
         let start = Instant::now();
         for i in 0..190 {
@@ -460,5 +578,10 @@ mod tests {
             let target = start + Duration::from_millis(10 * (i as u64 + 1));
             std::thread::sleep(target.saturating_duration_since(Instant::now()));
         }
+        assert!(
+            gate.progressed(),
+            "the hardware callback never pulled a packet"
+        );
+        gate.stop();
     }
 }

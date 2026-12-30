@@ -2825,7 +2825,7 @@ fn a_program_wants_the_camera(pc: &Pc, results: &mut SnapshotResults) {
     programs.is_shared.store(false, Ordering::Relaxed);
     comes(
         &mut harness,
-        "Programs on this PC see it as EternalMonitor. No sound is sent.",
+        "Programs on this PC see it as EternalMonitor.",
     );
     press(&mut harness, "Stop the camera");
     comes(&mut harness, "The camera is off");

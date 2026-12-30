@@ -82,8 +82,6 @@ pub const FEATURE_ONLY_DECK: u16 = 1 << 13;
 /// PC or a Mac, from a [`Computer`]. Without it, it knows the network name in
 /// [`HelloAck::host_name`] only.
 pub const FEATURE_COMPUTER: u16 = 1 << 14;
-/// Can send microphone samples in a private v3 screen session after an offer.
-pub const FEATURE_MICROPHONE: u16 = 1 << 15;
 pub const HOSTCAP_NACK: u16 = 1 << 0;
 pub const HOSTCAP_AUDIO: u16 = 1 << 1;
 pub const HOSTCAP_USB: u16 = 1 << 2;
