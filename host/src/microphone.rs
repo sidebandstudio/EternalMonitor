@@ -6,7 +6,9 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eternal_wire::microphone::{self as wire, Message};
+#[cfg(windows)]
+use eternal_wire::microphone as wire;
+use eternal_wire::microphone::Message;
 use parking_lot::{Condvar, Mutex};
 
 #[cfg(windows)]
