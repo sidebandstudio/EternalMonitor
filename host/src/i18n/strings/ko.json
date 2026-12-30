@@ -1434,7 +1434,7 @@
   "Check EternalMonitor on your computer for details.": "컴퓨터의 EternalMonitor에서 자세한 내용을 확인하세요.",
   "Try again there or reconnect this device.": "컴퓨터에서 다시 시도하거나 이 기기를 다시 연결하세요.",
   "KDE kept the second screen at {width} × {height}. Choose a supported size or update Plasma for custom resolutions.": "KDE에서 보조 화면을 {width} × {height}로 유지했습니다. 지원되는 크기를 선택하거나 Plasma를 업데이트하여 사용자 지정 해상도를 사용하세요.",
-  "PipeWire could not start the camera. Check that PipeWire and pw-dump are available. EternalMonitor will retry.": "PipeWire가 카메라를 시작하지 못했습니다. PipeWire와 pw-dump를 사용할 수 있는지 확인하세요. EternalMonitor가 다시 시도합니다.",
+  "PipeWire could not start the camera. Check that PipeWire is running. EternalMonitor will retry.": "PipeWire가 카메라를 시작하지 못했습니다. PipeWire가 실행 중인지 확인하세요. EternalMonitor가 다시 시도합니다.",
   "Enable touch, mouse and keyboard in Settings to use shortcuts.": "단축키를 사용하려면 설정에서 터치, 마우스 및 키보드를 켜세요.",
   "Allow keyboard access on the computer, then press again.": "컴퓨터에서 키보드 접근을 허용하고 다시 누르세요.",
   "Draw in Linux apps, with pressure and tilt.": "Linux 앱에서 필압과 기울기로 그리기.",

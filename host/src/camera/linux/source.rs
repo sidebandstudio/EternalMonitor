@@ -270,20 +270,48 @@ fn run(
         sent: Cell::new(0),
     });
 
+    let stream = StreamRc::new(
+        core.clone(),
+        "EternalMonitor",
+        properties! {
+            *pw::keys::MEDIA_TYPE => "Video",
+            *pw::keys::MEDIA_CLASS => "Video/Source",
+            *pw::keys::MEDIA_ROLE => "Camera",
+            *pw::keys::NODE_NAME => name,
+            *pw::keys::NODE_DESCRIPTION => "EternalMonitor",
+        },
+    )?;
     // Who reads the node. A link counts from the moment it exists, and stops
     // counting once it failed.
     let registry = core.get_registry_rc()?;
-    let graph = Rc::new(RefCell::new(Graph::default()));
+    let graph = Rc::new(RefCell::new(Graph::connected()));
     let links = Rc::new(RefCell::new(HashMap::<u32, Watched>::new()));
     let publish: Rc<dyn Fn()> = Rc::new({
-        let (graph, node) = (graph.clone(), node.clone());
+        let (graph, node, stream) = (graph.clone(), node.clone(), stream.downgrade());
         move || {
             let mut shared = node.shared.lock();
             let viewers = shared
                 .node
                 .map(|id| graph.borrow().consumers(id))
                 .unwrap_or_default();
+            let old = shared.revoked;
             shared.heard(viewers);
+            if old == shared.revoked {
+                return;
+            }
+            drop(shared);
+            // PipeWire registers a link before preparing it. On this same
+            // core the registry event precedes the port's set_io that adds
+            // the new reader to the data loop. Synchronously drain the old
+            // output queue here, before dispatching the next event. A
+            // periodic sync alone leaves a gap after the reply.
+            node.permitted.set(None);
+            if let Some(stream) = stream.upgrade() {
+                if let Err(error) = stream.flush(false) {
+                    node.shared.lock().fail(format!("PipeWire flush: {error}"));
+                    let _ = stream.disconnect();
+                }
+            }
         }
     });
     let registry_events = registry
@@ -292,11 +320,11 @@ fn run(
             let (graph, links, publish) = (graph.clone(), links.clone(), publish.clone());
             let registry = registry.downgrade();
             move |global| {
-                let Some(props) = global.props else {
-                    return;
-                };
                 match global.type_ {
                     ObjectType::Node => {
+                        let Some(props) = global.props else {
+                            return;
+                        };
                         let name = props.get(*pw::keys::NODE_NAME);
                         // Not in pw::keys without a newer feature of the crate.
                         let serial = props.get("object.serial");
@@ -306,15 +334,12 @@ fn run(
                         graph.borrow_mut().node(global.id, name, serial);
                     }
                     ObjectType::Link => {
-                        let end = |key: &str| props.get(key)?.parse::<u32>().ok();
-                        let ends = (
-                            end(*pw::keys::LINK_OUTPUT_NODE),
-                            end(*pw::keys::LINK_INPUT_NODE),
+                        let end = |key: &str| global.props.as_ref()?.get(key)?.parse::<u32>().ok();
+                        graph.borrow_mut().link(
+                            global.id,
+                            end(*pw::keys::LINK_OUTPUT_NODE).unwrap_or(u32::MAX),
+                            end(*pw::keys::LINK_INPUT_NODE).unwrap_or(u32::MAX),
                         );
-                        let (Some(output), Some(input)) = ends else {
-                            return;
-                        };
-                        graph.borrow_mut().link(global.id, output, input);
                         let link = registry
                             .upgrade()
                             .and_then(|registry| registry.bind::<Link, _>(global).ok());
@@ -325,8 +350,14 @@ fn run(
                                 .info(move |info| {
                                     if matches!(info.state(), LinkState::Error(_)) {
                                         graph.borrow_mut().remove(id);
-                                        publish();
+                                    } else {
+                                        graph.borrow_mut().link(
+                                            id,
+                                            info.output_node_id(),
+                                            info.input_node_id(),
+                                        );
                                     }
+                                    publish();
                                 })
                                 .register();
                             let watched = Watched {
@@ -364,17 +395,6 @@ fn run(
     if graph.borrow().nodes.values().any(|(n, _)| n == name) {
         return Err("The previous camera is still registered".into());
     }
-    let stream = StreamRc::new(
-        core.clone(),
-        "EternalMonitor",
-        properties! {
-            *pw::keys::MEDIA_TYPE => "Video",
-            *pw::keys::MEDIA_CLASS => "Video/Source",
-            *pw::keys::MEDIA_ROLE => "Camera",
-            *pw::keys::NODE_NAME => name,
-            *pw::keys::NODE_DESCRIPTION => "EternalMonitor",
-        },
-    )?;
     let stream_events = stream
         .add_local_listener_with_user_data(node.clone())
         .state_changed({
@@ -481,6 +501,34 @@ fn run(
         .update_timer(Some(every), Some(every))
         .into_sync_result()?;
 
+    // connect() is asynchronous. Do not announce recovery while the node
+    // has no usable id, or is still missing from this core's registry.
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+        {
+            let state = shared.lock();
+            if let Some(error) = &state.error {
+                return Err(error.clone().into());
+            }
+            if state.node.is_some_and(|id| {
+                graph
+                    .borrow()
+                    .nodes
+                    .get(&id)
+                    .is_some_and(|(n, _)| n == name)
+            }) {
+                break;
+            }
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || !running.get() {
+            return Err("PipeWire did not publish the camera".into());
+        }
+        let result = main.iterate(Timeout::Finite(left));
+        if result < 0 && result != -libc::EINTR {
+            return Err(std::io::Error::from_raw_os_error(-result).into());
+        }
+    }
     let _ = ready.send(Ok(()));
     while running.get() {
         let result = main.iterate(Timeout::Infinite);

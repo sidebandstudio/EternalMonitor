@@ -239,7 +239,7 @@ impl AnalyzerApp {
                 );
                 #[cfg(target_os = "linux")]
                 if camera.shown().problem == Some(Problem::PipeWire) {
-                    widgets::row_note(ui, tr("PipeWire could not start the camera. Check that PipeWire and pw-dump are available. EternalMonitor will retry."), TEXT_MUTED);
+                    widgets::row_note(ui, tr("PipeWire could not start the camera. Check that PipeWire is running. EternalMonitor will retry."), TEXT_MUTED);
                 }
                 if on != self.settings_camera {
                     self.settings_camera = on;

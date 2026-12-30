@@ -153,7 +153,7 @@ hand. Neither covers real Wi-Fi or a real display driver.
 
 ## Camera
 
-An iPad's camera for the programs on a Windows 11 PC. Its pictures and messages
+An iPad or iPhone supplies a camera on Linux and Windows 11. Its pictures and messages
 are the bodies of a private connection's records, so there is no camera without
 one. On a Mac and on Windows 10 there is no such camera, and the app doesn't
 mention one.
@@ -161,6 +161,7 @@ mention one.
 ```
 iPad camera → CameraEncoder → CameraSender ─ private connection ─▶ camera/receiver
 camera/receiver → camera/fit → shared memory → camera DLL → Windows' camera service → programs
+camera/receiver → camera/fit → PipeWire video source → linked viewers
 ```
 
 - `camera/` is the DLL that Windows' camera service loads. It hands programs the
@@ -176,6 +177,14 @@ camera/receiver → camera/fit → shared memory → camera DLL → Windows' cam
   closed, and shows the still picture then. With Camera for video calls off in
   Settings it is in no list. On an ARM PC Windows' service can't load the DLL:
   there is no camera then, and Settings says so.
+- `host/src/camera/linux.rs` publishes a PipeWire NV12 video source while
+  enabled. Viewers negotiate one of the same three sizes. Each reader's
+  identity combines the source connection and the reader's object serial.
+  A new reader interrupts the picture until everyone has approval. An
+  unidentified link blocks delivery. The source flushes queued frames when
+  readers change, and writes only to buffers it has dequeued. Stop, stale
+  pictures and pending requests show black. A replacement source needs new
+  approvals even if the sound and video server reuses the same serials.
 - `host/src/camera/wishes.rs` decides whom to ask. A program has taken pictures
   for a second without a break: every device that may is told its name, and asks.
   The first yes wins, and holds for that program. No message starts a camera: the
@@ -189,8 +198,8 @@ camera/receiver → camera/fit → shared memory → camera DLL → Windows' cam
   a window of their own over everything else, from the yes on. With its own switch
   off the device tells the PC so and asks nobody.
 
-Only programs of the user whose app runs get the picture, or make the question
-appear. Windows tells the DLL which program opened the camera, and the DLL
+On Windows, only programs of the user running the host get the picture or
+trigger the question. Windows tells the DLL which program opened the camera, and the DLL
 passes its process on. The app asks Windows whose that is, and names in the
 shared memory the one program that may see. Windows' list of who uses the camera
 shows a program that joins later: with another user's in it, or one that Windows

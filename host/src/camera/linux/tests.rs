@@ -91,11 +91,11 @@ fn permission_follows_a_reader_and_never_a_reused_node_number() {
     g.node(8, "source", "88");
     g.node(9, "reader", "99");
     g.link(17, 8, 9);
-    assert_eq!(g.consumers(8), vec![viewer("pw-99")]);
+    assert_eq!(g.consumers(8), vec![viewer("pw-0-99")]);
     g.remove(9);
     assert!(g.consumers(8).is_empty());
     g.node(9, "reader", "101");
-    assert_eq!(g.consumers(8), vec![viewer("pw-101")]);
+    assert_eq!(g.consumers(8), vec![viewer("pw-0-101")]);
     g.remove(17);
     assert!(g.consumers(8).is_empty());
 }
@@ -112,7 +112,46 @@ fn only_links_from_the_camera_count_and_each_reader_once() {
     g.link(6, 1, 4);
     g.link(7, 1, 3);
     g.link(8, 1, 3);
-    assert_eq!(g.consumers(1), vec![viewer("pw-30"), viewer("pw-40")]);
+    assert_eq!(g.consumers(1), vec![viewer("pw-0-30"), viewer("pw-0-40")]);
+}
+
+#[test]
+fn approval_never_crosses_connections_even_if_the_daemon_reuses_every_id() {
+    let viewers = || {
+        let mut graph = Graph::connected();
+        graph.node(1, "source", "10");
+        graph.node(2, "reader", "11");
+        graph.link(3, 1, 2);
+        graph.consumers(1)
+    };
+    let before = viewers();
+    let after = viewers();
+    assert_eq!(before.len(), 1);
+    assert_eq!(after.len(), 1);
+    assert_ne!(before[0].id, after[0].id);
+}
+
+#[test]
+fn an_unknown_link_blocks_the_known_reader_until_resolved_or_gone() {
+    let mut graph = Graph::connected();
+    graph.node(2, "reader", "11");
+    graph.link(3, 1, 2);
+    let approved = graph.consumers(1);
+    assert_eq!(approved.len(), 1);
+    graph.link(4, 1, 5);
+    assert!(graph.consumers(1).is_empty());
+    graph.node(5, "other", "");
+    assert!(graph.consumers(1).is_empty());
+    graph.node(5, "other", "12");
+    assert_eq!(graph.consumers(1).len(), 2);
+    graph.remove(5);
+    assert!(graph.consumers(1).is_empty());
+    graph.remove(4);
+    assert_eq!(graph.consumers(1), approved);
+    graph.link(6, u32::MAX, u32::MAX);
+    assert!(graph.consumers(1).is_empty());
+    graph.link(6, 7, 8);
+    assert_eq!(graph.consumers(1), approved);
 }
 
 #[test]
@@ -564,7 +603,7 @@ enum Heard {
 
 /// A separate PipeWire client that reads the camera at exactly one size, as
 /// a program would.
-struct Viewer {
+pub(in crate::camera) struct Viewer {
     size: Size,
     stop: Arc<AtomicBool>,
     heard: mpsc::Receiver<Heard>,
@@ -576,6 +615,61 @@ struct Viewer {
 }
 
 impl Viewer {
+    /// A separate client of the production camera service. It has no
+    /// handle to the source, and must find it as other applications do.
+    pub(in crate::camera) fn service() -> Self {
+        isolated();
+        pw::init();
+        let mut published = None;
+        until("The camera service didn't publish its source", || {
+            let found = nodes(&node_name(), None);
+            assert!(found.len() <= 1, "duplicate camera");
+            published = found.first().copied();
+            published.is_some()
+        });
+        Self::open(published.unwrap(), SIZES[2])
+    }
+
+    pub(in crate::camera) fn removed() {
+        until("The camera service kept the node", || {
+            nodes(&node_name(), None).is_empty()
+        });
+    }
+
+    /// Check every frame, including those delivered during an approval
+    /// transition. The service test encodes a noisy, nearly uniform grey.
+    pub(in crate::camera) fn check_light(&mut self, allowed: Option<u8>) -> (usize, usize) {
+        let (mut dark, mut lit) = (0, 0);
+        while let Some(message) = self.next(Duration::ZERO) {
+            match message {
+                Heard::Failed(reason) => panic!("Viewer failed: {reason}"),
+                Heard::Active => {}
+                Heard::Format { size, .. } => {
+                    assert_eq!(size, self.size);
+                    self.format = true;
+                }
+                Heard::Picture(picture) => {
+                    assert!(self.format);
+                    assert_eq!(picture.pixels.len(), self.size.bytes());
+                    if is_black(&picture.pixels, self.size) {
+                        dark += 1;
+                    } else {
+                        let expected =
+                            allowed.expect("a viewer received live pixels without approval");
+                        let index =
+                            (self.size.height / 2 * self.size.width + self.size.width / 2) as usize;
+                        assert!(
+                            picture.pixels[index].abs_diff(expected) < 10,
+                            "stale picture"
+                        );
+                        lit += 1;
+                    }
+                }
+            }
+        }
+        (dark, lit)
+    }
+
     fn open(camera: u32, size: Size) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let (tell, heard) = mpsc::channel();
@@ -1088,7 +1182,7 @@ fn camera_comes_back_alone_after_pipewire_removes_its_node() {
     isolated();
     let mut camera = LinuxCamera::open().unwrap();
     let shared = camera.source.shared.clone();
-    let old = node(&camera);
+    let old = shared.lock().node.expect("open must wait for publication");
     assert_eq!(nodes(&node_name(), None), vec![old]);
     let size = SIZES[2];
     let mut viewer = Viewer::open(old, size);

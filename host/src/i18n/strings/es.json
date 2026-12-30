@@ -1434,7 +1434,7 @@
   "Check EternalMonitor on your computer for details.": "Consulta los detalles en EternalMonitor en tu ordenador.",
   "Try again there or reconnect this device.": "Vuelve a intentarlo allí o conecta de nuevo este dispositivo.",
   "KDE kept the second screen at {width} × {height}. Choose a supported size or update Plasma for custom resolutions.": "KDE ha mantenido la segunda pantalla a {width} × {height}. Elige un tamaño compatible o actualiza Plasma para usar resoluciones personalizadas.",
-  "PipeWire could not start the camera. Check that PipeWire and pw-dump are available. EternalMonitor will retry.": "PipeWire no ha podido iniciar la cámara. Comprueba que PipeWire y pw-dump estén disponibles. EternalMonitor volverá a intentarlo.",
+  "PipeWire could not start the camera. Check that PipeWire is running. EternalMonitor will retry.": "PipeWire no ha podido iniciar la cámara. Comprueba que PipeWire esté en funcionamiento. EternalMonitor volverá a intentarlo.",
   "Enable touch, mouse and keyboard in Settings to use shortcuts.": "Activa el control táctil, el ratón y el teclado en Ajustes para usar atajos.",
   "Allow keyboard access on the computer, then press again.": "Permite el acceso al teclado en el ordenador y vuelve a pulsar el botón.",
   "Draw in Linux apps, with pressure and tilt.": "Dibuja en apps de Linux con presión e inclinación.",

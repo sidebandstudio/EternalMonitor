@@ -40,12 +40,13 @@ const RELEASE_WITHIN: Duration = Duration::from_secs(10);
 fn own_default(mut meanwhile: impl FnMut(), go_on: impl Fn() -> bool) -> AudioResult<String> {
     let until = Instant::now() + RELEASE_WITHIN;
     loop {
-        let sink = route::default_sink()?;
-        if !restore::is_route_sink(&sink) {
-            return Ok(sink);
-        }
-        if Instant::now() >= until || !go_on() {
-            return Err("The PC's audio output is still being given back".into());
+        // A restarting server can answer before it has a default. Keep
+        // the same deadline for this gap and for a retiring capture.
+        match route::default_sink() {
+            Ok(sink) if !restore::is_route_sink(&sink) => return Ok(sink),
+            _ if Instant::now() < until && go_on() => {}
+            Err(error) => return Err(error),
+            Ok(_) => return Err("The PC's audio output is still being given back".into()),
         }
         meanwhile();
         std::thread::sleep(Duration::from_millis(100));
@@ -77,7 +78,7 @@ impl Capture {
 
     /// Asks the sound server nothing, so the audio thread can do it.
     fn start(name: String) -> AudioResult<Self> {
-        Self::listen(name, false)
+        Self::listen(name)
     }
 
     /// A meter on one specific output. WirePlumber normally moves even a
@@ -85,10 +86,10 @@ impl Capture {
     /// both meters read the very same device after the switch.
     #[cfg(test)]
     fn meter(sink: &str) -> AudioResult<Self> {
-        Self::listen(wait_for_monitor(sink)?, true)
+        Self::listen(wait_for_monitor(sink)?)
     }
 
-    fn listen(name: String, pinned: bool) -> AudioResult<Self> {
+    fn listen(name: String) -> AudioResult<Self> {
         gst::init()?;
         let pipeline=gst::parse::launch("pulsesrc name=output buffer-time=40000 latency-time=10000 ! audioconvert ! audioresample ! audio/x-raw,format=F32LE,layout=interleaved,channels=2,rate=48000 ! appsink name=pcm max-buffers=4 drop=true sync=false")?
             .downcast::<gst::Pipeline>().map_err(|_|"Missing loopback pipeline")?;
@@ -96,15 +97,15 @@ impl Capture {
             .by_name("output")
             .ok_or("Missing PulseAudio source")?;
         source.set_property("device", &name);
-        if pinned {
-            source.set_property(
-                "stream-properties",
-                gst::Structure::builder("properties")
-                    .field("node.dont-reconnect", "true")
-                    .field("node.dont-fallback", "true")
-                    .build(),
-            );
-        }
+        // Follow output changes ourselves. In particular, a vanished
+        // monitor must never let the server move this recording to a mic.
+        source.set_property(
+            "stream-properties",
+            gst::Structure::builder("properties")
+                .field("node.dont-reconnect", "true")
+                .field("node.dont-fallback", "true")
+                .build(),
+        );
         let sink = pipeline
             .by_name("pcm")
             .and_then(|e| e.downcast::<AppSink>().ok())
@@ -202,16 +203,30 @@ pub(super) struct Output {
     changes: Option<mpsc::Receiver<Change>>,
     stop: Arc<AtomicBool>,
     follower: Option<JoinHandle<()>>,
+    /// A dying monitor can send EOS before the desktop announces its
+    /// replacement. Ask the follower to reopen even a same-name monitor.
+    reopen: Arc<AtomicBool>,
+    lost: Option<(Instant, String)>,
 }
 
 impl Output {
     pub fn open(shared: SharedControl) -> AudioResult<Self> {
         // Never the output of an earlier capture, which goes away as it ends.
-        let sink = own_default(|| (), || true)?;
+        let session = shared.session.lock().audio_session_id();
+        let sink = own_default(
+            || (),
+            || {
+                shared.running.load(Ordering::SeqCst)
+                    && shared.session.lock().audio_session_id() == session
+            },
+        )?;
         let capture = Capture::open(&sink)?;
         let (changes, receiver) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
+        let reopen = Arc::new(AtomicBool::new(false));
         let mut follow = Follow {
+            session,
+            reopen: reopen.clone(),
             shared,
             captured: sink.clone(),
             changes,
@@ -230,6 +245,8 @@ impl Output {
             changes: Some(receiver),
             stop,
             follower: Some(follower),
+            reopen,
+            lost: None,
         })
     }
 
@@ -246,10 +263,29 @@ impl Output {
                 }
             }
         }
-        if let Some(block) = self.switch() {
+        if let Some(mut block) = self.switch() {
+            self.lost = None;
+            self.reopen.store(false, Ordering::Release);
+            block.discontinuity = true;
             return Ok(Some(block));
         }
-        self.capture.read()
+        if self.lost.is_none() {
+            match self.capture.read() {
+                Ok(block) => return Ok(block),
+                Err(error) => {
+                    tracing::warn!(%error, "Waiting for the replacement audio monitor");
+                    self.lost = Some((Instant::now(), error.to_string()));
+                    self.reopen.store(true, Ordering::Release);
+                }
+            }
+        }
+        if let Some((since, error)) = &self.lost {
+            if since.elapsed() >= RELEASE_WITHIN && self.next.is_none() {
+                return Err(error.clone().into());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        Ok(None)
     }
 
     /// Switches to the next capture once it delivers sound, and gives that
@@ -297,6 +333,8 @@ impl Drop for Output {
 /// Moves the sound to the device and back, and follows the default output.
 struct Follow {
     shared: SharedControl,
+    session: Option<u32>,
+    reopen: Arc<AtomicBool>,
     /// The output the audio thread captures.
     captured: String,
     changes: mpsc::Sender<Change>,
@@ -313,6 +351,20 @@ struct Follow {
 impl Follow {
     const LOOK_EVERY: Duration = Duration::from_secs(2);
 
+    fn remember_speaker(&self) {
+        if let Some(session) = self.session {
+            if self.shared.session.lock().audio_session_id() == Some(session)
+                && !self.shared.computer_plays_too.load(Ordering::SeqCst)
+            {
+                *self.shared.linux_speaker_choice.lock() = Some(session);
+            }
+        }
+    }
+
+    fn speaker_chosen(&self) -> bool {
+        self.session.is_some() && *self.shared.linux_speaker_choice.lock() == self.session
+    }
+
     fn run(&mut self) {
         // What a run that was ended at once left behind.
         if let Ok(notes) = restore::Notes::here() {
@@ -324,10 +376,13 @@ impl Follow {
             // Who lets the PC play and then wants it silent again gets
             // another try.
             self.plays_too &= wanted;
+            if self.shared.computer_plays_too.load(Ordering::SeqCst) && self.speaker_chosen() {
+                self.shared.linux_speaker_choice.lock().take();
+            }
             // Never mute the speaker sink. Some Linux audio servers apply
             // that mute to its monitor as well. Only move sound after this
             // specific device has acknowledged it is playing audio.
-            if (wanted && !self.plays_too) != self.route.is_some() {
+            if (wanted && !self.plays_too && !self.speaker_chosen()) != self.route.is_some() {
                 if self.route.is_some() {
                     self.leave();
                 } else {
@@ -338,11 +393,33 @@ impl Follow {
                 tracing::warn!("The audio helper ended early; the PC plays too");
                 self.plays_too = true;
                 self.leave();
+            } else if self.reopen.load(Ordering::Acquire) {
+                // A new server may publish the same sink name. Always
+                // create a fresh pipeline after EOS, even for that name.
+                if let Ok(sink) = route::default_sink() {
+                    if sink == self.captured {
+                        if let Ok(monitor) = wait_for_monitor(&sink) {
+                            self.capture(&sink, monitor);
+                        }
+                    } else {
+                        self.look();
+                    }
+                }
+                looked = Instant::now();
             } else if looked.elapsed() >= Self::LOOK_EVERY {
                 looked = Instant::now();
                 self.look();
             }
             std::thread::sleep(Duration::from_millis(100));
+        }
+        // The user can choose another speaker between the last periodic
+        // check and a restart. A fresh capture of this session honors it.
+        if let Some(route) = &self.route {
+            if route::default_sink()
+                .is_ok_and(|sink| sink != route.sink && !restore::is_route_sink(&sink))
+            {
+                self.remember_speaker();
+            }
         }
         self.route = None;
     }
@@ -360,7 +437,7 @@ impl Follow {
             },
             || !self.stop.load(Ordering::SeqCst) && self.shared.sound_moves(),
         );
-        if self.stop.load(Ordering::SeqCst) || !self.shared.sound_moves() {
+        if self.stop.load(Ordering::SeqCst) || !self.shared.sound_moves() || self.speaker_chosen() {
             return;
         }
         let moved = own.and_then(|_| route::Route::start()).and_then(|route| {
@@ -398,7 +475,15 @@ impl Follow {
         if let Some(route) = &self.route {
             let next = match route::default_sink() {
                 Ok(sink) if sink == route.sink => route.original(),
-                other => other.ok(),
+                // The desktop can change its choice before the helper
+                // even finishes acknowledging activation.
+                Ok(sink) if !restore::is_route_sink(&sink) => {
+                    if route.original().is_some_and(|original| original != sink) {
+                        self.remember_speaker();
+                    }
+                    Some(sink)
+                }
+                _ => None,
             };
             if let Some(next) = next.filter(|next| *next != self.captured) {
                 match wait_for_monitor(&next) {
@@ -468,7 +553,7 @@ impl Follow {
             // was plugged in, wins. Never move it back. The helper leaves
             // the default alone once it is no longer the device's output.
             tracing::info!(output = %sink, "Another audio output was chosen; the PC plays too");
-            self.plays_too = true;
+            self.remember_speaker();
             return self.leave();
         }
         let elsewhere = route::pactl(&["-f", "json", "list", "sinks"]).and_then(|sinks| {
@@ -554,6 +639,7 @@ mod tests {
     fn device_only() -> SharedControl {
         let (shared, id) =
             crate::transport::test_session(eternal_wire::v2::control::FEATURE_WANTS_AUDIO);
+        shared.running.store(true, Ordering::SeqCst);
         *shared.device_plays.lock() = Some((id, true));
         shared.computer_plays_too.store(false, Ordering::SeqCst);
         assert!(shared.sound_moves());
@@ -604,8 +690,92 @@ mod tests {
         drop(output);
         assert_eq!(route::default_sink().unwrap(), "test_headphones");
         drop(tone);
+        // Capture can restart with no programs playing. That changes
+        // neither the viewer session nor the newly selected output.
+        let mut replacement = Output::open(shared.clone()).unwrap();
+        read_for(&mut replacement, Follow::LOOK_EVERY * 2);
+        assert_eq!(replacement.name, "test_headphones");
+        assert_eq!(route::default_sink().unwrap(), "test_headphones");
+        assert!(notes().is_empty());
+        shared.computer_plays_too.store(true, Ordering::SeqCst);
+        read_for(&mut replacement, Duration::from_millis(400));
+        shared.computer_plays_too.store(false, Ordering::SeqCst);
+        read_until(&mut replacement, "a new preference moves the sound", routed);
+        drop(replacement);
+        plays_on("test_headphones");
         set_default(SPEAKER);
         drop(headphones);
+    }
+
+    #[test]
+    #[ignore = "scripts/test-linux-media.sh provides a private sound server and host"]
+    fn a_new_speaker_survives_an_immediate_capture_restart() {
+        use route::tests::*;
+        on_test_speaker();
+        let headphones = Plugged::new("test_headphones");
+        plays_on(SPEAKER);
+        let shared = device_only();
+        let mut output = Output::open(shared.clone()).unwrap();
+        read_until(&mut output, "the sound moves to the device", routed);
+        set_default("test_headphones");
+        drop(output);
+        assert_eq!(
+            *shared.linux_speaker_choice.lock(),
+            shared.session.lock().audio_session_id()
+        );
+        let mut next = Output::open(shared.clone()).unwrap();
+        read_for(&mut next, Follow::LOOK_EVERY * 2);
+        assert_eq!(next.name, "test_headphones");
+        plays_on("test_headphones");
+        assert!(notes().is_empty());
+        drop(next);
+        set_default(SPEAKER);
+        drop(headphones);
+    }
+
+    #[test]
+    #[ignore = "scripts/test-linux-media.sh stops and starts the sound server"]
+    fn the_same_audio_session_survives_a_server_restart() {
+        use route::tests::*;
+        on_test_speaker();
+        let shared = device_only();
+        shared.computer_plays_too.store(true, Ordering::SeqCst);
+        let mut output = Output::open(shared.clone()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while output.read().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "the monitor never started");
+        }
+        stop_server();
+        let previous = output.capture.name.clone();
+        read_for(&mut output, Duration::from_millis(400));
+        let restart = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(450));
+            start_server();
+        });
+        // A second open has to wait for the server and the default.
+        let mut next = Output::open(shared).unwrap();
+        restart.join().unwrap();
+        let tone = Tone::play();
+        assert!(hears(&mut next.capture), "late default did not start");
+        drop(next);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "same-name monitor did not recover"
+            );
+            if output
+                .read()
+                .unwrap()
+                .is_some_and(|block| block.samples.iter().any(|v| v.abs() > 0.01))
+            {
+                break;
+            }
+        }
+        assert_eq!(output.capture.name, previous);
+        drop(tone);
+        drop(output);
+        plays_on(SPEAKER);
     }
 
     #[test]

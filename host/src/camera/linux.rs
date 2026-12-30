@@ -5,7 +5,7 @@
 //! PipeWire ends has no viewers at once, and is made again under its name.
 mod source;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use super::{Problem, Program, Programs, Taken, SIZES};
 use source::{Picture, Source};
@@ -20,13 +20,32 @@ const RETRY: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct Graph {
+    connection: u64,
     nodes: HashMap<u32, (String, String)>,
     links: HashMap<u32, (u32, u32)>,
 }
 
 impl Graph {
+    // The daemon can restart (and reuse every serial) while the service
+    // still remembers the previous viewer's approval.
+    fn connected() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            connection: NEXT.fetch_add(1, Ordering::Relaxed),
+            ..Self::default()
+        }
+    }
+
     fn node(&mut self, id: u32, name: &str, serial: &str) {
-        self.nodes.insert(id, (name.into(), format!("pw-{serial}")));
+        let Ok(serial) = serial.parse::<u64>() else {
+            self.nodes.remove(&id);
+            return;
+        };
+        self.nodes.insert(
+            id,
+            (name.into(), format!("pw-{}-{serial}", self.connection)),
+        );
     }
     fn link(&mut self, id: u32, output: u32, input: u32) {
         self.links.insert(id, (output, input));
@@ -39,15 +58,22 @@ impl Graph {
     fn consumers(&self, source: u32) -> Vec<Program> {
         let mut readers = Vec::new();
         for (from, to) in self.links.values() {
-            if *from == source {
-                if let Some((_, id)) = self.nodes.get(to) {
-                    readers.push(Program {
-                        id: id.clone(),
-                        name: Some("PipeWire camera viewer".into()),
-                        file: None,
-                    });
-                }
+            // One unknown reader means nobody receives live pictures.
+            // Link info can arrive before one of its end points does.
+            if *from == u32::MAX {
+                return Vec::new();
             }
+            if *from != source {
+                continue;
+            }
+            let Some((_, id)) = self.nodes.get(to) else {
+                return Vec::new();
+            };
+            readers.push(Program {
+                id: id.clone(),
+                name: Some("PipeWire camera viewer".into()),
+                file: None,
+            });
         }
         readers.sort_by(|a, b| a.id.cmp(&b.id));
         readers.dedup_by(|a, b| a.id == b.id);

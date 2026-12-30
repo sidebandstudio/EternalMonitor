@@ -1434,7 +1434,7 @@
   "Check EternalMonitor on your computer for details.": "詳細はコンピュータの EternalMonitor でご確認ください。",
   "Try again there or reconnect this device.": "コンピュータで再試行するか、このデバイスを接続し直してください。",
   "KDE kept the second screen at {width} × {height}. Choose a supported size or update Plasma for custom resolutions.": "KDE でセカンドスクリーンの解像度は {width} × {height} のままです。対応するサイズを選ぶか、Plasma を更新してカスタム解像度を使用してください。",
-  "PipeWire could not start the camera. Check that PipeWire and pw-dump are available. EternalMonitor will retry.": "PipeWire でカメラを起動できませんでした。PipeWire と pw-dump が使えることをご確認ください。EternalMonitor が再試行します。",
+  "PipeWire could not start the camera. Check that PipeWire is running. EternalMonitor will retry.": "PipeWire でカメラを起動できませんでした。PipeWire が動作していることをご確認ください。EternalMonitor が再試行します。",
   "Enable touch, mouse and keyboard in Settings to use shortcuts.": "ショートカットを使うには、設定でタッチ、マウス、キーボードをオンにしてください。",
   "Allow keyboard access on the computer, then press again.": "コンピュータでキーボードへのアクセスを許可してから、もう一度押してください。",
   "Draw in Linux apps, with pressure and tilt.": "Linux アプリで、筆圧と傾きを使って描けます。",

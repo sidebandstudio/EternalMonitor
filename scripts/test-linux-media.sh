@@ -52,6 +52,7 @@ dbus-run-session -- bash -euc '
         second_viewer_sees_nothing_until_let_in unsupported_size_is_never_claimed \
         viewer_that_comes_back_sees_nothing_from_before \
         camera_comes_back_alone_after_pipewire_removes_its_node \
+        pipewire_readers_need_individual_approval_and_stop_together \
         connected_viewer_receives_only_requested_frames --test-threads=1
 
     # Device-only sound. A speaker in PipeWire itself outlives a restart of
@@ -77,6 +78,7 @@ dbus-run-session -- bash -euc '
         a_helper_that_dies_before_the_switch_leaves_the_speaker_alone \
         no_output_is_guessed_when_the_speaker_left \
         a_speaker_picked_by_hand_or_plugged_in_stays \
+        a_new_speaker_survives_an_immediate_capture_restart \
         the_pc_plays_again_when_the_helper_dies_and_the_choice_stays \
         a_new_capture_waits_for_the_last_to_give_its_route_back
     # Each of these ends a host of its own by force, and is a next start in
@@ -103,6 +105,7 @@ dbus-run-session -- bash -euc '
         done
         wait $test
     }
+    across_restarts the_same_audio_session_survives_a_server_restart
     across_restarts helper_dies_during_a_sound_server_restart_is_given_back_in_the_same_run
     across_restarts end_during_a_sound_server_restart
     route_tests end_before_the_sound_server_restarts

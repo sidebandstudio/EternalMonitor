@@ -651,7 +651,7 @@ pub(super) mod tests {
 
     /// Asks scripts/test-linux-media.sh to stop the sound server, and waits
     /// until it has.
-    fn stop_server() {
+    pub fn stop_server() {
         std::fs::write(std::env::var_os("ETERNAL_TEST_STOP_SERVER").unwrap(), "").unwrap();
         soon_within("the sound server stops", Duration::from_secs(10), || {
             Pulse::connect().is_err()
@@ -659,7 +659,7 @@ pub(super) mod tests {
     }
 
     /// Asks scripts/test-linux-media.sh to start the sound server again.
-    fn start_server() {
+    pub fn start_server() {
         std::fs::write(std::env::var_os("ETERNAL_TEST_START_SERVER").unwrap(), "").unwrap();
     }
 

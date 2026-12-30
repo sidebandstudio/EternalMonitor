@@ -218,6 +218,10 @@ pub struct SharedControl {
     pub audio_enabled: Arc<AtomicBool>,
     /// This computer goes on playing while the device has its sound.
     pub computer_plays_too: Arc<AtomicBool>,
+    /// The desktop chose another output while this session was playing.
+    /// It stays there through a capture restart, without changing settings.
+    #[cfg(target_os = "linux")]
+    pub(crate) linux_speaker_choice: Arc<Mutex<Option<u32>>>,
     /// The session whose device said last whether it plays the sound itself,
     /// and what it said. Older apps never do.
     pub device_plays: Arc<Mutex<Option<(u32, bool)>>>,
@@ -417,6 +421,8 @@ impl SharedControl {
             audio_enabled: Arc::new(AtomicBool::new(true)),
             // Until the settings are read: nothing is silenced by default.
             computer_plays_too: Arc::new(AtomicBool::new(true)),
+            #[cfg(target_os = "linux")]
+            linux_speaker_choice: Default::default(),
             device_plays: Default::default(),
             audio_again: Default::default(),
             active_codec: Arc::new(AtomicU8::new(eternal_wire::v2::control::CODEC_H264)),

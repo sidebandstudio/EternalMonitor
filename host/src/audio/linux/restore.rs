@@ -315,9 +315,15 @@ pub(super) fn release(server: &impl Server, note: &Note) -> AudioResult<()> {
         return Err("The device's audio output may still be loading".into());
     }
     if note.moved {
+        // A server restart may publish the default after its modules. Keep
+        // the note until that choice is known. Restore only a stable default
+        // across the speaker check on this same connection.
+        let before = server
+            .default_sink()?
+            .ok_or("No default audio output yet")?;
         let there = server.has_sink(&note.original)?;
-        // Last, right before the switch, so that a choice made meanwhile stays.
         let back = match server.default_sink()?.as_deref() {
+            Some(current) if current != before => false,
             Some(current) if current == note.sink => true,
             // The output went with a restart of the server, which may still
             // keep it as the chosen default. The same choice in its place.
@@ -792,8 +798,14 @@ mod tests {
     #[test]
     fn an_output_picked_during_the_give_back_stays() {
         let server = Fake::with(OURS, &["speaker", "headphones"], &[(31, OURS)]);
-        // Picked by hand while the server is asked whether the speaker is
-        // still there: the default is read after that.
+        // A choice made just after the first snapshot is easy to miss.
+        *server.pick_after.borrow_mut() = Some(("default_sink", "headphones".into()));
+        release(&server, &note(OURS, true)).unwrap();
+        assert_eq!(*server.log.borrow(), ["unload 31"]);
+        assert_eq!(server.chosen().as_deref(), Some("headphones"));
+
+        let server = Fake::with(OURS, &["speaker", "headphones"], &[(31, OURS)]);
+        // Or as the server checks whether the speaker is still there.
         *server.pick_after.borrow_mut() = Some(("has_sink", "headphones".into()));
         release(&server, &note(OURS, true)).unwrap();
         assert_eq!(*server.log.borrow(), ["unload 31"]);
