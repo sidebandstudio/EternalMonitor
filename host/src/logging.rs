@@ -344,6 +344,16 @@ fn read_log_tail(path: &Path) -> io::Result<String> {
 pub(crate) const NAMES_HINT: &str = "Logs may contain this PC's name, the Windows user name and user folder, device names and network addresses.";
 
 pub fn session_log_text() -> Option<String> {
+    session_log(None)
+}
+
+/// Only explicit copies get the short, easy-to-share excerpt. The automatic
+/// upload filter and the reports attached to feedback are independent of it.
+pub(crate) fn copied_log_text(shared: &crate::control::SharedControl) -> Option<String> {
+    session_log(crate::capture::second_screen::windows_10_for_copy(shared))
+}
+
+fn session_log(second_screen: Option<String>) -> Option<String> {
     let dropped = OUTPUT_ERRORS
         .lock()
         .as_ref()
@@ -353,8 +363,16 @@ pub fn session_log_text() -> Option<String> {
         .lock()
         .clone()
         .unwrap_or_else(|| "none".to_string());
-    let mut report = format!("EternalMonitor support report, schema 1\n{}\nOutput queue dropped lines: {dropped}\nStorage failures: {storage_failures}, last error: {storage_error}\n{NAMES_HINT}\n\n--- Startup evidence ---\n{}\n",
-        crate::diagnostics::system_report(), STARTUP_LOG.lock().join("\n"));
+    let mut report = format!("EternalMonitor support report, schema 1\n{}\nOutput queue dropped lines: {dropped}\nStorage failures: {storage_failures}, last error: {storage_error}\n{NAMES_HINT}\n",
+        crate::diagnostics::system_report());
+    if let Some(lines) = second_screen {
+        report.push_str(&format!(
+            "\n--- Second screen on Windows 10 (latest attempt) ---\n{lines}\n"
+        ));
+    }
+    report.push_str("\n--- Startup evidence ---\n");
+    report.push_str(&STARTUP_LOG.lock().join("\n"));
+    report.push('\n');
     let path = session_log_path();
     for suffix in [".2", ".1", ""] {
         let mut name = path.as_os_str().to_owned();

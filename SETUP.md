@@ -508,8 +508,16 @@ iPad pair again.
 ## Getting help
 
 In the PC window, open **Settings**, click **Advanced**, then **Performance**, and
-click **Copy logs**. Paste the result into a [bug report on GitHub](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose)
-or an email to [hello@sideband.studio](mailto:hello@sideband.studio).
+click **Copy logs**. Review the text before sharing it. The full log can include
+device names, user folders and network addresses.
+
+If Second screen failed on **Windows 10**, copy the logs before closing the app.
+Look near the top for **Second screen on Windows 10 (latest attempt)**. If you
+see `vdd_log=pending`, wait a few seconds and copy again. Share just the two
+lines starting with `win10_start=` and `vdd_log=` in your
+[bug report](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose).
+If you need to send a full log, email [hello@sideband.studio](mailto:hello@sideband.studio).
+
 Say what you tried, what you saw, your iPad model, and whether you used Wi-Fi or
 USB. On iPad, open **Settings → Diagnostics** (with an older app on the PC,
 **Settings → Advanced → Diagnostics**), then **Export diagnostics**
