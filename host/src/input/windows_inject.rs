@@ -352,45 +352,69 @@ pub fn become_per_monitor_dpi_aware() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
 }
 
-/// Execute a resolved injection batch. `output` is the captured display the
-/// batch was mapped onto, for diagnostics.
+/// Return the prefix that landed. A Unicode character consumes two native
+/// inputs. Retrying just the suffix avoids typing it twice.
+fn send(batch: &[Injection]) -> usize {
+    if batch.is_empty() {
+        return 0;
+    }
+    let mut inputs = Vec::with_capacity(batch.len() * 2);
+    for &injection in batch {
+        push_input(&mut inputs, injection);
+    }
+    let sent = super::send_input::submit(&inputs, |rest| unsafe {
+        SendInput(rest, std::mem::size_of::<INPUT>() as i32) as usize
+    });
+    if sent == inputs.len() {
+        super::log_injections(batch);
+        return batch.len();
+    }
+    debug!(
+        sent,
+        requested = inputs.len(),
+        "SendInput injected fewer events than requested"
+    );
+    let mut remaining = sent;
+    batch
+        .iter()
+        .take_while(|event| {
+            let count = if matches!(event, Injection::Unicode(_)) {
+                2
+            } else {
+                1
+            };
+            if remaining < count {
+                return false;
+            }
+            remaining -= count;
+            true
+        })
+        .count()
+}
+
+/// Execute a resolved injection batch. Flush keyboard releases first when a
+/// session ends. A pen has its own queue and release handling.
 pub(crate) fn inject(
     injections: &[Injection],
     pen: &mut PenDevice,
     output: Option<CaptureGeometry>,
-) {
+) -> usize {
     if !probe_guard_allows(injections) {
         warn!("Input probe guard rejected an injection batch");
-        return;
+        return 0;
     }
-    let screen = virtual_screen();
-    let now = std::time::Instant::now();
-    let mut inputs: Vec<INPUT> = Vec::with_capacity(injections.len() * 2);
-    for &injection in injections {
-        let Injection::Pen(sample) = injection else {
-            push_input(&mut inputs, injection);
-            continue;
-        };
-        // Flush keyboard releases first when a session is cancelled.
-        if !inputs.is_empty() {
-            unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
-            inputs.clear();
+    let mut start = 0;
+    for (i, injection) in injections.iter().enumerate() {
+        if let Injection::Pen(sample) = injection {
+            let sent = send(&injections[start..i]);
+            if start + sent != i {
+                return start + sent;
+            }
+            pen.deliver(*sample, virtual_screen(), output, std::time::Instant::now());
+            start = i + 1;
         }
-        pen.deliver(sample, screen, output, now);
     }
-    if inputs.is_empty() {
-        return;
-    }
-    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
-    if sent == inputs.len() as u32 {
-        super::log_injections(injections);
-    } else {
-        debug!(
-            sent,
-            requested = inputs.len(),
-            "SendInput injected fewer events than requested"
-        );
-    }
+    start + send(&injections[start..])
 }
 
 pub(super) fn push_input(inputs: &mut Vec<INPUT>, injection: Injection) {

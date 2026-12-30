@@ -183,8 +183,11 @@ impl Gate {
         }
         let touch = match (event.kind, event.phase) {
             (KIND_HOVER, PHASE_MOVED | PHASE_CANCELLED) => false,
-            // Only the left button: a finger or a tip has no other.
-            (KIND_MOUSE_ABS, PHASE_BEGAN..=PHASE_CANCELLED) if event.buttons == 1 => true,
+            // The left button of a finger or a tip, or the middle one, which
+            // a squeeze of the Pencil holds.
+            (KIND_MOUSE_ABS, PHASE_BEGAN..=PHASE_CANCELLED) if matches!(event.buttons, 1 | 4) => {
+                true
+            }
             (KIND_PENCIL, PHASE_BEGAN..=PHASE_CANCELLED)
                 if event.input_ver == 1 || event.buttons & 1 != 0 =>
             {
@@ -361,7 +364,7 @@ mod tests {
                 assert_eq!(gate.pass(1, MAPPING, &other), Pass::Drop, "{kind}");
             }
         }
-        for buttons in [0, 2, 3, 4] {
+        for buttons in [0, 2, 3, 5, 6, 7] {
             let press = event(10, KIND_MOUSE_ABS, PHASE_BEGAN, buttons, 1);
             assert_eq!(gate.pass(1, MAPPING, &press), Pass::Drop, "{buttons}");
         }
@@ -371,6 +374,11 @@ mod tests {
                 let part = touch(kind, contact, id, phase);
                 assert_eq!(gate.pass(1, MAPPING, &part), Pass::Relay);
             }
+        }
+        // A squeeze holds the middle button.
+        for (id, phase) in (24..).zip(PHASE_BEGAN..=PHASE_ENDED) {
+            let part = event(id, KIND_MOUSE_ABS, phase, 4, 3);
+            assert_eq!(gate.pass(1, MAPPING, &part), Pass::Relay);
         }
         // A Pencil over the pad, then out of range.
         for (id, phase) in [(30, PHASE_MOVED), (31, PHASE_ENDED)] {
@@ -488,6 +496,38 @@ mod tests {
         assert_eq!(pass(1, touch(kind, 3, id, PHASE_BEGAN)), Pass::Relay);
         // Another session counts from the start.
         assert_eq!(pass(2, touch(kind, 3, 1, PHASE_BEGAN)), Pass::Relay);
+    }
+
+    /// The Pencil is a pen, the middle mouse button while it is squeezed, and
+    /// a pen again: whatever Wi-Fi loses of the button's end, the next stroke,
+    /// the next hover or the pad at rest lets go of it.
+    #[test]
+    fn a_squeeze_never_leaves_the_middle_button_held() {
+        let middle = |id, phase| event(id, KIND_MOUSE_ABS, phase, 4, 2);
+        let nexts = [
+            (touch(KIND_PENCIL, 3, 9, PHASE_BEGAN), Pass::AfterRelease),
+            (event(9, KIND_PENCIL, PHASE_MOVED, 0, 0), Pass::AfterRelease),
+            (resting(9), Pass::Release),
+        ];
+        for (next, after) in nexts {
+            for lost in [false, true] {
+                let mut gate = Gate::default();
+                let mut pass = |event| gate.pass(1, MAPPING, &event);
+                assert_eq!(pass(touch(KIND_PENCIL, 1, 1, PHASE_BEGAN)), Pass::Relay);
+                assert_eq!(pass(touch(KIND_PENCIL, 1, 2, PHASE_ENDED)), Pass::Relay);
+                assert_eq!(pass(middle(3, PHASE_BEGAN)), Pass::Relay);
+                assert_eq!(pass(middle(3, PHASE_BEGAN)), Pass::Drop, "its copy");
+                assert_eq!(pass(middle(4, PHASE_MOVED)), Pass::Relay);
+                if lost {
+                    assert_eq!(pass(next), after);
+                    assert_eq!(pass(middle(5, PHASE_ENDED)), Pass::Drop, "late");
+                } else {
+                    assert_eq!(pass(middle(5, PHASE_ENDED)), Pass::Relay);
+                    assert_eq!(pass(middle(5, PHASE_ENDED)), Pass::Drop, "its copy");
+                    assert!(!matches!(pass(next), Pass::Release | Pass::AfterRelease));
+                }
+            }
+        }
     }
 
     /// The iPad numbers contacts in 8 bits, also those that only move the

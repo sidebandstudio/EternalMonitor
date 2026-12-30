@@ -466,12 +466,13 @@ impl ConfigSource for SharedConfigSource<'_> {
     }
 
     fn more(&self) -> u32 {
-        // A graphics tablet has only its Pencil.
+        use eternal_wire::v2::control::{MORE_PENCIL_HOLD, MORE_TOUCH};
+        // A graphics tablet can drag with the Pencil, but has no touchscreen.
+        let mut more = MORE_PENCIL_HOLD;
         if !self.tablet_mode() && self.shared.input.touch() == crate::input::Touch::Ready {
-            eternal_wire::v2::control::MORE_TOUCH
-        } else {
-            0
+            more |= MORE_TOUCH;
         }
+        more
     }
 
     fn host_name(&self) -> String {
@@ -4075,7 +4076,11 @@ mod tests {
                 pen_available: true,
                 listen: SocketAddr::from(([127, 0, 0, 1], 0)),
             };
-            assert_eq!(config.more(), more, "tablet {tablet_mode}");
+            assert_eq!(
+                config.more(),
+                more | eternal_wire::v2::control::MORE_PENCIL_HOLD,
+                "tablet {tablet_mode}"
+            );
         }
     }
 
