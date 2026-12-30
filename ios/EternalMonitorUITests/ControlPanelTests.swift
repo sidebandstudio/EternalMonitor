@@ -441,7 +441,7 @@ final class ControlPanelTests: UITestCase {
         for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
             for (name, orientation) in [("upright", UIDeviceOrientation.portrait), ("sideways", .landscapeLeft)] {
                 rotate(orientation)
-                let app = launch("mirror", ["EM_UI_PC_SLOW": "600000"], ["-UIPreferredContentSizeCategoryName", size])
+                let app = launch("mirror", ["EM_UI_PC_HOLD_MODE": "1"], ["-UIPreferredContentSizeCategoryName", size])
                 assertTurned(app, to: orientation)
                 app.openControls()
                 app.buttons["display.mode.1"].tap()

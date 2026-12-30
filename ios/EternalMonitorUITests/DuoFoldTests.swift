@@ -306,20 +306,27 @@ final class DuoFoldTests: UITestCase {
     func testFoldingWhileThePCChangesTheMode() {
         // It doesn't finish on its own.
         fold(to: 0)
-        var app = launchPreview("mirror", ["EM_UI_PANEL": "tiles", "EM_UI_PC_SLOW": "600000"])
-        let words = app.descendants(matching: .any)["display.modeOnItsWay"].firstMatch
+        var app = launchPreview("mirror", ["EM_UI_PANEL": "tiles", "EM_UI_PC_HOLD_MODE": "1"])
+        var words: XCUIElement { app.descendants(matching: .any)["display.modeOnItsWay"].firstMatch }
+        func stillChanging(file: StaticString = #filePath, line: UInt = #line) {
+            // SwiftUI replaces the activity indicator when the panel moves.
+            let message = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier == %@ AND label == %@", "display.modeOnItsWay", "Adding your second screen"
+            )).firstMatch
+            XCTAssertTrue(message.waitForExistence(timeout: 5), "The second screen message disappeared", file: file, line: line)
+        }
         XCTAssertTrue(app.buttons["display.mode.1"].waitForExistence(timeout: 15))
         app.buttons["display.mode.1"].tap()
         XCTAssertTrue(words.waitForExistence(timeout: 5))
         for (degrees, screen) in [(180.0, Screen.inner), (0, .outer)] {
             fold(to: degrees, app: app, expecting: screen)
-            XCTAssertEqual(words.label, "Adding your second screen")
+            stillChanging()
             capture("changing-panel", on: screen, app: app)
         }
         closePanel(app)
         for (degrees, screen) in [(180.0, Screen.inner), (0, .outer)] {
             fold(to: degrees, app: app, expecting: screen)
-            XCTAssertEqual(words.label, "Adding your second screen")
+            stillChanging()
         }
         app.terminate()
 
