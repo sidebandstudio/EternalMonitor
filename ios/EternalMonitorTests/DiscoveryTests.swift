@@ -56,6 +56,26 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertEqual(NetworkScanner.ipv4Address(hostName: "192.0.2.4"), "192.0.2.4")
     }
 
+    func testDiscoveryPrefersTheLocalAdapterUsingItsRealMask() {
+        let wifi = NetworkScanner.Subnet(address: "192.168.39.5", mask: "255.255.240.0")
+        let wired = NetworkScanner.Subnet(address: "10.0.0.102", mask: "255.255.255.224")
+        let vpn = ipv4("100.64.0.36")
+        let docker = ipv4("172.17.0.1")
+        let other = ipv4("10.0.0.10")
+        func address(_ answers: [Data]) -> String? {
+            DiscoveredHost.resolved(name: "PC", port: 9876, addresses: answers, networks: [wifi, wired]).address
+        }
+        // A /20 can reach another third octet. A /27 cannot reach all
+        // addresses with the same first three octets.
+        XCTAssertEqual(address([vpn, docker, other, ipv4("192.168.40.90")]), "192.168.40.90")
+        XCTAssertEqual(address([other, vpn, ipv4("10.0.0.100")]), "10.0.0.100")
+        // Keep Bonjour's order for two equally good answers or no local match.
+        XCTAssertEqual(address([ipv4("10.0.0.117"), ipv4("192.168.40.90")]), "10.0.0.117")
+        XCTAssertEqual(address([vpn, docker]), "100.64.0.36")
+        XCTAssertEqual(address([vpn]), "100.64.0.36")
+        XCTAssertNil(address([ipv4("224.0.0.251"), ipv4("255.255.255.255"), ipv4("0.1.2.3")]))
+    }
+
     func testDifferentPortsAtOneAddressRemainAvailableDuringLookup() {
         let scanner = NetworkScanner()
         let name = MovedPC.serviceName(pcName: "Studio")
@@ -68,6 +88,135 @@ final class DiscoveryTests: XCTestCase {
         scanner.merge(DiscoveredHost(name: name, address: "192.168.1.21", port: 9899))
         XCTAssertEqual(scanner.hosts.count, 2)
         XCTAssertFalse(scanner.hosts.contains(saved))
+    }
+
+    func testAPartialBonjourAnswerNeedsBothAnIPv4AddressAndTheAdvertisedPort() async throws {
+        let name = MovedPC.serviceName(pcName: "Drawing")
+        let scanner = NetworkScanner(resolvingOnly: name)
+        scanner.networks = { [.init(address: "192.168.1.7", mask: "255.255.255.0")] }
+        scanner.retriesWhenEmpty = false
+        defer { scanner.stopScan() }
+        let pc = HeldService(name: name, hostName: "drawing.local.")
+        let browser = NetServiceBrowser()
+        scanner.netServiceBrowser(browser, didFind: pc, moreComing: false)
+        try await Task.sleep(for: .milliseconds(100))
+        pc.reportedPort = -1
+        pc.addresses = [ipv4("192.168.1.32")]
+        scanner.readPendingAddresses()
+        XCTAssertTrue(scanner.hosts.isEmpty)
+        pc.reportedPort = 53722
+        pc.addresses = [ipv6("fe80::1"), ipv4("127.0.0.1")]
+        scanner.readPendingAddresses()
+        XCTAssertTrue(scanner.hosts.isEmpty)
+        XCTAssertFalse(pc.stopped)
+        pc.addresses = [ipv4("100.64.0.50")]
+        scanner.readPendingAddresses()
+        XCTAssertTrue(scanner.hosts.isEmpty, "a VPN answered while Wi-Fi was pending")
+        XCTAssertFalse(pc.stopped)
+        pc.addresses = [ipv4("100.64.0.50"), ipv6("fe80::1"), ipv4("192.168.1.32")]
+        // No didResolveAddress callback. The SRV and A records are there.
+        scanner.readPendingAddresses()
+        XCTAssertTrue(pc.stopped)
+        let moved = MovedPC.newAddress(pcName: "Drawing", host: "192.168.1.32", port: 9876, found: scanner.claims)
+        XCTAssertEqual(moved?.host, "192.168.1.32")
+        XCTAssertEqual(moved?.port, 53722)
+
+        // The lookup only resolves Drawing, but a numbered duplicate
+        // must still make an automatic move ambiguous.
+        let duplicate = HeldService(name: name + " (2)", hostName: "other.local.")
+        scanner.netServiceBrowser(browser, didFind: duplicate, moreComing: false)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNil(duplicate.delegate)
+        XCTAssertEqual(scanner.claims.count, 2)
+        XCTAssertNil(MovedPC.newAddress(pcName: "Drawing", host: "192.168.1.32", port: 9876, found: scanner.claims))
+    }
+
+    func testSavedPCWithNoBrowseRecordNeedsAFreshReplyToCount() {
+        let name = MovedPC.serviceName(pcName: "Drawing")
+        let pc = HeldService(name: name, hostName: "drawing.local.")
+        let scanner = NetworkScanner(resolvingOnly: name)
+        scanner.networks = { [.init(address: "192.168.1.7", mask: "255.255.255.0")] }
+        scanner.serviceNamed = { requested in
+            XCTAssertEqual(requested, name)
+            return pc
+        }
+        scanner.retriesWhenEmpty = false
+        scanner.startScan()
+        defer { scanner.stopScan() }
+        // No run loop turn, so the browser cannot contribute a listing.
+        XCTAssertTrue(pc.delegate === scanner)
+        scanner.readPendingAddresses()
+        XCTAssertTrue(scanner.claims.isEmpty)
+        pc.addresses = [ipv4("192.168.1.36")]
+        pc.reportedPort = 53216
+        scanner.readPendingAddresses()
+        XCTAssertTrue(scanner.serviceNames.isEmpty)
+        XCTAssertEqual(scanner.claims, [DiscoveredHost(name: name, address: "192.168.1.36", port: 53216)])
+    }
+
+    func testServiceWithOnlyALocalHostNameCanFinishThroughTheIPv4Resolver() async throws {
+        let scanner = NetworkScanner(resolvingOnly: "Studio")
+        scanner.resolveIPv4 = { $0 == "studio.local." ? "192.168.1.42" : nil }
+        scanner.retriesWhenEmpty = false
+        defer { scanner.stopScan() }
+        let pc = HeldService(name: "Studio", hostName: "studio.local.")
+        pc.reportedPort = 55771
+        scanner.netServiceBrowser(NetServiceBrowser(), didFind: pc, moreComing: false)
+        try await Task.sleep(for: .milliseconds(100))
+        scanner.netServiceDidStop(pc)
+        let deadline = Date().addingTimeInterval(2)
+        while scanner.hosts.first?.address == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(scanner.hosts, [DiscoveredHost(name: "Studio", address: "192.168.1.42", port: 55771)])
+    }
+
+    func testCancelingASavedPCLookupStopsBrowsing() async {
+        let lookup = Task { await MovedPC.find("EternalMonitor (No such service)", seconds: 20) }
+        lookup.cancel()
+        let began = ContinuousClock.now
+        let answers = await lookup.value
+        XCTAssertTrue(answers.isEmpty)
+        XCTAssertLessThan(began.duration(to: .now), .seconds(2))
+    }
+
+    func testLiveScanListsAnIPv4AnswerWithoutWaitingForTheLastInterface() async throws {
+        let scanner = NetworkScanner()
+        scanner.searchesUntilStopped = true
+        scanner.networks = { [.init(address: "192.168.1.7", mask: "255.255.255.0")] }
+        defer { scanner.stopScan() }
+        let pc = HeldService(name: "Studio", hostName: "studio.local.")
+        pc.addresses = [ipv6("fe80::1"), ipv4("192.168.1.42")]
+        pc.reportedPort = 9877
+        scanner.netServiceBrowser(NetServiceBrowser(), didFind: pc, moreComing: false)
+        let deadline = Date().addingTimeInterval(2)
+        while scanner.hosts.isEmpty && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(scanner.hosts.first?.address, "192.168.1.42")
+        XCTAssertEqual(scanner.hosts.first?.port, 9877)
+        XCTAssertTrue(pc.stopped)
+        // A later callback from the finished lookup cannot move the entry.
+        pc.addresses = [ipv4("192.168.1.43")]
+        scanner.netServiceDidResolveAddress(pc)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(scanner.hosts.map(\.address), ["192.168.1.42"])
+    }
+
+    func testEndingAResolveUsesItsPendingAddressUnlessAccessWasDenied() async throws {
+        let scanner = NetworkScanner(resolvingOnly: "Studio")
+        scanner.retriesWhenEmpty = false
+        defer { scanner.stopScan() }
+        let browser = NetServiceBrowser()
+        for denied in [true, false] {
+            let pc = HeldService(name: "Studio", hostName: "studio.local.")
+            scanner.netServiceBrowser(browser, didFind: pc, moreComing: false)
+            try await Task.sleep(for: .milliseconds(100))
+            pc.addresses = [ipv4("192.168.1.52")]
+            if denied {
+                scanner.netService(pc, didNotResolve: [NetService.errorCode: -65570])
+            } else {
+                scanner.netServiceDidStop(pc)
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(scanner.hosts.first?.address, denied ? nil : "192.168.1.52")
+        }
     }
 
     func testAPCStillBeingFoundNeverReplacesOneWithAnAddress() {
@@ -281,7 +430,10 @@ private final class HeldService: NetService, @unchecked Sendable {
         set { heldAddresses = newValue }
     }
     override var hostName: String? { heldHostName }
-    override var port: Int { 9876 }
+    var reportedPort = 9876
+    override var port: Int { reportedPort }
+    override func startMonitoring() {}
+    override func stopMonitoring() {}
     override func resolve(withTimeout timeout: TimeInterval) {}
     override func stop() { stopped = true }
 }

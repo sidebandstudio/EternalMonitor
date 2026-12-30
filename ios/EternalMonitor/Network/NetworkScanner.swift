@@ -51,11 +51,12 @@ struct DiscoveredHost: Identifiable, Equatable {
         kind = Computer.Kind(platform: entries["platform"])
     }
 
-    /// The service as far as it has resolved: its first usable IPv4 address, or a
-    /// PC still being found when only IPv6 (or nothing usable) came back.
-    static func resolved(name: String, port: Int, addresses: [Data], txt: Data? = nil) -> DiscoveredHost {
+    /// Prefer the address on the iPad's network when Bonjour also
+    /// advertises a VPN, a virtual adapter or another physical network.
+    static func resolved(name: String, port: Int, addresses: [Data], txt: Data? = nil,
+                         networks: [NetworkScanner.Subnet]? = nil) -> DiscoveredHost {
         let port = port > 0 ? UInt16(clamping: port) : 9876
-        let ipv4 = addresses.lazy.compactMap { NetworkScanner.pcAddress(from: $0) }.first
+        let ipv4 = NetworkScanner.preferredAddress(addresses.compactMap(NetworkScanner.pcAddress), on: networks)
         var host = DiscoveredHost(name: name, address: ipv4, port: port, finding: ipv4 == nil)
         host.read(txt: txt)
         return host
@@ -88,6 +89,14 @@ final class NetworkScanner: NSObject, ObservableObject {
         }
     }
 
+    // A saved-PC check still needs every service name to spot duplicates,
+    // but only needs an address for the PC that stopped answering.
+    private let resolvingOnly: String?
+    private static let serviceType = "_eternaldisplay._udp."
+    var serviceNamed: (String) -> NetService = {
+        NetService(domain: "local.", type: NetworkScanner.serviceType, name: $0)
+    }
+    var networks: () -> [Subnet] = { NetworkScanner.localNetworks() }
     private let browser = NetServiceBrowser()
     private var resolvingServices: [String: NetService] = [:]
     /// Services that have their address, watched for a new name.
@@ -115,7 +124,8 @@ final class NetworkScanner: NSObject, ObservableObject {
 
     private let computers: ComputerNames
 
-    init(computers: ComputerNames? = nil) {
+    init(computers: ComputerNames? = nil, resolvingOnly: String? = nil) {
+        self.resolvingOnly = resolvingOnly
         self.computers = computers ?? .shared
         super.init()
         browser.delegate = self
@@ -148,7 +158,14 @@ final class NetworkScanner: NSObject, ObservableObject {
             return
         }
         #endif
-        browser.searchForServices(ofType: "_eternaldisplay._udp.", inDomain: "local.")
+        browser.searchForServices(ofType: Self.serviceType, inDomain: "local.")
+        if let name = resolvingOnly {
+            // The old host's goodbye can remove the browse (PTR) record
+            // even while the new host answers for its service and address.
+            // Keep browsing for duplicates. Only an answer, never the fact
+            // we asked, counts as a listing.
+            resolve(serviceNamed(name))
+        }
         if searchesUntilStopped {
             // Nothing yet: say so, and keep looking.
             scanTask = Task { @MainActor in
@@ -211,20 +228,30 @@ final class NetworkScanner: NSObject, ObservableObject {
 }
 
 extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
+    private func resolve(_ service: NetService) {
+        let key = Self.serviceKey(service)
+        guard resolvingServices[key] == nil else { return }
+        stopWatching(key)
+        service.delegate = self
+        resolvingServices[key] = service
+        service.resolve(withTimeout: 4)
+    }
+
     nonisolated func netServiceBrowser(
         _ browser: NetServiceBrowser,
         didFind service: NetService,
         moreComing: Bool
     ) {
         Task { @MainActor in
-            let key = Self.serviceKey(service)
             serviceNames.insert(service.name)
-            stopWatching(key)
-            guard resolvingServices[key] == nil else { return }
-
-            service.delegate = self
-            resolvingServices[key] = service
-            service.resolve(withTimeout: 4)
+            guard resolvingOnly == nil || resolvingOnly == service.name else { return }
+            resolve(service)
+            // A saved-PC check reads pending answers as it waits. For the
+            // normal list, check once before the delegate's full answer.
+            if resolvingOnly == nil {
+                try? await Task.sleep(for: .milliseconds(350))
+                readAddress(service, .partial)
+            }
         }
     }
 
@@ -244,6 +271,11 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
             ipv4Lookups.removeValue(forKey: service.name)
             serviceNames.remove(service.name)
             hosts.removeAll { $0.name == service.name }
+            if isScanning && resolvingOnly == service.name {
+                // A goodbye can also arrive during a saved-PC check.
+                // Discard the old reply and ask the current owner afresh.
+                resolve(serviceNamed(service.name))
+            }
 
             if !moreComing && hosts.isEmpty { foundNone = true }
         }
@@ -262,27 +294,49 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
     }
 
     nonisolated func netServiceDidResolveAddress(_ sender: NetService) {
-        Task { @MainActor in
-            let key = Self.serviceKey(sender)
-            guard isCurrent(sender), sender.addresses?.isEmpty == false else { return }
-            let host = DiscoveredHost.resolved(name: sender.name, port: sender.port, addresses: sender.addresses ?? [],
-                                               txt: sender.txtRecordData())
-            // discovery diagnostic — surface every resolved host so we
-            // can tell whether mDNS is finding the right machine.
-            print("[mDNS] Found: \(host.name) at \(host.address ?? "no IPv4 yet"):\(host.port)")
-            if let version = host.version {
-                PCVersions.record(version, name: host.name, address: host.address)
-            }
-            merge(host)
-            if host.address != nil {
-                resolvingServices.removeValue(forKey: key)
-                sender.stop()
-                if searchesUntilStopped { watch(sender, key) }
-            } else if let hostName = sender.hostName {
-                // No usable IPv4 yet. Keep the resolve running for more answers,
-                // and ask for the name's IPv4 address directly as well.
-                lookUpIPv4(hostName: hostName, service: host)
-            }
+        Task { @MainActor in readAddress(sender, .resolved) }
+    }
+
+    /// On a computer with several adapters NetService can already have
+    /// the port and IPv4 records while it waits for more answers. The
+    /// delegate callback can arrive after the search deadline.
+    func readPendingAddresses() {
+        for service in Array(resolvingServices.values) {
+            readAddress(service, .partial)
+        }
+    }
+
+    private enum Answer { case partial, resolved, ending }
+
+    private func readAddress(_ service: NetService, _ answer: Answer) {
+        // Never guess the port of a service whose SRV record is pending.
+        guard isCurrent(service), (1...65535).contains(service.port) else { return }
+        let addresses = service.addresses ?? []
+        let subnets = networks()
+        let host = DiscoveredHost.resolved(name: service.name, port: service.port, addresses: addresses,
+                                           txt: service.txtRecordData(), networks: subnets)
+        if answer == .partial {
+            // An early VPN or container address can arrive before Wi-Fi.
+            // Leave the resolve running for the LAN address. A full reply
+            // or timeout can still list a host on another network.
+            guard let ip = host.address, subnets.isEmpty || subnets.contains(where: { $0.contains(ip) }) else { return }
+        } else if addresses.isEmpty {
+            guard let name = service.hostName, name.lowercased().hasSuffix(".local.") else { return }
+        }
+        print("[mDNS] Found: \(host.name) at \(host.address ?? "no IPv4 yet"):\(host.port)")
+        if let version = host.version {
+            PCVersions.record(version, name: host.name, address: host.address)
+        }
+        merge(host)
+        if host.address != nil {
+            let key = Self.serviceKey(service)
+            resolvingServices.removeValue(forKey: key)
+            service.stop()
+            if searchesUntilStopped { watch(service, key) }
+        } else if let hostName = service.hostName {
+            // No usable IPv4 yet. Keep the resolve running for more answers,
+            // and ask for the name's IPv4 address directly as well.
+            lookUpIPv4(hostName: hostName, service: host)
         }
     }
 
@@ -334,10 +388,9 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
         }
         hosts.append(host)
         remember(host)
-        // Resolve the local subnet ONCE per sort — the old comparator called
-        // getifaddrs() for every comparison, a syscall storm on the MainActor.
-        let subnet = Self.primaryIPv4Subnet()
-        hosts.sort { Self.hostQualityCompare($0, $1, ourSubnet: subnet) }
+        // Read the interface list once, outside the sort comparator.
+        let subnets = networks()
+        hosts.sort { Self.hostQualityCompare($0, $1, networks: subnets) }
         foundNone = false
     }
 
@@ -370,12 +423,13 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
         var result: UnsafeMutablePointer<addrinfo>?
         guard getaddrinfo(hostName, nil, &hints, &result) == 0, let first = result else { return nil }
         defer { freeaddrinfo(first) }
+        var addresses: [String] = []
         for entry in sequence(first: first, next: { $0.pointee.ai_next }) {
             guard let address = entry.pointee.ai_addr else { continue }
             let data = Data(bytes: address, count: Int(entry.pointee.ai_addrlen))
-            if let ip = pcAddress(from: data) { return ip }
+            if let ip = pcAddress(from: data) { addresses.append(ip) }
         }
-        return nil
+        return preferredAddress(addresses)
     }
 
     /// Bonjour can return a PC's loopback record before its LAN address.
@@ -383,79 +437,59 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
     /// it is the only answer, just as we do for an IPv6-only result.
     nonisolated static func pcAddress(from data: Data) -> String? {
         guard let ip = ipAddress(from: data, family: AF_INET),
-              !ip.hasPrefix("127."), ip != "0.0.0.0" else { return nil }
+              let first = ip.split(separator: ".").first.flatMap({ UInt8($0) }),
+              (1...223).contains(first), first != 127 else { return nil }
         return ip
     }
 
-    /// Prefer IPv4 over IPv6, then prefer same-subnet over different-subnet, then alpha by name.
-    private static func hostQualityCompare(
-        _ a: DiscoveredHost, _ b: DiscoveredHost, ourSubnet: String?
-    ) -> Bool {
-        let aV4 = a.address != nil
-        let bV4 = b.address != nil
-        if aV4 != bV4 {
-            return aV4 // PCs with an address first
+    /// Only a preference among addresses from the same advertisement.
+    /// Reconnecting to a moved PC still checks its actual route and proof.
+    struct Subnet {
+        let address: String
+        let mask: String
+
+        func contains(_ ip: String) -> Bool {
+            MovedPC.sharesSubnet(ip, address: address, mask: mask) == true
         }
-        if let prefix = ourSubnet {
-            let aSame = a.address?.hasPrefix(prefix) == true
-            let bSame = b.address?.hasPrefix(prefix) == true
-            if aSame != bSame {
-                return aSame
-            }
-        }
+    }
+
+    nonisolated static func preferredAddress(_ addresses: [String], on networks: [Subnet]? = nil) -> String? {
+        guard addresses.count > 1 else { return addresses.first }
+        let local = networks ?? localNetworks()
+        return addresses.first { ip in local.contains { $0.contains(ip) } } ?? addresses.first
+    }
+
+    private static func hostQualityCompare(_ a: DiscoveredHost, _ b: DiscoveredHost, networks: [Subnet]) -> Bool {
+        if (a.address == nil) != (b.address == nil) { return a.address != nil }
+        let aSame = a.address.map { ip in networks.contains { $0.contains(ip) } } ?? false
+        let bSame = b.address.map { ip in networks.contains { $0.contains(ip) } } ?? false
+        if aSame != bSame { return aSame }
         return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
     }
 
-    /// Best-effort: return the first three octets ("192.168.1.") of the iPad's primary
-    /// non-loopback IPv4 interface, so we can prefer same-subnet hosts when sorting.
-    /// Returns nil on failure.
-    private static func primaryIPv4Subnet() -> String? {
-        var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
-        defer { freeifaddrs(ifaddr) }
-
-        var ptr: UnsafeMutablePointer<ifaddrs>? = first
-        while let cur = ptr {
-            let flags = Int32(cur.pointee.ifa_flags)
-            let family = cur.pointee.ifa_addr.pointee.sa_family
-            if (flags & IFF_UP) != 0 && (flags & IFF_LOOPBACK) == 0 && family == AF_INET {
-                var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                let result = getnameinfo(
-                    cur.pointee.ifa_addr,
-                    socklen_t(cur.pointee.ifa_addr.pointee.sa_len),
-                    &hostname,
-                    socklen_t(hostname.count),
-                    nil,
-                    socklen_t(0),
-                    NI_NUMERICHOST
-                )
-                if result == 0 {
-                    let ip = String(cString: hostname)
-                    let parts = ip.split(separator: ".")
-                    if parts.count == 4 {
-                        return "\(parts[0]).\(parts[1]).\(parts[2])."
-                    }
-                }
-            }
-            ptr = cur.pointee.ifa_next
+    nonisolated private static func localNetworks() -> [Subnet] {
+        MovedPC.ipv4Interfaces().compactMap { item in
+            // Wi-Fi and Ethernet devices on iOS use en*. Do not give a
+            // tunnel's subnet priority over the physical LAN.
+            guard item.active, item.name.hasPrefix("en") else { return nil }
+            return Subnet(address: item.address, mask: item.mask)
         }
-        return nil
     }
 
     nonisolated func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
-        Task { @MainActor in
-            guard isCurrent(sender) else { return }
-            resolvingServices.removeValue(forKey: Self.serviceKey(sender))
-            resolveEnded(name: sender.name)
-        }
+        let denied = SearchProblem(errorDict: errorDict) == .localNetworkOff
+        Task { @MainActor in finishResolving(sender, usePending: !denied) }
     }
 
     nonisolated func netServiceDidStop(_ sender: NetService) {
-        Task { @MainActor in
-            guard isCurrent(sender) else { return }
-            resolvingServices.removeValue(forKey: Self.serviceKey(sender))
-            resolveEnded(name: sender.name)
-        }
+        Task { @MainActor in finishResolving(sender, usePending: true) }
+    }
+
+    private func finishResolving(_ service: NetService, usePending: Bool) {
+        if usePending { readAddress(service, .ending) }
+        guard isCurrent(service) else { return }
+        resolvingServices.removeValue(forKey: Self.serviceKey(service))
+        resolveEnded(name: service.name)
     }
 
     /// The resolve timed out or stopped. A PC that never gave an IPv4

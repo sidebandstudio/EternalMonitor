@@ -23,6 +23,8 @@ pub(crate) const SERVICE_TYPE: &str = "_eternaldisplay._udp.local.";
 const INSTANCE_NAME: &str = "EternalMonitor";
 #[cfg(not(target_os = "macos"))]
 const RE_ADVERT_INTERVAL: Duration = Duration::from_secs(60);
+#[cfg(target_os = "linux")]
+const AFTER_HANDOFF: Duration = Duration::from_secs(6);
 /// A re-advertisement with the addresses of the last logged one is logged
 /// once in this long, with how many there were. Every minute, it was one of
 /// the most common lines in the uploads.
@@ -155,9 +157,22 @@ pub fn advertise_service(
     #[cfg(not(target_os = "linux"))]
     let _ = full_name;
     let mut log = ReAdvertLog::default();
+    // A previous instance's delayed goodbye can evict just the browse
+    // record after the new address is already resolving. Announce again
+    // once the transition has settled, then return to the minute cadence.
+    #[cfg(target_os = "linux")]
+    let mut settle_at = Some(Instant::now() + AFTER_HANDOFF);
     thread::spawn(move || loop {
-        if computer.wait_for_change(&mut names_seen, RE_ADVERT_INTERVAL) {
+        let interval = RE_ADVERT_INTERVAL;
+        #[cfg(target_os = "linux")]
+        let interval =
+            settle_at.map_or(interval, |at| at.saturating_duration_since(Instant::now()));
+        if computer.wait_for_change(&mut names_seen, interval) {
             info!("Refreshing mDNS announcement");
+        }
+        #[cfg(target_os = "linux")]
+        if settle_at.is_some_and(|at| Instant::now() >= at) {
+            settle_at = None;
         }
         let Some(info) = build_service_info(
             port,
@@ -173,6 +188,7 @@ pub fn advertise_service(
         let info = {
             let bound = computer.bound();
             if bound != last_bind {
+                settle_at = Some(Instant::now() + AFTER_HANDOFF);
                 // Retire stale answers only when the binding changes.
                 PIPELINE_STATS.lock().mdns_active = false;
                 let _ = mdns_clone.unregister(&full_name);
