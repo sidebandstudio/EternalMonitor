@@ -29,7 +29,7 @@ struct PencilGestureSettings: View {
             row(.doubleTap, L("Double-tap"), $doubleTap)
             SettingsLine()
             if deck.isConnected, let places = deck.deck.pencil {
-                NavigationLink { QuickMenuPage(deck: deck, done: done) } label: {
+                NavigationLink { QuickMenuPage(deck: deck, instructions: menuInstructions, done: done) } label: {
                     SettingsAction(title: L("Quick menu"), detail: places.map(\.name).joined(separator: ", "))
                 }
                 .buttonStyle(RowButtonStyle())
@@ -41,6 +41,20 @@ struct PencilGestureSettings: View {
         }
         .onAppear(perform: read)
         .onChange(of: phase) { read() }
+    }
+
+    /// Prefer a gesture that can actually open the menu on this iPad.
+    private var menuInstructions: String {
+        let gestures = PencilGesture.allCases.filter {
+            PencilGesture.here.contains($0) && ($0 == .squeeze ? squeeze : doubleTap) == .menu
+        }
+        if let gesture = gestures.first(where: { system[$0] != .ignore && system[$0]?.runsShortcut != true }) {
+            return gesture == .squeeze
+                ? L("Squeeze, move to an action and let go. Or squeeze once, then tap one.")
+                : L("Double-tap the Pencil, then tap an action.")
+        }
+        if let gesture = gestures.first { return detail(gesture, .menu) }
+        return L("Go back to Apple Pencil and choose Quick menu for a gesture.")
     }
 
     /// Why the menu can't be changed now.
@@ -113,6 +127,7 @@ private enum PencilSystem {
 /// on an action chooses another, and a drag moves it.
 struct QuickMenuPage: View {
     @ObservedObject var deck: DeckModel
+    let instructions: String
     let done: () -> Void
     @ObservedObject private var language = LanguageStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -120,6 +135,7 @@ struct QuickMenuPage: View {
     @State private var width: CGFloat = 0
     @State private var choosing: Choosing?
     @State private var drag: Drag?
+    @GestureState private var dragging = false
 
     enum Choosing: Hashable { case new, place(UInt32) }
 
@@ -135,9 +151,7 @@ struct QuickMenuPage: View {
     /// In the order they would have now.
     private var shown: [Deck.Button] {
         var shown = places
-        if let drag, let from = shown.firstIndex(where: { $0.id == drag.id }) {
-            shown.insert(shown.remove(at: from), at: min(drag.to, shown.count - 1))
-        }
+        if let drag { shown.movePlace(drag.id, to: drag.to) }
         return shown
     }
 
@@ -150,9 +164,7 @@ struct QuickMenuPage: View {
 
     var body: some View {
         SettingsPage(title: L("Quick menu"), done: done) {
-            SettingsNote(text: PencilGesture.here.contains(.squeeze)
-                ? L("Squeeze, move to an action and let go. Or squeeze once, then tap one.")
-                : L("Double-tap the Pencil, then tap an action."))
+            SettingsNote(text: instructions)
             ring
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
@@ -181,6 +193,11 @@ struct QuickMenuPage: View {
             Haptics.play(.failed)
             AccessibilityNotification.Announcement(failure).post()
         }
+        // A system cancellation resets GestureState without calling onEnded.
+        // Only a successful drop may change the computer's menu.
+        .onChange(of: dragging) { if !dragging { drag = nil } }
+        .onChange(of: deck.isConnected) { drag = nil }
+        .onDisappear { drag = nil }
         // Someone else changed it meanwhile.
         .onChange(of: places.map(\.id)) { drag = nil }
     }
@@ -202,10 +219,11 @@ struct QuickMenuPage: View {
         return ZStack {
             QuickMenuWayOut().position(x: -shape.bounds.minX, y: -shape.bounds.minY)
             ForEach(Array(shown.enumerated()), id: \.element.id) { at, place in
-                let isHeld = drag?.id == place.id
+                let heldAt = drag.flatMap { $0.id == place.id ? $0.at : nil }
+                let isHeld = heldAt != nil
                 key(.init(place, named: names[at], pictures: deck.pictures), named: place.name, at, shape)
                     .scaleEffect(isHeld && !reduceMotion ? 1.06 : 1)
-                    .position(isHeld ? drag!.at : middle(at, shape))
+                    .position(heldAt ?? middle(at, shape))
                     .zIndex(isHeld ? 1 : 0)
                     // The one in hand follows the finger.
                     .animation(isHeld ? nil : Motion.slide, value: at)
@@ -231,8 +249,9 @@ struct QuickMenuPage: View {
         }
         .buttonStyle(KeyStyle(fill: .clear, radius: 18 * shape.scale, moment: .key))
         .highPriorityGesture(DragGesture(minimumDistance: 8, coordinateSpace: .named("quickMenu"))
+            .updating($dragging) { _, dragging, _ in dragging = true }
             .onChanged { moved(place.id, at, to: $0.location, shape) }
-            .onEnded { _ in drop() })
+            .onEnded { _ in drop(place.id) })
         .accessibilityLabel(name)
         .accessibilityHint(L("Tap an action to change it, or drag it to another place."))
         .accessibilityActions {
@@ -254,10 +273,10 @@ struct QuickMenuPage: View {
         drag = next
     }
 
-    private func drop() {
-        guard let drag else { return }
+    private func drop(_ id: UInt32) {
+        guard let drag, drag.id == id else { return }
         self.drag = nil
-        guard drag.to != drag.from else { return }
+        guard deck.isConnected, drag.to != drag.from else { return }
         Haptics.play(.drop)
         move(drag.id, drag.to)
     }

@@ -286,3 +286,15 @@ private extension DeckSaid.Change {
         }
     }
 }
+
+extension Array where Element == Deck.Button {
+    /// The drag preview and the local result of a drop use the same order.
+    /// The last slot is at the end of the remaining places.
+    @discardableResult
+    mutating func movePlace(_ id: UInt32, to index: Int) -> Bool {
+        guard let from = firstIndex(where: { $0.id == id }) else { return false }
+        let place = remove(at: from)
+        insert(place, at: Swift.min(count, Swift.max(0, index)))
+        return true
+    }
+}

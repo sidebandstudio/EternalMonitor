@@ -51851,6 +51851,77 @@
         }
       }
     },
+    "Go back to Apple Pencil and choose Quick menu for a gesture." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ارجع إلى إعدادات Apple Pencil واختر «القائمة السريعة» لإحدى الإيماءات."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gehe zurück zu „Apple Pencil“ und wähle für eine Geste „Schnellmenü“ aus."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Go back to Apple Pencil and choose Quick menu for a gesture."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuelve a Apple Pencil y elige Menú rápido para uno de los gestos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revenez à Apple Pencil et choisissez « Menu rapide » pour un geste."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil की सेटिंग में वापस जाएँ और किसी जेस्चर के लिए क्विक मेन्यू चुनें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「Apple Pencil」に戻り、ジェスチャの動作に「クイックメニュー」を選んでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil 설정으로 돌아가 제스처 중 하나에 ‘빠른 메뉴’를 지정하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volte a Apple Pencil e escolha Menu rápido para um dos gestos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вернитесь в раздел Apple Pencil и выберите «Быстрое меню» для одного из жестов."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回「Apple Pencil」，为一个手势选择「快捷菜单」。"
+          }
+        }
+      }
+    },
     "Quick menu" : {
       "extractionState" : "manual",
       "localizations" : {

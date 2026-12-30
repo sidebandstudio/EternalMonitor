@@ -14,6 +14,11 @@ final class UITestProbe: ObservableObject {
 
     func tabletPressed() { tabletPresses += 1 }
 
+    /// Record at the end of a scripted stroke, even if XCTest only sees
+    /// the screen after the next one.
+    @Published private(set) var pencilCheckpoints: [Int] = []
+    func pencilCheckpoint() { pencilCheckpoints.append(tabletPresses) }
+
     /// Something was typed or touched for the PC.
     func sentInput() {
         // A view update can synchronously end a hovering or held Pencil.
@@ -43,7 +48,7 @@ final class UITestProbe: ObservableObject {
                     .frame(width: 1, height: 1)
                     .accessibilityElement()
                     .accessibilityIdentifier("debug.probe")
-                    .accessibilityValue("signalLosses=\(probe.signalLosses) connects=\(probe.connects) reconnects=\(probe.reconnects) tabletPresses=\(probe.tabletPresses) inputs=\(probe.inputs) menu=\(probe.ranFromMenu.joined(separator: ","))")
+                    .accessibilityValue("signalLosses=\(probe.signalLosses) connects=\(probe.connects) reconnects=\(probe.reconnects) tabletPresses=\(probe.tabletPresses) inputs=\(probe.inputs) checkpoints=\(probe.pencilCheckpoints.map(String.init).joined(separator: ",")) menu=\(probe.ranFromMenu.joined(separator: ","))")
                     .allowsHitTesting(false)
             }
         }

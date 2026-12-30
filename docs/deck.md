@@ -32,7 +32,7 @@ and the device say that the change is gone after a restart.
 ```json
 {
   "version": 1,
-  "next": 7,
+  "next": 12,
   "pages": [
     { "id": 1, "buttons": [
       { "id": 2, "do": { "by": "sound", "what": "volume" } },
@@ -61,7 +61,8 @@ the pages in `deck.json`, clockwise from the top:
 "pencil": { "places": [
   { "id": 8, "do": { "by": "pencil", "what": "brush" } },
   { "id": 9, "do": { "by": "pencil", "what": "key", "with": { "mods": [], "key": "P" } } },
-  { "id": 10, "do": { "by": "keys", "what": "save" } }
+  { "id": 10, "do": { "by": "keys", "what": "save" } },
+  { "id": 11, "do": { "by": "pencil", "what": "eraser" } }
 ] }
 ```
 

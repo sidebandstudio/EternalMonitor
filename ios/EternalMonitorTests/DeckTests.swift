@@ -154,6 +154,19 @@ final class DeckTests: XCTestCase {
         XCTAssertEqual(said, [false, true, false].map { String(decoding: DeckSaid.look($0).data, as: UTF8.self) })
     }
 
+    func testAQuickMenuActionCanMoveAllTheWayToEitherEnd() {
+        let places = (1...6).map { Deck.Button(id: UInt32($0), name: "\($0)", symbol: "brush") }
+        var shown = places
+        XCTAssertTrue(shown.movePlace(1, to: 5))
+        XCTAssertEqual(shown.map(\.id), [2, 3, 4, 5, 6, 1])
+        XCTAssertTrue(shown.movePlace(1, to: 0))
+        XCTAssertEqual(shown, places)
+        XCTAssertTrue(shown.movePlace(3, to: 7))
+        XCTAssertEqual(shown.map(\.id), [1, 2, 4, 5, 6, 3])
+        XCTAssertFalse(shown.movePlace(99, to: 0))
+        XCTAssertEqual(shown.map(\.id), [1, 2, 4, 5, 6, 3])
+    }
+
     func testThePencilsMenuIsChangedHere() {
         let model = model()
         model.hear(Data(#"{"pages":{"computer":"PC","pages":[],"undo":false,"pencil":{"places":[{"id":7,"name":"A"},{"id":8,"name":"B"},{"id":9,"name":"C"}]}}}"#.utf8))

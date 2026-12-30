@@ -239,8 +239,10 @@ With **Move without clicking** on, the Pencil only moves the pointer.
 - **Hold Space**, **Hold Ctrl** and **Hold Shift** hold that key while the Pencil
   goes on drawing. On a Mac, Ctrl is Command. They don't work in **Graphics tablet**.
 
-A squeeze that begins during a stroke is ignored. To let it count, turn on
-**Squeeze during a stroke** there. The middle button then ends the stroke.
+By default, squeezing during a stroke does nothing. For a hold, you can turn on
+**Squeeze during a stroke**. The middle button then ends the stroke and starts
+panning. A held key lets you keep drawing. For the quick menu or a single
+action, lift the tip before squeezing.
 
 The first six press **Ctrl+Z**, **Ctrl+Shift+Z**, **B**, **E**, **[** and **]**. If
 your drawing program has other keys, choose **Shortcut of your own** and type its

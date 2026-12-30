@@ -25,7 +25,10 @@ final class QuickMenuUITests: UITestCase {
 
     private func says(_ app: XCUIApplication, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
         let probe = app.descendants(matching: .any)["debug.probe"]
-        let holds = NSPredicate { _, _ in (probe.value as? String ?? "").contains(what) }
+        let holds = NSPredicate { _, _ in
+            guard let value = probe.value as? String else { return false }
+            return value.split(separator: " ").contains(Substring(what))
+        }
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: holds, object: nil)], timeout: 10), .completed,
                        "\(what) not in \(probe.value ?? "nothing")", file: file, line: line)
     }
@@ -35,12 +38,12 @@ final class QuickMenuUITests: UITestCase {
         let undo = app.buttons["quickMenu.5"]
         XCTAssertTrue(undo.waitForExistence(timeout: 15))
         undo.tap()
-        says(app, "menu=undo")
         XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
-        says(app, "tabletPresses=0 ")
+        says(app, "menu=undo")
+        says(app, "tabletPresses=0")
         // From now on the pad is the computer's again.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        says(app, "tabletPresses=1 ")
+        says(app, "tabletPresses=1")
         says(app, "menu=undo")
     }
 
@@ -50,18 +53,19 @@ final class QuickMenuUITests: UITestCase {
         XCTAssertTrue(undo.waitForExistence(timeout: 15))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
-        // The end of the line: nothing may follow it.
-        XCTAssertTrue(app.descendants(matching: .any)["debug.probe"].exists)
-        says(app, "tabletPresses=0 ")
+        says(app, "menu=")
+        says(app, "tabletPresses=0")
     }
 
     /// Squeeze, flick, let go. Then a stroke during a squeeze, which draws
     /// nothing, and one after it, which does.
     func testAFlickChoosesAndAStrokeDuringASqueezeDrawsNothing() throws {
         let app = launch("over 0.5 0.5; squeeze; go-by 0 72 100; let-go; wait 500; "
-                         + "squeeze; line 0.5 0.5 0.6 0.5 200; let-go; wait 300; squeeze; cancel; line 0.3 0.7 0.4 0.7 200")
+                         + "squeeze; line 0.5 0.5 0.6 0.5 200; let-go; checkpoint; wait 300; "
+                         + "squeeze; cancel; line 0.3 0.7 0.4 0.7 200; checkpoint")
+        says(app, "checkpoints=0,1")
         says(app, "menu=eraser")
-        says(app, "tabletPresses=1 ")
+        says(app, "tabletPresses=1")
     }
 
     /// The same over the computer's picture. What the finger chooses with is
@@ -87,7 +91,7 @@ final class QuickMenuUITests: UITestCase {
         let app = launch("over 0.5 0.5; double; wait 300; tap-by 0 -96; wait 300; squeeze; let-go",
                          ["-pencil.doubleTap", "menu", "-pencil.squeeze", "undo"])
         says(app, "menu=brush,one:undo")
-        says(app, "tabletPresses=0 ")
+        says(app, "tabletPresses=0")
         XCTAssertFalse(app.buttons["quickMenu.0"].exists)
     }
 
@@ -96,7 +100,7 @@ final class QuickMenuUITests: UITestCase {
         let app = launch("over 0.5 0.5; squeeze; go 0.6 0.6 200; let-go",
                          ["-tablet.tool", "pencil", "-pencil.squeeze", "hold_middle"],
                          ["EM_UI_PENCIL_HOLD": "1", "EM_FRESH_INSTALL": "1"])
-        says(app, "tabletPresses=1 ")
+        says(app, "tabletPresses=1")
         XCTAssertFalse(app.buttons["quickMenu.0"].exists)
         openPencilSettings(app)
         let during = app.switches["settings.squeeze.midStroke"]
@@ -155,6 +159,23 @@ final class QuickMenuUITests: UITestCase {
         pencil.tap()
     }
 
+    func testTheEditorExplainsOnlyHowTheMenuIsAssigned() throws {
+        if #unavailable(iOS 17.5) { throw XCTSkip("A Pencil squeeze needs iPadOS 17.5.") }
+        for (tap, instruction) in [
+            ("menu", "Double-tap the Pencil, then tap an action."),
+            ("nothing", "Go back to Apple Pencil and choose Quick menu for a gesture."),
+        ] {
+            let app = launch("over 0.5 0.5", ["-pencil.squeeze", "hold_middle", "-pencil.doubleTap", tap],
+                             ["EM_UI_PENCIL_HOLD": "1"])
+            openPencilSettings(app)
+            let menu = app.buttons["settings.quickMenu"]
+            XCTAssertTrue(app.swipeUp(toReveal: menu))
+            menu.tap()
+            XCTAssertTrue(app.staticTexts[instruction].firstMatch.waitForExistence(timeout: 8))
+            app.terminate()
+        }
+    }
+
     /// Moves, changes, adds and removes places, and finds them so in the menu.
     func testTheMenuIsChangedWhereItIsShown() throws {
         let app = launch("over 0.5 0.5; wait 1; again")
@@ -169,6 +190,13 @@ final class QuickMenuUITests: UITestCase {
         }
         XCTAssertTrue(places[0].waitForExistence(timeout: 8))
         says(0, "Brush")
+        // The first action can reach the very last slot and come back.
+        places[0].press(forDuration: 0.05, thenDragTo: places[5], withVelocity: .slow, thenHoldForDuration: 0.2)
+        says(4, "Undo")
+        says(5, "Brush")
+        places[5].press(forDuration: 0.05, thenDragTo: places[0], withVelocity: .slow, thenHoldForDuration: 0.2)
+        says(0, "Brush")
+        says(5, "Undo")
         // Undo to the top, and the others make room.
         places[5].press(forDuration: 0.05, thenDragTo: places[0], withVelocity: .slow, thenHoldForDuration: 0.2)
         says(0, "Undo")

@@ -200,6 +200,12 @@ struct QuickMenu: Equatable {
     }
 
     private mutating func aimed(at point: CGPoint, time: TimeInterval) -> Int? {
+        // The visible middle always cancels, even while a flick near an
+        // edge is still measured from the original tip position.
+        guard distance(point, middle) > QuickMenuShape.middle else {
+            flicked = nil
+            return nil
+        }
         if middle == start { return shape.place(towards: point, from: start, held: over) }
         // What is under the tip counts, but not the action it began on.
         let under = (0..<shape.count).first { shape.frame($0, around: middle).contains(point) }

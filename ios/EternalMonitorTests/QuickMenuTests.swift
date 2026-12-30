@@ -169,6 +169,22 @@ final class QuickMenuTests: XCTestCase {
         XCTAssertEqual(menu.release(time: 11.2), 1, "Holding still changes nothing")
     }
 
+    func testTheVisibleMiddleCancelsEvenDuringAnEarlyFlick() {
+        for count in QuickMenuShape.fewest...QuickMenuShape.most {
+            for corner in [CGPoint(x: 2, y: 2), CGPoint(x: 998, y: 698)] {
+                for offset in [0, QuickMenuShape.middle - 1] {
+                    var menu = opened(at: corner, count: count)
+                    menu.hover(at: beside(corner, 0, corner.y < 100 ? 60 : -60), time: 10.04)
+                    XCTAssertNotNil(menu.over)
+                    menu.hover(at: beside(menu.middle, offset, 0), time: 10.1)
+                    XCTAssertNil(menu.over)
+                    XCTAssertNil(menu.release(time: 10.15))
+                    XCTAssertFalse(menu.isOpen)
+                }
+            }
+        }
+    }
+
     func testAtAnEdgeWhatIsUnderTheTipCounts() {
         let corner = CGPoint(x: 2, y: 2)
         var menu = opened(at: corner)

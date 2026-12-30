@@ -286,9 +286,7 @@ final class DeckModel: ObservableObject {
         var pencil = deck.pencil
         switch change {
         case .pencil(.move(let id, let at)):
-            guard let from = pencil?.firstIndex(where: { $0.id == id }), let moved = pencil?.remove(at: from) else { return }
-            let left = pencil?.count ?? 0
-            pencil?.insert(moved, at: min(at, left))
+            guard pencil?.movePlace(id, to: at) == true else { return }
         case .pencil(.remove(let id)): pencil?.removeAll { $0.id == id }
         case .remove(let id): for page in pages.indices { pages[page].buttons.removeAll { $0.id == id } }
         case .move(let id, let page, let at): pages = pages.moving(id, to: DeckPlace(page: page, at: at))

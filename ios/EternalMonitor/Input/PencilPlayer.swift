@@ -10,7 +10,8 @@ import SwiftUI
 /// `over 0.5,0.5` the tip is there, `go 0.6,0.4,200` it moves there in 200 ms,
 /// `squeeze`, `let-go` and `cancel` are the squeeze, `double` the double-tap, `tap 0.5,0.5` touches the
 /// glass and `line 0.5,0.5,0.7,0.6,300` draws on it, `wait 500` waits. Steps
-/// are separated by `;`, and `again` starts over.
+/// are separated by `;`, `checkpoint` records the number of presses so far
+/// and `again` starts over.
 @MainActor
 enum PencilPlayer {
     private static let script = ProcessInfo.processInfo.environment["EM_UI_PENCIL"]
@@ -61,6 +62,7 @@ enum PencilPlayer {
                         else { try? await Task.sleep(for: .milliseconds(80)) }
                         pad.play(.up, at)
                         shown.isDown = false
+                    case "checkpoint": UITestProbe.shared.pencilCheckpoint()
                     case "wait": try? await Task.sleep(for: .milliseconds(numbers[0]))
                     default: break
                     }
