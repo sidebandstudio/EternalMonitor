@@ -317,6 +317,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     the_network_comes_back(&pc, &mut results);
     the_ipad_moves_where_the_user_puts_it(&pc, &mut results);
     each_mode_says_what_it_does(&pc, &mut results);
+    mirror_uses_the_monitor_chosen_on_the_desk(&pc);
     a_click_on_a_monitor_draws_on_it(&pc, &mut results);
     an_ipad_that_cannot_be_a_tablet_ends_that_mode(&pc);
     mirror_is_there_while_the_window_waits_as_a_tablet(&pc);
@@ -915,22 +916,78 @@ fn each_mode_says_what_it_does(pc: &Pc, results: &mut SnapshotResults) {
     pc.afresh();
 }
 
+fn selected_monitor(home: &Harness<'_, AnalyzerApp>, name: &str) -> bool {
+    let node = home.get_by_role_and_label(Role::RadioButton, name);
+    node.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+}
+fn monitor_names(names: &[(i32, &str)]) -> Vec<MonitorName> {
+    let named = |&(left, name): &(i32, &str)| MonitorName {
+        id: (1, left as u32),
+        device: format!(r"\\.\AT{left}"),
+        name: name.into(),
+        built_in: name.is_empty(),
+    };
+    names.iter().map(named).collect()
+}
+
+fn mirror_uses_the_monitor_chosen_on_the_desk(pc: &Pc) {
+    pc.save(mirror());
+    let shared = shared();
+    let main = pc_screen(0, 1920, 1080);
+    let other = pc_screen(1920, 2560, 1440);
+    let names = [(0, ""), (1920, "U2720Q")];
+    shared.desk.seen(0, vec![main, other], None);
+    shared.desk.named(monitor_names(&names));
+    live(&shared, cable());
+    let (mut home, commands) = window(&shared, OPENS, 1.0);
+    assert!(selected_monitor(&home, "Built-in screen"));
+    let monitor = home.get_by_role_and_label(Role::RadioButton, "U2720Q");
+    assert_eq!(
+        monitor.accesskit_node().data().description(),
+        Some("2560 × 1440")
+    );
+    monitor.focus();
+    home.run_steps(1);
+    home.key_press(Key::Space);
+    home.run_steps(4);
+    assert!(selected_monitor(&home, "U2720Q"));
+    let target = r"\\.\AT1920";
+    assert_eq!(
+        *shared.capture_target.lock(),
+        CaptureTarget::Output(target.into())
+    );
+    assert_eq!(pc.saved().capture_display.as_deref(), Some(target));
+    assert_eq!(pc.saved().mirror_display.as_deref(), Some(target));
+    assert_eq!(pc.saved().tablet_display, None);
+    assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+    assert!(!shows(&home, "Restart the stream to use your changes"));
+    pictured(&mut home, "mirror-monitors");
+    home.get_by_role_and_label(Role::RadioButton, "U2720Q")
+        .click();
+    home.run_steps(4);
+    assert!(
+        commands.try_recv().is_err(),
+        "already mirroring this monitor"
+    );
+
+    shared.desk.seen(0, vec![main], None);
+    shared.desk.named(monitor_names(&names[..1]));
+    home.run_steps(4);
+    assert!(!selected_monitor(&home, "Built-in screen"));
+    assert_eq!(pc.saved().mirror_display.as_deref(), Some(target));
+    assert!(commands.try_recv().is_err());
+    pictured(&mut home, "mirror-missing");
+    press(&mut home, "Use the main monitor");
+    assert_eq!(*shared.capture_target.lock(), CaptureTarget::PrimaryAuto);
+    assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+    assert_eq!(pc.saved().mirror_display, None);
+    assert!(!shows(&home, "Built-in screen"));
+    pc.afresh();
+}
+
 /// The iPad as a graphics tablet on a PC with several monitors: each is a
 /// choice in the picture.
 fn a_click_on_a_monitor_draws_on_it(pc: &Pc, results: &mut SnapshotResults) {
-    let monitor = |home: &Harness<'_, AnalyzerApp>, name: &str| {
-        let node = home.get_by_role_and_label(Role::RadioButton, name);
-        node.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
-    };
-    let names = |names: &[(i32, &str)]| -> Vec<MonitorName> {
-        let named = |&(left, name): &(i32, &str)| MonitorName {
-            id: (1, left as u32),
-            device: format!(r"\\.\AT{left}"),
-            name: name.into(),
-            built_in: name.is_empty(),
-        };
-        names.iter().map(named).collect()
-    };
     let tablet = SettingsFile {
         tablet_mode: true,
         ..mirror()
@@ -941,14 +998,14 @@ fn a_click_on_a_monitor_draws_on_it(pc: &Pc, results: &mut SnapshotResults) {
     let full = pc_screen(3440, 1920, 1080);
     shared.desk.seen(0, vec![wide, full], None);
     let two = [(0, "Odyssey G8"), (3440, "DELL U2419H")];
-    shared.desk.named(names(&two));
+    shared.desk.named(monitor_names(&two));
     live(&shared, cable());
     let (mut home, commands) = window(&shared, OPENS, 1.0);
     snapshot(&mut home, "home-tablet-two-monitors");
-    assert!(monitor(&home, "Odyssey G8") && !monitor(&home, "DELL U2419H"));
+    assert!(selected_monitor(&home, "Odyssey G8") && !selected_monitor(&home, "DELL U2419H"));
     home.get_by_label("DELL U2419H").click();
     home.run_steps(4);
-    assert!(monitor(&home, "DELL U2419H") && !monitor(&home, "Odyssey G8"));
+    assert!(selected_monitor(&home, "DELL U2419H") && !selected_monitor(&home, "Odyssey G8"));
     home.get_by_label_contains("You draw on DELL U2419H.");
     let there = CaptureTarget::Output(r"\\.\AT3440".into());
     assert_eq!(*shared.tablet_target.lock(), there);
@@ -957,10 +1014,10 @@ fn a_click_on_a_monitor_draws_on_it(pc: &Pc, results: &mut SnapshotResults) {
 
     // Unplugged, nothing is drawn anywhere until somebody chooses.
     shared.desk.seen(0, vec![wide], None);
-    shared.desk.named(names(&two[..1]));
+    shared.desk.named(monitor_names(&two[..1]));
     snapshot(&mut home, "home-tablet-monitor-gone");
     home.get_by_label("The monitor you draw on isn't connected");
-    assert!(!monitor(&home, "Odyssey G8"));
+    assert!(!selected_monitor(&home, "Odyssey G8"));
     assert_eq!(*shared.tablet_target.lock(), there);
     // With the keyboard. The main monitor is saved as that.
     home.get_by_role_and_label(Role::RadioButton, "Odyssey G8")
@@ -986,7 +1043,7 @@ fn a_click_on_a_monitor_draws_on_it(pc: &Pc, results: &mut SnapshotResults) {
 
     let left = pc_screen(-1440, 1440, 2560);
     shared.desk.seen(0, vec![left, wide, full], None);
-    shared.desk.named(names(&[
+    shared.desk.named(monitor_names(&[
         (-1440, ""),
         (0, "Odyssey G8"),
         (3440, "DELL U2419H"),

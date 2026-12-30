@@ -1647,6 +1647,7 @@ dependencies = [
  "regex",
  "ring",
  "rqrr",
+ "rustls",
  "semver",
  "serde",
  "serde_json",

@@ -31,6 +31,8 @@ plist = "1"
 quick-xml = "0.41"
 semver = "1"
 ureq = { version = "3.4.2", default-features = false, features = ["rustls", "json"] }
+# Identify certificate errors reported by ureq without enabling any additional TLS features.
+rustls = { version = "0.23", default-features = false }
 # SHA-256 of downloaded updates (already used by rustls)
 ring = "0.17"
 # What OBS wants its password in (already used by ureq)

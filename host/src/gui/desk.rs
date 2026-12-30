@@ -79,19 +79,19 @@ pub(super) struct Desk<'a> {
     /// A warning mark: between the two when the iPad can't connect, on the
     /// iPad when it doesn't show what it should.
     pub mark: Option<Mark>,
-    /// The monitors a graphics tablet can draw on. Empty where there is
+    /// The monitors available to Mirror or Graphics tablet. Empty where there is
     /// nothing to choose.
     pub monitors: &'a [Monitor],
 }
 
-/// A monitor the user can click to draw on it.
+/// A monitor the user can select.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Monitor {
     /// As [`Screen::id`].
     pub id: (u64, u32),
     pub name: String,
     pub size: (i32, i32),
-    /// The iPad draws on it.
+    /// The selected monitor.
     pub chosen: bool,
 }
 
@@ -487,7 +487,7 @@ pub(super) struct Shown {
     pub put: Option<Side>,
     /// The user wants to rename the PC: what they clicked.
     pub rename: Option<Id>,
-    /// The monitor the user wants to draw on.
+    /// The monitor the user picked.
     pub picked: Option<(u64, u32)>,
 }
 
@@ -572,14 +572,12 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Shown {
             .iter()
             .any(|other| other.to.top() >= monitor.to.bottom() - 1.0);
         paint_monitor(&painter, rect, scale, lowest);
-        if !matches!(desk.shows, Shows::Drawing) {
-            continue;
-        }
+        let drawing = matches!(desk.shows, Shows::Drawing);
         if let Some(choice) = choice(n) {
-            if choose_monitor(ui, &painter, id, choice, rect, scale) {
+            if choose_monitor(ui, &painter, id, choice, rect, scale, drawing) {
                 picked = Some(choice.id);
             }
-        } else {
+        } else if drawing {
             paint_pen(&painter, rect.shrink(4.0 * scale), scale, 1.0);
         }
     }
@@ -667,8 +665,7 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Shown {
     }
 }
 
-/// A monitor the iPad can draw on: the chosen one has the pen's line and
-/// the iPad's ring. Whether it was clicked.
+/// The same radio button for both modes. Only a graphics tablet draws on it.
 fn choose_monitor(
     ui: &Ui,
     painter: &Painter,
@@ -676,6 +673,7 @@ fn choose_monitor(
     monitor: &Monitor,
     rect: Rect,
     scale: f32,
+    drawing: bool,
 ) -> bool {
     let response = ui.interact(rect, id.with(("monitor", monitor.id)), Sense::click());
     let animate = |name: &str, on| {
@@ -689,9 +687,11 @@ fn choose_monitor(
     let shade = 0.5 * (1.0 - chosen) * (1.0 - 0.6 * hover);
     let screen = rect.shrink(4.0 * scale);
     painter.rect_filled(screen, 3.0 * scale, Color32::BLACK.gamma_multiply(shade));
-    // Over the name.
-    let drawn = Rect::from_min_max(screen.min, screen.max - vec2(0.0, 22.0 * scale));
-    paint_pen(painter, drawn, scale, chosen);
+    if drawing {
+        // Over the name.
+        let drawn = Rect::from_min_max(screen.min, screen.max - vec2(0.0, 22.0 * scale));
+        paint_pen(painter, drawn, scale, chosen);
+    }
     let ring = BORDER_STRONG
         .lerp_to_gamma(TEXT_MUTED, hover)
         .lerp_to_gamma(ACCENT, chosen);
@@ -1144,9 +1144,13 @@ fn paint_ipad(
                     paint_second(painter, screen, zoom);
                 }
                 Shows::Mirror => {
-                    let main = around(&monitors(desk.screens));
                     let inner = rect.shrink(5.0 * scale);
-                    let shape = main.width() / main.height();
+                    let shape = if let Some(selected) = desk.monitors.iter().find(|m| m.chosen) {
+                        selected.size.0 as f32 / selected.size.1 as f32
+                    } else {
+                        let main = around(&monitors(desk.screens));
+                        main.width() / main.height()
+                    };
                     let size = if shape > inner.width() / inner.height() {
                         vec2(inner.width(), inner.width() / shape)
                     } else {

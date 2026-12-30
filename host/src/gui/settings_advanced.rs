@@ -14,7 +14,7 @@ use super::theme::*;
 use super::widgets::{self, Tone};
 use super::{
     friendly_codec, AnalyzerApp, ClientSnapshot, Copied, Page, Platform, StatsSnapshot,
-    StreamState, CAPTURE_VIRTUAL_SENTINEL, ENCODER_CHOICES,
+    StreamState, ENCODER_CHOICES,
 };
 use crate::encoder::input::EncoderInput;
 use crate::fix::Problem;
@@ -68,10 +68,6 @@ impl AnalyzerApp {
                     self.second_screen_size_row(ui);
                     widgets::rule(ui);
                     self.orientation_row(ui);
-                    if !self.tablet_mode() {
-                        widgets::rule(ui);
-                        self.monitor_row(ui);
-                    }
                 }
                 section(ui, tr("Video"));
                 self.video_format_row(ui);
@@ -279,66 +275,6 @@ impl AnalyzerApp {
         });
         if orientation != self.settings_vdd_orientation {
             self.set_vdd_orientation(orientation);
-        }
-    }
-
-    /// The monitor Mirror shows. A graphics tablet has its own choice, on the
-    /// home page.
-    fn monitor_row(&mut self, ui: &mut Ui) {
-        let title = tr("Mirror this monitor");
-        let text = tr("What the iPad shows with Mirror.");
-        let current = self.mirror_display.clone();
-        let second = self.control.shared.vdd_output.lock().clone();
-        let outputs: Vec<_> = self
-            .available_outputs
-            .iter()
-            .filter(|output| Some(&output.device_name) != second.as_ref())
-            .map(|output| {
-                (
-                    output.device_name.clone(),
-                    super::format_output_label(output),
-                )
-            })
-            .collect();
-        let label = |name: &str| {
-            if name.is_empty() {
-                return tr("Main display").to_string();
-            }
-            outputs
-                .iter()
-                .find(|(output, _)| output == name)
-                .map_or_else(
-                    || {
-                        let short = name.rsplit('\\').next().unwrap_or(name);
-                        trf("{display} (not connected)", &[("display", short)])
-                    },
-                    |(_, label)| label.clone(),
-                )
-        };
-        let mut options = vec![String::new()];
-        options.extend(outputs.iter().map(|(name, _)| name.clone()));
-        let (mut refresh, mut picked) = (false, None);
-        widgets::setting_row(ui, title, text, CHOICE + 34.0, |ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            picked = combo(ui, title, &label(&current), |ui| {
-                pick(
-                    ui,
-                    |option| *option == current,
-                    &options,
-                    |_| true,
-                    |name| label(name),
-                )
-            });
-            refresh = widgets::icon_button(ui, Icon::Refresh, tr("Refresh displays")).clicked();
-        });
-        if refresh {
-            self.refresh_outputs();
-        }
-        match picked {
-            Some(display) if display != CAPTURE_VIRTUAL_SENTINEL => {
-                self.set_mirror_display(display);
-            }
-            _ => {}
         }
     }
 
