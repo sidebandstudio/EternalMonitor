@@ -33,6 +33,9 @@ const REPAIR_PACKETS: usize = 2048;
 const MAX_BACKLOG: usize = 512;
 /// How long the page gets to hear why it ended, and close its end.
 const LINGER: Duration = Duration::from_millis(500);
+/// Let the session channel repeat a pairing change. On quit the app needs
+/// the shorter wait above to close the connection before its deadline.
+const PAIRING_LINGER: Duration = Duration::from_secs(2);
 /// How long the connection's own goodbye may take to leave.
 const FAREWELL: Duration = Duration::from_millis(100);
 /// No packet is longer; a longer one loses its end and is then ignored.
@@ -43,6 +46,7 @@ const BASELINE: u32 = 0x42_e0;
 
 pub(super) struct Peer {
     rtc: Rtc,
+    end: Option<tokio::sync::watch::Receiver<super::door::End>>,
     socket: UdpSocket,
     local: SocketAddr,
     /// When the protocol next needs a look at the clock.
@@ -114,6 +118,7 @@ impl Peer {
 
         let mut peer = Self {
             rtc,
+            end: None,
             socket,
             local,
             deadline: now,
@@ -130,6 +135,10 @@ impl Peer {
         };
         peer.drain()?;
         Ok((peer, answer))
+    }
+
+    pub fn follow(&mut self, end: tokio::sync::watch::Receiver<super::door::End>) {
+        self.end = Some(end);
     }
 
     /// Spreads each large picture's packets, as the native stream does.
@@ -164,10 +173,20 @@ impl Peer {
         self.video_packets
     }
 
+    fn ended(&self) -> bool {
+        self.end.as_ref().is_some_and(|end| end.borrow().is_some())
+    }
+
     /// Runs the connection until something happens on it. Cancel safe.
     pub async fn next(&mut self) -> PeerEvent {
         loop {
+            if self.ended() {
+                return PeerEvent::Closed;
+            }
             self.flush().await;
+            if self.ended() {
+                return PeerEvent::Closed;
+            }
             if let Some(event) = self.events.pop_front() {
                 return event;
             }
@@ -176,6 +195,12 @@ impl Peer {
             }
             let received = tokio::select! {
                 biased;
+                _ = async {
+                    match self.end.as_mut() {
+                        Some(end) => { let _ = end.changed().await; }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => return PeerEvent::Closed,
                 received = self.socket.recv_from(&mut self.buffer[..]) => Some(received),
                 _ = tokio::time::sleep_until(self.deadline.into()) => None,
             };
@@ -229,7 +254,7 @@ impl Peer {
         let Some((mid, pt)) = self.video else {
             return false;
         };
-        if self.outbox.len() > MAX_BACKLOG {
+        if self.ended() || self.outbox.len() > MAX_BACKLOG {
             return false;
         }
         let Some(writer) = self.rtc.writer(mid) else {
@@ -249,27 +274,47 @@ impl Peer {
 
     /// Queues one Opus packet at `time`, in samples.
     pub fn send_audio(&mut self, time: u64, opus: &[u8]) {
-        let Some((mid, pt)) = self.audio.filter(|_| self.outbox.len() <= MAX_BACKLOG) else {
-            return;
+        self.queue_audio(time, opus);
+    }
+
+    fn queue_audio(&mut self, time: u64, opus: &[u8]) -> bool {
+        if self.ended() || self.outbox.len() > MAX_BACKLOG {
+            return false;
+        }
+        let Some((mid, pt)) = self.audio else {
+            return false;
         };
         let Some(writer) = self.rtc.writer(mid) else {
-            return;
+            return false;
         };
         let time = MediaTime::new(time, Frequency::FORTY_EIGHT_KHZ);
         let written = writer.write(pt, now(), time, opus);
         if let Err(error) = written.and_then(|()| self.drain()) {
             debug!(%error, "Could not send a browser audio");
+            return false;
         }
+        true
     }
 
     /// Closes the connection, after telling the page why if it is to know.
     pub async fn close(mut self, last_words: Option<serde_json::Value>) {
         // What still waits is for a view that is over.
         self.outbox.clear();
+        let last_words = match self.end.take().and_then(|end| *end.borrow()) {
+            Some(reason @ ("pairing_changed" | "disconnected" | "replaced")) => {
+                Some(serde_json::json!({"ended":reason}))
+            }
+            Some(reason) => Some(serde_json::json!({"error":reason})),
+            None => last_words,
+        };
         let linger = match last_words {
             Some(words) => {
                 self.tell(&words);
-                LINGER
+                if words["ended"] == "pairing_changed" {
+                    PAIRING_LINGER
+                } else {
+                    LINGER
+                }
             }
             None => Duration::ZERO,
         };
@@ -378,6 +423,9 @@ impl Peer {
     /// Sends what waits. Cancel safe: a datagram leaves the queue once sent.
     async fn flush(&mut self) {
         while let Some(datagram) = self.outbox.front() {
+            if self.ended() {
+                return;
+            }
             match self
                 .socket
                 .try_send_to(&datagram.contents, datagram.destination)
@@ -411,19 +459,69 @@ pub(super) fn now() -> Instant {
 mod tests {
     use super::*;
 
-    /// A browser whose packets do not leave: what waits for it stops growing.
-    #[tokio::test]
-    async fn a_browser_that_falls_behind_is_sent_no_more_media() {
-        let mut rtc = Rtc::builder().build(now());
+    fn deliver(rtc: &mut Rtc, packet: Transmit) {
+        rtc.handle_input(Input::Receive(
+            now(),
+            Receive {
+                proto: packet.proto,
+                source: packet.source,
+                destination: packet.destination,
+                contents: packet.contents[..].try_into().unwrap(),
+            },
+        ))
+        .unwrap();
+    }
+
+    /// Run both ends in memory until the negotiated tracks are writable.
+    async fn connected() -> Peer {
+        use str0m::media::Direction;
+        let mut rtc = Rtc::builder()
+            .clear_codecs()
+            .enable_h264(true)
+            .enable_opus(true, false)
+            .build(now());
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, 40001));
+        rtc.add_local_candidate(Candidate::host(address, "udp").unwrap());
         let mut change = rtc.sdp_api();
         change.add_channel(SESSION_CHANNEL.into());
-        let offer = change.apply().unwrap().0.to_sdp_string();
-        let Ok((mut peer, _)) = Peer::answer(&offer, Ipv4Addr::LOCALHOST) else {
+        change.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+        change.add_media(MediaKind::Audio, Direction::RecvOnly, None, None, None);
+        let (offer, pending) = change.apply().unwrap();
+        let Ok((mut peer, answer)) = Peer::answer(&offer.to_sdp_string(), Ipv4Addr::LOCALHOST)
+        else {
             panic!("no answer");
         };
-        // Tracks as if connected; what would be written is not looked at.
-        peer.video = Some(("v".into(), 108.into()));
-        peer.audio = Some(("a".into(), 111.into()));
+        rtc.sdp_api()
+            .accept_answer(pending, serde_json::from_slice(&answer).unwrap())
+            .unwrap();
+        for _ in 0..1000 {
+            while let Some(packet) = peer.outbox.pop_front() {
+                deliver(&mut rtc, packet);
+            }
+            rtc.handle_input(Input::Timeout(now())).unwrap();
+            loop {
+                match rtc.poll_output().unwrap() {
+                    Output::Transmit(packet) => deliver(&mut peer.rtc, packet),
+                    Output::Timeout(_) => break,
+                    _ => {}
+                }
+            }
+            peer.rtc.handle_input(Input::Timeout(now())).unwrap();
+            peer.drain().unwrap();
+            if peer.takes_video() && peer.takes_audio() && peer.session.is_some() {
+                return peer;
+            }
+            tokio::time::advance(Duration::from_millis(5)).await;
+        }
+        panic!("the media tracks never opened")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_browser_that_falls_behind_is_sent_no_more_media() {
+        let mut peer = connected().await;
+        assert!(peer.send_video(0, now(), vec![0, 0, 0, 1, 0x65, 0x11]));
+        assert!(peer.queue_audio(0, &[0xf8, 0xff, 0xfe]));
+        peer.outbox.clear();
         let waits = |peer: &Peer| peer.outbox.len();
         for _ in 0..=MAX_BACKLOG {
             peer.outbox.push_back(Transmit {
@@ -433,8 +531,8 @@ mod tests {
                 contents: vec![0x80; 1200].into(),
             });
         }
-        assert!(!peer.send_video(0, now(), vec![0x65; 100_000]));
-        peer.send_audio(0, &[0xf8; 100]);
+        assert!(!peer.send_video(1500, now(), vec![0, 0, 0, 1, 0x65, 0x12]));
+        assert!(!peer.queue_audio(960, &[0xf8, 0xff, 0xfe]));
         assert_eq!(waits(&peer), MAX_BACKLOG + 1);
         // Closing leaves all of it behind.
         let started = now();

@@ -102,6 +102,7 @@ const KINDS: [Kind; 3] = [
             ("send_fps", Gauge),
             ("encode_us", Gauge),
             ("convert_us", Gauge),
+            ("capture_to_packet_us", Gauge),
             ("codec", Last),
             ("cpu_fallback", Last),
             ("resolution", Last),
@@ -577,6 +578,24 @@ mod tests {
             line.contains(" stream_encode_us=2100/2100/2100 stream_codec=H.264 (NVENC) "),
             "{line}"
         );
+    }
+
+    #[test]
+    fn capture_to_packet_includes_time_the_encoder_held_the_picture() {
+        let mut periodic = Periodic::default();
+        let start = Instant::now();
+        for (second, delay) in [(0, 17_000), (10, 3_000)] {
+            let sample = format!("{} capture_to_packet_us={delay}", summary(7, second));
+            periodic.push(&sample, start + Duration::from_secs(second));
+        }
+        let line = periodic.flush().remove(0);
+        assert!(
+            line.contains(" stream_capture_to_packet_us=3000/10000/17000"),
+            "{line}"
+        );
+        assert!(line.contains(" stream_encode_us=2100/2100/2100 "), "{line}");
+        periodic.push(&summary(7, 20), start + Duration::from_secs(20));
+        assert!(!periodic.flush().remove(0).contains("capture_to_packet_us"));
     }
 
     #[test]

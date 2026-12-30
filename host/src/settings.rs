@@ -75,6 +75,8 @@ pub struct SettingsFile {
     /// The same on a finished version, where only the user turns it on.
     #[serde(default)]
     pub try_beta: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub browser_viewer: bool,
     /// DXGI `DeviceName` of the capture display (e.g. `\\.\DISPLAY3`).
     /// `None` means auto (primary monitor).
     #[serde(default)]
@@ -513,6 +515,7 @@ impl Default for SettingsFile {
             check_for_updates: true,
             beta_updates: true,
             try_beta: false,
+            browser_viewer: false,
             capture_display: None,
             mirror_display: None,
             tablet_mode: false,
@@ -933,6 +936,19 @@ mod tests {
         assert_eq!(old.whats_new_seen, None);
         // The PC goes on playing, and a Mac stays silent.
         assert!(old.computer_plays_too(false) && !old.computer_plays_too(true));
+    }
+
+    #[test]
+    fn browser_viewing_needs_a_choice_and_keeps_it() {
+        let original = SettingsFile::default();
+        let mut file = serde_json::to_value(original).unwrap();
+        assert!(file.get("browser_viewer").is_none());
+        let old: SettingsFile = serde_json::from_value(file.clone()).unwrap();
+        assert!(!old.browser_viewer);
+        file["browser_viewer"] = true.into();
+        let enabled: SettingsFile = serde_json::from_value(file.clone()).unwrap();
+        assert!(enabled.browser_viewer);
+        assert_eq!(serde_json::to_value(enabled).unwrap(), file);
     }
 
     #[test]

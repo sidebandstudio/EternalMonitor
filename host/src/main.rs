@@ -190,7 +190,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("  Listen:  {}:{}", listen_ip, listen_port);
     info!("══════════════════════════════════");
     eternal_host::network::log_addresses();
-    eternal_host::firewall::watch(listen_port);
 
     let auth_token = persisted
         .ensure_auth_token()
@@ -358,6 +357,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         stats.set_codec_name(gpu_info.codec_display_name.clone());
     }
 
+    eternal_host::firewall::watch(listen_port);
     let (supervisor_tx, supervisor_rx) = mpsc::channel();
     let _diagnostics = eternal_host::diagnostics::Monitor::start(shared.clone());
     let gui_control = GuiControl {
@@ -439,8 +439,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mdns = eternal_host::local_network::announce(gui_control.shared.clone(), listen_port);
 
     #[cfg(feature = "browser-viewer")]
-    let browser_viewer =
-        eternal_host::browser::BrowserViewer::start_for_app(gui_control.shared.clone());
+    let browser_viewer = {
+        use eternal_host::transport::browser::{BrowserAction as Action, BrowserState as State};
+        let shared = &gui_control.shared;
+        let door = shared.pairing.lock().browser_door();
+        door.set_enabled(persisted.browser_viewer);
+        let _ = shared.browsers.controls.set(Box::new(move |action| {
+            match action {
+                Action::Read => {}
+                Action::Enable(on) => door.set_enabled(on),
+                Action::Begin => {
+                    if door.begin().is_err() {
+                        return State::Unavailable;
+                    }
+                }
+                Action::Control(on) => door.allow_control(on),
+                Action::Close => door.cancel(),
+                Action::Cancel => door.withdraw(),
+                Action::Disconnect => door.disconnect(),
+            }
+            if let Some(name) = door.connected() {
+                return State::Connected(name);
+            }
+            match door.status() {
+                "ready" => match door.invitation() {
+                    Some(invite) => State::Invite {
+                        address: invite.address,
+                        code: invite.code,
+                        qr: invite.qr,
+                        remaining: invite.remaining,
+                        control: invite.control,
+                    },
+                    None => State::Ready,
+                },
+                "pairing_off" => State::PairingOff,
+                _ => State::Unavailable,
+            }
+        }));
+        eternal_host::browser::BrowserViewer::start_for_app(shared.clone())
+    };
 
     // The quit path, once: after the window closes (or the headless loop
     // ends), or from the first-paint watcher when the user quits while the

@@ -615,7 +615,7 @@ fn offline_check_is_a_network_error() {
     let endpoints = Endpoints::local("http://127.0.0.1:9").unwrap();
     assert!(matches!(
         fetch_manifest(&endpoints),
-        Err(UpdateError::Network(_))
+        Err(UpdateError::Request(_))
     ));
 }
 
@@ -641,7 +641,7 @@ fn manifest_is_fetched_from_the_configured_site() {
     };
     assert!(matches!(
         fetch_manifest(&missing),
-        Err(UpdateError::Network(_))
+        Err(UpdateError::Request(CheckProblem::Http(404)))
     ));
 }
 
@@ -673,7 +673,7 @@ fn failed_checks_are_throttled_and_keep_the_last_good_answer() {
     let mut s = state(Saved::default());
     s.finish_check(10, false, Ok(release("0.3.2")));
     s.finish_check(10 + DAY, false, Err(UpdateError::Network("offline".into())));
-    assert_eq!(s.check, CheckStatus::Failed);
+    assert_eq!(s.check, CheckStatus::Failed(CheckProblem::Network));
     assert_eq!(s.notice(10 + DAY), Some(Notice::Available("0.3.2".into())));
     assert!(!s.due(11 + DAY, STARTUP_INTERVAL));
     // The installed version is current: no offer, "up to date".
@@ -1250,7 +1250,7 @@ fn a_queued_update_never_becomes_another_one() {
 fn try_again_waits_for_the_launch_check_of_a_saved_release() {
     let now = 100_000;
     let failed = || {
-        let (mut saved, dir) = pending_saved("0.3.1", "0.3.2", Some("setup_exit=5\n"));
+        let (mut saved, dir) = pending_saved("0.3.1", "0.3.2", Some("setup_exit=5\ncancelled=1\n"));
         saved.checked_at = Some(now - RECHECK_OFFER);
         let mut s = state(saved);
         std::fs::remove_dir_all(dir).unwrap();
@@ -2091,8 +2091,8 @@ fn a_setup_that_failed_after_installing_the_new_version_is_reported() {
         "{log}"
     );
     assert_eq!(notice, Some(Notice::Incomplete(LeftOut::Other)));
-    // 5 and still the old version: did not finish, as before.
-    let (log, notice) = case("0.3.4", Some("setup_exit=5\n"));
+    // A confirmed cancellation and the old version still running.
+    let (log, notice) = case("0.3.4", Some("setup_exit=5\ncancelled=1\n"));
     assert!(
         log.contains("WARN")
             && log.contains("Update did not finish from=0.3.4 to=0.3.5 setup_exit=5"),
@@ -2155,9 +2155,15 @@ fn a_failed_update_is_logged_and_explained_from_the_helper_s_result() {
             "setup_exit=2 files_in_use=false",
             Failure::Refused,
         ),
-        // Cancel while installing.
+        // An older helper could also get 5 from a suppressed error.
         (
             "setup_exit=5\n",
+            "setup_exit=5 files_in_use=false",
+            Failure::Setup,
+        ),
+        // Cancel while installing.
+        (
+            "setup_exit=5\ncancelled=1\n",
             "setup_exit=5 files_in_use=false",
             Failure::Stopped,
         ),
@@ -2165,7 +2171,16 @@ fn a_failed_update_is_logged_and_explained_from_the_helper_s_result() {
         (
             "setup_exit=5\nfiles_in_use=1\n",
             "setup_exit=5 files_in_use=true",
-            Failure::FilesInUse,
+            Failure::FilesInUse {
+                agent_possible: true,
+            },
+        ),
+        (
+            "setup_exit=7\nfiles_in_use=1\nfile_busy=avcodec-61.dll 32 service\n",
+            "file=\"avcodec-61.dll\" win_error=32 holder=\"service\"",
+            Failure::FilesInUse {
+                agent_possible: false,
+            },
         ),
         // Another copy did not close, so Setup never ran.
         (
@@ -2193,7 +2208,7 @@ fn a_failed_update_is_logged_and_explained_from_the_helper_s_result() {
 
 #[test]
 fn the_launch_reports_a_previous_update_once_before_the_window() {
-    let (mut saved, dir) = pending_saved("0.3.4", "0.3.5", Some("setup_exit=5\n"));
+    let (mut saved, dir) = pending_saved("0.3.4", "0.3.5", Some("setup_exit=5\ncancelled=1\n"));
     let previous = take_pending("0.3.4", &mut saved);
     assert_eq!(
         previous,
@@ -2649,7 +2664,7 @@ fn a_refused_beta_is_not_offered_and_offline_keeps_the_last_one() {
     s.finish_beta(parse_beta(&no_hash, &endpoints).map(|listing| listing.release));
     s.finish_check(1000 + 2 * DAY, false, Ok(release("0.3.4")));
     assert_eq!(s.saved.beta, None);
-    assert_eq!(s.check, CheckStatus::UpToDate);
+    assert!(matches!(s.check, CheckStatus::Failed(_)));
     assert_eq!(s.notice(1000 + 2 * DAY), None);
     // So does one whose installer GitHub hashes differently.
     s.finish_beta(Ok(beta(BETA)));
@@ -2674,7 +2689,7 @@ fn a_beta_that_could_not_be_looked_for_is_no_latest_version() {
     for mut s in [wants, beta_state(Saved::default())] {
         s.finish_beta(offline());
         s.finish_check(1000, true, Ok(release("0.3.4")));
-        assert_eq!(s.check, CheckStatus::Failed);
+        assert_eq!(s.check, CheckStatus::Failed(CheckProblem::Network));
         assert_eq!(s.notice(1000), None);
         // Asked again with GitHub back.
         s.finish_beta(Ok(beta(OLD_BETA)));
@@ -2689,7 +2704,7 @@ fn a_beta_that_could_not_be_looked_for_is_no_latest_version() {
         s.finish_check(3000, true, Ok(release("0.3.4")));
         s.finish_beta(offline());
         s.finish_check(4000, true, Ok(release("0.3.4")));
-        assert_eq!(s.check, CheckStatus::Available);
+        assert_eq!(s.check, CheckStatus::Failed(CheckProblem::Network));
         assert_eq!(s.notice(4000), Some(Notice::Available(BETA.into())));
         // Betas were turned off while the check ran.
         s.finish_beta(offline());
@@ -3146,10 +3161,15 @@ fn a_beta_is_offered_only_with_a_valid_signed_manifest() {
         assert!(
             matches!(
                 fetched,
-                Err(UpdateError::UnsafeDownload(_) | UpdateError::BadManifest(_))
+                Err(UpdateError::UnsafeDownload(_)
+                    | UpdateError::BadManifest(_)
+                    | UpdateError::NotOffered)
             ),
             "{name}: {fetched:?}"
         );
+        // A build waiting for its signature is an everyday thing on GitHub.
+        let waits = name == "unsigned new build";
+        assert_eq!(fetched == Err(UpdateError::NotOffered), waits, "{name}");
         // No offer, and the Beta saved before is not offered either.
         let mut s = beta_state(Saved {
             beta: Some(beta(BETA)),
@@ -3158,6 +3178,7 @@ fn a_beta_is_offered_only_with_a_valid_signed_manifest() {
         s.finish_beta(fetched);
         s.finish_check(1000, false, Ok(release("0.3.4")));
         assert_eq!(s.notice(1000), None, "{name}");
+        assert_eq!(s.check == CheckStatus::UpToDate, waits, "{name}");
     }
 
     // Signed with another key: the production key does not trust the test key.
@@ -3334,6 +3355,7 @@ fn an_older_signed_beta_than_one_verified_before_is_refused() {
     s.finish_beta(Ok(beta(older)));
     s.finish_check(2000, false, Ok(release("0.3.4")));
     assert_eq!(s.notice(2000), None);
+    assert_eq!(s.check, CheckStatus::Failed(CheckProblem::Verification));
     assert_eq!(s.saved.beta_highest.as_deref(), Some(BETA));
     let mut s = beta_state(s.saved.clone());
     s.finish_beta(Ok(beta(older)));
@@ -3468,4 +3490,83 @@ fn the_settings_are_read_again_before_the_cable_takes_an_ipad() {
         assert_eq!(reads.load(Ordering::SeqCst), expected, "{hours} h, {auto}");
         assert_eq!(state.lock().saved.checked_at != Some(at), checked);
     }
+}
+
+#[test]
+fn check_failures_leave_only_the_reason_in_diagnostics() {
+    let mut s = beta_state(Saved::default());
+    for error in [
+        UpdateError::Network("192.0.2.4:1234\nextra line".into()),
+        UpdateError::BadManifest("unexpected answer from 192.0.2.4".into()),
+        UpdateError::UnsafeDownload("redirect to 192.0.2.4".into()),
+    ] {
+        let line = logged(|| s.finish_check(1000, true, Err(error.clone())));
+        assert_eq!(line.lines().count(), 1);
+        assert!(!line.contains("192.0.2.4"));
+        assert!(line.contains("WARN"));
+        assert!(!crate::telemetry::uploaded(&line).contains("192.0.2.4"));
+        let both = logged(|| {
+            s.finish_beta(Err(error.clone()));
+            s.finish_check(2000, true, Err(UpdateError::Request(CheckProblem::Reset)));
+        });
+        assert_eq!(both.lines().count(), 1);
+        assert!(both.contains("reason=Reset") && both.contains("beta="));
+        assert!(!both.contains("192.0.2.4"));
+        let beta = logged(|| s.recheck_beta(Err(error)));
+        assert_eq!(beta.lines().count(), 1);
+        assert!(!beta.contains("192.0.2.4"));
+        assert!(beta.contains("WARN"));
+    }
+}
+
+#[test]
+fn the_request_failure_reaches_both_check_results() {
+    use std::io::{Error, ErrorKind};
+    use CheckProblem::*;
+    let tls = || rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer);
+    let io = |kind| ureq::Error::Io(Error::new(kind, "192.0.2.9"));
+    for (error, reason) in [
+        (io(ErrorKind::NetworkDown), Offline),
+        (io(ErrorKind::NetworkUnreachable), Offline),
+        (ureq::Error::HostNotFound, NameLookup),
+        (ureq::Error::Io(Error::from_raw_os_error(11001)), NameLookup),
+        (io(ErrorKind::PermissionDenied), AccessDenied),
+        (io(ErrorKind::ConnectionRefused), Refused),
+        (io(ErrorKind::ConnectionReset), Reset),
+        (ureq::Error::Timeout(ureq::Timeout::Global), Timeout),
+        (ureq::Error::Rustls(tls()), Certificate),
+        (
+            ureq::Error::Io(Error::new(ErrorKind::InvalidData, tls())),
+            Certificate,
+        ),
+        (ureq::Error::Tls("handshake"), Tls),
+        (ureq::Error::StatusCode(403), Http(403)),
+        (ureq::Error::BodyExceedsLimit(256), UnexpectedReply),
+        (ureq::Error::ConnectionFailed, Network),
+    ] {
+        let request = CheckProblem::request(error);
+        let mut s = beta_state(Saved::default());
+        let log = logged(|| s.finish_check(1000, true, Err(request.clone())));
+        assert_eq!(s.check, CheckStatus::Failed(reason));
+        assert!(crate::telemetry::uploaded(&log).contains(&format!("reason={reason:?}")));
+        assert!(!log.contains("192.0.2.9"));
+        s.finish_beta(Err(request));
+        s.finish_check(2000, true, Ok(release("0.3.4")));
+        assert_eq!(s.check, CheckStatus::Failed(reason));
+        s.finish_beta(Ok(beta(OLD_BETA)));
+        s.finish_check(3000, true, Ok(release("0.3.4")));
+        assert_eq!(s.check, CheckStatus::UpToDate);
+    }
+}
+
+#[test]
+fn a_page_in_place_of_the_release_is_an_unexpected_reply() {
+    let base = serve(Box::new(|_, _| {
+        (200, vec![], b"<html>Sign in</html>".to_vec())
+    }));
+    let result = fetch_manifest(&Endpoints::local(&base).unwrap());
+    let mut s = state(Saved::default());
+    s.finish_check(1000, true, result);
+    assert_eq!(s.check, CheckStatus::Failed(CheckProblem::UnexpectedReply));
+    assert!(s.available().is_none());
 }
