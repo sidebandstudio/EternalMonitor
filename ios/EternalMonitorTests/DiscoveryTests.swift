@@ -211,17 +211,27 @@ final class DiscoveryTests: XCTestCase {
         scanner.resolveIPv4 = { $0 == "studio.local." ? ["192.168.1.42"] : [] }
         scanner.retriesWhenEmpty = false
         let began = ContinuousClock.now
-        let search = Task { await MovedPC.find(name, seconds: 4, using: scanner) }
-        try await Task.sleep(for: .seconds(1))
-        XCTAssertEqual(scanner.hosts.first?.address, "192.168.1.42")
-        XCTAssertFalse(scanner.hasSettledAddress(name))
-        scanner.netServiceDidStop(pc)
-        let found = await search.value
-        let took = began.duration(to: .now)
+        var elapsed = Duration.zero
+        let found = await MovedPC.find(name, seconds: 4, using: scanner, now: { began + elapsed }) { interval in
+            elapsed += interval
+            guard elapsed == .seconds(1) else { return }
+            // The detached IPv4 lookup runs on a real worker. Only advance
+            // the search clock after its callback and the stop have arrived.
+            let deadline = ContinuousClock.now + .seconds(3)
+            while scanner.hosts.first?.address == nil && ContinuousClock.now < deadline {
+                await Task.yield()
+            }
+            XCTAssertEqual(scanner.hosts.first?.address, "192.168.1.42")
+            XCTAssertFalse(scanner.hasSettledAddress(name))
+            scanner.netServiceDidStop(pc)
+            while !scanner.hasSettledAddress(name) && ContinuousClock.now < deadline {
+                await Task.yield()
+            }
+            XCTAssertTrue(scanner.hasSettledAddress(name))
+        }
         XCTAssertEqual(found.first { $0.name == name }?.address, "192.168.1.42")
         XCTAssertEqual(found.first { $0.name == name }?.port, 55771)
-        XCTAssertLessThan(took, .seconds(3), "found before the search's deadline")
-        XCTAssertGreaterThanOrEqual(took, .milliseconds(750), "with the wait for a second service of the name")
+        XCTAssertEqual(elapsed, .milliseconds(1750), "wait 750 ms after resolution ends, within the search")
         XCTAssertEqual(MovedPC.newAddress(pcName: "Studio", host: "192.168.1.20", port: 9876, found: found)?.host, "192.168.1.42")
     }
 
