@@ -299,7 +299,12 @@ impl Notifier {
             .unwrap();
         assert_eq!(
             (app.as_str(), replaces, icon.as_str(), summary.as_str()),
-            ("EternalMonitor", 0, "", "EternalMonitor")
+            (
+                crate::build_identity::NAME,
+                0,
+                "",
+                crate::build_identity::NAME
+            )
         );
         assert_eq!(body, text_in(Lang::En, "Still running", &[]));
         assert_eq!(actions, ["default", "Open"]);
@@ -560,7 +565,10 @@ fn tray(context: &MainContext, address: &str) {
         .is_some(),
         "the window learns that the tray is there"
     );
-    assert_eq!(text(property(&host, &item, "Id")), "EternalMonitor");
+    assert_eq!(
+        text(property(&host, &item, "Id")),
+        crate::build_identity::NAME
+    );
     assert_eq!(text(property(&host, &item, "Status")), "Active");
     assert_eq!(text(property(&host, &item, "Menu")), "/MenuBar");
     assert!(property(&host, &item, "IconPixmap").n_children() > 0);

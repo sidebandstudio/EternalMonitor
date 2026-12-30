@@ -783,9 +783,8 @@ impl AnalyzerApp {
 
         #[cfg(windows)]
         let tray = tray::Tray::new(cc, persisted.keep_running_in_tray);
-        // The updater fetches and starts the Windows installer. The Mac host
-        // has no updates yet: it never checks or offers one.
-        let updates = if platform != Platform::Windows {
+        // Only a regular Windows build may fetch or run the installer.
+        let updates = if crate::build_identity::DEVELOPER || platform != Platform::Windows {
             crate::updates::Updater::off()
         } else {
             let ctx = cc.egui_ctx.clone();
@@ -2264,6 +2263,17 @@ impl AnalyzerApp {
                                 if !self.welcome.as_ref().is_some_and(has_logo) {
                                     self.draw_brand(ui);
                                 }
+                                if crate::build_identity::DEVELOPER {
+                                    ui.label(
+                                        egui::RichText::new(" DEV ")
+                                            .monospace()
+                                            .size(12.0)
+                                            .color(ON_ACCENT)
+                                            .background_color(egui::Color32::from_rgb(
+                                                84, 207, 255,
+                                            )),
+                                    );
+                                }
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
@@ -2373,7 +2383,7 @@ impl AnalyzerApp {
         let (rect, _) = ui.allocate_exact_size(vec2(LOGO, LOGO), Sense::hover());
         self.paint_logo(ui.painter(), rect);
         ui.label(
-            egui::RichText::new("EternalMonitor")
+            egui::RichText::new(crate::build_identity::NAME)
                 .family(medium())
                 .size(BODY)
                 .color(TEXT_MUTED),
@@ -2410,6 +2420,7 @@ impl AnalyzerApp {
 
 /// The window logo, downsampled to exactly `pixels` so it stays crisp.
 fn logo_texture(ctx: &egui::Context, pixels: usize) -> Option<egui::TextureHandle> {
+    // Keep in-app artwork identical to Stable. Only the launcher and window use the Dev icon.
     let icon =
         eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon_256.png")).ok()?;
     let (w, h) = (icon.width as usize, icon.height as usize);
@@ -2799,12 +2810,12 @@ pub fn run_gui(
     sign_in: Option<ShowRequests>,
     quit: Quit,
 ) -> eframe::Result<()> {
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon_256.png"))
+    let icon = eframe::icon_data::from_png_bytes(crate::build_identity::ICON)
         .expect("embedded icon PNG is valid");
 
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("EternalMonitor")
+            .with_title(crate::build_identity::NAME)
             .with_inner_size(WINDOW_SIZE)
             // The pages are laid out for 560. Lower they scroll, for a screen
             // with no room for that, such as a small one at 200 %.
@@ -2815,7 +2826,9 @@ pub fn run_gui(
     #[cfg(target_os = "linux")]
     {
         // Link the Wayland surface to the installed desktop entry.
-        options.viewport = options.viewport.with_app_id("com.eternal.monitor");
+        options.viewport = options
+            .viewport
+            .with_app_id(crate::build_identity::DESKTOP_ID);
     }
     // The window's thread makes its first graphics call only once the
     // driver has answered the same calls on another thread, and is watched
@@ -2864,7 +2877,7 @@ pub fn run_gui(
     renderer::configure(&mut options.wgpu_options, prepared, Vec::new());
 
     let result = eframe::run_native(
-        "EternalMonitor",
+        crate::build_identity::NAME,
         options,
         Box::new(move |cc| {
             #[cfg(unix)]

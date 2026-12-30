@@ -140,9 +140,7 @@ impl Item {
 
 fn icon(camera: bool) -> Vec<ksni::Icon> {
     static ICON: LazyLock<Vec<ksni::Icon>> = LazyLock::new(|| {
-        let Ok(mut image) =
-            eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon_256.png"))
-        else {
+        let Ok(mut image) = eframe::icon_data::from_png_bytes(crate::build_identity::ICON) else {
             return Vec::new();
         };
         for color in image.rgba.as_chunks_mut::<4>().0 {
@@ -172,10 +170,10 @@ fn icon(camera: bool) -> Vec<ksni::Icon> {
 
 impl ksni::Tray for Item {
     fn id(&self) -> String {
-        "EternalMonitor".into()
+        crate::build_identity::NAME.into()
     }
     fn title(&self) -> String {
-        "EternalMonitor".into()
+        crate::build_identity::NAME.into()
     }
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         icon(self.view.state.camera.is_some())

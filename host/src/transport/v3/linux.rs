@@ -13,7 +13,7 @@ pub(super) struct DesktopKeyring;
 
 fn attributes() -> HashMap<&'static str, &'static str> {
     HashMap::from([
-        ("application", "com.sidebandstudio.eternalmonitor"),
+        ("application", crate::build_identity::SECRET_APP),
         ("purpose", "transport-v3"),
     ])
 }
@@ -50,7 +50,7 @@ impl Keyring for DesktopKeyring {
             None,
             attributes(),
             Some(libsecret::COLLECTION_DEFAULT),
-            "EternalMonitor pairings",
+            &format!("{} pairings", crate::build_identity::NAME),
             &encoded,
             Cancellable::NONE,
         )

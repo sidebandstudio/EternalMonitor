@@ -203,7 +203,8 @@ else
 fi
 if [ "$OS" = Darwin ]; then
     echo "  cargo test --workspace --locked"
-    echo "  ETERNAL_CAPTURE=synthetic cargo run -p eternal-host"
+    echo "  scripts/dev-ios.sh       # EM Dev on a simulator (requires Xcode and XcodeGen)"
+    echo "  scripts/dev-host.sh      # EM Dev with a test pattern. Quit the installed host first."
 else
     echo "  cargo test -p eternal-wire --locked"
     echo "  python3 -m unittest discover -s scripts"

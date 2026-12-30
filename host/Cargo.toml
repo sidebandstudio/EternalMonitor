@@ -62,6 +62,8 @@ hyper-util = { version = "0.1", features = ["tokio"], optional = true }
 str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"], optional = true }
 
 [features]
+# Local contributor build. Never enabled by the installer or release jobs.
+developer = []
 # View and control this PC from a browser on the network (src/browser).
 # Shipped builds leave it out.
 browser-viewer = ["dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:str0m"]

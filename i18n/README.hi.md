@@ -73,6 +73,8 @@ scripts/setup.sh    # Mac or Linux
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # Windows
 ```
 
+अलग सेटिंग के साथ [EM Dev में बदलाव परखें](../CONTRIBUTING.md#test-with-em-dev) या [बिना कोड लिखे मदद करें](https://github.com/sidebandstudio/EternalMonitor/labels/no%20code%20needed)।
+
 Windows, macOS, iPad ऐप, टेस्ट और एनवायरनमेंट वेरिएबल के लिए [बिल्ड गाइड](https://eternalmonitor.dev/docs/build/) देखें। यह सब काम कैसे करता है, यह [ARCHITECTURE.md](../ARCHITECTURE.md) में समझाया गया है।
 
 ## साथ जुड़ें
@@ -96,6 +98,7 @@ Windows, macOS, iPad ऐप, टेस्ट और एनवायरनमे�
 <a href="https://github.com/Feycry"><img src="../.github/contributors/feycry.webp" width="64" height="64" alt="Feycry" title="Feycry"></a>
 <a href="https://github.com/naman0r"><img src="../.github/contributors/naman0r.webp" width="64" height="64" alt="Naman Rusia" title="Naman Rusia"></a>
 <a href="https://github.com/zhll6502-glitch"><img src="../.github/contributors/zhll6502-glitch.webp" width="64" height="64" alt="zhll6502-glitch" title="zhll6502-glitch"></a>
+<a href="https://github.com/Song-d-s"><img src="../.github/contributors/song-d-s.webp" width="64" height="64" alt="Dansaem Song" title="Dansaem Song"></a>
 <a href="../CONTRIBUTING.md"><img src="../.github/contributors/you.svg" width="64" height="64" alt="You?" title="Join them"></a>
 <!-- contributors:end -->
 

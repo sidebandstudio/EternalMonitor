@@ -56,7 +56,7 @@ impl Deck {
 
 fn obs_item() -> std::collections::HashMap<&'static str, &'static str> {
     std::collections::HashMap::from([
-        ("application", "com.sidebandstudio.eternalmonitor"),
+        ("application", crate::build_identity::SECRET_APP),
         ("purpose", "obs-local-websocket"),
     ])
 }
@@ -73,7 +73,7 @@ pub(super) fn save_obs(password: Option<&str>) -> Result<(), glib::Error> {
             None,
             obs_item(),
             Some(libsecret::COLLECTION_DEFAULT),
-            "EternalMonitor OBS connection",
+            &format!("{} OBS connection", crate::build_identity::NAME),
             password,
             gio::Cancellable::NONE,
         )

@@ -2589,7 +2589,8 @@ pub fn take_goodbye(shared: &crate::control::SharedControl, now: Instant) -> Opt
 /// the settings.
 pub fn store_dir() -> Option<std::path::PathBuf> {
     let app = if cfg!(windows) {
-        std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("EternalMonitor")
+        std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+            .join(crate::build_identity::NAME)
     } else {
         crate::settings::app_data_dir()?
     };
@@ -2722,8 +2723,11 @@ fn turn_on(
 /// profile, so an older copy of the blob can't come back from another
 /// machine (a keyring rollback), and it stays with the local database.
 #[cfg(windows)]
-pub const KEYRING_SUBKEY: &str =
-    r"Software\Classes\Local Settings\Software\EternalMonitor\credstore";
+pub const KEYRING_SUBKEY: &str = if crate::build_identity::DEVELOPER {
+    r"Software\Classes\Local Settings\Software\EternalMonitor Dev\credstore"
+} else {
+    r"Software\Classes\Local Settings\Software\EternalMonitor\credstore"
+};
 #[cfg(windows)]
 pub const KEYRING_VALUE: &str = "keyring";
 
@@ -2737,7 +2741,11 @@ fn keyring() -> eternal_credstore::keyring::DpapiRegistry {
 #[cfg(target_os = "macos")]
 fn keyring() -> eternal_credstore::keyring::MacKeychain {
     eternal_credstore::keyring::MacKeychain::new(
-        "com.sidebandstudio.eternalmonitor.machost.transport-v3",
+        if crate::build_identity::DEVELOPER {
+            "com.sidebandstudio.eternalmonitor.machost.dev.transport-v3"
+        } else {
+            "com.sidebandstudio.eternalmonitor.machost.transport-v3"
+        },
         "keyring",
     )
 }

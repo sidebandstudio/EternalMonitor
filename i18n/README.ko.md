@@ -17,7 +17,7 @@ iPad나 iPhone을 Windows와 Mac의 보조 모니터로 쓰세요.<br>
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="../docs/assets/readme/hero.png">
-  <img src="../docs/assets/readme/hero.webp" width="860" alt="모니터에 있던 창이 옆의 iPad로 넘어가고, Apple Pencil이 그 안에 배를 그립니다. 이어서 iPhone을 움직이자 PC 영상 통화 속 화면도 함께 움직입니다.">
+  <img src="../docs/assets/readme/hero.webp" width="860" alt="모니터에 있던 창이 옆의 iPad로 넘어가고, Apple Pencil로 그 안에 작은 배를 그립니다. 이어서 iPhone을 움직이자 PC 영상 통화 속 화면도 함께 움직입니다.">
 </picture>
 
 </div>
@@ -37,22 +37,22 @@ Windows 설치 프로그램은 서명되어 있으며, SHA-256은 각 [릴리스
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="../docs/assets/readme/second-screen.webp" width="400" alt=""><br><b>보조 모니터.</b> 데스크톱을 iPad나 iPhone까지 넓혀 쓰거나, 원하는 모니터를 최대 120 fps로 미러링하세요.</td>
-    <td width="50%" valign="top"><img src="../docs/assets/readme/drawing.webp" width="400" alt=""><br><b>그래픽 태블릿.</b> 쓰던 그림 앱에서 Apple Pencil로 그리세요. 누르는 힘과 기울기가 그대로 반영됩니다. 태블릿 드라이버는 필요 없습니다.</td>
+    <td width="50%" valign="top"><img src="../docs/assets/readme/second-screen.webp" width="400" alt=""><br><b>보조 모니터.</b> 데스크톱 화면을 iPad나 iPhone으로 확장하거나, 원하는 모니터를 최대 120 fps로 미러링하세요.</td>
+    <td width="50%" valign="top"><img src="../docs/assets/readme/drawing.webp" width="400" alt=""><br><b>그래픽 태블릿.</b> 쓰던 그림 앱에서 Apple Pencil로 그리세요. 필압과 기울기가 그대로 반영됩니다. 별도의 태블릿 드라이버가 필요 없습니다.</td>
   </tr>
   <tr>
-    <td valign="top"><img src="../docs/assets/readme/touch-and-sound.webp" width="400" alt=""><br><b>터치, 키보드, 소리.</b> iPad나 iPhone에서 탭하고 스크롤하고, 외장 키보드로 입력하고, 컴퓨터 소리도 들을 수 있습니다.</td>
+    <td valign="top"><img src="../docs/assets/readme/touch-and-sound.webp" width="400" alt=""><br><b>터치, 키보드, 소리.</b> iPad나 iPhone에서 탭하고 스크롤하며, 외장 키보드로 입력하고 컴퓨터 소리도 들을 수 있습니다.</td>
     <td valign="top"><img src="../docs/assets/readme/cable.webp" width="400" alt=""><br><b>Wi-Fi 또는 케이블.</b> 로컬 네트워크로 연결하거나 USB 케이블을 꽂으세요. 케이블을 쓰면 충전도 됩니다.</td>
   </tr>
   <tr>
     <td valign="top"><img src="../docs/assets/readme/webcam.webp" width="400" alt=""><br><b>웹캠.</b> Windows 11의 Zoom, Teams, Discord에서 iPhone이나 iPad를 1080p 카메라로 쓰세요. 카메라는 직접 탭해서 허용해야만 켜집니다.</td>
-    <td valign="top"><img src="../docs/assets/readme/deck.webp" width="400" alt=""><br><b>Deck.</b> 음량, 마이크, 음악, 단축키, 프로그램, 폴더, 웹페이지, OBS 버튼을 iPad나 iPhone에 놓고 쓰세요.</td>
+    <td valign="top"><img src="../docs/assets/readme/deck.webp" width="400" alt=""><br><b>Deck.</b> 음량, 마이크, 음악, 단축키, 프로그램, 폴더, 웹페이지, OBS용 버튼을 iPad나 iPhone에 배치해 쓰세요.</td>
   </tr>
 </table>
 
 ## 영원히 무료
 
-EternalMonitor는 영원히 무료입니다. 구독, 유료 버전, 체험 기간, 광고, 계정이 모두 없습니다. 코드는 바로 이곳에 MIT 라이선스 오픈 소스로 공개되어 있어 누구도 빼앗을 수 없습니다.
+EternalMonitor는 영원히 무료입니다. 구독, 유료 버전, 체험 기간, 광고, 계정이 모두 없습니다. 코드는 바로 이곳에 MIT 라이선스 오픈 소스로 공개되어 있어 누구도 이를 빼앗거나 없앨 수 없습니다.
 
 ## 도움말
 
@@ -61,7 +61,7 @@ EternalMonitor는 영원히 무료입니다. 구독, 유료 버전, 체험 기�
 - [Discord에서 물어보기](https://discord.gg/Xc7NykBZ6z)
 - [이슈 등록하기](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose)
 
-## 소스에서 빌드하기
+## 소스 코드에서 빌드하기
 
 명령어 하나면 빌드 준비가 끝납니다.
 
@@ -72,6 +72,8 @@ scripts/setup.sh    # Mac or Linux
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # Windows
 ```
+
+[EM Dev](../CONTRIBUTING.md#test-with-em-dev)에서 기존 설정을 유지한 채 변경 사항을 테스트하거나 [코드 없이 기여해 보세요](https://github.com/sidebandstudio/EternalMonitor/labels/no%20code%20needed).
 
 Windows, macOS, iPad 앱, 테스트, 환경 변수는 [빌드 가이드](https://eternalmonitor.dev/docs/build/)를 참고하세요. 작동 방식은 [ARCHITECTURE.md](../ARCHITECTURE.md)에 설명되어 있습니다.
 
@@ -96,6 +98,7 @@ Windows, macOS, iPad 앱, 테스트, 환경 변수는 [빌드 가이드](https:/
 <a href="https://github.com/Feycry"><img src="../.github/contributors/feycry.webp" width="64" height="64" alt="Feycry" title="Feycry"></a>
 <a href="https://github.com/naman0r"><img src="../.github/contributors/naman0r.webp" width="64" height="64" alt="Naman Rusia" title="Naman Rusia"></a>
 <a href="https://github.com/zhll6502-glitch"><img src="../.github/contributors/zhll6502-glitch.webp" width="64" height="64" alt="zhll6502-glitch" title="zhll6502-glitch"></a>
+<a href="https://github.com/Song-d-s"><img src="../.github/contributors/song-d-s.webp" width="64" height="64" alt="Dansaem Song" title="Dansaem Song"></a>
 <a href="../CONTRIBUTING.md"><img src="../.github/contributors/you.svg" width="64" height="64" alt="You?" title="Join them"></a>
 <!-- contributors:end -->
 

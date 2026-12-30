@@ -1498,7 +1498,7 @@ fn on_windows_a_commit_goes_through_dpapi_and_the_writer() {
     let local = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap());
     assert_eq!(
         store_dir().unwrap(),
-        local.join("EternalMonitor").join("credentials")
+        local.join(crate::build_identity::NAME).join("credentials")
     );
     let dir = std::env::temp_dir().join(format!("em-v3-native-{}", std::process::id()));
     let _cleanup = Cleanup(dir.clone());

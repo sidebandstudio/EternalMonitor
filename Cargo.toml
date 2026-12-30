@@ -8,6 +8,10 @@ resolver = "2"
 strip = "symbols"
 opt-level = 3
 
+# Optimized like a release, with a separate output folder for EM Dev.
+[profile.developer]
+inherits = "release"
+
 # The transport tests do thousands of handshakes. Unoptimized, curve25519-dalek
 # and what it calls made them take four minutes on x86. Only these dependencies
 # are optimized in debug builds; the workspace's own crates still build fast.

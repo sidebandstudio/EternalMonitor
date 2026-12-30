@@ -9,7 +9,11 @@ const OWNER: &str = "X-EternalMonitor-Managed=true";
 
 fn path() -> Option<PathBuf> {
     let base = crate::settings::app_data_dir()?;
-    Some(base.parent()?.join("autostart/com.eternal.monitor.desktop"))
+    Some(
+        base.parent()?
+            .join("autostart")
+            .join(format!("{}.desktop", crate::build_identity::DESKTOP_ID)),
+    )
 }
 
 fn entry(executable: &Path) -> io::Result<String> {
@@ -28,7 +32,8 @@ fn entry(executable: &Path) -> io::Result<String> {
         }
         quoted.push(ch);
     }
-    Ok(format!("[Desktop Entry]\nType=Application\nName=EternalMonitor\nExec=\"{quoted}\" {SIGN_IN_ARG}\nTerminal=false\n{OWNER}\n"))
+    let name = crate::build_identity::NAME;
+    Ok(format!("[Desktop Entry]\nType=Application\nName={name}\nExec=\"{quoted}\" {SIGN_IN_ARG}\nTerminal=false\n{OWNER}\n"))
 }
 
 fn managed(s: &str) -> bool {

@@ -7,6 +7,16 @@ import Foundation
 enum Distribution: Equatable {
     case testFlight
     case appStore
+    case developer
+
+    static var isDeveloper: Bool { current == .developer }
+
+    static var buildLabel: String {
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+        guard isDeveloper else { return build }
+        let revision = Bundle.main.object(forInfoDictionaryKey: "EMDevRevision") as? String ?? "local"
+        return "\(build) · DEV · \(revision)"
+    }
 
     static let current = Distribution(
         infoValue: Bundle.main.object(forInfoDictionaryKey: "EMDistribution") as? String,
@@ -16,10 +26,13 @@ enum Distribution: Equatable {
     /// EternalMonitor's page in the App Store.
     static let appStoreURL = URL(string: "https://apps.apple.com/app/id6774838098")!
 
-    /// "AppStore" from the archive's build setting. Anything else, including
-    /// the empty value of local and test builds, is TestFlight. Debug builds
-    /// also take `EM_DISTRIBUTION`, so UI tests can show either.
+    /// Ordinary debug builds can simulate either published channel for UI tests.
+    /// The separate developer project always keeps its own identity.
     init(infoValue: String?, environment: [String: String] = [:]) {
+        if infoValue == "Developer" {
+            self = .developer
+            return
+        }
         var value = infoValue
         #if DEBUG
         if let override = environment["EM_DISTRIBUTION"] { value = override }

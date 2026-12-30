@@ -66,10 +66,10 @@ async fn notify(
         .call(
             "Notify",
             &(
-                "EternalMonitor",
+                crate::build_identity::NAME,
                 0u32,
                 "",
-                "EternalMonitor",
+                crate::build_identity::NAME,
                 title,
                 vec!["default", open],
                 hints,

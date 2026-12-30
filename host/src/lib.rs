@@ -9,6 +9,7 @@ pub mod autostart;
 pub mod bonjour;
 #[cfg(feature = "browser-viewer")]
 pub mod browser;
+pub mod build_identity;
 pub mod camera;
 pub mod capture;
 #[cfg(any(windows, target_os = "linux", test))]
