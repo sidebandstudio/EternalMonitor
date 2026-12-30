@@ -111,7 +111,7 @@ private final class MicPackets: @unchecked Sendable {
 final class MicCapture: ObservableObject {
     enum Phase { case off, permission, live }
     /// A choice made in a dialog for one offer never authorizes a later offer.
-    struct Offer: Equatable {
+    struct Offer: Equatable, Identifiable {
         let id: UUID
         let computer: String
     }

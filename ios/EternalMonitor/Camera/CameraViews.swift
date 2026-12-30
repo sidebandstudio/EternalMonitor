@@ -9,6 +9,7 @@ struct CameraOverlay: View {
     /// The PC's screen is on this device. Else the camera has it all.
     let overPicture: Bool
     @Binding var notice: CameraNotice?
+    var stopHeight: Binding<CGFloat> = .constant(0)
     @ObservedObject private var language = LanguageStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -29,7 +30,10 @@ struct CameraOverlay: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .top, spacing: 0) { MicStop(mic: microphone) }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            MicStop(mic: microphone)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stopHeight.wrappedValue = $0 }
+        }
         .animation(Motion.fade, value: model.phase)
         .animation(Motion.fade, value: model.asksAbout)
         .animation(Motion.fade, value: notice)
