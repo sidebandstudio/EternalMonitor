@@ -2470,7 +2470,7 @@ final class ConnectionManager: ObservableObject {
                     self.problem = .pcBusy
                 case .tabletNeedsInput:
                     self.problem = .tabletNeedsInput
-                    self.connectionError = L("Graphics tablet needs input. In Settings on this iPad, turn on \"Touch controls the PC\", then reconnect.", on: nil)
+                    self.connectionError = Trouble(.tabletNeedsInput, onlyDeck: self.sessionWantsOnlyDeck).detail.text
                 case .versionUnsupported:
                     self.versionMismatch = mismatch
                     self.connectionError = self.versionMismatch?.message ?? VersionMismatch.unknownMessage

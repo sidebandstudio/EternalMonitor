@@ -78,8 +78,11 @@ final class ConnectScreenTests: UITestCase {
         let app = launch("error-tablet", ["-playPCaudio", "NO", "-controlPC", "NO"])
         let consent = app.buttons["connect.enableInput"]
         XCTAssertTrue(consent.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["connect.retry"].exists)
+        XCTAssertEqual(consent.label, "Turn on touch and connect")
+        XCTAssertTrue(app.buttons["connect.retry"].exists)
+        XCTAssertTrue(app.staticTexts["connect.detail"].label.contains("keep touch off"))
         XCTAssertTrue(app.swipeUp(toReveal: consent))
+        capture("tablet-touch-choice", app)
         consent.tap()
         XCTAssertTrue(consent.waitForNonExistence(timeout: 5))
     }
