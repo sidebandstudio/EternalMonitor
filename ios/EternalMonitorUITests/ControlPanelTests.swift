@@ -23,7 +23,7 @@ final class ControlPanelTests: UITestCase {
                        .completed, "\(element): \(element.exists ? "\(element.label), \(element.value ?? "")" : "gone")")
     }
 
-    private func capture(_ name: String, app: XCUIApplication) {
+    private func capture(_ name: String, app: XCUIElement) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name
         shot.lifetime = .keepAlways
@@ -310,8 +310,10 @@ final class ControlPanelTests: UITestCase {
         XCTAssertEqual(place.label, "Between your monitors")
         for side in 1...4 { XCTAssertFalse(app.buttons["display.side.\(side)"].isSelected) }
         capture("between-position", app: app)
-        app.buttons["display.side.3"].tap()
-        XCTAssertTrue(app.buttons["display.side.3"].isSelected)
+        let above = app.buttons["display.side.3"]
+        above.tap()
+        wait(above, "isSelected == true AND value == %@", "")
+        capture("above-selected", app: above)
         app.buttons["display.done"].tap()
         wait(app.buttons["display.position"], "value == %@", "Above PC")
     }

@@ -1158,7 +1158,7 @@ fn listen_on_is_chosen_and_reset(
         .is_none());
 
     // Tailscale goes away: the row says what still works.
-    set_test_adapters(Some(vec![wifi]));
+    set_test_adapters(Some(vec![wifi.clone()]));
     fold(&mut window);
     fold(&mut window);
     window.get(listen("Tailscale (not connected)"));
@@ -1166,8 +1166,26 @@ fn listen_on_is_chosen_and_reset(
         &mut window,
         "That network isn't connected. Until it is, use a cable.",
     );
+    assert_eq!(PIPELINE_STATS.lock().listen_addr, "unknown:9876");
+    assert!(window.query_by_label("Copy address").is_none());
+    assert!(window.query_by_label_contains("100.80.1.2").is_none());
     snapshot(&mut window, shared, "settings-listen-on");
     results.extend_harness(&mut window);
+
+    // A new address must replace the old one without changing the choice.
+    set_test_adapters(Some(vec![
+        wifi,
+        adapter("Tailscale", Kind::Vpn, [100, 80, 1, 3]),
+    ]));
+    // The transport has rebound while the settings page is still open.
+    PIPELINE_STATS
+        .lock()
+        .set_listen_addr("100.80.1.3:9876".into());
+    window.run_steps(4);
+    window.get(listen("Tailscale (100.80.1.3)"));
+    show(&mut window, "100.80.1.3:9876");
+    window.get_by_label("Copy address");
+    assert_eq!(PIPELINE_STATS.lock().listen_addr, "100.80.1.3:9876");
 
     window.get_by_label("Reset").scroll_to_me();
     window.run_steps(4);

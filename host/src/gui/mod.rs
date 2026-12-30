@@ -607,8 +607,9 @@ pub struct AnalyzerApp {
     /// What Share technical details sends is spelled out.
     diagnostics_open: bool,
     /// The networks Listen on offers, by name with their address, listed
-    /// when Advanced opens.
+    /// when Advanced opens and when the stream binds to a new address.
     listen_choices: crate::network::ListenChoices,
+    listen_listed_for: String,
     /// Which values under Advanced an environment variable fixes.
     overrides: Overrides,
     settings_window_drawing: WindowDrawing,
@@ -887,6 +888,7 @@ impl AnalyzerApp {
             advanced_open: false,
             diagnostics_open: false,
             listen_choices: Default::default(),
+            listen_listed_for: String::new(),
             overrides,
             settings_window_drawing: persisted.window_drawing,
             gpu_value: None,
@@ -1709,15 +1711,15 @@ impl AnalyzerApp {
             listen_on = choice.label(),
             "Listen on changed — takes effect on next stream restart"
         );
-        *self.control.shared.listen_on.lock() = choice;
+        *self.control.shared.listen_on.lock() = choice.clone();
         self.listen_choices = crate::network::listen_choices();
-        self.refresh_listen_addr();
+        self.refresh_listen_addr(&choice);
         self.persist_settings();
         self.restart_pending = true;
     }
 
     /// The Address row and QR code follow the Listen on choice.
-    fn refresh_listen_addr(&self) {
+    fn refresh_listen_addr(&self, choice: &crate::network::ListenOn) {
         let port = PIPELINE_STATS
             .lock()
             .listen_addr
@@ -1727,8 +1729,11 @@ impl AnalyzerApp {
         if let Some(port) = port {
             // Resolved before locking: the stats lock is shared with every
             // pipeline thread.
-            let choice = self.control.shared.listen_on.lock().clone();
-            let listen_addr = listen_address(&choice, port);
+            let ip = self
+                .listen_choices
+                .ip(choice)
+                .unwrap_or(std::net::Ipv4Addr::LOCALHOST);
+            let listen_addr = shown_address(ip, port);
             PIPELINE_STATS.lock().set_listen_addr(listen_addr);
         }
     }
