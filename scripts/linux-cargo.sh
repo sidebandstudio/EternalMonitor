@@ -4,6 +4,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $(uname -s) == Linux ]] || { echo "Run this on Linux." >&2; exit 1; }
+# FFmpeg 7's Rust bindings use bindgen 0.70, which misreads forward
+# declarations with libclang 22. Prefer a compatible side-by-side install
+# on Debian/Ubuntu and Arch. Respect an explicit toolchain.
+if [[ -z ${LIBCLANG_PATH:-} && -z ${CLANG_PATH:-} && -z ${LLVM_CONFIG_PATH:-} ]]; then
+    for llvm in /usr/lib/llvm{-,}{21,20,19,18}; do
+        [[ -f "$llvm/lib/libclang.so" ]] || continue
+        export LIBCLANG_PATH="$llvm/lib"
+        if [[ -x "$llvm/bin/clang" ]]; then
+            export CLANG_PATH="$llvm/bin/clang"
+        fi
+        break
+    done
+fi
 unset ETERNAL_LINUX_FFMPEG
 if [[ -n ${FFMPEG_DIR:-} ]] || [[ $(pkg-config --modversion libavcodec 2>/dev/null) == 61.19.* ]]; then
     exec cargo "$@"
@@ -21,19 +34,19 @@ fi
 if [[ ${ETERNAL_FFMPEG_SOFTWARE_ONLY:-0} != 1 ]]; then
     if pkg-config --exists 'ffnvcodec >= 11.1.5.3'; then
         prefix+="-nv"
-        extra+=(--enable-ffnvcodec --enable-nvenc --enable-encoder=h264_nvenc,hevc_nvenc)
+        extra+=(--enable-ffnvcodec --enable-nvenc "--enable-encoder=h264_nvenc,hevc_nvenc")
     fi
     if pkg-config --exists libva-drm libdrm; then
         prefix+="-va"
-        extra+=(--enable-vaapi --enable-libdrm --enable-encoder=h264_vaapi,hevc_vaapi)
+        extra+=(--enable-vaapi --enable-libdrm "--enable-encoder=h264_vaapi,hevc_vaapi")
         if pkg-config --exists 'vpl >= 2.6'; then
             prefix+="-vpl"
-            extra+=(--enable-libvpl --enable-encoder=h264_qsv,hevc_qsv)
+            extra+=(--enable-libvpl "--enable-encoder=h264_qsv,hevc_qsv")
         fi
     fi
     if [[ -r /usr/include/AMF/core/Version.h ]]; then
         prefix+="-amf"
-        extra+=(--enable-amf --enable-encoder=h264_amf,hevc_amf)
+        extra+=(--enable-amf "--enable-encoder=h264_amf,hevc_amf")
     fi
 fi
 if [[ ! -f "$prefix/.installed" ]]; then

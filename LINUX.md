@@ -27,10 +27,15 @@ sudo apt install build-essential curl pkg-config python3 libclang-dev nasm \
     xcvt playerctl usbmuxd desktop-file-utils
 ```
 
+On Ubuntu 26.04, use the same packages and add `clang-21 libclang-21-dev`.
+The Rust bindings for FFmpeg 7 need a version of libclang before 22 because of
+[a change in how Clang reports C types](https://github.com/rust-lang/rust-bindgen/pull/3278).
+The build script looks for versions 18 through 21 alongside the system compiler.
+
 On Arch or CachyOS, use these packages.
 
 ```sh
-sudo pacman -S --needed base-devel clang curl nasm python x264 x265 opus libsecret \
+sudo pacman -S --needed base-devel clang21 curl nasm python x264 x265 opus libsecret \
     gst-plugins-base gst-plugins-good gst-plugin-pipewire libpulse pipewire \
     xorg-xrandr libxcvt libxkbcommon libxkbcommon-x11 wayland gdk-pixbuf2 librsvg fontconfig \
     noto-fonts noto-fonts-cjk playerctl usbmuxd desktop-file-utils

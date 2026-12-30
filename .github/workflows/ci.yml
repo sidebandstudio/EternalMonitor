@@ -78,7 +78,6 @@ jobs:
       CARGO_BUILD_JOBS: 4
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_INCREMENTAL: 0
-      LIBCLANG_PATH: /usr/lib/llvm-18/lib
       ETERNAL_TEST_ALL_FONTS: "1"
     steps:
       - uses: actions/checkout@v4
