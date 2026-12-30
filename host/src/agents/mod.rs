@@ -551,14 +551,33 @@ impl Agents {
         state.save();
     }
 
-    /// Gives connected agents this program's new place, if it was moved.
+    /// Gives connected agents this program's new place, if it was moved. A Dev
+    /// build also takes over what an older one wrote under the installed app's
+    /// name ([`connect::take_over`]).
     pub fn mend(&self, folders: &connect::Folders, program: &std::path::Path) {
         let (agents, place) = {
             let state = self.0.lock();
             (state.record.agents.clone(), state.place.clone())
         };
         for (agent, connection) in agents {
-            connect::mend(agent, folders, (program, &place), |key| connection.has(key));
+            let ours = |key: &str| connection.has(key);
+            let written = connection.written.as_ref();
+            connect::take_over(agent, folders, written, (program, &place), ours);
+            let Some(mended) = connect::mend(agent, folders, written, (program, &place), ours)
+            else {
+                continue;
+            };
+            // The uninstaller still knows it. Not if it was disconnected
+            // meanwhile, or connected again.
+            let mut state = self.0.lock();
+            let now = state.record.agents.get_mut(&agent);
+            let Some(now) = now.filter(|now| now.key == connection.key) else {
+                continue;
+            };
+            if now.written == connection.written {
+                now.written = Some(mended);
+                state.save();
+            }
         }
     }
 

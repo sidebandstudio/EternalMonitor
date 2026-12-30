@@ -103,9 +103,76 @@ fn no_object() -> String {
 
 /// This program's entry in `text`, if it has one.
 pub fn of(text: &str, comments: bool) -> Option<Value> {
+    named(text, NAME, comments)
+}
+
+/// The entry called `name` in `text`, if it has one.
+pub fn named(text: &str, name: &str, comments: bool) -> Option<Value> {
     let plain = plain(text.trim_start_matches('\u{feff}'), comments);
     let mut settings: Value = serde_json::from_str(&plain).ok()?;
-    Some(settings.get_mut(SERVERS)?.get_mut(NAME)?.take())
+    Some(settings.get_mut(SERVERS)?.get_mut(name)?.take())
+}
+
+/// `text` with the entry `from` called as this program's, and nothing else
+/// changed: not its place, what is in it, nor a comment. `None` when there is
+/// no entry `from`. An error when this program has one already, or there are
+/// two of either name.
+pub fn renamed(text: &str, from: &str, comments: bool) -> Result<Option<String>, String> {
+    let start = text.len() - text.trim_start_matches('\u{feff}').len();
+    let settings = &text[start..];
+    if settings.trim().is_empty() {
+        return Ok(None);
+    }
+    let plain = plain(settings, comments);
+    let root = Object::read(&plain)?;
+    let count = |object: &Object, name: &str| {
+        let members = object.members.iter();
+        members.filter(|member| member.name == name).count()
+    };
+    let Some(member) = root.member(SERVERS) else {
+        return Ok(None);
+    };
+    let all = member.value.clone();
+    let servers = Object::read(&plain[all.clone()]).map_err(|_| no_object())?;
+    match (
+        count(&root, SERVERS),
+        count(&servers, from),
+        count(&servers, NAME),
+    ) {
+        (_, 0, _) => return Ok(None),
+        (1, 1, 0) => {}
+        (_, _, 0) => return Err("two of the same name".into()),
+        _ => return Err("this program has an entry already".into()),
+    }
+    let name = servers.member(from).ok_or("no entry")?.start + all.start;
+    let end = string_end(&plain, name).ok_or("no name")?;
+    let new = put(settings, name..end, &Value::from(NAME).to_string());
+    // What it means is the same, but for the name.
+    let read = |text: &str| serde_json::from_str::<Value>(&self::plain(text, comments));
+    let mut expected = read(settings).map_err(|error| error.to_string())?;
+    let servers = expected[SERVERS].as_object_mut().ok_or_else(no_object)?;
+    let entry = servers.remove(from).ok_or("no entry")?;
+    servers.insert(NAME.into(), entry);
+    if read(&new).ok() != Some(expected) {
+        return Err("the name can't be changed alone".into());
+    }
+    Ok(Some([&text[..start], &new].concat()))
+}
+
+/// Where the JSON string that begins at `at` ends, after its quote.
+fn string_end(text: &str, at: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if bytes.get(at) != Some(&b'"') {
+        return None;
+    }
+    let mut end = at + 1;
+    loop {
+        match bytes.get(end)? {
+            b'\\' => end += 2,
+            b'"' => return Some(end + 1),
+            _ => end += 1,
+        }
+    }
 }
 
 /// `text` with spaces for its `comments`, so that every other letter stays
@@ -496,5 +563,58 @@ mod tests {
         }
         let open = super::changed("{} /* never ends", Some(&entry()), true);
         assert!(open.is_err());
+    }
+
+    /// An older build's entry gets this program's name, and nothing else of
+    /// the text changes: not its comments, nor what is in the entry.
+    #[test]
+    fn an_entry_is_renamed_where_it_is() {
+        let ours = Value::from(NAME).to_string();
+        for (before, comments) in [
+            ("{\"mcpServers\": {\"old\": {\"command\": \"x\"}}}", false),
+            (
+                "\u{feff}{\r\n  \"a\": 1,\r\n  \"mcpServers\": {\r\n    \"docs\": {},\r\n    \"old\": {\"mine\": [1, \"}\"]},\r\n    \"z\": 2\r\n  }\r\n}",
+                false,
+            ),
+            (
+                "// mine\n{ /* \"old\" */ \"mcpServers\": { // \"old\": 1\n  \"old\" /* here */ : {\"command\": \"x\" /* ours */}, \"z\": 2 } }",
+                true,
+            ),
+        ] {
+            let expected = before.replacen("\"old\" /*", &format!("{ours} /*"), 1);
+            let expected = match comments {
+                true => expected,
+                false => before.replace("\"old\"", &ours),
+            };
+            let renamed = renamed(before, "old", comments).unwrap();
+            assert_eq!(renamed.as_deref(), Some(&*expected), "{before}");
+        }
+        // The name written otherwise.
+        let escaped = r#"{"mcpServers": {"\u006fld": {"command": "x"}}}"#;
+        let expected = format!(r#"{{"mcpServers": {{{ours}: {{"command": "x"}}}}}}"#);
+        assert_eq!(renamed(escaped, "old", false), Ok(Some(expected)));
+    }
+
+    #[test]
+    fn an_entry_that_isnt_clear_keeps_its_name() {
+        let ours = Value::from(NAME).to_string();
+        for nothing in [
+            "",
+            "{}",
+            r#"{"mcpServers": {"docs": {}}}"#,
+            // Another place in the file.
+            r#"{"projects": {"/x": {"mcpServers": {"old": {}}}}}"#,
+        ] {
+            assert_eq!(renamed(nothing, "old", false), Ok(None), "{nothing}");
+        }
+        for unclear in [
+            format!(r#"{{"mcpServers": {{"old": {{}}, {ours}: {{}}}}}}"#),
+            r#"{"mcpServers": {"old": {"a": 1}, "old": {"a": 2}}}"#.into(),
+            r#"{"mcpServers": {"old": {}}, "mcpServers": {"old": {}}}"#.into(),
+            r#"{"mcpServers": ["old"]}"#.into(),
+            r#"{"mcpServers": {"old": {}"#.into(),
+        ] {
+            assert!(renamed(&unclear, "old", false).is_err(), "{unclear}");
+        }
     }
 }

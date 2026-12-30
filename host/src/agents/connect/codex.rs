@@ -94,6 +94,115 @@ pub fn of(text: &str) -> Option<Value> {
     }))
 }
 
+/// `text` with the entry `from` called as this program's. Only the name in
+/// the headers of its tables changes, so comments, what is in it and where it
+/// is stay. `None` when there is no entry `from`. An error when this program
+/// has one already, or the entry isn't in tables of its own.
+pub fn renamed(text: &str, from: &str) -> Result<Option<String>, String> {
+    let settings = read(text)?;
+    let servers = settings.get(SERVERS).and_then(Item::as_table_like);
+    let Some(entry) = servers.and_then(|servers| servers.get(from)) else {
+        return Ok(None);
+    };
+    if servers.is_some_and(|servers| servers.contains_key(NAME)) {
+        return Err("this program has an entry already".into());
+    }
+    if entry.as_table().is_none_or(|table| table.is_dotted()) {
+        return Err("the entry isn't a table of its own".into());
+    }
+    let mut headers = Vec::new();
+    headers_of(entry, &mut headers).ok_or("the entry isn't in tables of its own")?;
+    headers.sort_by_key(|header| std::cmp::Reverse(header.start));
+    let mut new = text.to_owned();
+    for header in headers {
+        let names = names_in(&text[header.clone()]).ok_or("a header can't be read")?;
+        let name = |at: usize| {
+            let part = names.get(at)?.clone();
+            let key = text[header.start..][part.clone()].parse::<toml_edit::Key>();
+            Some((key.ok()?.get().to_owned(), part))
+        };
+        let (Some((servers, _)), Some((ours, part))) = (name(0), name(1)) else {
+            return Err("a header can't be read".into());
+        };
+        if servers != SERVERS || ours != from {
+            return Err("a header is another's".into());
+        }
+        new.replace_range(header.start + part.start..header.start + part.end, NAME);
+    }
+    // What it means is the same, but for the name.
+    let mut expected = super::json_of(settings.as_item());
+    let entry = expected[SERVERS]
+        .as_object_mut()
+        .and_then(|all| all.remove(from));
+    expected[SERVERS][NAME] = entry.ok_or("no entry")?;
+    if super::json_of(read(&new)?.as_item()) != expected {
+        return Err("the name can't be changed alone".into());
+    }
+    Ok(Some(new))
+}
+
+/// Where the headers of the table `item` and the tables in it are. `None` when
+/// one of them is in a list of tables.
+fn headers_of(item: &Item, headers: &mut Vec<Range<usize>>) -> Option<()> {
+    let table = match item {
+        Item::Table(table) => table,
+        Item::ArrayOfTables(_) => return None,
+        Item::Value(_) | Item::None => return Some(()),
+    };
+    if !table.is_implicit() && !table.is_dotted() {
+        headers.push(table.span()?);
+    }
+    for (_, item) in table.iter() {
+        headers_of(item, headers)?;
+    }
+    Some(())
+}
+
+/// Where each name is in the table header `header`, as `[a . "b".c]`.
+fn names_in(header: &str) -> Option<Vec<Range<usize>>> {
+    let bytes = header.as_bytes();
+    let blank = |at: &mut usize| {
+        while matches!(bytes.get(*at), Some(b' ' | b'\t')) {
+            *at += 1;
+        }
+    };
+    if bytes.first() != Some(&b'[') || bytes.get(1) == Some(&b'[') {
+        return None;
+    }
+    let mut at = 1;
+    let mut names = Vec::new();
+    loop {
+        blank(&mut at);
+        let start = at;
+        match bytes.get(at)? {
+            b'"' => {
+                at += 1;
+                while *bytes.get(at)? != b'"' {
+                    at += if bytes[at] == b'\\' { 2 } else { 1 };
+                }
+                at += 1;
+            }
+            b'\'' => at += header[at + 1..].find('\'')? + 2,
+            _ => {
+                let bare = |byte: &u8| byte.is_ascii_alphanumeric() || b"_-".contains(byte);
+                while bytes.get(at).is_some_and(bare) {
+                    at += 1;
+                }
+            }
+        }
+        if at == start {
+            return None;
+        }
+        names.push(start..at);
+        blank(&mut at);
+        match bytes.get(at)? {
+            b'.' => at += 1,
+            b']' if at + 1 == bytes.len() => return Some(names),
+            _ => return None,
+        }
+    }
+}
+
 fn read(text: &str) -> Result<Document<&str>, String> {
     Document::parse(text).map_err(|error| error.message().to_owned())
 }
@@ -240,5 +349,46 @@ mod tests {
         }
         let inline = named("mcp_servers = { eternalmonitor = { command = 'x' } }\n");
         assert!(changed(&inline, None).is_err());
+    }
+
+    /// An older build's entry gets this program's name in each of its
+    /// headers, and nothing else of the text changes.
+    #[test]
+    fn an_entry_is_renamed_where_it_is() {
+        for (before, after) in [
+            (
+                "a = 1 # mine\n\n[mcp_servers.old] # ours\ncommand = \"x\"\nenv.ETERNAL_AGENT_KEY = \"k\"\n\n# docs\n[mcp_servers.docs]\nurl = \"u\"\n\n[mcp_servers.old.tools.get_status]\napproval_mode = \"approve\"\n",
+                format!("a = 1 # mine\n\n[mcp_servers.{NAME}] # ours\ncommand = \"x\"\nenv.ETERNAL_AGENT_KEY = \"k\"\n\n# docs\n[mcp_servers.docs]\nurl = \"u\"\n\n[mcp_servers.{NAME}.tools.get_status]\napproval_mode = \"approve\"\n"),
+            ),
+            (
+                "[ mcp_servers . \"old\" ]\r\ncommand = 'x'\r\n[mcp_servers.'old'.env]\r\nK = 1\r\n",
+                format!("[ mcp_servers . {NAME} ]\r\ncommand = 'x'\r\n[mcp_servers.{NAME}.env]\r\nK = 1\r\n"),
+            ),
+            // Only tables in it have headers.
+            (
+                "[mcp_servers.old.env]\nK = 1\n",
+                format!("[mcp_servers.{NAME}.env]\nK = 1\n"),
+            ),
+        ] {
+            assert_eq!(renamed(before, "old"), Ok(Some(after)), "{before}");
+        }
+    }
+
+    #[test]
+    fn an_entry_that_isnt_clear_keeps_its_name() {
+        for nothing in ["", "a = 1\n", "[mcp_servers.docs]\nurl = \"u\"\n"] {
+            assert_eq!(renamed(nothing, "old"), Ok(None), "{nothing:?}");
+        }
+        for unclear in [
+            format!("[mcp_servers.old]\ncommand = \"x\"\n[mcp_servers.{NAME}]\ncommand = \"y\"\n"),
+            "mcp_servers = { old = { command = 'x' } }\n".into(),
+            "[mcp_servers]\nold = { command = 'x' }\n".into(),
+            "[mcp_servers]\nold.command = 'x'\n".into(),
+            "mcp_servers.old.command = 'x'\n".into(),
+            "[mcp_servers.old]\ncommand = 'x'\n[[mcp_servers.old.list]]\na = 1\n".into(),
+            "[mcp_servers.old]\na = ".into(),
+        ] {
+            assert!(renamed(&unclear, "old").is_err(), "{unclear:?}");
+        }
     }
 }

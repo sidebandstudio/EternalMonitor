@@ -1270,3 +1270,97 @@ fn only_this_user_may_open_the_socket_file() {
     drop(another);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A made-up home with Cursor in it, where an app at `program` connected it.
+fn cursor_connected(
+    dir: &std::path::Path,
+    program: &std::path::Path,
+) -> (connect::Folders, Agents) {
+    let home = dir.join("home");
+    let folders = connect::Folders {
+        home: home.clone(),
+        settings: home.join("Roaming"),
+        ..Default::default()
+    };
+    let file = home.join(".cursor/mcp.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        r#"{"mcpServers": {"docs": {"url": "https://example.com"}}}"#,
+    )
+    .unwrap();
+    let agents = Agents::default();
+    agents.open(dir, "ab12".into());
+    let helper = connect::Helper {
+        program: program.into(),
+        place: "ab12".into(),
+        key: "0f".repeat(32),
+    };
+    agents.connected(Agent::Cursor, &helper.key);
+    connect::add(Agent::Cursor, &folders, &helper).unwrap();
+    let written = connect::Written::of(Agent::Cursor, &folders, &helper.place);
+    agents.wrote(Agent::Cursor, &helper.key, written);
+    (folders, agents)
+}
+
+fn servers(folders: &connect::Folders) -> Value {
+    let text = std::fs::read_to_string(folders.home.join(".cursor/mcp.json")).unwrap();
+    serde_json::from_str::<Value>(&text).unwrap()["mcpServers"].clone()
+}
+
+/// The app was moved, and gave the agent its new place at the start. The
+/// record notes that, on the disk too, so that the uninstaller still knows
+/// the entry as this app's and takes it out.
+#[test]
+fn moving_the_app_keeps_the_record_of_its_entry() {
+    let dir = folder("agents-mended-record");
+    let (folders, agents) = cursor_connected(&dir, &dir.join("gone"));
+    let new = dir.join("new");
+    agents.mend(&folders, &new);
+    let written = agents.connection(Agent::Cursor).unwrap().written.unwrap();
+    assert_eq!(written.entries[0]["command"], *new.to_string_lossy());
+    assert_eq!(
+        servers(&folders)[connect::NAME]["command"],
+        *new.to_string_lossy()
+    );
+
+    // As the uninstaller reads it.
+    let again = Agents::default();
+    again.open(&dir, String::new());
+    let connection = again.connection(Agent::Cursor).unwrap();
+    assert_eq!(connection.written.as_ref(), Some(&written));
+    let ours = |key: &str| connection.has(key);
+    let written = connection.written.as_ref();
+    connect::remove_ours(Agent::Cursor, &folders, written, (&new, "ab12"), ours).unwrap();
+    let servers = servers(&folders);
+    assert!(servers.get(connect::NAME).is_none(), "{servers}");
+    assert!(servers["docs"].is_object(), "{servers}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A Dev build before this one connected Cursor under the installed app's
+/// name. At the start a Dev build gives that entry its own name; the installed
+/// app leaves a Dev build's entry as it is.
+#[test]
+fn a_dev_build_takes_over_its_older_entry_at_the_start() {
+    let other = match crate::build_identity::DEVELOPER {
+        true => "eternalmonitor",
+        false => "eternalmonitor-dev",
+    };
+    let dir = folder("agents-take-over");
+    let program = dir.join("EternalMonitor-host");
+    let (folders, agents) = cursor_connected(&dir, &program);
+    let file = folders.home.join(".cursor/mcp.json");
+    let named = std::fs::read_to_string(&file).unwrap();
+    let older = named.replace(&format!("\"{}\"", connect::NAME), &format!("\"{other}\""));
+    std::fs::write(&file, &older).unwrap();
+    let record = std::fs::read_to_string(dir.join(RECORD)).unwrap();
+    agents.mend(&folders, &program);
+    let now = std::fs::read_to_string(&file).unwrap();
+    match crate::build_identity::DEVELOPER {
+        true => assert_eq!(now, named),
+        false => assert_eq!(now, older),
+    }
+    assert_eq!(std::fs::read_to_string(dir.join(RECORD)).unwrap(), record);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
