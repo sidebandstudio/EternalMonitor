@@ -3,65 +3,6 @@ import Foundation
 import os
 import UIKit
 
-/// iPadOS has one audio session for the whole process. Neither engine should
-/// deactivate it while the other is running.
-enum DuplexSession {
-    private struct State {
-        var playing = false
-        var recording = false
-    }
-    private static let state = OSAllocatedUnfairLock(initialState: State())
-
-    static func begin(recording: Bool) throws {
-        try state.withLock { s in
-            let session = AVAudioSession.sharedInstance()
-            // Playback can be rebuilt in response to our own category change.
-            // Don't renegotiate the hardware format while a tap is running.
-            if !recording && s.recording {
-                s.playing = true
-                return
-            }
-            var committed = false
-            defer {
-                // Switching categories can succeed even if activation then fails.
-                if !committed {
-                    if s.playing {
-                        try? session.setCategory(.playback, mode: .default)
-                    } else if !s.recording {
-                        try? session.setActive(false, options: .notifyOthersOnDeactivation)
-                    }
-                }
-            }
-            if recording || s.recording {
-                if session.category != .playAndRecord {
-                    try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
-                }
-            } else {
-                try session.setCategory(.playback, mode: .default)
-            }
-            if !s.recording {
-                try session.setPreferredSampleRate(48_000)
-                try session.setPreferredIOBufferDuration(0.01)
-            }
-            try session.setActive(true)
-            if recording { s.recording = true } else { s.playing = true }
-            committed = true
-        }
-    }
-
-    static func end(recording: Bool, deactivate: Bool = true) {
-        state.withLock { s in
-            if recording { s.recording = false } else { s.playing = false }
-            let session = AVAudioSession.sharedInstance()
-            if recording && s.playing {
-                try? session.setCategory(.playback, mode: .default)
-            } else if !s.recording && !s.playing && deactivate {
-                try? session.setActive(false, options: .notifyOthersOnDeactivation)
-            }
-        }
-    }
-}
-
 /// A private display session owns one counter, including across a local mute.
 /// The audio thread only enqueues a record while its own generation is live.
 final class DisplayMic: @unchecked Sendable {
@@ -109,13 +50,84 @@ final class DisplayMic: @unchecked Sendable {
     }
 }
 
+/// Peak envelope in dBFS. No PCM is retained. Decay follows wall time even
+/// when the UI skips a refresh, without slowing down the attack.
+struct MicLevel: Equatable {
+    static let floor = -60.0
+    private(set) var db = floor
+
+    mutating func update(peak: UInt16, elapsed: TimeInterval) {
+        let input = peak == 0 ? Self.floor : 20 * log10(Double(peak) / 32768)
+        db = min(0, max(Self.floor, input, db - 60 * max(0, elapsed)))
+    }
+}
+
+/// A retired capture must not forward a late buffer into its replacement.
+private final class MicPackets: @unchecked Sendable {
+    private struct State {
+        var closed = false
+        var last: TimeInterval?
+        var peak: UInt16 = 0
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    var last: TimeInterval? { state.withLock { $0.last } }
+    func close() { state.withLock { $0.closed = true } }
+
+    func takePeak(at time: TimeInterval) -> UInt16 {
+        state.withLock { s in
+            defer { s.peak = 0 }
+            guard !s.closed, let last = s.last, time - last < 0.25 else { return 0 }
+            return s.peak
+        }
+    }
+
+    func accept(_ packet: Data, route: (Data) -> Void) {
+        guard packet.count == 882 else { return }
+        // The resampler's serial worker, never the hardware input callback.
+        let peak = packet.withUnsafeBytes { bytes -> UInt16 in
+            var maximum: UInt16 = 0
+            for offset in stride(from: 0, to: bytes.count, by: 2) {
+                let sample = bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self)
+                maximum = max(maximum, Int16(littleEndian: sample).magnitude)
+            }
+            return maximum
+        }
+        state.withLockUnchecked { s in
+            guard !s.closed else { return }
+            s.last = ProcessInfo.processInfo.systemUptime
+            s.peak = max(s.peak, peak)
+            route(packet)
+        }
+    }
+}
+
 @MainActor
 final class MicCapture: ObservableObject {
     enum Phase { case off, permission, live }
     @Published private(set) var phase: Phase = .off
     @Published var error: String?
-    private var engine: AVAudioEngine?
-    private var tapped = false
+    private static let enhancementKey = "mic.voiceEnhancement.v1"
+    @Published private(set) var enhancement: Bool
+    @Published private(set) var enhanced = false
+    @Published private(set) var preparing = false
+    private let driver: MicDriver
+    private var path: MicPath = .raw
+    private var packets: MicPackets?
+
+    func takeInputPeak() -> UInt16 {
+        packets?.takePeak(at: now) ?? 0
+    }
+
+    private var started: TimeInterval = 0
+    private var rebuilt = false
+    private var resumed = false
+
+    func setEnhancement(_ enabled: Bool) {
+        guard phase == .off else { return }
+        enhancement = enabled
+        defaults.set(enabled, forKey: Self.enhancementKey)
+    }
+
     private var generation = UUID()
     private var timeout: Task<Void, Never>?
     private var leaseTimer: Task<Void, Never>?
@@ -132,9 +144,11 @@ final class MicCapture: ObservableObject {
     @Published private(set) var computer = ""
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-    init(defaults: UserDefaults = .standard,
+    init(defaults: UserDefaults = .standard, driver: MicDriver = .system,
          active: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active },
          permission: @escaping @MainActor () async -> Bool = { await AVAudioApplication.requestRecordPermission() }) {
+        enhancement = defaults.object(forKey: Self.enhancementKey) as? Bool ?? true
+        self.driver = driver
         self.defaults = defaults
         self.active = active
         self.permission = permission
@@ -232,65 +246,88 @@ final class MicCapture: ObservableObject {
         guard current == generation, phase == .permission else { return }
         guard allowed else { stop("Allow microphone access in Settings."); return }
         guard UIApplication.shared.applicationState != .background else { stop(); return }
-        guard available, now < expires else { stop(); return }
-        beginAudio(current)
+        guard available, now < expires, active() else { stop(); return }
+        rebuilt = false
+        resumed = false
+        guard startInput(enhancement ? .voice : .raw) else { return }
+        timeout = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                guard !Task.isCancelled, let self, self.generation == current else { return }
+                self.checkInput(at: self.now)
+            }
+        }
     }
 
-    private func beginAudio(_ current: UUID) {
-        guard generation == current, phase == .permission else { return }
-        guard active(), let display, now < expires else { stop(); return }
-        display.start(current)
+    private func startInput(_ requested: MicPath) -> Bool {
+        let replacing = phase == .live
+        guard active(), phase == .permission || replacing else { stop(); return false }
+        guard let display, available, now < expires else { stop(); return false }
+        let token = UUID()
+        display.start(token)
+        let route: (Data) -> Void = { [weak display] in display?.send($0, generation: token) }
+        packets?.close()
+        let current = MicPackets()
+        packets = current
+        preparing = true
         do {
-            try DuplexSession.begin(recording: true)
-            let engine = AVAudioEngine()
-            self.engine = engine
-            guard AVAudioSession.sharedInstance().isInputAvailable else {
-                stop("No audio input is available."); return
+            path = try driver.record(requested, replacing) { packet in
+                current.accept(packet, route: route)
             }
-            let input = engine.inputNode
-            let format = input.outputFormat(forBus: 0)
-            // A route change can leave an engine reporting isRunning with no
-            // input callbacks. Check packet progress even with a silent mic.
-            let progress = OSAllocatedUnfairLock(initialState: DispatchTime.now())
-            guard let frames = MicFrames(format: format, send: { [weak display] packet in
-                progress.withLock { $0 = .now() }
-                display?.send(packet, generation: current)
-            }) else {
-                stop("No audio input is available."); return
-            }
-            input.installTap(onBus: 0, bufferSize: 480, format: format) { [weak self] buffer, _ in
-                if !frames.take(buffer) {
-                    Task { @MainActor in
-                        if self?.generation == current { self?.stop("The audio input changed. Start the microphone again.") }
-                    }
-                }
-            }
-            tapped = true
-            try engine.start()
+            enhanced = path.enhanced
+            started = now
             phase = .live
-            timeout = Task { [weak self] in
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(1))
-                    guard !Task.isCancelled, let self, self.generation == current else { return }
-                    let stale = progress.withLock { $0 + .seconds(2) < DispatchTime.now() }
-                    if self.engine?.isRunning != true || stale { self.stop("Microphone capture was interrupted."); return }
-                }
+            return true
+        } catch {
+            stop("Could not start the microphone. Check your audio input.")
+            return false
+        }
+    }
+
+    func checkInput(at time: TimeInterval) {
+        guard phase == .live, let packets else { return }
+        guard active(), available, now < expires else { stop(); return }
+        let last = packets.last
+        if preparing && last != nil {
+            preparing = false
+        }
+        // A hardware reconfiguration can briefly report a stopped engine
+        // while valid audio is still arriving. Silence is a valid PCM packet.
+        let gap = time - max(started, last ?? started)
+        guard gap >= 0.5 else { return }
+        let running = driver.running()
+        guard !running || gap >= 2 else { return }
+        if !running && !resumed {
+            resumed = true
+            if driver.restart() {
+                started = now
+                return
             }
-        } catch { stop("Could not start the microphone. Check your audio input.") }
+        }
+        if !running && !rebuilt {
+            rebuilt = true
+            _ = startInput(path)
+        } else if let fallback = path.fallback {
+            resumed = false
+            _ = startInput(fallback)
+        } else {
+            stop("No microphone audio arrived. Check the input and start sharing again.")
+        }
     }
 
     func stop(_ message: String? = nil) {
         suppressed = true
+        packets?.close()
+        packets = nil
         display?.stop()
         generation = UUID()
         timeout?.cancel()
         timeout = nil
-        if let engine {
-            engine.stop()
-            if tapped { engine.inputNode.removeTap(onBus: 0); tapped = false }
-            self.engine = nil
-            DuplexSession.end(recording: true)
+        if phase == .live {
+            driver.stop()
         }
+        preparing = false
+        enhanced = false
         phase = .off
         error = message
     }

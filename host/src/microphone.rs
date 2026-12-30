@@ -22,6 +22,7 @@ pub(crate) struct Receiver {
 struct State {
     session: Option<u32>,
     paused: bool,
+    muted: bool,
     failed: bool,
     last_offer: Option<Instant>,
     sequence: Option<u32>,
@@ -83,6 +84,11 @@ impl State {
             return false;
         }
         self.sequence = Some(seq);
+        // Advance the sequence even while muted. A delayed copy must not
+        // be playable when local output is enabled again.
+        if self.muted {
+            return false;
+        }
         self.last_audio = Some(now);
         if self.frames.len() == 16 {
             self.frames.pop_front();
@@ -119,8 +125,10 @@ pub(crate) fn follow(shared: &SharedControl) {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum Status {
     Ready,
+    Muted,
     Live,
     Paused,
     Failed,
@@ -134,11 +142,25 @@ impl Receiver {
             Status::Failed
         } else if s.paused {
             Status::Paused
+        } else if s.muted {
+            Status::Muted
         } else if s.live {
             Status::Live
         } else {
             Status::Ready
         })
+    }
+
+    /// Local only. Leave the paired iPad's permission and transport
+    /// untouched. Keep the mute across reconnects until explicitly released.
+    pub(crate) fn toggle_mute(&self) {
+        let mut s = self.state.lock();
+        if s.session.is_none() || s.paused || s.failed || !(s.live || s.muted) {
+            return;
+        }
+        s.stop();
+        s.muted = !s.muted;
+        self.wake.notify_one();
     }
 
     pub(crate) fn set_paused(&self, paused: bool) {
@@ -203,14 +225,14 @@ impl Receiver {
                 continue;
             };
             drop(s);
-            if at.elapsed() > Duration::from_millis(160) {
+            if at.elapsed() > Duration::from_millis(80) {
                 continue;
             }
             let result = (|| {
                 if output.is_none() {
                     output = Some(MicOutput::open()?);
                 }
-                if self.state.lock().epoch != epoch || at.elapsed() > Duration::from_millis(160) {
+                if self.state.lock().epoch != epoch || at.elapsed() > Duration::from_millis(80) {
                     return Ok(false);
                 }
                 output.as_mut().unwrap().push(&pcm)?;
@@ -241,6 +263,48 @@ impl Receiver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_mute_flushes_audio_and_keeps_consent_separate() {
+        let rx = Receiver::default();
+        let now = Instant::now();
+        let samples = |n| Message::Samples(n, &[0; 882]);
+        let before = {
+            let mut s = rx.state.lock();
+            s.follow(Some(7), now);
+            assert!(s.accept(7, samples(1), now));
+            s.live = true;
+            s.epoch
+        };
+        rx.toggle_mute();
+        assert!(matches!(rx.status(), Some(Status::Muted)));
+        {
+            let mut s = rx.state.lock();
+            assert_ne!(before, s.epoch);
+            assert!(!s.accept(7, samples(2), now));
+            assert!(s.frames.is_empty());
+            assert_eq!(
+                s.follow(Some(7), now + Duration::from_secs(2)),
+                Some([1, 1])
+            );
+        }
+        rx.toggle_mute();
+        {
+            let mut s = rx.state.lock();
+            assert!(!s.accept(7, samples(2), now));
+            assert!(s.accept(7, samples(3), now));
+            s.live = true;
+        }
+        rx.toggle_mute();
+        rx.state.lock().follow(Some(8), now);
+        assert!(matches!(rx.status(), Some(Status::Muted)));
+        rx.set_paused(true);
+        rx.toggle_mute();
+        assert!(matches!(rx.status(), Some(Status::Paused)));
+        rx.set_paused(false);
+        assert!(matches!(rx.status(), Some(Status::Muted)));
+        assert!(!rx.state.lock().accept(8, samples(1), now));
+    }
 
     #[test]
     fn microphone_session_switch_and_mute() {

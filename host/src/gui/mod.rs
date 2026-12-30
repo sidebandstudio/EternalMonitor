@@ -1849,6 +1849,10 @@ impl eframe::App for AnalyzerApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         renderer::frame_started(ui.ctx());
+        #[cfg(windows)]
+        if microphone_card::mute_requested(ui) {
+            self.control.shared.microphone.toggle_mute();
+        }
         renderer::release_render_state(frame);
         crate::startup::simulate_window_failure();
         let ctx = ui.ctx().clone();

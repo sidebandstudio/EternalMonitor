@@ -3,6 +3,65 @@ import XCTest
 @testable import EternalMonitor
 
 final class MicrophoneTests: XCTestCase {
+    @MainActor
+    func testWaveMarkFollowsTheMeterAndReturnsToRest() {
+        let setup = MicBadge(level: nil).waveHeights
+        XCTAssertEqual(setup.inner, 7)
+        XCTAssertEqual(setup.outer, 3)
+        var level = MicLevel()
+        let rest = MicBadge(level: level).waveHeights
+        level.update(peak: 1024, elapsed: 0.05)
+        let speech = MicBadge(level: level).waveHeights
+        level.update(peak: 32768, elapsed: 0.05)
+        let loud = MicBadge(level: level).waveHeights
+        XCTAssertTrue(rest.inner < speech.inner && speech.inner < loud.inner)
+        XCTAssertTrue(rest.outer < speech.outer && speech.outer < loud.outer)
+        XCTAssertLessThan(loud.outer, loud.inner)
+        level.update(peak: 0, elapsed: 1)
+        XCTAssertEqual(MicBadge(level: level).waveHeights.inner, rest.inner)
+        XCTAssertEqual(MicBadge(level: level).waveHeights.outer, rest.outer)
+    }
+
+    func testMicLevelAttackReleaseAndSilence() {
+        var level = MicLevel()
+        XCTAssertEqual(level.db, -60)
+        level.update(peak: 16384, elapsed: 0)
+        XCTAssertEqual(level.db, -6.0206, accuracy: 0.001)
+        level.update(peak: 32768, elapsed: 0.05)
+        XCTAssertEqual(level.db, 0)
+        level.update(peak: 0, elapsed: 0.05)
+        XCTAssertEqual(level.db, -3, accuracy: 0.001)
+        level.update(peak: 1, elapsed: 1)
+        XCTAssertEqual(level.db, -60)
+    }
+
+    @MainActor
+    func testInputPeakIsConsumedOnceAndDoesNotLeakAcrossRestart() async throws {
+        let spy = DriverSpy()
+        let mic = try await spy.start()
+        defer { mic.stop() }
+        var pcm = Data(repeating: 0, count: 882)
+        pcm[881] = 0x80 // Int16.min in the last sample
+        spy.writes[0](Data([0x01]))
+        XCTAssertEqual(mic.takeInputPeak(), 0)
+        spy.writes[0](pcm)
+        spy.writes[0](Data(repeating: 0, count: 882))
+        XCTAssertEqual(mic.takeInputPeak(), 32768)
+        XCTAssertEqual(mic.takeInputPeak(), 0)
+        spy.writes[0](pcm)
+        mic.checkInput(at: ProcessInfo.processInfo.systemUptime + 2.1)
+        XCTAssertEqual(spy.writes.count, 2)
+        spy.writes[0](pcm)
+        XCTAssertEqual(mic.takeInputPeak(), 0)
+        pcm[881] = 0x40
+        spy.writes.last?(pcm)
+        XCTAssertEqual(mic.takeInputPeak(), 16384)
+        spy.writes.last?(pcm)
+        mic.stop()
+        XCTAssertEqual(mic.takeInputPeak(), 0)
+        XCTAssertEqual(spy.sent, Array(repeating: DisplayMic.pcm, count: 5) + [DisplayMic.ended])
+    }
+
     func testMicFeatureOnlyOnDisplaySessions() {
         for usb in [true, false] {
             let caps = ConnectionManager.featureCaps(wantsInput: false, wantsAudio: false, isUSB: usb)
@@ -91,6 +150,42 @@ final class MicrophoneTests: XCTestCase {
         mic.disconnect()
     }
 
+    @MainActor
+    func testEnhancementDefaultsOnAndPersistsWithoutStartingMic() throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let mic = MicCapture(defaults: defaults)
+        XCTAssertTrue(mic.enhancement)
+        mic.setEnhancement(false)
+        XCTAssertFalse(MicCapture(defaults: defaults).enhancement)
+        XCTAssertFalse(mic.enhanced)
+        XCTAssertEqual(mic.phase, .off)
+    }
+
+    func testSinkCopiesHardwareBuffersAndHonorsStop() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+        let source = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 441))
+        source.frameLength = 441
+        let received = expectation(description: "one 10 ms packet")
+        let extra = expectation(description: "no packet after stop")
+        extra.isInverted = true
+        var n = 0
+        let input = try XCTUnwrap(MicInput(format: format) { packet in
+            n += 1
+            XCTAssertEqual(packet.count, 882)
+            XCTAssertTrue(packet.contains { $0 != 0 })
+            if n == 1 { received.fulfill() } else { extra.fulfill() }
+        })
+        for i in 0..<441 { source.floatChannelData![0][i] = 0.25 }
+        input.receive(441, source.audioBufferList)
+        for i in 0..<441 { source.floatChannelData![0][i] = 0 }
+        wait(for: [received], timeout: 1)
+        input.cancel()
+        input.receive(441, source.audioBufferList)
+        wait(for: [extra], timeout: 0.1)
+    }
+
     func testResamplingAndPacketization() throws {
         // Real devices may call the tap every 100 ms rather than every 10 ms.
         for (rate, channels, burst) in [(48_000, 1, 4_800), (44_100, 1, 441), (48_000, 2, 512)] {
@@ -118,6 +213,130 @@ final class MicrophoneTests: XCTestCase {
             guard !samples.isEmpty else { return XCTFail("No audio") }
             let crossings = zip(samples, samples.dropFirst()).filter { $0.0 <= 0 && $0.1 > 0 }.count
             XCTAssertEqual(Double(crossings) * 44_100 / Double(samples.count), 997, accuracy: 3)
+        }
+    }
+
+    private final class DriverSpy {
+        var paths: [MicPath] = []
+        var writes: [(Data) -> Void] = []
+        var sent: [UInt8] = []
+        var canResume = false
+        var running = true
+        var active = true
+        var stops = 0
+        var driver: MicDriver {
+            MicDriver(record: { path, replacing, send in
+                XCTAssertEqual(replacing, !self.paths.isEmpty)
+                self.paths.append(path)
+                self.writes.append(send)
+                return path
+            }, running: { self.running }, restart: {
+                self.running = self.canResume
+                return self.running
+            }, stop: { self.stops += 1 })
+        }
+
+        @MainActor
+        func start() async throws -> MicCapture {
+            let suite = UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let mic = MicCapture(defaults: defaults, driver: driver, active: { self.active }, permission: { true })
+            mic.connect(host: Data([3]) + Data(repeating: 1, count: 16), name: "Private") { tag, _ in
+                self.sent.append(tag)
+            }
+            mic.hear(Data([1, 1]), received: ProcessInfo.processInfo.systemUptime)
+            mic.startDisplay()
+            for _ in 0..<100 where mic.phase != .live {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(mic.phase, .live)
+            return mic
+        }
+    }
+
+    @MainActor
+    func testStalledVoiceKeepsProcessingAndRejectsLatePackets() async throws {
+        let spy = DriverSpy()
+        let mic = try await spy.start()
+        defer { mic.stop() }
+        let t = ProcessInfo.processInfo.systemUptime
+        mic.checkInput(at: t + 1.9)
+        XCTAssertEqual(spy.paths, [.voice])
+        mic.checkInput(at: t + 2.1)
+        XCTAssertEqual(spy.paths, [.voice, .voiceTap])
+        XCTAssertTrue(mic.enhanced)
+        let silent = Data(repeating: 0, count: 882)
+        spy.writes.first?(silent)
+        XCTAssertTrue(spy.sent.isEmpty)
+        spy.writes.last?(silent)
+        mic.checkInput(at: ProcessInfo.processInfo.systemUptime)
+        XCTAssertFalse(mic.preparing)
+        XCTAssertEqual(spy.sent, [DisplayMic.pcm])
+        XCTAssertNil(mic.error)
+        mic.stop()
+        spy.writes.last?(silent)
+        mic.checkInput(at: t + 12)
+        XCTAssertEqual(spy.sent, [DisplayMic.pcm, DisplayMic.ended])
+        XCTAssertEqual(spy.paths.count, 2)
+        XCTAssertEqual(spy.stops, 1)
+    }
+
+    @MainActor
+    func testStoppedVoiceUnitResumesWithoutChangingReader() async throws {
+        let spy = DriverSpy()
+        let mic = try await spy.start()
+        defer { mic.stop() }
+        spy.running = false
+        spy.canResume = true
+        mic.checkInput(at: ProcessInfo.processInfo.systemUptime + 0.6)
+        XCTAssertTrue(spy.running)
+        spy.writes.first?(Data(repeating: 0, count: 882))
+        mic.checkInput(at: ProcessInfo.processInfo.systemUptime)
+        XCTAssertFalse(mic.preparing)
+        XCTAssertEqual(spy.paths, [.voice])
+        XCTAssertTrue(mic.enhanced)
+        XCTAssertEqual(spy.sent, [DisplayMic.pcm])
+        XCTAssertNil(mic.error)
+    }
+
+    @MainActor
+    func testStoppedEngineRebuildsOnceAndFallbackIsBounded() async throws {
+        let spy = DriverSpy()
+        let mic = try await spy.start()
+        defer { mic.stop() }
+        spy.running = false
+        let t = ProcessInfo.processInfo.systemUptime
+        spy.writes.first?(Data(repeating: 0, count: 882))
+        mic.checkInput(at: t + 0.2)
+        XCTAssertEqual(spy.paths.count, 1)
+        mic.checkInput(at: t + 0.6)
+        XCTAssertEqual(spy.paths, [.voice, .voice])
+        mic.checkInput(at: t + 1.2)
+        XCTAssertEqual(spy.paths.last, .voiceTap)
+        mic.checkInput(at: t + 1.8)
+        XCTAssertEqual(spy.paths.last, .rawTap)
+        XCTAssertFalse(mic.enhanced)
+        XCTAssertTrue(mic.enhancement)
+        XCTAssertNil(mic.error)
+        mic.checkInput(at: t + 2.4)
+        XCTAssertEqual(mic.phase, .off)
+        XCTAssertNotNil(mic.error)
+        XCTAssertEqual(spy.paths.count, 4)
+        XCTAssertEqual(spy.stops, 1)
+    }
+
+    @MainActor
+    func testBackgroundAndExpiredConnectionCannotRestartCapture() async throws {
+        for background in [true, false] {
+            let spy = DriverSpy()
+            let mic = try await spy.start()
+            if background { spy.active = false } else { mic.invalidate() }
+            mic.checkInput(at: ProcessInfo.processInfo.systemUptime + 3)
+            XCTAssertEqual(mic.phase, .off)
+            XCTAssertEqual(spy.paths, [.voice])
+            XCTAssertEqual(spy.stops, 1)
+            XCTAssertNil(mic.error)
         }
     }
 }

@@ -63,6 +63,8 @@
   "Move to page {number}": "ページ {number} へ移動",
   "Music": "ミュージック",
   "Mute the sound": "消音する",
+  "Mute on PC": "PC でミュート",
+  "Unmute on PC": "PC でミュート解除",
   "Muted": "消音中",
   "Name": "名前",
   "New code": "新しいコード",

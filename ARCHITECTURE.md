@@ -380,5 +380,17 @@ the background, ending the screen session or stopping locally ends capture.
 Windows rejects stale sequences, bounds the queues and drops the output on
 inactivity even if the stop packet is lost. The worker opens only the Steam
 Streaming Microphone WDM-KS output. There is no speaker fallback, additional
-listener, pairing secret or audio file. The camera and microphone have no
-shared presentation clock or dedicated echo cancellation.
+listener, pairing secret or audio file. Muting on Windows flushes queued
+audio and discards incoming samples while advancing the sequence number.
+It leaves the iPad's consent and capture state alone.
+
+Playback and capture share an AVAudioEngine so Apple's voice processing
+can use playback as an echo reference. A stalled input has bounded recovery
+attempts, then falls back to the original input if needed. The level meter
+consumes peaks on the iPad. No meter data crosses the wire.
+
+The Windows worker drops audio older than 80 ms before submitting it.
+For paced packets, the playout reserve adapts from 15 to 45 ms. Older
+clients sending bursts keep a 35 ms startup delay. A 75 Hz high-pass
+filter precedes speech gain control and peak limiting. Camera and
+microphone streams still have independent presentation clocks.

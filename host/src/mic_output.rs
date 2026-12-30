@@ -22,6 +22,12 @@ struct Playout {
     head: usize,
     len: usize,
     buffering_since: Option<Instant>,
+    playing: bool,
+    reserve_ms: u64,
+    stable_samples: usize,
+    burst: bool,
+    last_sample: f32,
+    discontinuity: bool,
 }
 
 impl Playout {
@@ -31,14 +37,21 @@ impl Playout {
             head: 0,
             len: 0,
             buffering_since: None,
+            playing: false,
+            reserve_ms: 15,
+            stable_samples: 0,
+            burst: false,
+            last_sample: 0.0,
+            discontinuity: false,
         }
     }
 
     fn push(&mut self, frame: &[f32; SAMPLES], now: Instant) {
-        if self.len == 0 {
+        if !self.playing && self.len == 0 {
             self.buffering_since = Some(now);
         }
         let excess = (self.len + SAMPLES).saturating_sub(CAPACITY);
+        self.discontinuity |= excess != 0 && self.playing;
         self.head = (self.head + excess) % CAPACITY;
         self.len -= excess;
         let tail = (self.head + self.len) % CAPACITY;
@@ -49,22 +62,74 @@ impl Playout {
     }
 
     fn render(&mut self, out: &mut [f32], now: Instant) {
-        // A single iPad audio tap can deliver ten frames together. Allow
-        // scheduling jitter even when the first burst fills the queue.
-        if let Some(since) = self.buffering_since {
-            if self.len < 4 * SAMPLES || now.duration_since(since) < Duration::from_millis(35) {
+        // A fully consumed callback is normal. Only re-prime when the
+        // driver actually asks for samples that have not arrived yet.
+        if !self.playing {
+            let Some(since) = self.buffering_since else {
+                out.fill(0.0);
+                return;
+            };
+            let elapsed = now.saturating_duration_since(since);
+            // Older iPad clients deliver 100 ms in one tap. Keep their
+            // original jitter margin without delaying paced 10 ms packets.
+            if self.len >= 8 * SAMPLES {
+                self.burst = true;
+            }
+            let delay = if self.burst { 35 } else { self.reserve_ms };
+            let min_fill = out.len().clamp(2 * SAMPLES, CAPACITY);
+            if self.len < min_fill || elapsed < Duration::from_millis(delay) {
                 out.fill(0.0);
                 return;
             }
             self.buffering_since = None;
+            self.playing = true;
+        }
+        if !self.burst && self.len > out.len() + 6 * SAMPLES {
+            // A stalled worker can deliver a backlog at once. Bound the
+            // age of speech instead of carrying the stall into the call.
+            let excess = self.len - (out.len() + 4 * SAMPLES);
+            self.head = (self.head + excess) % CAPACITY;
+            self.len -= excess;
+            self.discontinuity = true;
         }
         let count = self.len.min(out.len());
         let first = count.min(CAPACITY - self.head);
         out[..first].copy_from_slice(&self.samples[self.head..self.head + first]);
         out[first..count].copy_from_slice(&self.samples[..count - first]);
         out[count..].fill(0.0);
+        // Smooth only known gaps and cuts, never ordinary packet boundaries.
+        // Blend at most 1 ms of samples in place, without adding a queue.
+        if self.discontinuity && count > 0 {
+            Self::blend(self.last_sample, &mut out[..count]);
+        }
+        self.discontinuity = count < out.len();
+        if self.discontinuity {
+            let last = out[..count].last().copied().unwrap_or(self.last_sample);
+            Self::blend(last, &mut out[count..]);
+        }
+        self.last_sample = out.last().copied().unwrap_or(self.last_sample);
         self.head = (self.head + count) % CAPACITY;
         self.len -= count;
+        if count < out.len() {
+            self.playing = false;
+            self.stable_samples = 0;
+            self.reserve_ms = (self.reserve_ms + 10).min(45);
+            self.burst = false;
+        } else {
+            self.stable_samples += count;
+            if self.stable_samples >= 500 * SAMPLES {
+                self.reserve_ms = self.reserve_ms.saturating_sub(10).max(15);
+                self.stable_samples = 0;
+            }
+        }
+    }
+
+    fn blend(from: f32, samples: &mut [f32]) {
+        let n = samples.len().min(44);
+        for (i, sample) in samples[..n].iter_mut().enumerate() {
+            let weight = (i + 1) as f32 / n as f32;
+            *sample = from * (1.0 - weight) + *sample * weight;
+        }
     }
 }
 
@@ -300,35 +365,43 @@ impl MicOutput {
             dynamics: Dynamics::new(),
             _exclusive: exclusive,
         };
-        let params = StreamParameters {
+        let mut params = StreamParameters {
             device: output.api.endpoint()?,
             channels: 1,
             format: PA_FLOAT32,
-            latency: 0.03,
+            latency: 0.015,
             extra: ptr::null_mut(),
         };
-        let mut stream = ptr::null_mut();
-        // SAFETY: no input, valid output configuration. The context points
-        // into the Arc allocation and remains valid even when Self moves.
-        let result = unsafe {
-            (output.api.open)(
-                &mut stream,
-                ptr::null(),
-                &params,
-                RATE,
-                0,
-                0,
-                self::output,
-                Arc::as_ptr(&output.ring).cast_mut().cast(),
-            )
-        };
-        if result < 0 {
-            return Err(output.api.error_message(result));
-        }
-        output.stream = stream;
-        let result = unsafe { (output.api.start)(stream) };
-        if result < 0 {
-            return Err(output.api.error_message(result));
+        // Some WDM-KS drivers require the previous, larger buffer.
+        loop {
+            let mut stream = ptr::null_mut();
+            // SAFETY: the callback context lives in the Arc until close.
+            let mut result = unsafe {
+                (output.api.open)(
+                    &mut stream,
+                    ptr::null(),
+                    &params,
+                    RATE,
+                    0,
+                    0,
+                    self::output,
+                    Arc::as_ptr(&output.ring).cast_mut().cast(),
+                )
+            };
+            if result >= 0 {
+                result = unsafe { (output.api.start)(stream) };
+                if result >= 0 {
+                    output.stream = stream;
+                    break;
+                }
+                unsafe {
+                    (output.api.close)(stream);
+                }
+            }
+            if params.latency >= 0.030 {
+                return Err(output.api.error_message(result));
+            }
+            params.latency = 0.030;
         }
         Ok(output)
     }
@@ -406,6 +479,79 @@ mod tests {
     }
 
     #[test]
+    fn paced_input_and_exact_drain_do_not_reprime() {
+        let t = Instant::now();
+        let mut q = Playout::new();
+        let mut out = [0.; SAMPLES];
+        for i in 0..2 {
+            let now = t + Duration::from_millis(i * 10);
+            q.push(&[1.; SAMPLES], now);
+            q.render(&mut out, now);
+            assert_eq!(out, [0.; SAMPLES]);
+        }
+        for i in 2..100 {
+            let now = t + Duration::from_millis(i * 10);
+            if i > 3 {
+                q.push(&[1.; SAMPLES], now);
+            }
+            q.render(&mut out, now);
+            assert_eq!(out, [1.; SAMPLES]);
+        }
+        q.render(&mut out, t + Duration::from_secs(1));
+        assert!(!q.playing);
+        assert_eq!(q.reserve_ms, 25);
+        for i in 0..510 {
+            let now = t + Duration::from_millis(1010 + i * 10);
+            q.push(&[1.; SAMPLES], now);
+            q.render(&mut out, now);
+            assert_eq!(out[44], if i < 3 { 0. } else { 1. });
+            if i == 3 {
+                assert!(out[0] > 0.0 && out[0] < 0.025);
+            }
+        }
+        assert_eq!(q.reserve_ms, 15);
+    }
+
+    #[test]
+    fn no_step_on_complete_dropout_or_opposite_polarity_restart() {
+        let mut q = Playout::new();
+        let t = Instant::now();
+        let mut out = [0.; SAMPLES];
+        for _ in 0..2 {
+            q.push(&[0.7; SAMPLES], t);
+        }
+        for n in 0..3 {
+            q.render(&mut out, t + Duration::from_millis(20 + 10 * n));
+        }
+        assert!((out[0] - 0.7).abs() < 0.017);
+        assert_eq!(out[43], 0.);
+        for _ in 0..3 {
+            q.push(&[-0.7; SAMPLES], t + Duration::from_millis(50));
+        }
+        q.render(&mut out, t + Duration::from_millis(80));
+        assert!(out[0].abs() < 0.017);
+        assert_eq!(out[43], -0.7);
+        assert!(out.windows(2).all(|s| (s[1] - s[0]).abs() < 0.017));
+    }
+
+    #[test]
+    fn shed_worker_backlog_during_live_playout() {
+        let mut q = Playout::new();
+        let t = Instant::now();
+        let mut out = [0.; SAMPLES];
+        for _ in 0..2 {
+            q.push(&[1.; SAMPLES], t);
+        }
+        q.render(&mut out, t + Duration::from_millis(20));
+        for n in 1..=12 {
+            q.push(&[n as f32; SAMPLES], t + Duration::from_millis(30));
+        }
+        q.render(&mut out, t + Duration::from_millis(30));
+        assert!(out[0] > 1.0 && out[0] < 1.2);
+        assert!(out[44..].iter().all(|&x| x == 8.0));
+    }
+
+    #[test]
     fn jitter_and_wrap() {
         let mut q = Playout::new();
         let mut out = [0.; SAMPLES];
@@ -436,7 +582,8 @@ mod tests {
         let mut rest = [0.; CAPACITY];
         q.render(&mut rest, later);
         assert_eq!(rest[CAPACITY - 18], 20.);
-        assert_eq!(rest[CAPACITY - 17], 0.);
+        assert!(rest[CAPACITY - 17] < 20. && rest[CAPACITY - 17] > 18.);
+        assert_eq!(rest[CAPACITY - 1], 0.);
         q.push(&[0.5; SAMPLES], later);
         q.render(&mut first, later);
         assert_eq!(first, [0.; 17]);

@@ -4,7 +4,7 @@ import os
 
 /// The render callback only copies samples and updates scalar counters under
 /// this lock. Codec work, allocations, session changes and logging stay off it.
-final class AudioPCMBuffer {
+final class AudioPCMBuffer: Sendable {
     static let packetFrames = 960
     private static let capacity = 48 * 140
     struct Snapshot {

@@ -63,6 +63,8 @@
   "Move to page {number}": "{number}페이지로 이동",
   "Music": "음악",
   "Mute the sound": "소리 끄기",
+  "Mute on PC": "PC에서 음소거",
+  "Unmute on PC": "PC에서 음소거 해제",
   "Muted": "음소거됨",
   "Name": "이름",
   "New code": "새 코드",

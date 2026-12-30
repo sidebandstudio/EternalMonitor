@@ -63,6 +63,8 @@
   "Move to page {number}": "移到第 {number} 页",
   "Music": "音乐",
   "Mute the sound": "静音",
+  "Mute on PC": "在电脑上静音",
+  "Unmute on PC": "在电脑上取消静音",
   "Muted": "已静音",
   "Name": "名称",
   "New code": "新配对码",
