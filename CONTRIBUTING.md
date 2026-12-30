@@ -65,6 +65,19 @@ This builds into `target/developer`. Rebuild with the same command after you pul
 Settings and logs live under `%APPDATA%\EternalMonitor Dev`. Local credentials live
 under `%LOCALAPPDATA%\EternalMonitor Dev`. The build doesn't install a display driver.
 
+**Linux host**
+
+Install the [desktop dependencies](LINUX.md#build-and-install) and unlock your
+desktop keyring, then run
+
+```sh
+scripts/linux-cargo.sh run --locked -p eternal-host --profile developer --features developer -- --gui
+```
+
+This runs EM Dev from the checkout. It uses a separate login entry, keyring items
+and a settings folder under `$XDG_CONFIG_HOME/EternalMonitor Dev`, normally
+`~/.config/EternalMonitor Dev`. Screen sharing and input use your current desktop.
+
 **Mac test host**
 
 ```bash

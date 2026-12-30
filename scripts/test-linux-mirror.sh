@@ -3,8 +3,10 @@
 # /etc/X11. It never reconfigures a running session or a physical connector.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export ETERNAL_TEST_TWO_BUILDS=0
 case "${1:-}" in
     "") export ETERNAL_TEST_DESKTOP=xvfb ;;
+    --separate-builds) export ETERNAL_TEST_DESKTOP=xvfb ETERNAL_TEST_TWO_BUILDS=1 ;;
     --translated-port) export ETERNAL_TEST_DESKTOP=xvfb-translated ;;
     --extended)
         cmp scripts/linux-test-dummy.conf /etc/X11/linux-test-dummy.conf
@@ -16,7 +18,7 @@ case "${1:-}" in
             | cmp - /etc/X11/linux-test-touch.conf
         [[ -w /dev/uinput ]] || { echo "The test user needs /dev/uinput" >&2; exit 1; }
         export ETERNAL_TEST_DESKTOP=xorg-touch ;;
-    *) echo "Usage: $0 [--translated-port|--extended|--touch]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--translated-port|--extended|--touch|--separate-builds]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -64,4 +66,23 @@ dbus-run-session -- "${server[@]}" bash -euc '
     printf %s disposable | gnome-keyring-daemon --unlock --components=secrets
     gnome-keyring-daemon --start --components=secrets
     scripts/linux-cargo.sh test --locked -p eternal-host --test linux_mirror -- --ignored
+    if [[ $ETERNAL_TEST_TWO_BUILDS == 1 ]]; then
+        # The same home and keyring must hold two independent pairings.
+        # SearchItems gives object paths only. No key contents leave the service.
+        find_item() {
+            busctl --user call org.freedesktop.secrets /org/freedesktop/secrets \
+                org.freedesktop.Secret.Service SearchItems "a{ss}" 2 \
+                application "$1" purpose transport-v3
+        }
+        stable=$(find_item com.sidebandstudio.eternalmonitor)
+        [[ $stable == "aoao 1 "* ]]
+        [[ $(find_item com.sidebandstudio.eternalmonitor.dev) == "aoao 0 0" ]]
+        scripts/linux-cargo.sh test --locked -p eternal-host --features developer --test linux_mirror -- --ignored
+        dev=$(find_item com.sidebandstudio.eternalmonitor.dev)
+        [[ $dev == "aoao 1 "* && $dev != "$stable" ]]
+        [[ $(find_item com.sidebandstudio.eternalmonitor) == "$stable" ]]
+        [[ -d "$XDG_CONFIG_HOME/EternalMonitor/credentials" ]]
+        [[ -d "$XDG_CONFIG_HOME/EternalMonitor Dev/credentials" ]]
+        echo "Regular and Dev pairings use different stores and keyring items."
+    fi
 '

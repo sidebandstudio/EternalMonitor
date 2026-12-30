@@ -57,8 +57,8 @@ python3 scripts/install-linux.py
 
 Open **EternalMonitor** in Applications. The installer prints the executable
 path. It installs for this user under `$XDG_DATA_HOME` (usually
-`~/.local/share`). For a quick development run, use
-`scripts/linux-cargo.sh run --locked -p eternal-host -- --gui`.
+`~/.local/share`). For a development run with its own settings and pairings,
+follow [Test with EM Dev](CONTRIBUTING.md#test-with-em-dev).
 
 The build uses FFmpeg 7.1 from your system when available. Otherwise it
 verifies the pinned source archive and builds the required shared libraries
@@ -251,6 +251,8 @@ Use disposable test sessions for desktop integration tests. The
   A reference client pairs, decodes video, checks a color change and
   verifies the saved pairing. Run it again with `--translated-port` to
   test an older client whose local UDP port differs from the return port.
+  With `busctl` installed, `--separate-builds` pairs both EM Dev and the
+  regular app in that same test session and checks their keyring entries.
 - For a private Xorg dummy display on `:149`, first run
   `sudo install -m 644 scripts/linux-test-dummy.conf /etc/X11/linux-test-dummy.conf`
   in the test VM. Run `scripts/test-linux-mirror.sh --extended` to move and
