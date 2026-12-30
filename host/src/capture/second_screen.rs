@@ -704,6 +704,9 @@ impl State {
         use crate::vdd_device::VddProblem::{DriverError, NoDisplay};
         let fails = match problem {
             Some(DriverError(Some(code))) => matches!(code, 10 | 31 | 37 | 39 | 43),
+            // On Windows 10 a running driver can have no monitor even
+            // when it works. Replacing it would not address that limit.
+            Some(NoDisplay) if self.windows != Windows::Supported => false,
             Some(DriverError(None) | NoDisplay) => !blocked && !self.desktop_away(),
             _ => false,
         };

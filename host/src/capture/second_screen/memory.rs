@@ -1426,8 +1426,20 @@ mod tests {
             shared.second_screen.lock().note_driver(problem, blocked);
         };
 
-        // Nothing here says that the driver itself is at fault.
+        use crate::capture::second_screen::Windows;
+
+        // Repeated no-monitor starts on Windows 10 are not evidence
+        // that Setup should change a working driver.
         let shared = run("25.7.23");
+        shared.second_screen.lock().windows = Windows::Tried;
+        for _ in 0..2 {
+            failed(&shared, Some(VddProblem::NoDisplay), false);
+        }
+        assert!(!exists(&note));
+        assert!(!fails(&shared));
+
+        // Nothing here says that the driver itself is at fault.
+        shared.second_screen.lock().windows = Windows::Supported;
         for problem in [
             None,
             Some(VddProblem::NotExtended),

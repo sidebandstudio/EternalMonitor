@@ -288,6 +288,7 @@ var
 #ifdef IncludeDriver
   VddNeedsRestart: Boolean;
   VddRefusedBefore: Boolean;
+  VddUpdateFailed: Boolean;
 #endif
 
 { Inno Setup's own exit codes are 1 to 8 (1: Setup failed to initialize).
@@ -794,7 +795,8 @@ var
 begin
   ExitCode := RunVddDriverStep('-Update', 'update');
   VddNeedsRestart := ExitCode = 14;
-  if (ExitCode <> 0) and (ExitCode <> 13) and not VddNeedsRestart then
+  VddUpdateFailed := (ExitCode <> 0) and (ExitCode <> 13) and not VddNeedsRestart;
+  if VddUpdateFailed then
     FailVddStep('ProblemRestart');
 end;
 
@@ -830,9 +832,10 @@ begin
   if VddInstallFailed or VddNeedsRestart or VddRefusedBefore then
     exit;
   UpdateVddDriver;
-  { The update turned it on, and what Windows does at the restart starts it again. }
-  if VddNeedsRestart then
-    RunVddTaskStep('vdd-toggle.ps1', '-Action disable', 'Virtual display device disable before the restart');
+  { The update turned it on, and what Windows does at the restart starts it again.
+    One that failed, or ran out of time while it went back, can have left it on. }
+  if VddNeedsRestart or VddUpdateFailed then
+    RunVddTaskStep('vdd-toggle.ps1', '-Action disable', 'Virtual display device disable after the update');
   if not (VddNeedsRestart or VddInstallFailed) then
     VerifyVddDriver;
 end;

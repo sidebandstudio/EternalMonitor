@@ -1323,7 +1323,8 @@ begin
     LookedAt := GetTickCount;
     if StaysHidden and not SaysSo and (GetTickCount - AsksSince >= SaysSoWithin) then
       TakeItsPlace;
-    if not StaysHidden then
+    { Do not take focus from someone dragging the window. }
+    if not StaysHidden and (GetCapture = 0) then
       MakeRoom;
   end;
 

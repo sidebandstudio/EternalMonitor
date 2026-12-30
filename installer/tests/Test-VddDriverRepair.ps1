@@ -73,12 +73,12 @@ function Get-SetupFailures([string]$Text) {
     $prompt = [regex]::Match($Text, '(?m)^\s*VddPromptSeconds = (\d+);')
     if (!$prompt.Success -or [int]$prompt.Groups[1].Value -lt 180 -or [int]$prompt.Groups[1].Value -gt 600) { $failures += 'Setup leaves no time to read the prompt, or waits too long for it' }
     $finish = Get-Routine $Text 'procedure FinishVddTasks;'
-    if ($finish -notmatch "(?s)'-Action disable'[^;]*;\s*if VddInstallFailed or VddNeedsRestart or VddRefusedBefore then\s*exit;\s*UpdateVddDriver;\s*(?:\{[^}]*\}\s*)*if VddNeedsRestart then\s*RunVddTaskStep\('vdd-toggle\.ps1', '-Action disable'[^;]*;\s*if not \(VddNeedsRestart or VddInstallFailed\) then\s*VerifyVddDriver;\s*end;") {
-        $failures += 'Setup does not update the driver once the display is off, before the check, leave it off for a restart, or checks a driver that failed already'
+    if ($finish -notmatch "(?s)'-Action disable'[^;]*;\s*if VddInstallFailed or VddNeedsRestart or VddRefusedBefore then\s*exit;\s*UpdateVddDriver;\s*(?:\{[^}]*\}\s*)*if VddNeedsRestart or VddUpdateFailed then\s*RunVddTaskStep\('vdd-toggle\.ps1', '-Action disable'[^;]*;\s*if not \(VddNeedsRestart or VddInstallFailed\) then\s*VerifyVddDriver;\s*end;") {
+        $failures += 'Setup does not update the driver once the display is off, before the check, leave it off for a restart or after a failed update, or checks a driver that failed already'
     }
     $change = Get-Routine $Text 'procedure UpdateVddDriver;'
     if ($change -notmatch "RunVddDriverStep\('-Update', 'update'\);" -or
-        $change -notmatch '(?s)VddNeedsRestart := ExitCode = 14;\s*if \(ExitCode <> 0\) and \(ExitCode <> 13\) and not VddNeedsRestart then\s*FailVddStep\(') {
+        $change -notmatch '(?s)VddNeedsRestart := ExitCode = 14;\s*VddUpdateFailed := \(ExitCode <> 0\) and \(ExitCode <> 13\) and not VddNeedsRestart;\s*if VddUpdateFailed then\s*FailVddStep\(') {
         $failures += 'Setup does not fail when the update leaves a driver that does not work'
     }
     if ((Get-Routine $Text 'function RunVddDriverStep(const Args, Asks: String): Integer;') -notmatch "(?s)Result := RunVddScript\('vdd-driver-repair\.ps1', VddSilentArgument \+ Args, VddStepSeconds\);\s*if Result = VddPackageFirst then begin\s*Result := RunVddScript\('vdd-driver-repair\.ps1', '-Package', VddPromptSeconds\);\s*WindowsAskedAll;.*?if Result = 0 then\s*Result := RunVddScript\('vdd-driver-repair\.ps1', VddSilentArgument \+ Args, VddStepSeconds\);\s*end;" -or
@@ -553,7 +553,8 @@ $ping = Start-Process -PassThru -WindowStyle Hidden ping.exe '-n 60 127.0.0.1'
         'on over the restart' = [regex]::Replace($iss, "(?m)^    RunVddTaskStep\('vdd-toggle\.ps1'[^\n]*\n", "    Log('');`n")
         'the driver step waits as long as the prompt' = $iss.Replace("RunVddScript('vdd-driver-repair.ps1', VddSilentArgument + Args, VddStepSeconds)", "RunVddScript('vdd-driver-repair.ps1', VddSilentArgument + Args, VddPromptSeconds)")
         'window stays behind' = [regex]::Replace($iss, '(?m)^    WindowsAsksNow;\r?\n', '')
-        'failed update passes' = $iss.Replace('if (ExitCode <> 0) and (ExitCode <> 13) and not VddNeedsRestart then', 'if ExitCode = -1 then')
+        'failed update passes' = $iss.Replace('VddUpdateFailed := (ExitCode <> 0) and (ExitCode <> 13) and not VddNeedsRestart;', 'VddUpdateFailed := ExitCode = -1;')
+        'failed update leaves the display on' = $iss.Replace('if VddNeedsRestart or VddUpdateFailed then', 'if VddNeedsRestart then')
         'in-app updates ask again' = $iss.Replace("    Result := '-Silent ';", "    Result := '';")
         'no deadline' = $iss.Replace('scripts\vdd-run.ps1', 'scripts\vdd-driver-repair.ps1')
         'uninstall without a deadline' = $iss.Replace('vdd-run.ps1"" -Seconds 300 -Script vdd-driver-remove.ps1"', 'vdd-driver-remove.ps1"""')
