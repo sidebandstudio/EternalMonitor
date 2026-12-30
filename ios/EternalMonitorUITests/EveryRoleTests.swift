@@ -151,6 +151,8 @@ final class EveryRoleTests: UITestCase {
     /// While the picture is showing neither side has the buttons open.
     /// The choice and the updated menu must still arrive from the computer.
     func testEditingThePencilMenuWhileStreaming() throws {
+        let model = try XCTUnwrap(ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"])
+        try XCTSkipIf(PencilGesture.fitting(model: model).isEmpty, "This device has no Pencil gestures.")
         continueAfterFailure = false
         try pairOnce()
         stopIfRunning(app)
