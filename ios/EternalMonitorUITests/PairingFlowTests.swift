@@ -4,7 +4,7 @@ final class PairingFlowTests: UITestCase {
     func testPairingFlow() throws {
         continueAfterFailure = false
         let environment = ProcessInfo.processInfo.environment
-        let code = try XCTUnwrap(environment["EM_PAIRING_CODE"], "Harness must read the real host's startup code")
+        let code = try pairingCode()
         let host = try XCTUnwrap(environment["EM_PAIRING_HOST"])
         XCTAssertEqual(code.count, 6)
         let app = XCUIApplication()
@@ -13,7 +13,7 @@ final class PairingFlowTests: UITestCase {
                                "-privateConnection", environment["EM_PRIVATE"] == "1" ? "YES" : "NO"]
         app.launchEnvironment["EM_AUTOCONNECT"] = host
         app.launchEnvironment["EM_E2E_LOG"] = "1"
-        launchCleanly(app)
+        launchCleanly(app, withoutPairings: true)
         let digits = app.descendants(matching: .any)["pairing.code"]
         XCTAssertTrue(digits.waitForExistence(timeout: 10))
         // The sixth digit pairs.

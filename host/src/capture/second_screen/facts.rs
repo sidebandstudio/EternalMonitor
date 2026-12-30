@@ -48,7 +48,7 @@ impl Reader {
     }
 
     /// `read` in place of Windows, for a test or the fake display.
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     pub(crate) fn new(
         read: impl Fn() -> Option<GpuFacts> + Send + Sync + 'static,
         lanes: &'static Lanes,
@@ -88,7 +88,7 @@ struct Inner {
     refreshing: bool,
     /// When the last refresh began.
     last: Option<Instant>,
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     fake: Option<Reader>,
 }
 
@@ -104,7 +104,7 @@ impl std::fmt::Debug for Cache {
 
 impl Inner {
     fn reader(&self) -> Option<Reader> {
-        #[cfg(debug_assertions)]
+        #[cfg(any(test, debug_assertions))]
         if let Some(fake) = &self.fake {
             return Some(fake.clone());
         }
@@ -158,7 +158,7 @@ impl Cache {
     }
 
     /// Have refreshes read `reader` in place of Windows.
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     pub(crate) fn use_reader(&self, reader: Reader) {
         self.0.lock().fake = Some(reader);
     }

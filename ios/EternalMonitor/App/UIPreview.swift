@@ -45,6 +45,9 @@ enum UIPreview {
     static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "weak-wifi" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" || mode == "second" || mode == "mirror" || mode == "deck-panel" || mode == "role" || mode.hasPrefix("reconnecting") || mode.hasPrefix("mac") || mode.hasPrefix("camera-over") }
     /// The PC does what the panel asks.
     static var answers: Bool { ["second", "mirror", "draw", "mac", "mac-mirror", "mac-no-control"].contains(mode) }
+    /// A still preview of a change in progress. A slow answer would race
+    /// the real timeout when the simulator moves between screens.
+    static let holdsMode = answers && ProcessInfo.processInfo.environment["EM_UI_PC_HOLD_MODE"] == "1"
     static var panel: ControlPanel.Page? {
         switch ProcessInfo.processInfo.environment["EM_UI_PANEL"] {
         case "tiles": .tiles
