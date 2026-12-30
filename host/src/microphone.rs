@@ -18,8 +18,18 @@ pub(crate) struct Receiver {
     wake: Condvar,
 }
 
+// An unavailable offer stops the current iPad input. Its existing STOP
+// reply lets us offer manual sharing again without a protocol change.
+#[derive(Clone, Copy)]
+enum Stopping {
+    Requested,
+    Waiting(Instant),
+    Confirmed(Instant),
+}
+
 #[derive(Default)]
 struct State {
+    stopping: Option<Stopping>,
     session: Option<u32>,
     paused: bool,
     muted: bool,
@@ -54,11 +64,28 @@ impl State {
         if self.session != session {
             self.stop();
             self.session = session;
+            self.stopping = None;
             self.sequence = None;
             self.last_offer = None;
             self.failed = false;
         }
         session?;
+        if let Some(stopping) = self.stopping {
+            match stopping {
+                Stopping::Requested => self.stopping = Some(Stopping::Waiting(now)),
+                // The iPad stops after three seconds without a positive
+                // offer. Recover a lost STOP only after a full quiet lease.
+                Stopping::Waiting(last) if now.duration_since(last) < Duration::from_secs(3) => {}
+                // Drain reordered packets before advertising availability.
+                Stopping::Confirmed(at) if now.duration_since(at) < Duration::from_millis(150) => {
+                    return None;
+                }
+                _ => {
+                    self.stopping = None;
+                    self.last_offer = None;
+                }
+            }
+        }
         if self
             .last_audio
             .is_some_and(|t| now.duration_since(t) > Duration::from_secs(1))
@@ -72,7 +99,9 @@ impl State {
             return None;
         }
         self.last_offer = Some(now);
-        Some(wire::offer(!self.paused && !self.failed))
+        Some(wire::offer(
+            !self.paused && !self.failed && self.stopping.is_none(),
+        ))
     }
 
     fn accept(&mut self, id: u32, message: Message<'_>, now: Instant) -> bool {
@@ -80,6 +109,9 @@ impl State {
             return false;
         }
         let Message::Samples(seq, pcm) = message else {
+            if self.stopping.is_some() {
+                self.stopping = Some(Stopping::Confirmed(now));
+            }
             self.stop();
             return false;
         };
@@ -90,6 +122,12 @@ impl State {
             return false;
         }
         self.sequence = Some(seq);
+        if let Some(stopping) = &mut self.stopping {
+            if let Stopping::Waiting(last) = stopping {
+                *last = now;
+            }
+            return false;
+        }
         // Advance the sequence even while muted. A delayed copy must not
         // be playable when local output is enabled again.
         // Only the arrival time survives a local mute. Never buffer muted PCM.
@@ -190,9 +228,23 @@ impl Receiver {
         self.wake.notify_one();
     }
 
+    /// End this transmission only. A subsequent offer restores the iPad's
+    /// start button. Its per-connection suppression prevents automatic restart.
+    pub(crate) fn stop_sharing(&self) {
+        let mut s = self.state.lock();
+        if s.last_audio.is_none() {
+            return;
+        }
+        s.stop();
+        s.stopping = Some(Stopping::Requested);
+        s.last_offer = None;
+        self.wake.notify_one();
+    }
+
     pub(crate) fn set_paused(&self, paused: bool) {
         let mut s = self.state.lock();
         s.stop();
+        s.stopping = None;
         s.paused = paused;
         s.failed = false;
         s.last_offer = None;
@@ -299,6 +351,81 @@ impl Receiver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn receiving(now: Instant) -> Receiver {
+        let rx = Receiver::default();
+        {
+            let mut s = rx.state.lock();
+            assert_eq!(s.follow(Some(7), now), Some([1, 1]));
+            assert!(s.accept(7, Message::Samples(1, &[0; 882]), now));
+            s.live = true;
+        }
+        rx
+    }
+
+    #[test]
+    fn pc_stop_restores_manual_start_on_the_same_session() {
+        let now = Instant::now();
+        let rx = receiving(now);
+        let samples = |n| Message::Samples(n, &[0; 882]);
+        rx.stop_sharing();
+        assert!(rx.sharing().is_none());
+        let mut s = rx.state.lock();
+        assert!(s.frames.is_empty());
+        assert_eq!(s.follow(Some(7), now), Some([1, 0]));
+        assert!(!s.accept(7, samples(2), now));
+        assert!(!s.accept(7, Message::Stop, now));
+        assert!(!s.accept(7, samples(3), now));
+        assert_eq!(s.follow(Some(7), now), None);
+        let next = now + Duration::from_millis(250);
+        assert_eq!(s.follow(Some(7), next), Some([1, 1]));
+        assert!(!s.live && s.frames.is_empty());
+        assert!(!s.accept(7, samples(3), next));
+        assert!(s.accept(7, samples(4), next));
+    }
+
+    #[test]
+    fn lost_stop_reply_requires_a_quiet_lease_and_ignores_other_sessions() {
+        let now = Instant::now();
+        let rx = receiving(now);
+        rx.stop_sharing();
+        let mut s = rx.state.lock();
+        assert_eq!(s.follow(Some(7), now), Some([1, 0]));
+        assert!(!s.accept(8, Message::Stop, now));
+        let late = now + Duration::from_secs(2);
+        assert_eq!(s.follow(Some(7), late), Some([1, 0]));
+        assert!(!s.accept(7, Message::Samples(2, &[0; 882]), late));
+        assert_eq!(
+            s.follow(Some(7), late + Duration::from_secs(2)),
+            Some([1, 0])
+        );
+        assert_eq!(
+            s.follow(Some(7), late + Duration::from_secs(3)),
+            Some([1, 1])
+        );
+        assert!(s.frames.is_empty());
+    }
+
+    #[test]
+    fn stopping_is_session_local_and_does_not_override_an_explicit_pause() {
+        let now = Instant::now();
+        let rx = receiving(now);
+        rx.toggle_mute();
+        rx.stop_sharing();
+        assert_eq!(rx.state.lock().follow(Some(8), now), Some([1, 1]));
+        assert!(matches!(rx.status(), Some(Status::Muted)));
+        assert!(rx.sharing().is_none());
+
+        let rx = receiving(now);
+        rx.stop_sharing();
+        rx.set_paused(true);
+        let mut s = rx.state.lock();
+        assert!(!s.accept(7, Message::Stop, now));
+        assert_eq!(
+            s.follow(Some(7), now + Duration::from_secs(8)),
+            Some([1, 0])
+        );
+    }
 
     #[test]
     fn home_card_tracks_sharing_not_pairing_or_saved_mute() {

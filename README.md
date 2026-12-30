@@ -96,10 +96,12 @@ stay off. The app does not install a driver or change your default devices.
    until the next connection.
    Choose **Turn off automatic sharing** to revoke that preference. On Windows,
    the home card appears only while audio is arriving, including silence
-   and local mute. **Stop** pauses reception and hides the card. To resume,
-   choose **Settings → Advanced → Performance → Continue**, then start
-   sharing again on the iPad. If output is unavailable, check the Steam
-   device and choose **Try again** on the same page.
+   and local mute. **Stop** ends the current transmission and hides the card.
+   To resume, tap **Microphone → Share this time** on the iPad. The screen
+   stays connected. Automatic sharing waits for the next connection.
+   **Pause** under **Settings → Advanced → Performance** blocks sharing
+   until you choose **Continue**. If output is unavailable, check the
+   Steam device and choose **Try again** on that page.
 
 The iPad uses voice processing for echo and noise reduction when supported.
 While sharing is off, choose **Use original audio** in the microphone menu

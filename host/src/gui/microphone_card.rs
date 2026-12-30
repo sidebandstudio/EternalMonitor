@@ -47,15 +47,7 @@ impl AnalyzerApp {
                     widgets::wrapped(ui, "Steam Streaming Microphone", muted);
                 },
                 |ui| {
-                    pressed = widgets::button(ui, Tone::Secondary, None, button)
-                        .on_hover_text(format!(
-                            "{} → {} → {} → {}",
-                            tr("Settings"),
-                            tr("Advanced"),
-                            tr("Performance"),
-                            tr("Continue")
-                        ))
-                        .clicked();
+                    pressed = widgets::button(ui, Tone::Secondary, None, button).clicked();
                     if widgets::button(ui, Tone::Secondary, None, mute)
                         .on_hover_text("Ctrl+Shift+M")
                         .clicked()
@@ -67,7 +59,7 @@ impl AnalyzerApp {
         });
         ui.add_space(12.0);
         if pressed {
-            mic.set_paused(true);
+            mic.stop_sharing();
         }
     }
 }

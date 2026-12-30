@@ -224,16 +224,21 @@ final class MicrophoneTests: XCTestCase {
         var running = true
         var active = true
         var stops = 0
+        var recording = false
         var driver: MicDriver {
             MicDriver(record: { path, replacing, send in
-                XCTAssertEqual(replacing, !self.paths.isEmpty)
+                XCTAssertEqual(replacing, self.recording)
+                self.recording = true
                 self.paths.append(path)
                 self.writes.append(send)
                 return path
             }, running: { self.running }, restart: {
                 self.running = self.canResume
                 return self.running
-            }, stop: { self.stops += 1 })
+            }, stop: {
+                self.recording = false
+                self.stops += 1
+            })
         }
 
         @MainActor
@@ -253,6 +258,32 @@ final class MicrophoneTests: XCTestCase {
             XCTAssertEqual(mic.phase, .live)
             return mic
         }
+    }
+
+    @MainActor
+    func testWindowsStopRestoresManualStartWithoutRestartingAutomatically() async throws {
+        let spy = DriverSpy()
+        let mic = try await spy.start()
+        defer { mic.setAutomatic(false) }
+        mic.setAutomatic(true)
+        let silent = Data(repeating: 0, count: 882)
+        spy.writes.first?(silent)
+        mic.hear(Data([1, 0]), received: ProcessInfo.processInfo.systemUptime)
+        XCTAssertFalse(mic.available)
+        XCTAssertEqual(mic.phase, .off)
+        XCTAssertEqual(spy.sent, [DisplayMic.pcm, DisplayMic.ended])
+        mic.hear(Data([1, 1]), received: ProcessInfo.processInfo.systemUptime)
+        XCTAssertTrue(mic.available)
+        XCTAssertTrue(mic.automatic)
+        XCTAssertEqual(mic.phase, .off)
+        mic.startDisplay()
+        for _ in 0..<100 where mic.phase != .live {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(mic.phase, .live)
+        spy.writes.first?(silent)
+        spy.writes.last?(silent)
+        XCTAssertEqual(spy.sent, [DisplayMic.pcm, DisplayMic.ended, DisplayMic.pcm])
     }
 
     @MainActor

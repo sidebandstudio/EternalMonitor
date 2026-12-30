@@ -384,6 +384,13 @@ listener, pairing secret or audio file. Muting on Windows flushes queued
 audio and discards incoming samples while advancing the sequence number.
 It leaves the iPad's consent and capture state alone.
 
+Windows **Stop** flushes the output and withdraws the offer for the current
+transmission. The iPad ends capture and sends its existing stop record.
+Windows discards in-flight audio and restores the offer after a short drain
+interval, or after three quiet seconds if the stop record is lost. The iPad
+keeps automatic sharing suppressed for this connection. The user can start
+again manually. **Pause** keeps the offer unavailable until **Continue**.
+
 Playback and capture share an AVAudioEngine so Apple's voice processing
 can use playback as an echo reference. A stalled input has bounded recovery
 attempts, then falls back to the original input if needed. The level meter
