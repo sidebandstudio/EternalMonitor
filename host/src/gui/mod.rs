@@ -1432,13 +1432,17 @@ impl AnalyzerApp {
         self.persist_settings();
         if live {
             self.asks.turns();
-            #[cfg(target_os = "linux")]
-            if let Some(host) = &self.control.shared.linux {
-                host.request_size();
-            }
-            if self.platform == Platform::Windows {
-                crate::capture::second_screen::settle_again(&self.control.shared);
-            }
+            self.apply_live_orientation();
+        }
+    }
+
+    fn apply_live_orientation(&self) {
+        #[cfg(target_os = "linux")]
+        if let Some(host) = &self.control.shared.linux {
+            host.request_size();
+        }
+        if self.platform == Platform::Windows {
+            crate::capture::second_screen::settle_again(&self.control.shared);
         }
     }
 

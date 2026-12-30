@@ -22,6 +22,9 @@ use eternal_host::{
 
 #[path = "support/gui_stream.rs"]
 mod gui_stream;
+#[cfg(feature = "browser-viewer")]
+#[path = "support/tapper.rs"]
+mod tapper;
 #[path = "support/window.rs"]
 mod window;
 use window::{name_of, nothing_is_covered};
@@ -136,6 +139,8 @@ fn permissions_and_full_settings_fit_the_linux_window_in_every_language() {
     }
     exercise_linux_controls(access);
     exercise_monitor_choice(access);
+    #[cfg(feature = "browser-viewer")]
+    exercise_browser_controls(access);
     // An ordinary X11 pointer can be a tablet without native pressure.
     // Restoring the last mode must also respect a later withdrawal of access.
     for (granted, expected) in [
@@ -576,6 +581,115 @@ fn copy_last_command(h: &mut Window, expected: &str) {
     }
     assert_eq!(copied, [expected]);
     h.get(id("Copied").role(Role::Button));
+}
+
+/// A controller can borrow a display and turn it. An unrelated save
+/// keeps the owner's settings. Even a direct wish from a read-only
+/// session must do nothing.
+#[cfg(feature = "browser-viewer")]
+fn exercise_browser_controls(access: Access) {
+    use eternal_host::{
+        supervisor::CURRENT_GENERATION, transport::link::PeerId, vdd_settings::Orientation,
+    };
+    use eternal_wire::v2::control::{
+        ControlMessage, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FEATURE_WANTS_INPUT, MODE_MIRROR,
+        MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_MODE, SCREEN_TURN, TURN_UPRIGHT,
+    };
+    use std::{sync::atomic::Ordering, time::Instant};
+
+    for (control, local_change) in [(false, false), (true, false), (true, true)] {
+        reset_stats();
+        let (mut app, shared, commands) = window_with_control(settings("en", Some(access)), 3400.);
+        let peer = PeerId::browser(9);
+        shared.pairing.lock().configure(true, gui_stream::TOKEN);
+        let mut hello = gui_stream::hello(12, gui_stream::TOKEN);
+        let ControlMessage::Hello2(info) = &mut hello else {
+            unreachable!()
+        };
+        info.feature_caps = FEATURE_SCREEN_CONTROLS | FEATURE_TABLET;
+        if control {
+            info.feature_caps |= FEATURE_WANTS_INPUT;
+        }
+        let device = info.device_id;
+        let start = shared.session.lock().handle_control(
+            peer,
+            0,
+            hello,
+            &gui_stream::Pc(&shared),
+            Instant::now(),
+        );
+        assert_eq!(start.new_target, Some(peer));
+        app.run_steps(5);
+        let mut browser = tapper::Tapper::new(&shared, device);
+        assert_eq!(browser.hears().mode, MODE_MIRROR);
+        if local_change {
+            // A local choice overrides even a pending tablet handshake.
+            assert_ne!(browser.hears().modes & (1 << MODE_TABLET), 0);
+            browser.tap(SCREEN_MODE, MODE_TABLET);
+            app.run_steps(5);
+            assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+            assert_eq!(browser.hears().mode, MODE_TABLET);
+            assert!(!SettingsFile::load().tablet_mode);
+            CURRENT_GENERATION.fetch_add(1, Ordering::SeqCst);
+            app.state_mut().choose_in_tray(ScreenMode::Second);
+            app.run_steps(5);
+            assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+            shared.session.lock().link_lost(peer.link);
+            app.run_steps(5);
+            assert_eq!(app.state().chosen_in_tray(), Some(ScreenMode::Second));
+            let saved = SettingsFile::load();
+            assert!(!saved.tablet_mode);
+            assert_eq!(
+                saved.capture_display.as_deref(),
+                Some(CAPTURE_VIRTUAL_SENTINEL)
+            );
+            assert!(commands.try_recv().is_err());
+            continue;
+        }
+        browser.tap(SCREEN_MODE, MODE_SECOND_SCREEN);
+        app.run_steps(5);
+        if control {
+            assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+            assert_eq!(
+                *shared.capture_target.lock(),
+                CaptureTarget::VirtualExtended
+            );
+            CURRENT_GENERATION.fetch_add(1, Ordering::SeqCst);
+            *shared.vdd_status.lock() = VddStatus::Active;
+            #[cfg(debug_assertions)]
+            eternal_host::capture::second_screen::set_test_second_screen(&shared);
+            shared.vdd_live.lock().size = Some((2420, 1668));
+            app.run_steps(5);
+            assert_eq!(browser.hears().mode, MODE_SECOND_SCREEN);
+            browser.tap(SCREEN_TURN, TURN_UPRIGHT);
+            app.run_steps(5);
+            assert_eq!(*shared.vdd_orientation.lock(), Orientation::Portrait);
+            click(&mut app, "Settings", Role::Button);
+            click(&mut app, "Deck", Role::CheckBox);
+            assert!(!SettingsFile::load().linux_access.unwrap().deck);
+        } else {
+            assert_eq!(browser.hears().mode, MODE_MIRROR);
+            browser.tap(SCREEN_MODE, MODE_TABLET);
+            app.run_steps(5);
+            assert_eq!(browser.hears().mode, MODE_MIRROR);
+            assert!(commands.try_recv().is_err());
+        }
+        let saved = SettingsFile::load();
+        assert_eq!(saved.capture_display, None);
+        assert!(!saved.tablet_mode);
+        assert_eq!(saved.vdd_orientation, Orientation::Landscape);
+
+        shared.session.lock().link_lost(peer.link);
+        app.run_steps(5);
+        assert_eq!(*shared.capture_target.lock(), CaptureTarget::PrimaryAuto);
+        assert_eq!(*shared.vdd_orientation.lock(), Orientation::Landscape);
+        assert_eq!(app.state().chosen_in_tray(), Some(ScreenMode::Mirror));
+        if control {
+            assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+        }
+        assert!(commands.try_recv().is_err());
+    }
+    reset_stats();
 }
 
 fn reset_stats() {

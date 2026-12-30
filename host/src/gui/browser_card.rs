@@ -204,7 +204,7 @@ impl Card {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests {
     use super::*;
     use crate::i18n::{activate, Lang};
@@ -227,14 +227,18 @@ mod tests {
                             code: "001234".to_owned(),
                             qr: "https://example.invalid/#12345678.001234".to_owned(),
                             remaining: std::time::Duration::from_secs(90),
-                            control: false,
+                            control: matches!(actions.last(), Some(Action::Control(true))),
                         }
                     } else {
                         State::Ready
                     };
-                    if let Some(action) =
-                        card.draw(ui, super::super::Platform::Windows, true, *occupied, state)
-                    {
+                    if let Some(action) = card.draw(
+                        ui,
+                        super::super::Platform::current(),
+                        true,
+                        *occupied,
+                        state,
+                    ) {
                         actions.push(action);
                     }
                 },
@@ -247,10 +251,29 @@ mod tests {
         window.get_by_label("Add a browser").click();
         window.run_steps(3);
         window.get_by_label("001 234");
+        let permission = super::super::Platform::current().says(
+            "Let this browser control this PC",
+            "Let this browser control this Mac",
+        );
+        for grant in [true, false] {
+            window
+                .get_by_role_and_label(eframe::egui::accesskit::Role::CheckBox, permission)
+                .click();
+            window.run_steps(3);
+            assert!(window.state().2.last() == Some(&Action::Control(grant)));
+        }
         window.get_by_label("Cancel").click();
         window.run_steps(3);
         assert!(window.query_by_label("001 234").is_none());
         assert!(window.state().0.qr.is_none());
-        assert!(window.state().2 == [Action::Begin, Action::Cancel]);
+        assert!(
+            window.state().2
+                == [
+                    Action::Begin,
+                    Action::Control(true),
+                    Action::Control(false),
+                    Action::Cancel
+                ]
+        );
     }
 }

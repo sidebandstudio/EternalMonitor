@@ -139,8 +139,8 @@ jobs:
         run: scripts/test-linux-media.sh
       - name: Test browser viewing on Linux
         run: |
-          scripts/linux-cargo.sh test --locked -p eternal-host --features browser-viewer --lib browser::
-          scripts/linux-cargo.sh test --locked -p eternal-host --features browser-viewer --test browser_viewer -- --test-threads=2
+          scripts/linux-cargo.sh test --locked -p eternal-host --features browser-viewer --lib -- browser:: gui::browser_screen:: gui::browser_card:: gui::saved_browsers::
+          scripts/linux-cargo.sh test --locked -p eternal-host --features browser-viewer --test browser_viewer --test gui_linux -- --test-threads=2
       - name: Install, update and remove the release build
         run: |
           export XDG_DATA_HOME="$RUNNER_TEMP/Apps with spaces" XDG_CONFIG_HOME="$RUNNER_TEMP/config"

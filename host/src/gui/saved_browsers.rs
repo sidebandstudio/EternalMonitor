@@ -147,7 +147,7 @@ fn remove(ui: &mut Ui, name: &str, details: &str) -> bool {
     confirmed
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests {
     use super::*;
     use crate::gui::theme;
@@ -188,25 +188,27 @@ mod tests {
             }
             i18n::activate(lang);
             let mut first = true;
-            let mut harness = Harness::builder()
+            let builder = Harness::builder()
                 .with_size(egui::vec2(730.0, 390.0))
                 .with_pixels_per_point(scale)
-                .with_theme(egui::Theme::Dark)
-                .wgpu()
-                .build_ui_state(
-                    |ui, action| {
-                        if first {
-                            theme::install(ui.ctx(), lang);
-                            first = false;
-                            return;
-                        }
-                        if let Some(removed) = rows(ui, &examples) {
-                            *action = Some(removed);
-                        }
-                    },
-                    None,
-                );
+                .with_theme(egui::Theme::Dark);
+            #[cfg(target_os = "macos")]
+            let builder = builder.wgpu();
+            let mut harness = builder.build_ui_state(
+                |ui, action| {
+                    if first {
+                        theme::install(ui.ctx(), lang);
+                        first = false;
+                        return;
+                    }
+                    if let Some(removed) = rows(ui, &examples) {
+                        *action = Some(removed);
+                    }
+                },
+                None,
+            );
             harness.run_steps(5);
+            #[cfg(target_os = "macos")]
             if let Some(dir) = &render {
                 let file =
                     std::path::Path::new(dir).join(format!("browsers-{}-{scale}.png", lang.code()));
@@ -229,6 +231,7 @@ mod tests {
                 .get_by_role_and_label(Role::Button, "Remove, Remove all browsers")
                 .click();
             harness.run_steps(3);
+            #[cfg(target_os = "macos")]
             if let Some(dir) = &render {
                 harness
                     .render()

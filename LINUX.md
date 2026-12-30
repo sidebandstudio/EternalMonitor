@@ -266,12 +266,21 @@ entry is left for you, and where. Add `--dry-run` to only list what would go.
 This keeps the keyring and preferences under `$XDG_CONFIG_HOME/EternalMonitor`
 (usually `~/.config/EternalMonitor`).
 
+## Optional browser viewer
+
+Build with `--features browser-viewer` to test the browser viewer.
+A browser with control can switch between Mirror and Second screen and
+turn the second screen. Graphics tablet also needs desktop input access.
+These choices last for the visit. A read-only browser keeps the PC's display
+settings.
+
 ## Test the host
 
 ```sh
 ETERNAL_TEST_ALL_FONTS=1 scripts/linux-cargo.sh test --workspace --locked --no-fail-fast
 scripts/linux-cargo.sh test --locked -p eternal-host --lib -- --ignored every_language_font_draws_its_strings approval_and_error_frames_fit_each_language
-scripts/linux-cargo.sh test --locked -p eternal-host --features browser-viewer --lib browser::
+scripts/linux-cargo.sh test --locked -p eternal-host --features browser-viewer --lib -- browser:: gui::browser_screen:: gui::browser_card:: gui::saved_browsers::
+scripts/linux-cargo.sh test --locked -p eternal-host --features browser-viewer --test browser_viewer --test gui_linux
 python3 -B -m unittest discover -s scripts -p 'test_linux_install.py'
 ```
 
