@@ -1485,6 +1485,14 @@ fn refused(
         reason = %refusal,
         "E2E virtual-only capture refused a display that is not the virtual display alone"
     );
+    // Creating the D3D device can invalidate a factory while Windows is
+    // finishing a display change. Drop every old handle and enumerate again
+    // under the original first-picture deadline. No frame can pass this gate.
+    if refusal == virtual_only::Refusal::StaleFactory {
+        return Box::new(Reopen {
+            detail: format!("E2E virtual-only capture rechecking {device}: {refusal}"),
+        });
+    }
     Box::new(CaptureUnavailable {
         block: CaptureBlock::opening(OpenStep::OnlyOutput, DXGI_ERROR_NOT_FOUND.0)
             .expect("DXGI_ERROR_NOT_FOUND is a blocked state"),
@@ -2196,6 +2204,20 @@ fn draw_monochrome_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_virtual_only_gate_reopens_a_stale_factory_without_accepting_a_mismatch() {
+        use virtual_only::Refusal;
+        assert!(refused("test", Refusal::StaleFactory).is::<Reopen>());
+        for reason in [
+            Refusal::Mismatched,
+            Refusal::Cloned,
+            Refusal::NotReconciled,
+            Refusal::Primary,
+        ] {
+            assert!(refused("test", reason).is::<CaptureUnavailable>());
+        }
+    }
 
     #[test]
     fn the_virtual_only_gate_compares_luids_as_the_display_configuration_gives_them() {
