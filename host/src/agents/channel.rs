@@ -46,12 +46,30 @@ enum Said {
     Error(String),
 }
 
-/// Names this app's channel: another copy with its own settings has another.
-pub fn place() -> Option<String> {
-    place_for(
-        &std::env::current_exe().ok()?,
-        &crate::settings::app_data_dir()?,
-    )
+/// The record and the local socket share a directory. The Mac pattern
+/// launcher discards its test pairings, but an editor starts the registered
+/// helper independently, with the user's normal Dev settings directory.
+pub fn profile() -> Option<(PathBuf, String)> {
+    let folder = crate::settings::app_data_dir()?;
+    #[cfg(all(target_os = "macos", feature = "developer", feature = "test-hooks"))]
+    let folder = match std::env::var_os("ETERNAL_DEV_AGENT_HOME") {
+        None => folder,
+        Some(base) => {
+            use std::os::unix::fs::DirBuilderExt;
+            let dir = PathBuf::from(base).join(crate::build_identity::NAME);
+            if !dir.is_absolute() {
+                return None;
+            }
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&dir)
+                .ok()?;
+            dir
+        }
+    };
+    let place = place_for(&std::env::current_exe().ok()?, &folder)?;
+    Some((folder, place))
 }
 
 pub(crate) fn place_for(program: &Path, settings: &Path) -> Option<String> {

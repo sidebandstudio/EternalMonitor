@@ -70,9 +70,12 @@ esac
 
     def test_mac_pattern_uses_disposable_storage_even_on_failure(self):
         self.fake('uname', 'echo Darwin')
+        self.env.pop('APPDATA', None)
+        self.env['HOME'] = str(self.root / 'test home')
         self.fake('cargo', """
 echo "$ETERNAL_CAPTURE $ETERNAL_AUDIO $ETERNAL_KEYRING_IN_MEMORY" >> calls
 echo "$APPDATA" > session
+echo "$ETERNAL_DEV_AGENT_HOME" > agent-home
 test -d "$APPDATA" && exit 23
 """)
         result = self.run_script('host')
@@ -81,3 +84,16 @@ test -d "$APPDATA" && exit 23
         folder = Path((self.root / 'session').read_text().strip())
         self.assertEqual(folder.parent, self.root)
         self.assertFalse(folder.exists())
+        self.assertEqual((self.root / 'agent-home').read_text().strip(),
+                         str(self.root / 'test home/Library/Application Support'))
+
+    def test_editor_and_pattern_host_share_the_developer_agent_profile(self):
+        self.fake('uname', 'echo Darwin')
+        self.env['APPDATA'] = str(self.root / 'editor data')
+        self.fake('cargo', """
+test "$APPDATA" != "$ETERNAL_DEV_AGENT_HOME" || exit 42
+echo "$ETERNAL_DEV_AGENT_HOME" > agent-home
+""")
+        result = self.run_script('host')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'agent-home').read_text().strip(), self.env['APPDATA'])

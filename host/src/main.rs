@@ -382,8 +382,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shared.desk.open(&dir);
         shared.deck.open(&dir);
         shared.refresh_rates.open(&dir);
-        if let Some(place) = eternal_host::agents::channel::place() {
-            shared.agents.open(&dir, place);
+        if let Some((agent_dir, place)) = eternal_host::agents::channel::profile() {
+            shared.agents.open(&agent_dir, place);
             // A folder can be on a network that is gone.
             let agents = std::sync::Arc::clone(&shared.agents);
             std::thread::spawn(move || {

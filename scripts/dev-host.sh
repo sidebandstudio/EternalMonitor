@@ -10,5 +10,8 @@ fi
 session=$(mktemp -d "${TMPDIR:-/tmp}/em-dev.XXXXXXXX")
 trap 'rm -rf "$session"' EXIT
 echo 'EM Dev · test pattern · temporary settings and pairings'
+echo 'AI agent connections use the regular EM Dev profile and survive a restart.'
+agent_home="${APPDATA:-$HOME/Library/Application Support}"
+ETERNAL_DEV_AGENT_HOME="$agent_home" \
 APPDATA="$session" ETERNAL_CAPTURE=synthetic ETERNAL_AUDIO=synthetic ETERNAL_KEYRING_IN_MEMORY=1 \
     cargo run --locked -p eternal-host --profile developer --features developer,test-hooks

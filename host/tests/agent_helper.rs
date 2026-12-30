@@ -13,6 +13,12 @@ use eternal_host::agents::connect;
 use eternal_host::agents::{bridge, channel, new_key, Agent, Agents};
 use serde_json::{json, Value};
 
+const SERVER_NAME: &str = if cfg!(feature = "developer") {
+    "eternalmonitor-dev"
+} else {
+    "eternalmonitor"
+};
+
 struct Helper {
     process: Child,
     input: Option<ChildStdin>,
@@ -20,9 +26,12 @@ struct Helper {
 }
 
 impl Helper {
-    fn start(place: &str, key: &str) -> Self {
+    fn start(home: &Path, place: &str, key: &str) -> Self {
         let mut process = Command::new(std::env::current_exe().unwrap())
             .args([bridge::ARG, place])
+            // An editor has its own environment, outside the test launcher.
+            .env_remove("ETERNAL_DEV_AGENT_HOME")
+            .env("APPDATA", home)
             .env(bridge::KEY, key)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -75,7 +84,7 @@ fn the_copied_line_works_in_every_terminal(dir: &Path) {
     let expected = [
         "mcp",
         "add",
-        "eternalmonitor",
+        SERVER_NAME,
         "--scope",
         "user",
         "--env",
@@ -154,17 +163,29 @@ fn main() {
 
     let dir = std::env::temp_dir().join(format!("eh{}", std::process::id()));
     the_copied_line_works_in_every_terminal(&dir);
+    std::env::remove_var("ETERNAL_DEV_AGENT_HOME");
     std::env::set_var("APPDATA", &dir);
-    let folder = eternal_host::settings::app_data_dir().unwrap();
+    let expected = eternal_host::settings::app_data_dir().unwrap();
+    #[cfg(all(target_os = "macos", feature = "developer", feature = "test-hooks"))]
+    {
+        std::env::set_var("ETERNAL_DEV_AGENT_HOME", &dir);
+        std::env::set_var("APPDATA", dir.join("session"));
+        assert_ne!(eternal_host::settings::app_data_dir().unwrap(), expected);
+    }
+    let (folder, place) = channel::profile().unwrap();
+    assert_eq!(folder, expected);
     std::fs::create_dir_all(&folder).unwrap();
-    let place = channel::place().unwrap();
     let key = new_key().unwrap();
 
     // The agent can start before the app.
-    let mut helper = Helper::start(&place, &key);
+    let mut helper = Helper::start(&dir, &place, &key);
     let params = json!({"protocolVersion": "2025-06-18", "capabilities": {}});
     let said = helper.say("initialize", params);
-    assert_eq!(said["result"]["serverInfo"]["name"], "eternalmonitor");
+    assert_eq!(said["result"]["serverInfo"]["name"], SERVER_NAME);
+    assert_eq!(
+        said["result"]["serverInfo"]["title"],
+        eternal_host::build_identity::NAME
+    );
     let closed = helper.status();
     assert_eq!(closed["isError"], true, "{closed}");
 
@@ -190,7 +211,7 @@ fn main() {
     assert_eq!(open["structuredContent"]["stream"], "showing");
     assert!(agents.connection(Agent::ClaudeCode).unwrap().seen);
 
-    let mut stranger = Helper::start(&place, "another key");
+    let mut stranger = Helper::start(&dir, &place, "another key");
     let refused = stranger.status();
     assert_eq!(refused["isError"], true, "{refused}");
     stranger.leave();

@@ -88,7 +88,9 @@ scripts/dev-host.sh
 
 This launches a test pattern and synthetic audio. You can pair and stream without sharing
 your desktop or signing a Mac app. It uses the test suite's in-memory keyring and a fresh
-temporary folder. Pair again after each restart. Test Mac permissions, capture and input
+temporary folder. Pair again after each restart. AI agent connections are saved separately
+in the EM Dev profile so editors can find the host across launches. Disconnect those
+agents in Settings before deleting the build. Test Mac permissions, capture and input
 with the [signed Mac app](packaging/macos/README.md).
 
 **iPhone or iPad** (Mac with Xcode, XcodeGen and an iOS 17 or later simulator)

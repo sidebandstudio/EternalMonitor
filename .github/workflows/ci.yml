@@ -91,6 +91,7 @@ jobs:
           cargo fmt --check -p eternal-host
           scripts/linux-cargo.sh clippy --locked -p eternal-host --all-targets -- -D warnings
           scripts/linux-cargo.sh test --locked -p eternal-host --features developer --lib -- build_identity:: agents:: clean_up::
+          scripts/linux-cargo.sh test --locked -p eternal-host --features developer --test agent_helper
           scripts/linux-cargo.sh test --locked --workspace --no-fail-fast -- --test-threads=4
           scripts/linux-cargo.sh test --locked -p eternal-host --lib -- --ignored every_language_font_draws_its_strings approval_and_error_frames_fit_each_language
       - name: Mirror, extend, rotate and disconnect on X11
@@ -209,7 +210,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Check EM Dev identity and storage
         if: matrix.lint
-        run: cargo test --locked -p eternal-host --features developer --lib build_identity
+        run: cargo test --locked -p eternal-host --features developer --lib -- build_identity:: agents:: clean_up::
+      - name: Connect an independent agent to EM Dev
+        if: matrix.lint
+        run: cargo test --locked -p eternal-host --features developer --test agent_helper
 
       - name: Test workspace
         if: ${{ !cancelled() }}
@@ -293,7 +297,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Check EM Dev identity and storage
         if: matrix.lint
-        run: cargo test --locked -p eternal-host --features developer --lib build_identity
+        run: cargo test --locked -p eternal-host --features developer --lib -- build_identity:: agents:: clean_up::
+      - name: Connect an independent agent to EM Dev
+        if: matrix.lint
+        run: cargo test --locked -p eternal-host --features developer,test-hooks --test agent_helper
       - name: Test workspace
         if: ${{ !cancelled() }}
         # Goes on after a failure, so one run draws every picture that changed.

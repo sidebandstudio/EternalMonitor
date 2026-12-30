@@ -68,7 +68,8 @@ didn't note where, is disconnected only where the agent looks by default in your
 only if its entry has nothing but what EternalMonitor writes. What you entered yourself with **Another agent** is yours to take out. **On a Mac, disconnect your agents before you delete EternalMonitor**: an agent that
 is still connected would look for a program that is gone. If that happened, take the entry
 `eternalmonitor` out of its settings, or run `claude mcp remove eternalmonitor --scope
-user` for Claude Code.
+user` for Claude Code. For EM Dev, remove only `eternalmonitor-dev` or run
+`claude mcp remove eternalmonitor-dev --scope user`.
 
 After an update of EternalMonitor, an agent that was open can lose its connection,
 because the update ends the program it started, also when the update isn't installed
