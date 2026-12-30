@@ -24,7 +24,7 @@ body:
     id: result
     attributes:
       label: How it went
-      description: Wi-Fi or cable, Second screen or Mirror, and how smooth it felt.
+      description: Wi-Fi or cable, Second screen or Mirror, and how smooth it felt. If you used EM Dev, include the revision and say whether you used a simulator.
       placeholder: Smooth over USB as a second screen, Apple Pencil pressure works in Clip Studio Paint.
     validations:
       required: true

@@ -73,6 +73,8 @@ scripts/setup.sh    # Mac or Linux
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # Windows
 ```
 
+[EM Dev](../CONTRIBUTING.md#test-with-em-dev) では通常版とは別の設定で変更を試せます。[コードを書かずに協力する方法](https://github.com/sidebandstudio/EternalMonitor/labels/no%20code%20needed)もあります。
+
 Windows、macOS、iPad アプリ、テスト、環境変数については[ビルドガイド](https://eternalmonitor.dev/docs/build/)をご覧ください。仕組みは [ARCHITECTURE.md](../ARCHITECTURE.md) で説明しています。
 
 ## 参加する

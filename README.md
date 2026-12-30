@@ -71,11 +71,15 @@ scripts/setup.sh    # Mac or Linux
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # Windows
 ```
 
+**Testing a change?** [Run EM Dev](CONTRIBUTING.md#test-with-em-dev) to try an optimized build with a blue icon and separate settings. Share the revision, what you tried and what happened so someone else can repeat your test.
+
 See the [build guide](https://eternalmonitor.dev/docs/build/) for Windows, macOS, the iPad app, tests and environment variables. [ARCHITECTURE.md](ARCHITECTURE.md) explains how it works.
 
 ## Join in
 
 You don't need code experience to help. Start with a typo in the docs, a translation, a device report or a [good first issue](https://github.com/sidebandstudio/EternalMonitor/labels/good%20first%20issue). Read [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
+
+[Help without coding](https://github.com/sidebandstudio/EternalMonitor/labels/no%20code%20needed) · [Test a change](https://github.com/sidebandstudio/EternalMonitor/labels/needs%20testing) · [Review a translation](https://github.com/sidebandstudio/EternalMonitor/labels/area%3A%20localization)
 
 ## Built by these people
 

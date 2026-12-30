@@ -73,6 +73,8 @@ scripts/setup.sh    # Mac or Linux
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # Windows
 ```
 
+[Prueba los cambios con EM Dev](../CONTRIBUTING.md#test-with-em-dev) con una configuración independiente o [ayuda sin programar](https://github.com/sidebandstudio/EternalMonitor/labels/no%20code%20needed).
+
 La [guía de compilación](https://eternalmonitor.dev/docs/build/) cubre Windows, macOS, la app para iPad, las pruebas y las variables de entorno. [ARCHITECTURE.md](../ARCHITECTURE.md) explica cómo funciona.
 
 ## Participa

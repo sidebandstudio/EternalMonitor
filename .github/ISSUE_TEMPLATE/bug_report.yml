@@ -27,7 +27,7 @@ body:
     id: version
     attributes:
       label: Which version?
-      description: Stable, Beta, or "I don't know".
+      description: Stable, Beta, Dev, or "I don't know". For Dev, include the revision from each app if you have it.
       placeholder: Stable
     validations:
       required: true
