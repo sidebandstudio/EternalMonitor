@@ -1,6 +1,6 @@
 #!/bin/bash
 # Test the real host and pairing flow on macOS without a signing profile.
-# Keep the on-disk half of the test keyring scoped to the same session.
+# Pairings stay in memory. The other settings live in a disposable folder.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ $(uname -s) != Darwin ]]; then

@@ -210,8 +210,6 @@ HEVC_FLAG=0
 [ "$CODEC" = "hevc" ] && HEVC_FLAG=1
 if [ -z "$REMOTE_HOST" ]; then
 mkdir -p "$OUT/state/EternalMonitor"
-# The pairings of an earlier run: their keys went with it.
-rm -rf "$OUT/state/EternalMonitor/credentials"
 python3 - "$OUT/state/EternalMonitor/settings.json" "${EM_BITRATE_MBPS:-15}" "$AUDIO" "$PRIVATE" <<'PY'
 import json,sys
 with open(sys.argv[1], 'w') as f:

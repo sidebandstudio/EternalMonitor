@@ -57,6 +57,8 @@
 //!
 //! Integers are little-endian throughout, like v2.
 
+#[cfg(feature = "browser-viewer")]
+pub mod browser;
 pub mod client;
 pub mod code;
 pub mod cookie;

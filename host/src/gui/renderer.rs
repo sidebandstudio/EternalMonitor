@@ -2773,6 +2773,32 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_reconfiguration_never_requests_a_frame() {
+        use eframe::egui_wgpu::winit::acquire_frame;
+        use std::sync::atomic::AtomicBool;
+        let lost = AtomicBool::new(false);
+        assert_eq!(acquire_frame(&lost, 800, 600, || {}, || 1), Some(1));
+        let result: Option<u8> = acquire_frame(
+            &lost,
+            800,
+            600,
+            || lost.store(true, Ordering::SeqCst),
+            || panic!("acquired after a failed configure"),
+        );
+        assert_eq!(result, None);
+        assert_eq!(acquire_frame(&lost, 800, 600, || {}, || 1), None);
+    }
+
+    #[test]
+    fn a_zero_size_window_waits_for_its_first_nonzero_resize() {
+        use eframe::egui_wgpu::winit::acquire_frame;
+        let lost = std::sync::atomic::AtomicBool::new(false);
+        for (width, height) in [(0, 600), (800, 0)] {
+            assert_eq!(acquire_frame(&lost, width, height, || {}, || 1), None);
+        }
+    }
+
+    #[test]
     fn a_lost_surface_that_is_recreated_late_is_not_a_working_window() {
         let start = Instant::now();
         let mut tracker = PresentTracker::new();

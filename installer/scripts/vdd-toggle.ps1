@@ -3,10 +3,8 @@
 # SYSTEM with highest privileges), so the non-elevated EternalMonitor host can flip the virtual
 # display on/off via `schtasks /Run` without a UAC prompt.
 #
-# The device is resolved AT TRIGGER TIME rather than baked in at install time, so it stays
-# correct across driver versions, friendly-name changes, and PnP enumeration order. The
-# VirtualDrivers/Virtual-Display-Driver enumerates under ROOT\DISPLAY and reports a friendly
-# name containing "Virtual Display", so we match on either — a real monitor is never ROOT\.
+# Match the bundled driver's exact hardware ID on a present display adapter
+# every time. Never depend on a friendly name or assigned instance number.
 #
 # Enable fails when the display cannot appear: no device, no driver bound, or a Windows problem
 # code. The exit code says why, and the host reads it as the task's result (host/src/vdd_device.rs):
@@ -21,11 +19,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+$clock = [Diagnostics.Stopwatch]::StartNew()
 $devices = @(Get-PnpDevice -Class Display -PresentOnly | Where-Object {
     $ids = (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName 'DEVPKEY_Device_HardwareIds').Data
     $ids -contains 'Root\MttVDD'
 })
 
+$lookup = $clock.ElapsedMilliseconds
 if ($devices.Count -eq 0) {
     if ($Action -eq 'disable') { exit 0 }
     [Console]::Error.WriteLine('The bundled Virtual Display Driver device is not present. Run EternalMonitor Setup again to reinstall it.')
@@ -54,9 +54,11 @@ function Get-EnableProblem($instance) {
 foreach ($device in $devices) {
     # PnPUtil can report this root device as disconnected even when its
     # present devnode is disabled. The PnpDevice cmdlets address that devnode.
+    $begin = $clock.ElapsedMilliseconds
     if ($Action -eq 'enable') {
         # A device the Disable task turned off reports code 22 until this runs.
         Enable-PnpDevice -InstanceId $device.InstanceId -Confirm:$false
+        $changed = $clock.ElapsedMilliseconds
         $problem = Get-EnableProblem $device.InstanceId
         if ($problem -and $problem.Code -in 4, 5) {
             Write-Output "Virtual display enabled; $($problem.Text) yet"
@@ -66,10 +68,12 @@ foreach ($device in $devices) {
         }
     } else {
         Disable-PnpDevice -InstanceId $device.InstanceId -Confirm:$false
+        $changed = $clock.ElapsedMilliseconds
         $actual = Get-PnpDevice -InstanceId $device.InstanceId
         if ([int]$actual.Problem -ne 22) {
             throw "Virtual display disable failed: $($actual.InstanceId) reports $($actual.Problem)"
         }
     }
-    Write-Output "Virtual display $Action completed: $($device.InstanceId)"
+    $checked = $clock.ElapsedMilliseconds
+    Write-Output "Virtual display $Action completed lookup_ms=$lookup change_ms=$($changed - $begin) check_ms=$($checked - $changed)"
 }

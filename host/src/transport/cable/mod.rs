@@ -175,6 +175,9 @@ struct State {
     /// By our number.
     own: HashMap<u32, Own>,
     here: HashMap<String, u64>,
+    // When Windows last saw each plug disappear. A service poll can finish
+    // much later, even on the other side of the tunnel closing.
+    removed: HashMap<u64, Instant>,
     iphones: HashMap<String, bool>,
 }
 
@@ -397,6 +400,10 @@ impl Cable {
     /// number that changes when somebody plugs it in again.
     pub fn here(&self) -> HashMap<String, u64> {
         self.state.lock().here.clone()
+    }
+
+    pub(super) fn recent_removals(&self) -> HashMap<u64, Instant> {
+        self.state.lock().removed.clone()
     }
 
     /// The iPhones among them, and whether our app has answered on each. The
@@ -769,6 +776,16 @@ impl<P: Pc> Runner<P> {
             (self.show)(view);
         }
         self.last = view;
-        self.cable.state.lock().here = self.ways.here();
+        let here = self.ways.here();
+        let now = Instant::now();
+        let mut state = self.cable.state.lock();
+        state
+            .removed
+            .retain(|_, at| now.saturating_duration_since(*at) < Duration::from_secs(30));
+        for (key, plug) in std::mem::replace(&mut state.here, here) {
+            if state.here.get(&key) != Some(&plug) {
+                state.removed.insert(plug, now);
+            }
+        }
     }
 }

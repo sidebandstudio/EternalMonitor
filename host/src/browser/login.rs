@@ -1,11 +1,4 @@
-//! What a browser sends to log in, and the credential one can keep.
-//!
-//! The browser pairs as an iPad does, through [`crate::pairing`], with the
-//! code the PC shows. It never receives the PC's pairing token: a browser to
-//! be remembered gets a credential of its own, made with that token, so
-//! resetting the token on the PC ends every saved one. With it comes a pass,
-//! which the page shows before it is connected: it says only that this
-//! browser was paired before, and gets it a place kept for those.
+//! The browser's preferences and the host's session request.
 
 use eternal_wire::v2::control::{
     Hello2, HelloStatus, CAP_DECODE_H264, FEATURE_CHECKS_UPDATES, FEATURE_POWER_BYE,
@@ -28,6 +21,8 @@ const PASS_CONTEXT: &[u8] = b"EternalMonitor browser pass v1";
 pub(super) struct Login {
     /// The six digits the PC shows, or `saved` from an earlier login.
     pub code: String,
+    pub browser: String,
+    pub os: String,
     pub saved: String,
     pub remember: bool,
     pub input: bool,
@@ -79,7 +74,6 @@ impl Refusal {
             HelloStatus::Busy => Self::Busy,
             HelloStatus::Stopped => Self::Stopped,
             HelloStatus::Restarting => Self::Restarting,
-            // The page comes with this host, and is never a graphics tablet.
             HelloStatus::VersionUnsupported
             | HelloStatus::TabletNeedsInput
             | HelloStatus::Failed
@@ -97,6 +91,19 @@ pub(super) struct Attempt {
 }
 
 impl Login {
+    pub fn name(&self) -> String {
+        let browser = match self.browser.as_str() {
+            name @ ("Chrome" | "Firefox" | "Safari" | "Edge") => name,
+            _ => DEVICE_NAME,
+        };
+        match self.os.as_str() {
+            os @ ("Windows" | "macOS" | "ChromeOS" | "Android" | "iOS" | "Linux") => {
+                format!("{browser} on {os}")
+            }
+            _ => browser.into(),
+        }
+    }
+
     /// `token` is the PC's pairing token, zero while pairing is off. Whether
     /// the browser gets in is up to the session, which asks again.
     pub fn attempt(&self, token: &[u8; 16], fps: u32) -> Result<Attempt, Refusal> {
@@ -114,7 +121,14 @@ impl Login {
         if getrandom::fill(&mut nonce).is_err() || getrandom::fill(&mut id).is_err() {
             return Err(Refusal::Failed);
         }
-        let (auth_token, pairing_code) = if !self.saved.is_empty() {
+        let (auth_token, pairing_code) = if let Ok(result) =
+            super::door::ACCESS.try_with(|access| access.identity(self, token))
+        {
+            id = result?;
+            (*token, 0)
+        } else if !cfg!(any(test, feature = "test-hooks")) {
+            return Err(Refusal::BadRequest);
+        } else if !self.saved.is_empty() {
             id = signed_id(CREDENTIAL_CONTEXT, token, &self.saved).ok_or(Refusal::SavedExpired)?;
             (*token, 0)
         } else {
@@ -130,8 +144,6 @@ impl Login {
                 listen_port: 0,
                 // What every browser plays: the encoder leaves HEVC for it.
                 decoder_caps: CAP_DECODE_H264,
-                // The page comes from this copy of the app, so it knows all
-                // that this host says.
                 feature_caps: FEATURE_STANDBY_STATUS
                     | FEATURE_CHECKS_UPDATES
                     | FEATURE_POWER_BYE
@@ -142,7 +154,7 @@ impl Login {
                 screen_pt_w: self.width,
                 screen_pt_h: self.height,
                 refresh_hz: fps.clamp(1, 255) as u8,
-                device_name: DEVICE_NAME.into(),
+                device_name: self.name(),
                 device_id: device_id.max(1),
                 preferred_fps: 0,
                 auth_token,
@@ -156,6 +168,9 @@ impl Attempt {
     /// What this browser keeps to come back with, made with the token it was
     /// just let in by.
     pub fn keepsake(&self, granted: &[u8; 16]) -> serde_json::Value {
+        if super::door::ACCESS.try_with(|_| ()).is_ok() {
+            return serde_json::Value::Null;
+        }
         serde_json::json!({
             "credential": signed(CREDENTIAL_CONTEXT, granted, &self.id),
             "pass": signed(PASS_CONTEXT, granted, &self.id),
@@ -163,7 +178,7 @@ impl Attempt {
     }
 }
 
-/// Whether `pass` is one this PC's token made.
+#[cfg(feature = "test-hooks")]
 pub(super) fn paired_before(token: &[u8; 16], pass: &str) -> bool {
     signed_id(PASS_CONTEXT, token, pass).is_some()
 }

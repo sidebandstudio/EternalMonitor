@@ -47,6 +47,10 @@
 //! only says which side is older. What's new is the same.
 
 mod agent_asks;
+#[cfg(feature = "browser-viewer")]
+mod browser_card;
+#[cfg(feature = "browser-viewer")]
+mod browser_screen;
 mod cable_window;
 mod camera_card;
 mod connection_check;
@@ -60,6 +64,7 @@ mod icons;
 mod mac_permission;
 #[cfg(target_os = "macos")]
 mod mac_quit;
+mod monitor;
 mod name_box;
 mod notices;
 mod page_agents;
@@ -72,13 +77,14 @@ mod page_settings;
 mod port_notice;
 mod quit_ask;
 pub(crate) mod renderer;
+#[cfg(feature = "browser-viewer")]
+mod saved_browsers;
 mod screen_asks;
 mod settings_advanced;
 mod sign_in;
 mod star_ask;
 mod store_code;
 mod streaming;
-mod tablet_monitor;
 #[cfg(all(debug_assertions, feature = "test-hooks"))]
 pub mod test_window;
 mod theme;
@@ -112,7 +118,6 @@ use tracing::{info, warn};
 
 use crate::autostart::{first_lan_ipv4, read_startup_registry, set_startup_registry};
 use crate::capture::recovery::CaptureBlock;
-use crate::capture::{listing, OutputInfo};
 use crate::control::{CaptureTarget, GuiControl, Presence};
 use crate::gpu_preference::{Change, Preference, SwitchRecord};
 use crate::handoff::Handoff;
@@ -322,8 +327,17 @@ impl ClientSnapshot {
             .is_some_and(|p| matches!(p.link, LinkId::Usb { .. }))
     }
 
+    fn on_browser(&self) -> bool {
+        cfg!(feature = "browser-viewer")
+            && self
+                .peer
+                .is_some_and(|peer| matches!(peer.link, LinkId::Browser { .. }))
+    }
+
     fn link_name(&self) -> &'static str {
-        if self.on_usb() {
+        if self.on_browser() {
+            tr("Browser")
+        } else if self.on_usb() {
             "USB"
         } else {
             "Wi-Fi"
@@ -387,13 +401,6 @@ pub enum ScreenMode {
 // The settings sentinel for the managed virtual display lives in control.rs
 // (shared with the startup preload).
 use crate::control::CAPTURE_VIRTUAL_SENTINEL;
-
-/// Menu label for an enumerated output, e.g. `DISPLAY2 · 1920 × 1080 · primary`.
-fn format_output_label(o: &OutputInfo) -> String {
-    let short = o.device_name.rsplit('\\').next().unwrap_or(&o.device_name);
-    let primary = if o.is_primary { " · primary" } else { "" };
-    format!("{} · {} × {}{}", short, o.width, o.height, primary)
-}
 
 const ENCODER_AUTO_LABEL: &str = "Auto";
 const ENCODER_CHOICES: &[(&str, &str)] = &[
@@ -507,6 +514,9 @@ pub struct AnalyzerApp {
     escape_is_taken: bool,
     settings_beta_updates: bool,
     settings_try_beta: bool,
+    settings_browser_viewer: bool,
+    #[cfg(feature = "browser-viewer")]
+    browser_card: browser_card::Card,
     /// The code for the app's Beta, while Settings shows it.
     beta_code: (bool, store_code::StoreCode),
     updates: crate::updates::Updater,
@@ -568,8 +578,6 @@ pub struct AnalyzerApp {
     settings_tablet_display: String,
     /// The monitor Mirror shows, whichever mode is chosen.
     mirror_display: String,
-    /// Cached enumerated outputs for the capture-display picker; refreshed on demand.
-    available_outputs: Vec<OutputInfo>,
     /// A change that only takes effect when the stream restarts.
     restart_pending: bool,
     home: home::Home,
@@ -597,8 +605,9 @@ pub struct AnalyzerApp {
     /// What Share technical details sends is spelled out.
     diagnostics_open: bool,
     /// The networks Listen on offers, by name with their address, listed
-    /// when Advanced opens.
+    /// when Advanced opens and when the stream binds to a new address.
     listen_choices: crate::network::ListenChoices,
+    listen_listed_for: String,
     /// Which values under Advanced an environment variable fixes.
     overrides: Overrides,
     settings_window_drawing: WindowDrawing,
@@ -734,9 +743,6 @@ impl AnalyzerApp {
                 String::new()
             }
         };
-        // Before the first paint, so a stuck driver must not hold it.
-        let available_outputs = listing::outputs_at_startup(&control.shared);
-
         // Same model as encoder_override: push the persisted preference into
         // SharedControl so the encoder honours it without a restart.
         control
@@ -797,6 +803,9 @@ impl AnalyzerApp {
             settings_check_updates: persisted.check_for_updates,
             settings_beta_updates: persisted.beta_updates,
             settings_try_beta: persisted.try_beta,
+            settings_browser_viewer: persisted.browser_viewer,
+            #[cfg(feature = "browser-viewer")]
+            browser_card: Default::default(),
             goes_with_iphones: platform == Platform::Mac || build.has_iphone(build),
             build,
             escape_is_taken: false,
@@ -853,7 +862,6 @@ impl AnalyzerApp {
             },
             settings_capture_display,
             settings_tablet_display,
-            available_outputs,
             restart_pending: false,
             home: Default::default(),
             buttons: Default::default(),
@@ -877,6 +885,7 @@ impl AnalyzerApp {
             advanced_open: false,
             diagnostics_open: false,
             listen_choices: Default::default(),
+            listen_listed_for: String::new(),
             overrides,
             settings_window_drawing: persisted.window_drawing,
             gpu_value: None,
@@ -975,6 +984,20 @@ impl AnalyzerApp {
             .shared
             .computer_plays_too
             .load(Ordering::SeqCst);
+        let (display, tablet, orientation) = (
+            &self.settings_capture_display,
+            self.tablet_mode(),
+            self.settings_vdd_orientation,
+        );
+        #[cfg(feature = "browser-viewer")]
+        let (display, tablet, orientation) = {
+            let screen = &self.asks.browser;
+            let (display, tablet) = screen
+                .display
+                .as_ref()
+                .map_or((display, tablet), |(name, tablet)| (name, *tablet));
+            (display, tablet, screen.orientation.unwrap_or(orientation))
+        };
         SettingsFile {
             new_ipads_normal_text,
             bitrate_mbps: self.settings_bitrate_mbps,
@@ -991,13 +1014,10 @@ impl AnalyzerApp {
             check_for_updates: self.settings_check_updates,
             beta_updates: self.settings_beta_updates,
             try_beta: self.settings_try_beta,
-            capture_display: if self.settings_capture_display.is_empty() {
-                None
-            } else {
-                Some(self.settings_capture_display.clone())
-            },
+            browser_viewer: self.settings_browser_viewer,
+            capture_display: (!display.is_empty()).then(|| display.clone()),
             mirror_display: (!self.mirror_display.is_empty()).then(|| self.mirror_display.clone()),
-            tablet_mode: self.control.shared.tablet_requested.load(Ordering::SeqCst),
+            tablet_mode: tablet,
             tablet_display: (!self.settings_tablet_display.is_empty())
                 .then(|| self.settings_tablet_display.clone()),
             tablet_ring: self.control.shared.mark_pen.load(Ordering::SeqCst),
@@ -1019,7 +1039,7 @@ impl AnalyzerApp {
                 on_disk.mac_plays_too
             },
             vdd_match_resolution: self.settings_vdd_match,
-            vdd_orientation: self.settings_vdd_orientation,
+            vdd_orientation: orientation,
             start_on_boot: self.settings_start_on_boot,
             ask_start_on_boot: self.ask_start_on_boot,
             tour_due: self.tour_due,
@@ -1157,6 +1177,10 @@ impl AnalyzerApp {
     }
 
     fn set_capture_display(&mut self, display: String) {
+        #[cfg(feature = "browser-viewer")]
+        if !self.asks.browser.applying {
+            self.asks.browser.display = None;
+        }
         if self.settings_capture_display == display {
             return;
         }
@@ -1174,19 +1198,6 @@ impl AnalyzerApp {
         info!(display = %self.settings_capture_display, "Display selected");
         self.persist_settings();
         self.restart_pending = true;
-    }
-
-    /// The monitor Mirror shows: now, or once Mirror is chosen.
-    fn set_mirror_display(&mut self, display: String) {
-        if self.settings_capture_display != CAPTURE_VIRTUAL_SENTINEL {
-            self.set_capture_display(display);
-            let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
-            self.apply_display(running);
-        } else if self.mirror_display != display {
-            self.mirror_display = display;
-            info!(display = %self.mirror_display, "Display for Mirror selected");
-            self.persist_settings();
-        }
     }
 
     /// The tablet's display. Its watcher follows the change at once.
@@ -1230,6 +1241,10 @@ impl AnalyzerApp {
     }
 
     fn set_screen_mode(&mut self, mode: ScreenMode, running: bool) {
+        #[cfg(feature = "browser-viewer")]
+        if !self.asks.browser.applying {
+            self.asks.browser.display = None;
+        }
         #[cfg(target_os = "macos")]
         if self.platform == Platform::Mac {
             self.set_mac_second_screen(mode == ScreenMode::Second, running);
@@ -1323,14 +1338,6 @@ impl AnalyzerApp {
         self.restart_stream();
     }
 
-    fn refresh_outputs(&mut self) {
-        self.available_outputs = listing::outputs(&self.control.shared);
-        info!(
-            count = self.available_outputs.len(),
-            "Re-enumerated display outputs"
-        );
-    }
-
     fn set_vdd_match(&mut self, enabled: bool) {
         self.settings_vdd_match = enabled;
         info!(
@@ -1344,6 +1351,10 @@ impl AnalyzerApp {
     /// modes written for its iPad, changes its size at once and the stream
     /// goes on; otherwise the next start uses it.
     fn set_vdd_orientation(&mut self, orientation: crate::vdd_settings::Orientation) {
+        #[cfg(feature = "browser-viewer")]
+        if !self.asks.browser.applying {
+            self.asks.browser.orientation = None;
+        }
         self.settings_vdd_orientation = orientation;
         *self.control.shared.vdd_orientation.lock() = orientation;
         let live = self.second_screen_turns();
@@ -1697,15 +1708,15 @@ impl AnalyzerApp {
             listen_on = choice.label(),
             "Listen on changed — takes effect on next stream restart"
         );
-        *self.control.shared.listen_on.lock() = choice;
+        *self.control.shared.listen_on.lock() = choice.clone();
         self.listen_choices = crate::network::listen_choices();
-        self.refresh_listen_addr();
+        self.refresh_listen_addr(&choice);
         self.persist_settings();
         self.restart_pending = true;
     }
 
     /// The Address row and QR code follow the Listen on choice.
-    fn refresh_listen_addr(&self) {
+    fn refresh_listen_addr(&self, choice: &crate::network::ListenOn) {
         let port = PIPELINE_STATS
             .lock()
             .listen_addr
@@ -1715,8 +1726,11 @@ impl AnalyzerApp {
         if let Some(port) = port {
             // Resolved before locking: the stats lock is shared with every
             // pipeline thread.
-            let choice = self.control.shared.listen_on.lock().clone();
-            let listen_addr = listen_address(&choice, port);
+            let ip = self
+                .listen_choices
+                .ip(choice)
+                .unwrap_or(std::net::Ipv4Addr::LOCALHOST);
+            let listen_addr = shown_address(ip, port);
             PIPELINE_STATS.lock().set_listen_addr(listen_addr);
         }
     }
@@ -1988,6 +2002,10 @@ impl eframe::App for AnalyzerApp {
         self.screen_asks(&client);
         self.follow_device(&client);
         let seen = ctx.input(|input| input.viewport().visible() != Some(false));
+        #[cfg(feature = "browser-viewer")]
+        if self.page != Page::Settings || !seen || client.info.is_some() {
+            self.close_browser_invitation();
+        }
         let buttons = matches!(self.page, Page::Buttons | Page::Obs);
         self.control.shared.deck.shown_in_window(seen && buttons);
         self.control.shared.deck.obs.set_up(self.page == Page::Obs);
@@ -2588,30 +2606,18 @@ fn value_or_unknown(value: &str) -> &str {
 }
 
 pub fn detect_local_ip(listen_port: u16) -> String {
-    #[cfg(debug_assertions)]
-    if let Some(ip) = crate::network::test_address() {
-        let ip = ip.map_or_else(|| "unknown".to_string(), |ip| ip.to_string());
-        return format!("{ip}:{listen_port}");
-    }
-    // Primary: ask the OS which local interface would route toward a public address. This is the
-    // happy path on any machine with a normal default route.
-    if let Ok(addr) = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| {
-        s.connect("8.8.8.8:80")?;
-        s.local_addr()
-    }) {
-        let ip = addr.ip();
-        if !ip.is_unspecified() && !ip.is_loopback() {
-            return format!("{}:{}", ip, listen_port);
-        }
-    }
-
-    // Fallback: no default route (isolated LAN / no internet / blocked) — enumerate local
-    // adapters and use the first real LAN IPv4 so the displayed address and QR still work.
-    if let Some(ip) = first_lan_ipv4() {
-        return format!("{}:{}", ip, listen_port);
-    }
-
-    format!("unknown:{listen_port}")
+    let route = crate::network::default_route();
+    let ip = match crate::network::listed_home() {
+        Some(cards) => crate::network::automatic(&cards, route),
+        None => match route {
+            Some(std::net::IpAddr::V4(ip)) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip),
+            _ => first_lan_ipv4(),
+        },
+    };
+    ip.map_or_else(
+        || format!("unknown:{listen_port}"),
+        |ip| format!("{ip}:{listen_port}"),
+    )
 }
 
 /// Where iPads reach the stream: [`detect_local_ip`] when it listens on
