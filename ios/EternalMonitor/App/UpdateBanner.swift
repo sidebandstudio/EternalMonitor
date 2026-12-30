@@ -53,8 +53,12 @@ struct UpdateBanner: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Theme.textMuted)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                // Grow into the card's padding without moving the X or wrapping its text.
+                .padding([.horizontal, .top], -8)
                 .accessibilityLabel(L("Hide update notice"))
                 .accessibilityIdentifier("update.dismiss")
             }

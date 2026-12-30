@@ -8,14 +8,15 @@ struct EternalMonitorApp: App {
 
     init() {
         #if DEBUG
-        // UI tests: EM_FRESH_INSTALL=1 starts with nothing saved, as a new
-        // install does. Pairings are in the Keychain and stay, unless
-        // EM_NO_PAIRINGS=1 forgets them too: the unit tests leave some.
+        // A fresh install clears preferences but keeps Keychain entries.
+        // A UI test can separately clear its own simulator pairings.
         let environment = ProcessInfo.processInfo.environment
         if environment["EM_FRESH_INSTALL"] == "1", let id = Bundle.main.bundleIdentifier {
             UserDefaults.standard.removePersistentDomain(forName: id)
         }
-        if environment["EM_NO_PAIRINGS"] == "1" { try? KeychainPairingStorage().remove(account: nil) }
+        #if targetEnvironment(simulator)
+        if environment["EM_NO_PAIRINGS"] == "1" { try? KeychainPairingStorage.resetUITestPairings() }
+        #endif
         #endif
         // A backup of an iPad or a Duo can be put on another iPhone.
         if !DeviceNoun.takesPencil {
