@@ -27,11 +27,15 @@ struct Helper {
 
 impl Helper {
     fn start(home: &Path, place: &str, key: &str) -> Self {
-        let mut process = Command::new(std::env::current_exe().unwrap())
+        let mut editor = Command::new(std::env::current_exe().unwrap());
+        #[cfg(all(target_os = "macos", feature = "developer", feature = "test-hooks"))]
+        editor.env("HOME", home).env_remove("APPDATA");
+        #[cfg(not(all(target_os = "macos", feature = "developer", feature = "test-hooks")))]
+        editor.env("APPDATA", home);
+        let mut process = editor
             .args([bridge::ARG, place])
             // An editor has its own environment, outside the test launcher.
             .env_remove("ETERNAL_DEV_AGENT_HOME")
-            .env("APPDATA", home)
             .env(bridge::KEY, key)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -161,17 +165,39 @@ fn main() {
     }
     bridge::run_if_requested();
 
+    // A macOS per-user TMPDIR plus Library/Application Support can be
+    // longer than a Unix socket address. Build a short private test home.
+    #[cfg(target_os = "macos")]
+    let dir = {
+        use std::os::unix::fs::DirBuilderExt;
+        let path = Path::new("/private/tmp").join(format!("eh-{}", &new_key().unwrap()[..16]));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&path)
+            .unwrap();
+        path
+    };
+    #[cfg(not(target_os = "macos"))]
     let dir = std::env::temp_dir().join(format!("eh{}", std::process::id()));
     the_copied_line_works_in_every_terminal(&dir);
     std::env::remove_var("ETERNAL_DEV_AGENT_HOME");
-    std::env::set_var("APPDATA", &dir);
-    let expected = eternal_host::settings::app_data_dir().unwrap();
+    #[cfg(not(all(target_os = "macos", feature = "developer", feature = "test-hooks")))]
+    let expected = {
+        std::env::set_var("APPDATA", &dir);
+        eternal_host::settings::app_data_dir().unwrap()
+    };
     #[cfg(all(target_os = "macos", feature = "developer", feature = "test-hooks"))]
-    {
-        std::env::set_var("ETERNAL_DEV_AGENT_HOME", &dir);
+    let expected = {
+        // Only the pattern launcher has the temporary APPDATA. An editor
+        // started from Finder knows HOME and the saved registration alone.
+        std::env::set_var("HOME", &dir);
+        let support = dir.join("Library/Application Support");
+        std::env::set_var("ETERNAL_DEV_AGENT_HOME", &support);
         std::env::set_var("APPDATA", dir.join("session"));
-        assert_ne!(eternal_host::settings::app_data_dir().unwrap(), expected);
-    }
+        let normal = support.join(eternal_host::build_identity::NAME);
+        assert_ne!(eternal_host::settings::app_data_dir().unwrap(), normal);
+        normal
+    };
     let (folder, place) = channel::profile().unwrap();
     assert_eq!(folder, expected);
     std::fs::create_dir_all(&folder).unwrap();

@@ -2480,7 +2480,7 @@ mod tests {
             add(agent, &folders, &ours).unwrap();
         }
         let written = Written::of(agent, &folders, &ours.place);
-        assert_eq!(written.files, [file.clone()], "{agent:?}");
+        assert_eq!(written.files, std::slice::from_ref(&file), "{agent:?}");
         assert!(written.entries[0].is_object(), "{agent:?}");
         // The person's comment beside it.
         let note = if comments(agent) { "// mine\n" } else { "" };

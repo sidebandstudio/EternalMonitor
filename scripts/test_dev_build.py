@@ -89,11 +89,13 @@ test -d "$APPDATA" && exit 23
 
     def test_editor_and_pattern_host_share_the_developer_agent_profile(self):
         self.fake('uname', 'echo Darwin')
-        self.env['APPDATA'] = str(self.root / 'editor data')
+        self.env['HOME'] = str(self.root / 'test home')
+        self.env['APPDATA'] = str(self.root / 'launcher-only data')
         self.fake('cargo', """
 test "$APPDATA" != "$ETERNAL_DEV_AGENT_HOME" || exit 42
 echo "$ETERNAL_DEV_AGENT_HOME" > agent-home
 """)
         result = self.run_script('host')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.root / 'agent-home').read_text().strip(), self.env['APPDATA'])
+        self.assertEqual((self.root / 'agent-home').read_text().strip(),
+                         str(self.root / 'test home/Library/Application Support'))
