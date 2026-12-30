@@ -269,6 +269,9 @@ This keeps the keyring and preferences under `$XDG_CONFIG_HOME/EternalMonitor`
 ## Optional browser viewer
 
 Build with `--features browser-viewer` to test the browser viewer.
+The browser needs H.264 decoding for WebRTC. Some Linux distributions
+provide it separately. If the page asks for H.264, check the browser's
+codec support before changing any firewall settings.
 A browser with control can switch between Mirror and Second screen and
 turn the second screen. Graphics tablet also needs desktop input access.
 These choices last for the visit. A read-only browser keeps the PC's display

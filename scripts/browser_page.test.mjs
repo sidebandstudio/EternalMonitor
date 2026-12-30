@@ -324,6 +324,39 @@ test('a missing WebRTC connection is distinct from a missing video codec', async
   assert.deepEqual(reasons, ['web_rtc']);
 });
 
+test('the viewer reports missing H.264 before pairing, even when RTX is available', async t => {
+  const {Connection} = await page('connection');
+  const previous = globalThis.window;
+  t.after(() => { globalThis.window = previous; });
+  for (const [types, expected] of [
+    [['video/VP8', 'video/rtx', 'video/VP9'], 'unsupported'],
+    [['video/VP8'], 'unsupported'],
+    [[], 'unsupported'],
+    [['video/h264', 'video/rtx', 'video/VP8'], 'offered'],
+    [undefined, 'offered'],
+  ]) {
+    let preferred, closed = false;
+    globalThis.window = {
+      RTCRtpReceiver: types && {getCapabilities: () => ({codecs: types.map(mimeType => ({mimeType}))})},
+      RTCPeerConnection: class {
+        createDataChannel() { return {}; }
+        addTransceiver() {
+          return {receiver: {}, setCodecPreferences(list) { preferred = list.map(c => c.mimeType); }};
+        }
+        // End here, before any offer can go to the network.
+        createOffer() { throw Object.assign(new Error(), {code: 'offered'}); }
+        close() { closed = true; }
+      },
+    };
+    const reasons = [];
+    const connection = new Connection({leaving() {}, ended: reason => reasons.push(reason)});
+    await connection.open({}, '');
+    assert.deepEqual(reasons, [expected], String(types));
+    assert.equal(closed, true);
+    assert.deepEqual(preferred, types?.includes('video/h264') ? ['video/h264', 'video/rtx'] : undefined);
+  }
+});
+
 test('a code keeps its digits however they are written', async () => {
   const source = await readFile(new URL('../host/src/browser/page/words.js', import.meta.url), 'utf8');
   const globals = "const navigator = {languages:['en']}, document = {documentElement:{}};";

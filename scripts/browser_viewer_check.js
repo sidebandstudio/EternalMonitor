@@ -29,7 +29,10 @@ const sleep = ms => new Promise(done => setTimeout(done, ms));
 let fails = 0, running;
 const check = (ok, what, detail) => {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${what}${detail === undefined ? '' : ': ' + JSON.stringify(detail)}`);
-  if (!ok) fails++;
+  if (!ok) {
+    fails++;
+    process.exitCode = 1;
+  }
 };
 async function until(what, test, limit = 20000) {
   const end = Date.now() + limit;
@@ -71,6 +74,9 @@ async function startHost() {
     },
   });
   running = host;
+  // Both the goodbye check and cleanup wait for this same process. Waiting
+  // for a second exit can let Node finish before it reports a failing check.
+  const gone = new Promise(done => host.once('close', done));
   // The log keeps the pairing code out; the terminal shows it.
   let shown = '';
   host.stdout.on('data', text => { shown += text; });
@@ -82,8 +88,10 @@ async function startHost() {
     url: `http://${ADDRESS}:${page}/`,
     code: () => [...shown.replace(/\x1b\[\d*m/g, '').matchAll(/pairing_code=(\d{6})/g)].pop()[1],
     quit: async () => {
-      const gone = new Promise(done => host.once('exit', done));
-      host.kill('SIGTERM');
+      if (running === host) {
+        host.kill('SIGTERM');
+        running = undefined;
+      }
       await gone;
       fs.rmSync(dir, { recursive: true, force: true });
     },
@@ -306,8 +314,10 @@ async function run() {
     check(true, 'quitting the host is explained');
     await shot('stopped');
     await page.click('#start');
-    await until('failed to reach it', async () => (await status(page)).includes('Could not reach'));
-    check(true, 'so is a host that is not there');
+    await until('explained the offline saved PC', async () =>
+      (await status(page)).includes('The PC is offline or this pairing has ended.'));
+    check(await page.isVisible('#forget') && await page.isHidden('#code'),
+      'a saved PC that is offline can be forgotten without entering another code');
     // The host is gone by now, which each browser puts in its own words, and
     // Playwright takes WebKit's screenshots with a style the page's policy refuses.
     const expected = [
