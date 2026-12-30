@@ -881,7 +881,8 @@ final class ConnectionManager: ObservableObject {
     func previewTablet(display: StreamConfig) {
         hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: "Studio PC",
             heartbeatIntervalMs: 1000, reportIntervalMs: 500, livenessTimeoutMs: 3000,
-            streamConfig: display, hostCaps: HelloAck.hostCapTablet | HelloAck.hostCapPen, authToken: Data())
+            streamConfig: display, hostCaps: HelloAck.hostCapTablet | HelloAck.hostCapPen,
+            more: PencilPlayer.holdSupport, authToken: Data())
         hostStreamConfig = display
         sessionWantsInput = true
         transportMode = "USB"
@@ -906,7 +907,8 @@ final class ConnectionManager: ObservableObject {
                 | (control ? HelloAck.hostCapKeyboard | HelloAck.hostCapPen : 0)
                 | (hasSettings ? HelloAck.hostCapDeviceSettings : 0)
                 | (mode == .tablet ? HelloAck.hostCapTablet : 0),
-            more: environment["EM_UI_PC_TOUCHSCREEN"] == "1" ? HelloAck.moreTouch : 0, authToken: Data())
+            more: (environment["EM_UI_PC_TOUCHSCREEN"] == "1" ? HelloAck.moreTouch : 0) | PencilPlayer.holdSupport,
+            authToken: Data())
         hostStreamConfig = StreamConfig(width: 2560, height: 1440)
         // A second screen has this device's shape, lying on its side.
         let own = UIScreen.main.nativeBounds.size
@@ -1101,6 +1103,10 @@ final class ConnectionManager: ObservableObject {
     var sessionHasAudio: Bool {
         !sessionHostIsMac || (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapAudio != 0
     }
+    /// Quick menu places alone don't mean the computer can release a hold safely.
+    var sessionHasPencilHold: Bool {
+        sessionWantsInput && (hostInfo?.more ?? 0) & HelloAck.morePencilHold != 0
+    }
     var sessionHasPen: Bool {
         sessionWantsInput && (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapPen != 0
     }
@@ -1112,6 +1118,26 @@ final class ConnectionManager: ObservableObject {
         #endif
         controlChannelBox.value?.sendInputs(inputSequence.packets(events,
             timeUs: ControlChannel.clientNowUs(), reliable: mediaLink?.isUSB == true))
+    }
+
+    /// The end of what a squeeze holds down. Over Wi-Fi both copies of an edge
+    /// can be lost at once, and nothing after it would let go. The same edge
+    /// goes out again: a PC that has it drops it by its number.
+    func sendRelease(_ events: [WireInputEvent]) {
+        guard sessionWantsInput, let channel = controlChannelBox.value else { return }
+        let isUSB = mediaLink?.isUSB == true
+        let packets = inputSequence.packets(events, timeUs: ControlChannel.clientNowUs(), reliable: isUSB)
+        channel.sendInputs(packets)
+        guard !isUSB else { return }
+        // Space the retries across a short Wi-Fi outage. The original
+        // timestamp stays within the host's one-second late-input window.
+        for seconds in [0.05, 0.15, 0.4, 0.85] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self, weak channel] in
+                guard let self, sessionWantsInput, let channel, channel === controlChannelBox.value else { return }
+                let pending = packets.filter(inputSequence.stillReleasing)
+                if !pending.isEmpty { channel.sendInputs(pending) }
+            }
+        }
     }
 
     /// The PC takes fingers as a touchscreen's, where its screen is shown.

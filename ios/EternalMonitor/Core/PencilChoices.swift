@@ -44,14 +44,17 @@ enum PencilGesture: String, CaseIterable {
 /// What one of these gestures does here.
 enum PencilDoes: Hashable, RawRepresentable {
     case menu, nothing, action(DrawingAction)
+    /// Only a squeeze: a double-tap has no end.
+    case hold(PencilHold)
 
     init?(rawValue: String) {
         switch rawValue {
         case "menu": self = .menu
         case "nothing": self = .nothing
         default:
-            guard let action = DrawingAction(rawValue: rawValue) else { return nil }
-            self = .action(action)
+            if let action = DrawingAction(rawValue: rawValue) { self = .action(action) }
+            else if let hold = PencilHold(rawValue: rawValue) { self = .hold(hold) }
+            else { return nil }
         }
     }
 
@@ -60,14 +63,16 @@ enum PencilDoes: Hashable, RawRepresentable {
         case .menu: "menu"
         case .nothing: "nothing"
         case .action(let action): action.rawValue
+        case .hold(let hold): hold.rawValue
         }
     }
 
-    @MainActor var name: String {
+    @MainActor func name(isMac: Bool = false) -> String {
         switch self {
         case .menu: L("Quick menu")
         case .nothing: L("Nothing")
         case .action(let action): action.name
+        case .hold(let hold): hold.name(isMac: isMac)
         }
     }
 }

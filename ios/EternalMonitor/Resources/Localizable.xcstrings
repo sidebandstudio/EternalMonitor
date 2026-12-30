@@ -48839,7 +48839,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Повторить"
+            "value" : "Повторить действие"
           }
         },
         "zh-Hans" : {
@@ -49343,6 +49343,645 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "恢复最初的六个操作"
+          }
+        }
+      }
+    },
+    "Hold middle button" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الضغط المستمر على الزر الأوسط"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mittlere Maustaste halten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hold middle button"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantener el botón central"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maintenir le bouton central"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "बीच का बटन दबाए रखें"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中ボタンを押し続ける"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가운데 버튼 누르고 있기"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segurar o botão do meio"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удерживать среднюю кнопку"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住鼠标中键"
+          }
+        }
+      }
+    },
+    "Hold Space" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الضغط المستمر على Space"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leertaste halten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hold Space"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantener Espacio"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maintenir Espace"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Space दबाए रखें"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spaceを押し続ける"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Space 누르고 있기"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segurar Espaço"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удерживать пробел"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住空格键"
+          }
+        }
+      }
+    },
+    "Hold Ctrl" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الضغط المستمر على Ctrl"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strg halten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hold Ctrl"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantener Ctrl"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maintenir Ctrl"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ctrl दबाए रखें"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ctrlを押し続ける"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ctrl 누르고 있기"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segurar Ctrl"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удерживать Ctrl"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住 Ctrl"
+          }
+        }
+      }
+    },
+    "Hold Command" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الضغط المستمر على Command"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Befehlstaste halten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hold Command"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantener Comando"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maintenir Commande"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Command दबाए रखें"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commandを押し続ける"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Command 누르고 있기"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segurar Command"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удерживать Command"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住 Command"
+          }
+        }
+      }
+    },
+    "Hold Shift" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الضغط المستمر على Shift"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umschalt halten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hold Shift"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantener Mayús"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maintenir Maj"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shift दबाए रखें"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shiftを押し続ける"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shift 누르고 있기"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segurar Shift"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удерживать Shift"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住 Shift"
+          }
+        }
+      }
+    },
+    "Pans in many drawing apps for as long as you squeeze, hovering or touching. A tip that touches meanwhile doesn't draw until you lift it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحرّك اللوحة في كثير من تطبيقات الرسم ما دمت تضغط على القلم، سواء كان رأسه فوق الشاشة أو يلمسها. إذا لمس الرأس الشاشة أثناء ذلك فلن يرسم حتى ترفعه."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verschiebt in vielen Zeichenprogrammen die Leinwand, solange du drückst, ob die Spitze schwebt oder aufliegt. Setzt du sie dabei auf, zeichnet sie erst wieder, nachdem du sie abgehoben hast."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pans in many drawing apps for as long as you squeeze, hovering or touching. A tip that touches meanwhile doesn't draw until you lift it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desplaza el lienzo en muchas apps de dibujo mientras aprietas, con la punta en el aire o apoyada. Si la apoyas mientras tanto, no dibuja hasta que la levantes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Déplace la toile dans de nombreuses apps de dessin tant que vous pincez, pointe en survol ou posée. Si vous la posez pendant ce temps, elle ne dessine pas avant d'être relevée."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "जब तक आप स्क्वीज़ करते हैं, कई ड्रॉइंग ऐप में कैनवस खिसकता है, चाहे नोक ऊपर हो या स्क्रीन को छू रही हो। इस बीच छूने वाली नोक उठाए जाने तक ड्रॉ नहीं करती।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクイーズしている間、多くのお絵かきアプリでキャンバスを移動できます。ペン先は浮いていても触れていてもかまいません。その間に触れたペン先は、離すまで描きません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스퀴즈하는 동안 많은 그리기 앱에서 캔버스를 이동합니다. 펜 끝이 떠 있어도 닿아 있어도 됩니다. 그동안 닿은 펜 끝은 뗄 때까지 그리지 않습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move a tela em muitos apps de desenho enquanto você aperta, com a ponta no ar ou encostada. Se ela encostar nesse meio-tempo, só volta a desenhar depois que você a levantar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Во многих программах для рисования двигает холст, пока вы сжимаете Pencil, — на весу или касаясь экрана. Если кончик коснулся экрана в это время, он не рисует, пока вы его не поднимете."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在许多绘画应用中，轻捏期间可平移画布，笔尖悬停或接触屏幕都可以。期间接触屏幕的笔尖在抬起之前不会作画。"
+          }
+        }
+      }
+    },
+    "Held for as long as you squeeze, while the Pencil draws as usual. Doesn't work in Graphics tablet mode." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يبقى المفتاح مضغوطًا ما دمت تضغط على القلم، ويرسم القلم كالمعتاد. لا يعمل في وضع لوح رسم."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bleibt gehalten, solange du drückst. Der Pencil zeichnet dabei wie gewohnt. Funktioniert nicht im Modus Grafiktablett."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Held for as long as you squeeze, while the Pencil draws as usual. Doesn't work in Graphics tablet mode."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se mantiene mientras aprietas y el Pencil dibuja como siempre. No funciona en el modo Tableta gráfica."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reste enfoncée tant que vous pincez, et le Pencil dessine comme d'habitude. Ne fonctionne pas en mode Tablette graphique."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "जब तक आप स्क्वीज़ करते हैं, कुंजी दबी रहती है और Pencil हमेशा की तरह ड्रॉ करता है। ग्राफ़िक्स टैबलेट मोड में काम नहीं करता।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクイーズしている間、キーが押されたままになり、Pencilはいつもどおり描きます。ペンタブレットモードでは使えません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스퀴즈하는 동안 키가 눌려 있고 Pencil은 평소처럼 그립니다. 그래픽 태블릿 모드에서는 작동하지 않습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fica pressionada enquanto você aperta, e o Pencil desenha normalmente. Não funciona no modo Mesa digitalizadora."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Клавиша удерживается, пока вы сжимаете Pencil, а он рисует как обычно. Не работает в режиме «Планшет»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轻捏期间一直按住该键，Pencil 照常作画。在数位板模式下不可用。"
+          }
+        }
+      }
+    },
+    "Squeeze during a stroke" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الضغط أثناء رسم خط"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drücken während eines Strichs"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Squeeze during a stroke"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apretar durante un trazo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pincement pendant un trait"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "स्ट्रोक के दौरान स्क्वीज़"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "線を描いている間のスクイーズ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "획을 긋는 중 스퀴즈"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apertar durante um traço"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сжатие во время штриха"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "绘制笔画时轻捏"
+          }
+        }
+      }
+    },
+    "When off, a squeeze is ignored while the tip is down. When on, it works at once, and the middle button ends the stroke." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عند الإيقاف، يُتجاهل الضغط ما دام الرأس يلمس الشاشة. عند التشغيل، يعمل فورًا، والزر الأوسط ينهي الخط."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aus: Drücken wird ignoriert, solange die Spitze aufliegt. An: Es wirkt sofort, und die mittlere Maustaste beendet den Strich."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When off, a squeeze is ignored while the tip is down. When on, it works at once, and the middle button ends the stroke."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si está desactivado, se ignora el apretón mientras la punta está apoyada. Si está activado, funciona al instante y el botón central termina el trazo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Désactivé : le pincement est ignoré tant que la pointe est posée. Activé : il agit aussitôt, et le bouton central termine le trait."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "बंद होने पर, नोक के स्क्रीन पर रहते स्क्वीज़ को अनदेखा किया जाता है। चालू होने पर यह तुरंत काम करता है और बीच का बटन स्ट्रोक खत्म कर देता है।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オフのときは、ペン先が触れている間のスクイーズを無視します。オンのときはすぐに働き、中ボタンの場合は線がそこで終わります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "끄면 펜 끝이 닿아 있는 동안의 스퀴즈를 무시합니다. 켜면 바로 작동하며, 가운데 버튼은 획을 끝냅니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desativado, o aperto é ignorado enquanto a ponta está encostada. Ativado, funciona na hora, e o botão do meio encerra o traço."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если выключено, сжатие не действует, пока кончик касается экрана. Если включено, оно срабатывает сразу, а средняя кнопка завершает штрих."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭时，笔尖接触屏幕期间的轻捏会被忽略。打开时会立即生效，鼠标中键会结束当前笔画。"
           }
         }
       }

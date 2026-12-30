@@ -7,12 +7,20 @@ protocol PencilPad: AnyObject {
     var place: CGRect { get }
     /// Where the tip was seen last.
     var lastTip: CGPoint? { get }
-    /// The tip is on the glass.
+    /// The tip is on the glass, or a squeeze holds something.
     var isDrawing: Bool { get }
     /// The computer hears nothing more of the Pencil until it moves again.
     func leaveComputer()
     /// What the computer calls this place in the window.
     func tip(at point: CGPoint) -> DeckTip?
+    /// Holds this down on the computer until `letGo`. `tip` is where the tip
+    /// is, if the squeeze says so. `midStroke`: also while the tip is on the
+    /// glass. Whether it does.
+    func hold(_ hold: PencilHold, at tip: CGPoint?, midStroke: Bool) -> Bool
+    /// The squeeze says where the tip is now.
+    func holdMoved(to tip: CGPoint)
+    /// Whatever is held goes up. Nothing is, most of the time.
+    func letGo()
 }
 
 /// The quick menu on the screen: what is in it, where it is, and what comes of
@@ -50,7 +58,7 @@ final class QuickMenuModel: ObservableObject {
     @Published private(set) var ring: Ring?
     @Published private(set) var note: Note?
     /// None without a computer that has them: then there is no menu.
-    var places: [Place] = [] { didSet { if places.isEmpty { close() } } }
+    var places: [Place] = [] { didSet { if places.isEmpty, !oldValue.isEmpty { close() } } }
     /// Runs an action. `at` is where the tip was when the menu opened.
     var run: (_ place: Place, _ at: CGPoint) -> Void = { _, _ in }
     /// Runs the one action a gesture was set to.
@@ -72,11 +80,14 @@ final class QuickMenuModel: ObservableObject {
     private static let secondsToLeave = 0.5
     private let clock: () -> TimeInterval
     private let does: (PencilGesture) -> PencilDoes
+    private let holdsMidStroke: () -> Bool
 
     init(clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-         does: @escaping (PencilGesture) -> PencilDoes = { $0.does }) {
+         does: @escaping (PencilGesture) -> PencilDoes = { $0.does },
+         holdsMidStroke: @escaping () -> Bool = { UserDefaults.standard.bool(forKey: PencilHold.midStrokeKey) }) {
         self.clock = clock
         self.does = does
+        self.holdsMidStroke = holdsMidStroke
     }
 
     /// While it is, the computer gets nothing from the Pencil.
@@ -88,12 +99,17 @@ final class QuickMenuModel: ObservableObject {
         switch phase {
         case .began: begin(.squeeze, at: tip, held: true)
         case .changed:
-            if let tip { hover(at: tip) }
+            if let tip {
+                hover(at: tip)
+                pad?.holdMoved(to: tip)
+            }
         case .ended:
+            pad?.letGo()
             guard menu.phase == .held else { return }
             if let tip { hover(at: tip) }
             finish(change { $0.release(time: clock()) })
         case .cancelled:
+            pad?.letGo()
             if menu.phase == .held { close() }
         }
     }
@@ -106,6 +122,10 @@ final class QuickMenuModel: ObservableObject {
         switch does(gesture) {
         case .menu: open(at: tip, held: held)
         case .nothing: break
+        case .hold(let hold):
+            guard held, let pad, pad.hold(hold, at: tip, midStroke: holdsMidStroke()) else { return }
+            note = nil
+            Haptics.play(.key, at: whereItIs(tip, on: pad))
         case .action(let action):
             // Without places the computer has none of this.
             guard let pad, !pad.isDrawing, !places.isEmpty else { return }
@@ -140,8 +160,9 @@ final class QuickMenuModel: ObservableObject {
 
     private static let margin: CGFloat = 8
 
-    /// Nothing runs.
+    /// Nothing runs, and nothing stays held.
     func close() {
+        pad?.letGo()
         guard menu.isOpen else { return }
         change { $0.close() }
     }

@@ -43,7 +43,7 @@ NEED_PAIRING=0
 SELECTED=0
 for argument in "$@"; do
     case "$argument" in
-        -only-testing:EternalMonitorTests*|-only-testing:EternalMonitorUITests/ConnectScreenTests*|-only-testing:EternalMonitorUITests/SettingsTests*|-only-testing:EternalMonitorUITests/WelcomeTests*|-only-testing:EternalMonitorUITests/WhatsNewUITests*|-only-testing:EternalMonitorUITests/UpdateBannerTests*|-only-testing:EternalMonitorUITests/DisplayStateTests*|-only-testing:EternalMonitorUITests/ControlPanelTests*|-only-testing:EternalMonitorUITests/PairingLandscapeTests*|-only-testing:EternalMonitorUITests/LowScreenTests*|-only-testing:EternalMonitorUITests/DeckScreenTests*|-only-testing:EternalMonitorUITests/TourTests*|-only-testing:EternalMonitorUITests/CameraScreenTests*) SELECTED=1 ;;
+        -only-testing:EternalMonitorTests*|-only-testing:EternalMonitorUITests/ConnectScreenTests*|-only-testing:EternalMonitorUITests/SettingsTests*|-only-testing:EternalMonitorUITests/WelcomeTests*|-only-testing:EternalMonitorUITests/WhatsNewUITests*|-only-testing:EternalMonitorUITests/UpdateBannerTests*|-only-testing:EternalMonitorUITests/DisplayStateTests*|-only-testing:EternalMonitorUITests/ControlPanelTests*|-only-testing:EternalMonitorUITests/PairingLandscapeTests*|-only-testing:EternalMonitorUITests/LowScreenTests*|-only-testing:EternalMonitorUITests/DeckScreenTests*|-only-testing:EternalMonitorUITests/QuickMenuUITests*|-only-testing:EternalMonitorUITests/TourTests*|-only-testing:EternalMonitorUITests/CameraScreenTests*) SELECTED=1 ;;
         -only-testing:EternalMonitorUITests/StreamLifecycleTests*) SELECTED=1; NEED_STREAM=1; NEED_LIFECYCLE=1 ;;
         -only-testing:EternalMonitorUITests/PairingFlowTests*) SELECTED=1; NEED_PAIRING=1 ;;
         -only-testing:EternalMonitorUITests/DuoFoldTests*) SELECTED=1; NEED_STREAM=1; NEED_PAIRING=1 ;;
@@ -219,10 +219,15 @@ plain=set()
 # While the camera is on, the edge and the way to stop it are red, and
 # nothing else has a color.
 red=set()
+# The unselected Pencil menu is white on charcoal over the PC's picture.
+pencil=set()
 if (shots/'manifest.json').is_file():
     for test in json.loads((shots/'manifest.json').read_text()):
         for attachment in test.get('attachments', []):
             shot=(test.get('testIdentifier'), attachment.get('suggestedHumanReadableName', '').split('_')[0])
+            if shot[0] == 'QuickMenuUITests/testOverThePictureToo()' and shot[1] in (
+                    'quick-menu-mac', 'quick-menu-second', 'quick-menu-mirror'):
+                pencil.add(attachment['exportedFileName'])
             # Nobody touched the deck for a while.
             if shot in [('DeckScreenTests/testTheFirstTouchInTheDarkOnlyWakesIt()', 'deck-dark'),
                         ('DeckScreenTests/testTheFirstTouchPressesAButtonWhileTheComputerIsThere()', 'deck-darker')]:
@@ -255,7 +260,7 @@ if (shots/'manifest.json').is_file():
                 plain.add(attachment['exportedFileName'])
 for path in paths:
     print(path, flush=True)
-    check=[] if path.name in blank | plain | red else ['--assert-ui']
+    check=[] if path.name in blank | plain | red | pencil else ['--assert-ui']
     result=subprocess.run([sys.argv[1],str(path),*check],text=True,capture_output=True)
     path.with_suffix('.pixels.json').write_text(result.stdout)
     if result.returncode:
@@ -265,6 +270,10 @@ for path in paths:
         sys.exit('FAIL: the blank tablet surface should be black')
     if path.name in plain and json.loads(result.stdout)['mean_luminance'] < 2:
         sys.exit('FAIL: the picture under the words is black')
+    if path.name in pencil:
+        metrics=json.loads(result.stdout)
+        if metrics['mean_luminance'] < 2 or not 0.00025 < metrics['white_fraction'] < 0.1:
+            sys.exit('FAIL: expected white Pencil menu labels over the test picture')
     if path.name in red and json.loads(result.stdout)['red_fraction'] < 0.02:
         sys.exit('FAIL: the red of a running camera is missing')
 PY

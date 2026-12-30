@@ -227,6 +227,18 @@ In the iPad's **Settings** > **Apple Pencil** you choose what **Squeeze** and
 there, with the iPad connected, to change what is in it. Each place can press a
 drawing key, a shortcut of your own or a button, or right-click where the tip was.
 
+Update both the iPad app and the computer app to use squeeze and hold.
+With **Move without clicking** on, the Pencil only moves the pointer.
+
+- **Hold middle button** sends a middle drag for panning in apps such as Krita. Squeeze
+  and move the tip, over the glass or on it. A tip that touches meanwhile doesn't
+  draw until you lift it.
+- **Hold Space**, **Hold Ctrl** and **Hold Shift** hold that key while the Pencil
+  goes on drawing. On a Mac, Ctrl is Command. They don't work in **Graphics tablet**.
+
+A squeeze that begins during a stroke is ignored. To let it count, turn on
+**Squeeze during a stroke** there. The middle button then ends the stroke.
+
 The first six press **Ctrl+Z**, **Ctrl+Shift+Z**, **B**, **E**, **[** and **]**. If
 your drawing program has other keys, choose **Shortcut of your own** and type its
 key. If nothing happens, look at **Settings** > **Apple Pencil** of the iPad itself:

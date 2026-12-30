@@ -13,6 +13,7 @@ import SwiftUI
 enum PencilPlayer {
     private static let script = ProcessInfo.processInfo.environment["EM_UI_PENCIL"]
     static var isThere: Bool { script != nil }
+    static let holdSupport: UInt32 = ProcessInfo.processInfo.environment["EM_UI_PENCIL_HOLD"] == "1" ? HelloAck.morePencilHold : 0
     private static var player: Task<Void, Never>?
 
     final class Shown: ObservableObject {

@@ -8,7 +8,8 @@ final class QuickMenuUITests: UITestCase {
     private func launch(_ pencil: String = "", _ more: [String] = [], _ environment: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO", "-controlsFound", "YES",
-                               "-tourWaits", "NO", "-tablet.tool", "finger", "-uiTestProbe", "YES"] + more
+                               "-tourWaits", "NO", "-uiTestProbe", "YES"] + more
+        if !more.contains("-tablet.tool") { app.launchArguments += ["-tablet.tool", "finger"] }
         app.launchEnvironment["EM_UI_PREVIEW"] = "tablet"
         app.launchEnvironment["EM_UI_PENCIL"] = pencil
         app.launchEnvironment.merge(environment) { $1 }
@@ -82,6 +83,30 @@ final class QuickMenuUITests: UITestCase {
         says(app, "menu=brush,one:undo")
         says(app, "tabletPresses=0 ")
         XCTAssertFalse(app.buttons["quickMenu.0"].exists)
+    }
+
+    func testHoldingTheMiddleButtonPansAndOffersTheMidStrokeSwitch() {
+        let app = launch("over 0.5 0.5; squeeze; go 0.6 0.6 200; let-go",
+                         ["-tablet.tool", "pencil", "-pencil.squeeze", "hold_middle"],
+                         ["EM_UI_PENCIL_HOLD": "1", "EM_FRESH_INSTALL": "1"])
+        says(app, "tabletPresses=1 ")
+        XCTAssertFalse(app.buttons["quickMenu.0"].exists)
+        openPencilSettings(app)
+        let during = app.switches["settings.squeeze.midStroke"]
+        XCTAssertTrue(during.waitForExistence(timeout: 10))
+        XCTAssertEqual(during.value as? String, "0")
+        during.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).press(forDuration: 0.15)
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: during)
+        XCTAssertEqual(XCTWaiter().wait(for: [changed], timeout: 5), .completed)
+        capture("pencil-hold-settings", app)
+    }
+
+    func testQuickMenuAloneDoesNotAdvertisePencilHold() {
+        let app = launch("over 0.5 0.5; squeeze; let-go", ["-pencil.squeeze", "hold_middle"],
+                         ["EM_UI_PENCIL_HOLD": "0", "EM_UI_PREVIEW": "mirror"])
+        openPencilSettings(app)
+        XCTAssertTrue(app.buttons["settings.quickMenu"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["EternalMonitor on this PC needs an update"].firstMatch.waitForExistence(timeout: 8))
     }
 
     // MARK: Settings

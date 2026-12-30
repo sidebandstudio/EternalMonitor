@@ -195,6 +195,9 @@ final class QuickMenuModelTests: XCTestCase {
         var left = 0
         func leaveComputer() { left += 1 }
         func tip(at point: CGPoint) -> DeckTip? { DeckTip(x: UInt16(point.x), y: UInt16(point.y), map: 3) }
+        func hold(_ hold: PencilHold, at tip: CGPoint?, midStroke: Bool) -> Bool { false }
+        func holdMoved(to tip: CGPoint) {}
+        func letGo() {}
     }
 
     private var now = 100.0
@@ -449,7 +452,7 @@ final class QuickMenuModelTests: XCTestCase {
     }
 
     func testWhatAGestureDoesIsKeptByName() {
-        for does in [PencilDoes.menu, .nothing] + DrawingAction.allCases.map(PencilDoes.action) {
+        for does in [PencilDoes.menu, .nothing] + DrawingAction.allCases.map(PencilDoes.action) + PencilHold.allCases.map(PencilDoes.hold) {
             XCTAssertEqual(PencilDoes(rawValue: does.rawValue), does)
         }
         XCTAssertNil(PencilDoes(rawValue: "from later"))

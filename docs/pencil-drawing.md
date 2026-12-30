@@ -59,6 +59,30 @@ Either can open the menu, run one action or do nothing.
 - iPadOS' own setting wins. If it says a squeeze or double-tap does nothing, it
   does nothing here, and if it runs a shortcut, no app hears of it.
 
+### Holding something for as long as a squeeze lasts
+
+A squeeze can hold the middle mouse button, Space, Ctrl (Command on a Mac) or Shift
+instead. The computer advertises `MORE_PENCIL_HOLD` before the iPad sends these
+ordinary mouse and keyboard events. An older computer keeps taking pen strokes.
+Quick menu actions work independently of this flag.
+
+- The button makes the Pencil a mouse. The pen leaves first, then the button goes down
+  where the tip is, hovering or touching. If the squeeze doesn't say where the tip is, the
+  button waits until it is seen. While it is held, no pen event is sent and new touches
+  are ignored. A tip that was down during the squeeze sends nothing until it lifts.
+- Out of reach and back somewhere else, the tip has not dragged there: the button goes
+  up and down again, as a mouse that is lifted.
+- A key changes nothing about the pen.
+- A squeeze that begins during a stroke is ignored, unless **Squeeze during a stroke** is
+  on. Then the button ends the stroke where it is, and a key goes down during it.
+- It is let go when the squeeze ends or is cancelled, the touch is cancelled, the menu
+  would close (see above), the pad goes, or the PC takes no more keys. Over Wi-Fi the
+  release is repeated after 50, 150, 400 and 850 ms with the same event ID, unless the same
+  control was pressed again. The computer orders each key and button separately.
+  On a graphics tablet the resting pad says it. The PC lets go at a session's end.
+- A graphics tablet session takes the middle button as a contact of its own, and no keys.
+  **Move without clicking** disables the button.
+
 What the actions are belongs to the computer. They go over the
 [deck's talk](deck.md#the-pencils-quick-menu), not as key events: a graphics tablet
 session has none. A computer from before the menu has none, and the iPad says that

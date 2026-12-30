@@ -79,7 +79,11 @@ final class PencilGestureView: UIView, UIPencilInteractionDelegate {
 
     @available(iOS 17.5, *)
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-        guard hears(.squeeze) else { return }
+        guard hears(.squeeze) else {
+            // If the system setting changed during a hold, still release it.
+            menu.squeeze(.cancelled, at: nil)
+            return
+        }
         let tip = squeeze.hoverPose.map { convert($0.location, to: nil) }
         switch squeeze.phase {
         case .began: menu.squeeze(.began, at: tip)

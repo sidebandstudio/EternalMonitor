@@ -15,7 +15,11 @@ final class UITestProbe: ObservableObject {
     func tabletPressed() { tabletPresses += 1 }
 
     /// Something was typed or touched for the PC.
-    func sentInput() { inputs += 1 }
+    func sentInput() {
+        // A view update can synchronously end a hovering or held Pencil.
+        // The input itself goes out at once. Publish the debug count later.
+        DispatchQueue.main.async { self.inputs += 1 }
+    }
 
     /// What the Pencil's quick menu did.
     @Published private(set) var ranFromMenu: [String] = []

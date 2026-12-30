@@ -9,6 +9,7 @@ struct PencilGestureSettings: View {
     @ObservedObject private var language = LanguageStore.shared
     @AppStorage(PencilGesture.squeeze.key) private var squeeze = PencilGesture.squeeze.atFirst
     @AppStorage(PencilGesture.doubleTap.key) private var doubleTap = PencilGesture.doubleTap.atFirst
+    @AppStorage(PencilHold.midStrokeKey) private var holdsMidStroke = false
     @Environment(\.scenePhase) private var phase
     /// iPadOS' own setting for each, read again after a visit to its Settings.
     @State private var system: [PencilGesture: UIPencilPreferredAction] = [:]
@@ -18,6 +19,12 @@ struct PencilGestureSettings: View {
             if PencilGesture.here.contains(.squeeze) {
                 row(.squeeze, L("Squeeze"), $squeeze)
                 SettingsLine()
+                if case .hold = squeeze {
+                    SettingsSwitch(title: L("Squeeze during a stroke"),
+                                   detail: L("When off, a squeeze is ignored while the tip is down. When on, it works at once, and the middle button ends the stroke."),
+                                   isOn: $holdsMidStroke, id: "settings.squeeze.midStroke")
+                    SettingsLine()
+                }
             }
             row(.doubleTap, L("Double-tap"), $doubleTap)
             SettingsLine()
@@ -45,13 +52,18 @@ struct PencilGestureSettings: View {
     private func read() { for gesture in PencilGesture.here { system[gesture] = PencilSystem.says(gesture) } }
 
     private func row(_ gesture: PencilGesture, _ title: String, _ does: Binding<PencilDoes>) -> some View {
-        SettingsMenu(title: title, detail: detail(gesture, does.wrappedValue), selection: does, value: does.wrappedValue.name,
+        SettingsMenu(title: title, detail: detail(gesture, does.wrappedValue), selection: does, value: does.wrappedValue.name(isMac: connection.sessionHostIsMac),
                      id: "settings.\(gesture.rawValue)") {
-            Label(PencilDoes.menu.name, systemImage: "circle.grid.cross").tag(PencilDoes.menu)
+            Label(PencilDoes.menu.name(), systemImage: "circle.grid.cross").tag(PencilDoes.menu)
             ForEach(DrawingAction.allCases, id: \.self) { action in
                 Label(action.name, systemImage: DeckSymbol.name(action.rawValue)).tag(PencilDoes.action(action))
             }
-            Label(PencilDoes.nothing.name, systemImage: "circle.slash").tag(PencilDoes.nothing)
+            if gesture == .squeeze {
+                ForEach(PencilHold.allCases, id: \.self) { hold in
+                    Label(hold.name(isMac: connection.sessionHostIsMac), systemImage: hold.symbol).tag(PencilDoes.hold(hold))
+                }
+            }
+            Label(PencilDoes.nothing.name(), systemImage: "circle.slash").tag(PencilDoes.nothing)
         }
     }
 
@@ -60,6 +72,14 @@ struct PencilGestureSettings: View {
         if does != .nothing {
             if system[gesture] == .ignore { return L("Off in iPadOS. Change it in the iPad's Settings > Apple Pencil.") }
             if system[gesture]?.runsShortcut == true { return L("iPadOS runs a shortcut for it. Change it in the iPad's Settings > Apple Pencil.") }
+            if case .hold(let hold) = does {
+                if connection.hostInfo != nil && !connection.sessionHasPencilHold {
+                    return L("EternalMonitor on this PC needs an update", on: connection.sessionKind)
+                }
+                return hold == .middle
+                    ? L("Pans in many drawing apps for as long as you squeeze, hovering or touching. A tip that touches meanwhile doesn't draw until you lift it.")
+                    : L("Held for as long as you squeeze, while the Pencil draws as usual. Doesn't work in Graphics tablet mode.")
+            }
             if connection.pcIsBeforeQuickMenu { return L("EternalMonitor on this PC needs an update", on: connection.sessionKind) }
         }
         return PencilGesture.here.contains(.squeeze) ? L("Needs Apple Pencil Pro") : L("Needs Apple Pencil (2nd generation)")
