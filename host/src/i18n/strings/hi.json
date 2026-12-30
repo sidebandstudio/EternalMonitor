@@ -215,6 +215,7 @@
   "Unknown button": "अनजान बटन",
   "USB connection": "USB कनेक्शन",
   "Check PortAudio and enable both Steam Streaming Microphone devices.": "PortAudio जाँचें और Steam Streaming Microphone के दोनों डिवाइस चालू करें।",
+  "The microphone driver stopped responding. Restart EternalMonitor on this PC.": "माइक्रोफ़ोन ड्राइवर ने जवाब देना बंद कर दिया है। इस पीसी पर EternalMonitor फिर से शुरू करें।",
   "Unavailable": "उपलब्ध नहीं",
   "Update now": "अभी अपडेट करें",
   "Use its own picture": "इसकी अपनी तस्वीर इस्तेमाल करें",

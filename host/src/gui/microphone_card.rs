@@ -1,5 +1,5 @@
-//! The device's microphone, on the home page while it is shared and always
-//! under Performance. The Windows host can stop receiving, but only the
+//! The device's microphone, on the home page while it is shared and under
+//! Performance with the optional runtime. The host can stop receiving, but only the
 //! device can start sharing.
 //!
 //! Three things look alike and aren't: Mute silences this PC while the device
@@ -14,7 +14,7 @@ use super::theme::{muted, strong, ACCENT, BORDER_STRONG, DANGER, WARNING};
 use super::widgets::{self, Tone};
 use super::AnalyzerApp;
 use crate::i18n::tr;
-use crate::mic_output::{Meter, Problem};
+use crate::mic_output::{Meter, MicOutput, Problem};
 use crate::microphone::{Device, Status, View};
 
 const DEVICE: &str = "Steam Streaming Microphone";
@@ -62,6 +62,11 @@ fn advice(problem: Problem) -> &'static str {
 
 /// What someone has to know who wonders why nobody hears them.
 fn hint(view: &View) -> Option<&'static str> {
+    if view.stalled {
+        return Some(tr(
+            "The microphone driver stopped responding. Restart EternalMonitor on this PC.",
+        ));
+    }
     match (view.status, view.device) {
         (Some(Status::Failed(problem)), _) | (_, Some(Device::Missing(problem))) => {
             Some(advice(problem))
@@ -74,6 +79,16 @@ fn hint(view: &View) -> Option<&'static str> {
             "Steam Streaming Microphone is muted in Windows Sound settings.",
         )),
         _ => None,
+    }
+}
+
+/// Stock installations have no microphone add-on. Once the worker has
+/// checked it, prefer that result over the initial file check.
+fn show_setup(device: Option<Device>, installed: impl FnOnce() -> bool) -> bool {
+    match device {
+        None => installed(),
+        Some(Device::NotInstalled) => false,
+        Some(_) => true,
     }
 }
 
@@ -105,8 +120,9 @@ impl AnalyzerApp {
         };
         let controls = |ui: &mut Ui| {
             if failed {
-                let free = !view.checking;
-                if widgets::button_ex(ui, Tone::Secondary, None, again, free, 0.0).clicked() {
+                if widgets::button_ex(ui, Tone::Secondary, None, again, view.can_check, 0.0)
+                    .clicked()
+                {
                     mic.try_again();
                 }
                 return;
@@ -130,11 +146,16 @@ impl AnalyzerApp {
     pub(super) fn microphone_performance(&self, ui: &mut Ui) {
         let mic = &self.control.shared.microphone;
         let view = mic.view();
+        if !show_setup(view.device, MicOutput::runtime_installed) {
+            return;
+        }
         widgets::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             widgets::card_header(ui, tr("Microphone"), |ui| {
                 let label = if view.checking {
                     tr("Checking")
+                } else if matches!(view.device, Some(Device::Missing(_))) {
+                    tr("Try again")
                 } else {
                     tr("Check microphone")
                 };
@@ -145,7 +166,7 @@ impl AnalyzerApp {
                 }
             });
             if let Some(device) = view.device {
-                widgets::stat_line(ui, DEVICE, &device_state(device));
+                widgets::stat_line(ui, DEVICE, device_state(device));
             }
             match view.status {
                 // The line above says so already, and the hint says why.
@@ -156,27 +177,17 @@ impl AnalyzerApp {
             if let Some(hint) = hint(&view) {
                 widgets::wrapped(ui, hint, muted);
             }
-            if let Some(status) = view.status {
+            if let Some(status) = view.status.filter(|s| !matches!(s, Status::Failed(_))) {
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
                     let button =
                         |ui: &mut Ui, label| widgets::button(ui, Tone::Secondary, None, label);
-                    match status {
-                        Status::Failed(_) => {
-                            if button(ui, tr("Try again")).clicked() {
-                                mic.try_again();
-                            }
+                    if status == Status::Paused {
+                        if button(ui, tr("Continue")).clicked() {
+                            mic.set_paused(false);
                         }
-                        Status::Paused => {
-                            if button(ui, tr("Continue")).clicked() {
-                                mic.set_paused(false);
-                            }
-                        }
-                        _ => {
-                            if button(ui, tr("Pause microphone")).clicked() {
-                                mic.set_paused(true);
-                            }
-                        }
+                    } else if button(ui, tr("Pause microphone")).clicked() {
+                        mic.set_paused(true);
                     }
                     if matches!(status, Status::Starting | Status::Live | Status::Muted)
                         && button(ui, mute_label(status))
@@ -185,29 +196,24 @@ impl AnalyzerApp {
                     {
                         mic.toggle_mute();
                     }
-                    if view.on_home
-                        && !matches!(status, Status::Failed(_))
-                        && button(ui, tr("Stop")).clicked()
-                    {
+                    if view.on_home && button(ui, tr("Stop")).clicked() {
                         mic.stop_sharing();
                     }
                 });
             }
         });
         ui.add_space(widgets::GAP - 10.0);
-        if view.checking {
+        if view.checking || view.stalled {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
     }
 }
 
-fn device_state(device: Device) -> String {
+fn device_state(device: Device) -> &'static str {
     match device {
-        // The file that the setup guide names.
-        Device::NotInstalled => format!("{} · libportaudio64bit.dll", tr("Unavailable")),
-        Device::Missing(_) => tr("Unavailable").to_owned(),
-        Device::Muted => tr("Muted").to_owned(),
-        Device::Ready => tr("Ready").to_owned(),
+        Device::NotInstalled | Device::Missing(_) => tr("Unavailable"),
+        Device::Muted => tr("Muted"),
+        Device::Ready => tr("Ready"),
     }
 }
 
@@ -284,9 +290,31 @@ mod tests {
         on_home: false,
         device: Some(Device::Ready),
         checking: false,
+        stalled: false,
         can_check: true,
         meter: None,
     };
+
+    #[test]
+    fn setup_only_appears_with_the_optional_runtime() {
+        assert!(!show_setup(None, || false));
+        assert!(show_setup(None, || true));
+        assert!(!show_setup(Some(Device::NotInstalled), || true));
+        for device in [
+            Device::Ready,
+            Device::Muted,
+            Device::Missing(Problem::Driver),
+        ] {
+            assert!(show_setup(Some(device), || panic!("already checked")));
+        }
+        assert_eq!(
+            hint(&View {
+                stalled: true,
+                ..VIEW
+            }),
+            Some("The microphone driver stopped responding. Restart EternalMonitor on this PC.")
+        );
+    }
 
     #[test]
     fn a_level_is_silence_only_while_sound_arrives() {

@@ -231,6 +231,16 @@ pub(crate) struct MicOutput {
 }
 
 impl MicOutput {
+    /// A hint for the Performance page before the worker's first check.
+    /// The optional add-on is installed beside the host before launch.
+    /// Only the worker loads it and determines whether it actually works.
+    pub(crate) fn runtime_installed() -> bool {
+        static INSTALLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *INSTALLED.get_or_init(|| {
+            std::env::current_exe().is_ok_and(|exe| exe.with_file_name(DLL).is_file())
+        })
+    }
+
     /// Whether the optional runtime works and Windows has both ends of the
     /// Steam microphone. [`Found::Nothing`] without the runtime. Plays nothing. Can
     /// take as long as the sound drivers do.

@@ -138,10 +138,17 @@ impl State {
         self.failed = false;
     }
 
+    fn output_blocked(&self, now: Instant) -> bool {
+        self.in_driver
+            .is_some_and(|since| now.duration_since(since) > OUTPUT_LIMIT)
+    }
+
+    fn check_blocked(&self, now: Instant) -> bool {
+        self.checking
+            .is_some_and(|since| now.duration_since(since) > CHECK_LIMIT)
+    }
+
     fn watch_output(&mut self, now: Instant) {
-        let blocked = self
-            .in_driver
-            .is_some_and(|since| now.duration_since(since) > OUTPUT_LIMIT);
         let silent = self.playback.as_mut().is_some_and(|(gate, last)| {
             if gate.progressed() {
                 *last = now;
@@ -152,7 +159,7 @@ impl State {
             }
             now.duration_since(*last) > OUTPUT_LIMIT
         });
-        if (blocked || silent) && !self.failed {
+        if (self.output_blocked(now) || silent) && !self.failed {
             tracing::warn!("The virtual microphone stopped responding");
             self.fail();
         }
@@ -210,10 +217,8 @@ impl State {
     /// Whether to look for the virtual microphone now. Never twice at once,
     /// even when a driver hangs.
     fn starts_check(&mut self, now: Instant) -> bool {
-        if let Some(since) = self.checking {
-            if now.duration_since(since) > CHECK_LIMIT
-                && !matches!(self.endpoint, Endpoint::Missing(_))
-            {
+        if self.checking.is_some() {
+            if self.check_blocked(now) && !matches!(self.endpoint, Endpoint::Missing(_)) {
                 tracing::warn!("The virtual microphone's driver doesn't answer");
                 self.lose(Problem::Driver);
             }
@@ -367,6 +372,8 @@ pub(crate) struct View {
     pub(crate) on_home: bool,
     pub(crate) device: Option<Device>,
     pub(crate) checking: bool,
+    /// The driver's call has not returned. A second attempt would queue behind it.
+    pub(crate) stalled: bool,
     /// Nothing uses the output or looks for it already.
     pub(crate) can_check: bool,
     pub(crate) meter: Option<Meter>,
@@ -401,7 +408,8 @@ impl State {
                 Endpoint::Ready if self.windows_muted => Some(Device::Muted),
                 Endpoint::Ready => Some(Device::Ready),
             },
-            checking: self.checking.is_some(),
+            checking: self.checking.is_some() && !self.check_blocked(now),
+            stalled: self.check_blocked(now) || self.output_blocked(now),
             can_check: self.checking.is_none() && !self.worker,
             meter: self
                 .meter
@@ -797,6 +805,30 @@ mod tests {
         s.found(Err((Problem::Playback, "disabled".into())), now);
         assert_eq!(s.status(), Some(Status::Failed(Problem::Playback)));
         assert!(!s.view(now).on_home);
+    }
+
+    #[test]
+    fn driver_timeouts_end_the_spinner_without_allowing_a_second_worker() {
+        let now = Instant::now();
+        let mut s = ready(7, now);
+        assert!(s.starts_check_now(now));
+        let late = now + CHECK_LIMIT + LATER;
+        assert!(!s.starts_check(late));
+        let view = s.view(late);
+        assert!(view.stalled && !view.checking && !view.can_check);
+        assert_eq!(view.status, Some(Status::Failed(Problem::Driver)));
+        s.found(Ok(Found::Ready), late);
+        assert!(!s.view(late).stalled);
+        assert!(s.view(late).can_check);
+
+        s.in_driver = Some(late);
+        s.worker = true;
+        let later = late + OUTPUT_LIMIT + LATER;
+        s.watch_output(later);
+        let view = s.view(later);
+        assert!(view.stalled && !view.can_check);
+        assert_eq!(view.status, Some(Status::Failed(Problem::Driver)));
+        assert!(!s.starts_check_now(later));
     }
 
     #[test]

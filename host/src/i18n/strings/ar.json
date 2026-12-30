@@ -215,6 +215,7 @@
   "Unknown button": "زر غير معروف",
   "USB connection": "اتصال USB",
   "Check PortAudio and enable both Steam Streaming Microphone devices.": "تحقّق من PortAudio وفعّل جهازَي Steam Streaming Microphone.",
+  "The microphone driver stopped responding. Restart EternalMonitor on this PC.": "توقّف برنامج تشغيل الميكروفون عن الاستجابة. أعد تشغيل EternalMonitor على هذا الكمبيوتر.",
   "Unavailable": "غير متاح",
   "Update now": "التحديث الآن",
   "Use its own picture": "استخدام صورته الأصلية",

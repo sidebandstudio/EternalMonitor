@@ -85,7 +85,7 @@ does not install the driver or change your default devices.
    **Recording** tabs. Build the host and place the x64 PortAudio v19
    runtime with WDM-KS support beside the host executable as
    `libportaudio64bit.dll`. Restart the host. Without the DLL the host does
-   not offer microphone sharing.
+   not offer microphone sharing or show its setup controls.
 2. Connect the iPad to the PC as a screen using the paired private connection.
    Open the controls at the top of the picture. Tap **Microphone**, then
    **Share this time** or **Share automatically with this PC**. Allow the
@@ -116,7 +116,7 @@ disconnect and reconnect to that PC. To revoke that choice, open
 If a call is silent, check the app's selected input, its mute switch and
 desktop app access under **Privacy & security → Microphone**. On the PC,
 **Settings → Advanced → Performance → Check microphone** checks the library
-and Steam devices without starting capture. If you see **Unavailable**, check
+and both Steam devices without starting capture. If you see **Unavailable**, check
 the DLL and both Steam endpoints, close other programs writing to the virtual
 device, then choose **Try again**. If the audio driver stopped responding,
 restart the host.

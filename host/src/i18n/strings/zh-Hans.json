@@ -215,6 +215,7 @@
   "Unknown button": "未知按钮",
   "USB connection": "USB 连接",
   "Check PortAudio and enable both Steam Streaming Microphone devices.": "请检查 PortAudio，并启用 Steam Streaming Microphone 的播放和录音设备。",
+  "The microphone driver stopped responding. Restart EternalMonitor on this PC.": "麦克风驱动程序无响应。请在这台电脑上重新启动 EternalMonitor。",
   "Unavailable": "不可用",
   "Update now": "立即更新",
   "Use its own picture": "使用自带图片",
