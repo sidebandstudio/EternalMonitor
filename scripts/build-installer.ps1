@@ -59,7 +59,9 @@ Copy-Item "target\release\eternal_camera.dll" (Join-Path $staging "camera\Eterna
 # ship beside the app (it is in Visual Studio's redistributable folder).
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $runtime = if (Test-Path $vswhere) {
-    & $vswhere -latest -products * -property installationPath |
+    # The newest installation may be SQL Server Management Studio, which
+    # has no VC redistributables. Compare the runtimes across installations.
+    & $vswhere -products * -property installationPath |
         ForEach-Object { Get-ChildItem "$_\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140.dll" -ErrorAction SilentlyContinue } |
         Sort-Object { [version]$_.VersionInfo.FileVersionRaw } | Select-Object -Last 1
 }
