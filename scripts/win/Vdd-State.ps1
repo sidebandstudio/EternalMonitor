@@ -6,7 +6,16 @@ $devices = @(Get-PnpDevice -Class Display -PresentOnly | Where-Object {
 })
 if ($devices.Count -ne 1) { throw 'Expected one present Virtual Display Driver device' }
 $instance = $devices[0].InstanceId
-if ($Disable) {
+if ($Disable -and [int]$devices[0].Problem -ne 22) {
+    # The host deliberately leaves the driver on if it is the only
+    # remaining screen. Check again here, in the console session, right
+    # before asking the task to run.
+    $live = & (Join-Path $PSScriptRoot 'Display-State.ps1')
+    $primary = @($live.screens | Where-Object { $_.primary })
+    if ($primary.Count -ne 1 -or $primary[0].virtual -or
+        !$primary[0].monitors[0] -or $primary[0].width -le 0 -or $primary[0].height -le 0) {
+        throw 'Leaving the virtual display on because there is no independent physical primary'
+    }
     & schtasks /Run /TN 'EternalMonitor VDD Disable'
     if ($LASTEXITCODE -ne 0) { throw 'VDD cleanup task failed' }
     $deadline = (Get-Date).AddSeconds(20)

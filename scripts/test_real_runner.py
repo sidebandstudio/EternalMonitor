@@ -515,6 +515,23 @@ class RealRunnerVddTests(unittest.TestCase):
             self.assertEqual(self.seen[step]['pending_status'], 'PASS')
             self.assertIn(e2e_real.PENDING, self.seen[step]['errors'])
 
+    def test_fallback_disable_needs_the_original_physical_primary(self):
+        class Stuck(FakePC):
+            def __call__(self, *args, **kwargs):
+                if args == ('vdd-state',) and self.host_exits:
+                    return json.dumps(dict(disabled=False, settings_xml=VDD_XML))
+                return super().__call__(*args, **kwargs)
+
+        for screens in ([dict(VIRTUAL, primary=True)],
+                        [dict(PHYSICAL, monitors=['another panel']), VIRTUAL],
+                        [dict(PHYSICAL, primary=False), dict(VIRTUAL, primary=True)]):
+            pc = Stuck(restored=screens)
+            self.assert_fails(pc, 'original physical primary is unavailable')
+            self.assertNotIn(('vdd-disable',), pc.calls)
+        pc = Stuck(restored=[PHYSICAL, VIRTUAL])
+        self.assert_fails(pc, 'cleanup task was required')
+        self.assertEqual(pc.calls.count(('vdd-disable',)), 1)
+
     def test_installed_host_is_refused_before_touching_the_pc(self):
         pc = FakePC()
         code, result = self.run_vdd(pc, settings={'EM_INSTALLED_HOST': '1'})

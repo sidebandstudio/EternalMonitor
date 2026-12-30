@@ -150,6 +150,16 @@ class VddIsolationTests(unittest.TestCase):
         direct.assert_not_called()
         launch.assert_not_called()
 
+    def test_vdd_cleanup_rechecks_the_live_primary_in_the_console(self):
+        with patch.object(remote, 'session') as launch, patch.object(remote, 'ps') as direct:
+            remote.main(['vdd-disable'])
+        direct.assert_not_called()
+        self.assertIn('Vdd-State.ps1', launch.call_args.args[0])
+        self.assertIn('-Disable', launch.call_args.args[0])
+        action = (Path(__file__).parent / 'win/Vdd-State.ps1').read_text()
+        self.assertLess(action.index('Display-State.ps1'), action.index('schtasks /Run'))
+        self.assertLess(action.index('$primary[0].virtual'), action.index('schtasks /Run'))
+
     def test_display_state_is_read_from_the_session_through_a_file(self):
         with patch.object(remote, 'session') as launch, patch.object(remote, 'ps') as direct:
             remote.main(['display-state'])

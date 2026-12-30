@@ -460,7 +460,7 @@ mod windows_impl {
         }
 
         fn apply(&mut self, monitor: &Monitor, hz: u32, keep: bool) -> Result<(), i32> {
-            let flags = if keep {
+            let flags = if crate::vdd::save_display_change(keep) {
                 CDS_UPDATEREGISTRY
             } else {
                 CDS_TYPE(0)

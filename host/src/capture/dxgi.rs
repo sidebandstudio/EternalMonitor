@@ -160,7 +160,7 @@ pub fn run_capture_loop(
         info!("E2E virtual-only capture: only the virtual display alone is ever opened");
         // The runner checks the build for this text before it starts one.
         #[cfg(all(feature = "usb-direct", feature = "test-hooks"))]
-        info!("EM_FIXTURE_USB_DIRECT_VIRTUAL_ONLY_V4 virtual-only capture and temporary pairings built in");
+        info!("EM_FIXTURE_USB_DIRECT_VIRTUAL_ONLY_V5 virtual-only capture, temporary pairings and temporary display modes built in");
     }
     // Reconcile once before the idle wait so a stuck second screen is cleaned
     // up without waiting for an iPad to connect.

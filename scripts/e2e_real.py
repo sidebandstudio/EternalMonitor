@@ -315,7 +315,6 @@ def main():
                 save(row / 'vdd-before.json', state)
                 if not state['disabled']:
                     raise ValueError('VDD is already enabled; refusing to change another session’s display')
-                vdd_owned = True
                 display_baseline = json.loads(remote('display-state'))
                 save(row / 'display-before.json', display_baseline)
                 check_display_baseline(display_baseline)
@@ -335,6 +334,7 @@ def main():
                 remote('pattern', 'start', *(['virtual'] if scenario == 'R-vdd' else []),
                        env=env, output=row / 'pattern-start.log')
             host_started = True
+            vdd_owned = scenario == 'R-vdd'
             remote('run-host', *host_args, env=env, output=row / 'host-start.log')
             if scenario == 'R-vdd':
                 verify_test_build(row)
@@ -544,13 +544,20 @@ def main():
                     state = json.loads(remote('vdd-state'))
                     save(row / 'vdd-after-host.json', state)
                     if not state['disabled']:
+                        # The host deliberately refuses to remove the last
+                        # display. Require the original primary here, then
+                        # check again in the console before launching Disable.
+                        live = json.loads(remote('display-state'))
+                        save(row / 'display-before-cleanup.json', live)
+                        primary = check_display_baseline(display_baseline)
+                        present = [s for s in live.get('screens', []) if s.get('primary')]
+                        if (live.get('session') != display_baseline.get('session') or
+                                len(present) != 1 or present[0].get('virtual') or
+                                present[0].get('monitors') != primary['monitors']):
+                            raise ValueError('Leaving the VDD enabled because the original physical primary is unavailable')
                         remote('vdd-disable', output=row / 'vdd-cleanup.log')
                         raise ValueError('Host exit left the VDD enabled; cleanup task was required')
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
-                    try:
-                        remote('vdd-disable', output=row / 'vdd-cleanup-retry.log')
-                    except (OSError, subprocess.SubprocessError) as cleanup_error:
-                        print('VDD cleanup failed: ' + str(cleanup_error), flush=True)
                     row_failed = True
                     result = json.loads(result_path.read_text())
                     result.update(status='FAIL')

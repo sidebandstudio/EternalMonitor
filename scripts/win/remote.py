@@ -177,7 +177,8 @@ def main(args):
     elif action == "vdd-state" and not args:
         ps(script("Vdd-State"))
     elif action == "vdd-disable" and not args:
-        ps(script("Vdd-State", "-Disable"))
+        session(script("Vdd-State", "-Disable"), timeout=60,
+                run_level=os.environ.get("EM_RUN_LEVEL", "Highest"))
     elif action == "rss" and not args:
         ps("$record=Get-Content " + quote(ROOT + r"\host.pid.json") + " -Raw | ConvertFrom-Json; "
            "$p=Get-Process -Id $record.id; "

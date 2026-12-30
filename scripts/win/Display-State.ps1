@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Path)
+param([string]$Path)
 # Read source coordinates and target refresh from one active topology.
 # Device paths identify the monitors across GDI display renumbering.
 $ErrorActionPreference = 'Stop'
@@ -94,6 +94,7 @@ public static class EMDisplayState {
 '@
 $screens = @([EMDisplayState]::Read())
 $state = [ordered]@{session = (Get-Process -Id $PID).SessionId; screens = $screens}
+if (!$Path) { return $state }
 New-Item -ItemType Directory -Force (Split-Path $Path -Parent) | Out-Null
 [IO.File]::WriteAllText($Path, ($state | ConvertTo-Json -Depth 4 -Compress), (New-Object Text.UTF8Encoding($false)))
 Write-Output "Display state: $Path screens=$($screens.Count)"
