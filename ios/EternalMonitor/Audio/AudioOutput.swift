@@ -5,7 +5,7 @@ protocol AudioOutputDevice: AnyObject {
     func stop(deactivate: Bool)
 }
 
-/// Session and engine operations belong to the player's output queue. They can
+/// Session and engine operations belong to the shared output queue. They can
 /// wait on the audio service, so packet decoding must not share that queue.
 final class AudioOutput: AudioOutputDevice {
     private let session: DuplexSession

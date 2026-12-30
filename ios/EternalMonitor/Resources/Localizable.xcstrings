@@ -713,74 +713,74 @@
         }
       }
     },
-    "Apps on this PC can hear you through Steam Streaming Microphone. Automatic sharing starts when you connect to this PC. Stop ends sharing for this connection." : {
+    "Apps on this PC can hear you through Steam Streaming Microphone. If you share automatically, the mic starts each time you connect. Stop keeps it off until you share again or reconnect." : {
       "comment" : "Optional microphone sharing with a paired Windows PC",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يمكن لتطبيقات هذا الكمبيوتر سماعك عبر Steam Streaming Microphone. تبدأ المشاركة التلقائية عند الاتصال بهذا الكمبيوتر. ينهي زر الإيقاف المشاركة لهذا الاتصال."
+            "value" : "يمكن لتطبيقات هذا الكمبيوتر سماعك عبر Steam Streaming Microphone. إذا اخترت المشاركة التلقائية، يعمل الميكروفون عند كل اتصال. بعد إيقافه، يظل متوقفًا حتى تشاركه مجددًا أو تعيد الاتصال."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apps auf diesem PC können dich über Steam Streaming Microphone hören. Die automatische Freigabe beginnt beim Verbinden mit diesem PC. „Stopp“ beendet die Freigabe für diese Verbindung."
+            "value" : "Apps auf diesem PC können dich über Steam Streaming Microphone hören. Bei automatischer Freigabe startet das Mikrofon bei jeder Verbindung. Nach „Stopp“ bleibt es aus, bis du es erneut freigibst oder dich neu verbindest."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apps on this PC can hear you through Steam Streaming Microphone. Automatic sharing starts when you connect to this PC. Stop ends sharing for this connection."
+            "value" : "Apps on this PC can hear you through Steam Streaming Microphone. If you share automatically, the mic starts each time you connect. Stop keeps it off until you share again or reconnect."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las apps de este PC pueden oírte a través de Steam Streaming Microphone. El uso compartido automático empieza al conectarte a este PC. «Detener» deja de compartir durante esta conexión."
+            "value" : "Las apps de este PC pueden oírte a través de Steam Streaming Microphone. Si eliges compartir el micrófono automáticamente, se activa cada vez que te conectas. Al detenerlo, queda apagado hasta que vuelvas a compartirlo o a conectarte."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les apps de ce PC peuvent vous entendre via Steam Streaming Microphone. Le partage automatique démarre à la connexion à ce PC. « Arrêter » met fin au partage pour cette connexion."
+            "value" : "Les apps de ce PC peuvent vous entendre via Steam Streaming Microphone. Si vous activez le partage automatique, le micro démarre à chaque connexion. Après l’arrêt, il reste coupé jusqu’au prochain partage ou à la prochaine connexion."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "इस पीसी के ऐप्स Steam Streaming Microphone के ज़रिए आपको सुन सकते हैं। इस पीसी से कनेक्ट होते ही अपने आप शेयर होना शुरू हो जाता है। रोकने पर इस कनेक्शन के लिए शेयर होना बंद हो जाता है।"
+            "value" : "इस पीसी के ऐप्स Steam Streaming Microphone के ज़रिए आपको सुन सकते हैं। अगर आप अपने आप शेयर करने का विकल्प चुनते हैं, तो हर बार कनेक्ट होने पर माइक चालू होगा। रोकने के बाद यह तब तक बंद रहेगा जब तक आप इसे फिर से शेयर नहीं करते या दोबारा कनेक्ट नहीं होते।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このPCのアプリはSteam Streaming Microphoneを通して音声を聞くことができます。自動共有はこのPCに接続すると始まります。「停止」をタップすると今回の接続での共有が終了します。"
+            "value" : "このPCのアプリは Steam Streaming Microphone を通してあなたの声を聞くことができます。自動共有を選ぶと、接続するたびにマイクがオンになります。停止すると、もう一度共有するか再接続するまでオフのままです。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 PC의 앱은 Steam Streaming Microphone을 통해 내 소리를 들을 수 있습니다. 이 PC에 연결하면 자동 공유가 시작됩니다. 중지를 누르면 이번 연결에서 공유가 종료됩니다."
+            "value" : "이 PC의 앱에서 Steam Streaming Microphone을 통해 내 목소리를 들을 수 있습니다. 자동 공유를 선택하면 연결할 때마다 마이크가 켜집니다. 중지하면 다시 공유하거나 재연결할 때까지 마이크가 꺼진 상태로 유지됩니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Os apps neste PC podem ouvir você pelo Steam Streaming Microphone. O compartilhamento automático começa ao conectar a este PC. “Parar” encerra o compartilhamento nesta conexão."
+            "value" : "Os apps deste PC podem ouvir você pelo Steam Streaming Microphone. Se você escolher o compartilhamento automático, o microfone será ligado a cada conexão. Ao parar, ele fica desligado até você compartilhar de novo ou se reconectar."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Приложения на этом ПК могут слышать вас через Steam Streaming Microphone. Автоматический доступ включается при подключении к этому ПК. Кнопка «Остановить» завершает передачу звука до конца этого подключения."
+            "value" : "Приложения на этом ПК могут слышать вас через Steam Streaming Microphone. Если включить автоматический доступ, микрофон будет включаться при каждом подключении. После остановки он останется выключенным, пока вы снова не разрешите доступ или не подключитесь заново."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此电脑上的应用可以通过 Steam Streaming Microphone 听到你的声音。启用自动共享后，每次连接此电脑时都会开始共享。轻点“停止”可结束本次连接中的共享。"
+            "value" : "此电脑上的应用可以通过 Steam Streaming Microphone 听到你的声音。如果选择自动共享，每次连接时都会打开麦克风。停止后，麦克风会保持关闭，直到你再次共享或重新连接。"
           }
         }
       }

@@ -258,6 +258,75 @@ final class MicConsentTests: XCTestCase {
         XCTAssertEqual(mic.phase, .off)
     }
 
+    func testHandoverDuringHardwareOpenNeedsAnExistingGrantAndNoStop() async throws {
+        enum Situation: CaseIterable { case automatic, stopped, firstGrant }
+        for situation in Situation.allCases {
+            connect(first)
+            ready()
+            if situation != .firstGrant {
+                mic.setAutomatic(true)
+                try await until { mic.phase == .live }
+                mic.disconnect()
+                connect(first)
+            }
+            var pending: CheckedContinuation<Void, Error>?
+            var finished = false
+            input.opening = {
+                defer { finished = true }
+                try await withCheckedThrowingContinuation { pending = $0 }
+            }
+            ready()
+            if situation == .firstGrant { mic.setAutomatic(true) }
+            try await until { pending != nil }
+            let old = try XCTUnwrap(input.send)
+            XCTAssertTrue(mic.preparing)
+            if situation == .stopped { mic.stop() }
+            mic.disconnect(reconnecting: true)
+            input.opening = nil
+            records.removeAll()
+            connect(first)
+            ready()
+            XCTAssertEqual(mic.phase != .off, situation == .automatic)
+            pending?.resume()
+            try await until { finished }
+            old(packet)
+            XCTAssertTrue(records.isEmpty)
+            if situation == .automatic {
+                try await until { mic.phase == .live }
+                input.send?(packet)
+                XCTAssertEqual(records, [DisplayMic.pcm])
+            } else {
+                XCTAssertEqual(mic.phase, .off)
+                XCTAssertNil(input.send)
+            }
+            XCTAssertEqual(mic.automatic, situation != .firstGrant)
+            mic.forgetHosts()
+            mic.disconnect()
+        }
+    }
+
+    func testAnUnansweredPermissionQuestionStaysCancelledAcrossHandover() async throws {
+        connect(first)
+        ready()
+        mic.setAutomatic(true)
+        try await until { mic.phase == .live }
+        mic.disconnect()
+        var pending: CheckedContinuation<Bool, Never>?
+        configure { await withCheckedContinuation { pending = $0 } }
+        connect(first)
+        ready()
+        try await until { pending != nil }
+        XCTAssertFalse(mic.preparing)
+        mic.disconnect(reconnecting: true)
+        connect(first)
+        ready()
+        pending?.resume(returning: true)
+        await Task.yield()
+        XCTAssertEqual(mic.phase, .off)
+        XCTAssertTrue(mic.automatic)
+        XCTAssertEqual(input.starts, 1)
+    }
+
     func testAnInternalSettingsRestartCannotUndoStop() async throws {
         for restartAudio in [false, true] {
             let manager = ConnectionManager(microphone: mic)
@@ -352,6 +421,7 @@ final class DuplexSessionTests: XCTestCase {
             var routes = [DuplexSession.Route]()
             var opened = [MicPath?]()
             var units = [Unit]()
+            var speaker: DuplexSession.Speaker?
             var open = 0
         }
         private let state = OSAllocatedUnfairLock(uncheckedState: State())
@@ -361,15 +431,16 @@ final class DuplexSessionTests: XCTestCase {
         var opened: [MicPath?] { state.withLockUnchecked { $0.opened } }
         var open: Int { state.withLockUnchecked { $0.open } }
         var unit: Unit? { state.withLockUnchecked { $0.units.last } }
-        private(set) var speaker: DuplexSession.Speaker?
 
         lazy var session = DuplexSession(configure: { [unowned self] route in
             state.withLockUnchecked { $0.routes.append(route) }
             if refuses(route) { throw Failure.denied }
         }, open: { [unowned self] recording, speaker in
-            self.speaker = speaker
             let path = recording?.path
-            state.withLockUnchecked { $0.opened.append(path) }
+            state.withLockUnchecked {
+                $0.speaker = speaker
+                $0.opened.append(path)
+            }
             if breaks(path) { throw Failure.denied }
             let unit = Unit { [unowned self] in state.withLockUnchecked { $0.open -= 1 } }
             let open = state.withLockUnchecked { s in
@@ -381,7 +452,10 @@ final class DuplexSessionTests: XCTestCase {
             return unit
         })
 
-        var isHeard: Bool { speaker?.withLock { $0 != nil } == true }
+        var isHeard: Bool {
+            let speaker = state.withLockUnchecked { $0.speaker }
+            return speaker?.withLock { $0 != nil } == true
+        }
     }
 
     private let pcm = AudioPCMBuffer()
@@ -416,6 +490,54 @@ final class DuplexSessionTests: XCTestCase {
         XCTAssertFalse(running)
         XCTAssertEqual(hardware.open, 0)
         XCTAssertEqual(hardware.routes.last, .inactive)
+    }
+
+    @MainActor
+    func testDisconnectDoesNotWaitForVoiceInputBeforeReplacingPlayback() async throws {
+        let hardware = Hardware()
+        let opening = expectation(description: "Blocked in voice setup")
+        let finish = DispatchSemaphore(value: 0)
+        hardware.refuses = { route in
+            if route == .duplex(voice: true) {
+                opening.fulfill()
+                XCTAssertEqual(finish.wait(timeout: .now() + 4), .success)
+            }
+            return false
+        }
+        let player = AudioPlayer(output: AudioOutput(session: hardware.session))
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "tone_1khz_20ms",
+            withExtension: "opus", subdirectory: "Fixtures"))
+        let opus = try Data(contentsOf: url)
+        func send(to player: AudioPlayer) {
+            player.receive(header: AudioHeader(sessionId: 7, streamEpoch: 1, audioSeq: 1,
+                captureTimestampUs: 20_000, discontinuity: true), opus: opus)
+        }
+        func waitFor(_ predicate: () -> Bool, line: UInt = #line) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while !predicate() {
+                guard ContinuousClock.now < deadline else { return XCTFail("Unexpected output state", line: line) }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        send(to: player)
+        try await waitFor { hardware.isHeard }
+        let driver = MicDriver.hardware(hardware.session)
+        let first = Task { try await driver.record(.voice) { _ in } }
+        await fulfillment(of: [opening], timeout: 3)
+        driver.stop()
+        // Releasing the hardware requires this main-actor call to return.
+        player.stop()
+        let next = AudioPlayer(output: AudioOutput(session: hardware.session))
+        send(to: next)
+        finish.signal()
+        do {
+            _ = try await first.value
+            XCTFail("The obsolete input must not open")
+        } catch is CancellationError {}
+        try await waitFor { hardware.isHeard && hardware.open == 1 && next.stats.playing }
+        XCTAssertEqual(hardware.opened, [nil, nil])
+        next.stop()
+        try await waitFor { hardware.open == 0 && hardware.routes.last == .inactive }
     }
 
     func testDisconnectAfterRouteChangeBeforeTheNextPacket() throws {
@@ -539,6 +661,8 @@ final class DuplexSessionTests: XCTestCase {
         XCTAssertFalse(hardware.isHeard)
         hears(in: nil)
         player.stop()
+        let end = Date() + 2
+        while hardware.routes.last != .inactive, Date() < end { Thread.sleep(forTimeInterval: 0.005) }
         XCTAssertEqual(hardware.open, 0)
         XCTAssertEqual(hardware.routes.last, .inactive)
         XCTAssertNil(player.stats.error)
