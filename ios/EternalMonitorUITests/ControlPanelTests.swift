@@ -47,7 +47,10 @@ final class ControlPanelTests: UITestCase {
         let voice = app.switches["mic.voice"].firstMatch
         XCTAssertTrue(voice.waitForExistence(timeout: 8))
         XCTAssertEqual(voice.value as? String, "1")
-        voice.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        // SwiftUI exposes the full text row as the switch. Press the thumb
+        // at the trailing edge for more than one frame on every screen size.
+        voice.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -24, dy: 0)).press(forDuration: 0.15)
         wait(voice, "value == %@", "0")
         XCTAssertFalse(stop.exists)
         XCTAssertTrue(once.isHittable)

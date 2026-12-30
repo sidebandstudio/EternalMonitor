@@ -96,7 +96,7 @@ private struct MicChoice: View {
                     .accessibilityLabel(L("Cancel"))
                     .keyboardShortcut(.cancelAction)
                 }
-                Text(L("Apps on this PC can hear you through Steam Streaming Microphone. Automatic sharing starts when you connect to this PC. Stop ends sharing for this connection."))
+                Text(L("Apps on this PC can hear you through Steam Streaming Microphone. If you share automatically, the mic starts each time you connect. Stop keeps it off until you share again or reconnect."))
                     .font(.app(16, relativeTo: .body))
                     .lineSpacing(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
