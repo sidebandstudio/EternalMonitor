@@ -81,24 +81,6 @@ struct DisplayView: View {
                     .transition(.opacity)
                     .allowsHitTesting(false)
             }
-
-            VStack {
-                if !connectionManager.picturePaused && connectionManager.sessionDrawingMode && !connectionManager.sessionHasPen
-                    && !connectionManager.macNeedsScreenRecording {
-                    Text(connectionManager.sessionHostIsMac
-                        ? L("Apple Pencil can't draw on this Mac yet. Turn on Accessibility for EternalMonitor on the Mac.")
-                        : L("Apple Pencil can't draw on this PC. Update EternalMonitor on the PC; Windows 10 needs version 1809 or later."))
-                        .font(.app(14, relativeTo: .footnote))
-                        .foregroundStyle(Theme.text)
-                        .padding(12)
-                        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
-                        .padding(.horizontal, 16)
-                        .accessibilityIdentifier("display.penUnavailable")
-                }
-
-                Spacer()
-            }
-            .padding(.top, StreamControls.belowHandle)
         }
         .statusBarHidden(true)
         .edgeTouchesFirst()
