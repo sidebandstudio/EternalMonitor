@@ -6,6 +6,8 @@ mod sound;
 
 use std::mem::size_of;
 
+use parking_lot::Mutex;
+use tracing::warn;
 use windows::Win32::Foundation::{CloseHandle, LocalFree, HLOCAL};
 use windows::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
@@ -18,21 +20,23 @@ use windows::Win32::System::StationsAndDesktops::{
     DESKTOP_READOBJECTS, UOI_NAME,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyboardLayout, MapVirtualKeyExW, SendInput, ToUnicodeEx, VkKeyScanExW, HKL, INPUT, INPUT_0,
-    INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC,
-    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME,
-    VK_INSERT, VK_LCONTROL, VK_LEFT, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
-    VK_MENU, VK_NEXT, VK_OEM_MINUS, VK_OEM_PLUS, VK_PAUSE, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_RMENU,
-    VK_SHIFT, VK_SNAPSHOT, VK_SPACE, VK_TAB, VK_UP,
+    GetAsyncKeyState, GetKeyboardLayout, MapVirtualKeyExW, SendInput, ToUnicodeEx, VkKeyScanExW,
+    HKL, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+    MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
+    VK_F1, VK_HOME, VK_INSERT, VK_LEFT, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE,
+    VK_MEDIA_PREV_TRACK, VK_MENU, VK_NEXT, VK_OEM_MINUS, VK_OEM_PLUS, VK_PAUSE, VK_PRIOR,
+    VK_RETURN, VK_RIGHT, VK_RMENU, VK_SHIFT, VK_SNAPSHOT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
+use super::chord::{self, Edge};
 use super::explorer::Explorer;
 use super::keys::{Keyboard, Keys, Mod, Shortcuts};
 use super::music::Music;
 use super::open::Open;
 use super::pencil::{self, Pencil};
 use super::sound::{Card, Sound};
+use super::source::Words;
 use super::speakers::{self, Speakers};
 use super::{Computer, Ready};
 
@@ -156,47 +160,65 @@ struct SendKeys;
 impl Keyboard for SendKeys {
     fn press(&mut self, keys: &Keys) -> bool {
         let layout = layout();
-        let found = virtual_key(keys, layout).map(|(key, shift)| (key, shift, false));
-        let Some((key, shift, alt_gr)) = found.or_else(|| typed_with_alt_gr(keys, layout)) else {
-            return false;
-        };
-        let mut held: Vec<_> = keys
-            .mods
-            .iter()
-            .filter_map(|held| match held {
-                Mod::Ctrl => Some(VK_CONTROL),
-                Mod::Alt => Some(VK_MENU),
-                Mod::Shift => Some(VK_SHIFT),
-                Mod::Cmd => None,
-            })
-            .collect();
-        if shift && !held.contains(&VK_SHIFT) {
-            held.push(VK_SHIFT);
-        }
-        if alt_gr {
-            held.extend([VK_LCONTROL, VK_RMENU]);
-        }
-        held.push(key);
-        press(&held)
+        let plain = || virtual_key(keys, layout).map(|(key, shift)| (key, shift, false));
+        digit_alone(keys, layout)
+            .or_else(plain)
+            .or_else(|| typed_with_alt_gr(keys, layout))
+            .is_some_and(|(key, shift, alt_gr)| press(&keys.mods, key, shift, alt_gr))
+    }
+
+    /// Nothing ever stands in the way. But this is asked at every look, so a
+    /// key Windows refused to let go comes up soon, without another press.
+    fn blocked(&self) -> Option<Words> {
+        chord::let_go(&mut OWED.lock(), send);
+        None
     }
 }
 
-/// Presses the keys in their order and lets them go in the other, all in one
-/// go, so that nothing else gets between them.
-fn press(keys: &[VIRTUAL_KEY]) -> bool {
-    let down = keys.iter().map(|key| input(*key, false));
-    let up = keys.iter().rev().map(|key| input(*key, true));
-    let inputs: Vec<_> = down.chain(up).collect();
-    unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) == inputs.len() as u32 }
+/// What a press here left down because Windows took no more. The buttons and
+/// the Pencil's menu each have a thread: one press at a time, so neither takes
+/// the other's Ctrl for somebody's.
+static OWED: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+
+/// Presses the key with `mods`, and with Shift and AltGr if it needs them.
+/// What somebody holds already stays theirs: see [`chord`].
+fn press(mods: &[Mod], key: VIRTUAL_KEY, shift: bool, alt_gr: bool) -> bool {
+    let mut owed = OWED.lock();
+    chord::let_go(&mut owed, send);
+    if !owed.is_empty() {
+        return false;
+    }
+    let modifiers = chord::missing(mods, shift, alt_gr, is_down);
+    let (done, left) = chord::press(&modifiers, key.0, send);
+    if !left.is_empty() {
+        warn!(keys = ?left, "Windows refused to let go of a shortcut's keys");
+    }
+    *owed = left;
+    done
+}
+
+/// Whether Windows has the key down, from whichever keyboard or program. What
+/// the device holds counts from when Windows took it.
+fn is_down(key: u16) -> bool {
+    unsafe { GetAsyncKeyState(i32::from(key)) < 0 }
+}
+
+fn send(edges: &[Edge]) -> usize {
+    let inputs = edges
+        .iter()
+        .map(|(key, down)| input(VIRTUAL_KEY(*key), !down));
+    let inputs: Vec<_> = inputs.collect();
+    unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) as usize }
 }
 
 pub(super) fn media_key(order: super::music::Order) -> bool {
     use super::music::Order;
-    press(&[match order {
+    let key = match order {
         Order::PlayOrPause => VK_MEDIA_PLAY_PAUSE,
         Order::Next => VK_MEDIA_NEXT_TRACK,
         Order::Back => VK_MEDIA_PREV_TRACK,
-    }])
+    };
+    press(&[], key, false, false)
 }
 
 fn input(key: VIRTUAL_KEY, up: bool) -> INPUT {
@@ -325,6 +347,22 @@ fn virtual_key(keys: &Keys, layout: HKL) -> Option<(VIRTUAL_KEY, bool)> {
     Some((named, false))
 }
 
+/// The key of a digit alone, and whether it takes Shift or AltGr here: a
+/// French keyboard has the 3 on Shift. With Ctrl or Alt a digit is its key.
+fn digit_alone(keys: &Keys, layout: HKL) -> Option<(VIRTUAL_KEY, bool, bool)> {
+    let digit = keys.character().filter(char::is_ascii_digit)?;
+    if !keys.mods.is_empty() {
+        return None;
+    }
+    let found = unsafe { VkKeyScanExW(digit as u16, layout) };
+    let state = found >> 8;
+    (found != -1 && matches!(state & !1, 0 | 6)).then_some((
+        VIRTUAL_KEY((found & 0xFF) as u16),
+        state & 1 != 0,
+        state & !1 == 6,
+    ))
+}
+
 /// The key of one character alone that takes AltGr here, and whether Shift
 /// too: a German keyboard has [ on the 8. Only for keys pressed as if they
 /// were typed, where nothing else is held.
@@ -442,10 +480,10 @@ mod tests {
         };
         let mut before = [HKL::default(); 32];
         unsafe { GetKeyboardLayoutList(Some(&mut before)) };
-        for (id, language, bracket) in [
-            ("00000409", 0x0409, None),
-            ("00000407", 0x0407, Some(0x38)),
-            ("0000040c", 0x040C, Some(0x35)),
+        for (id, language, bracket, digits_shift) in [
+            ("00000409", 0x0409, None, false),
+            ("00000407", 0x0407, Some(0x38), false),
+            ("0000040c", 0x040C, Some(0x35), true),
         ] {
             let id: Vec<u16> = id.encode_utf16().chain([0]).collect();
             let layout = unsafe { LoadKeyboardLayoutW(PCWSTR(id.as_ptr()), KLF_NOTELLSHELL) }
@@ -465,6 +503,18 @@ mod tests {
             assert_eq!(virtual_key(&smaller, layout).is_some(), bracket.is_none());
             let held = Keys::main(&[], "[");
             assert_eq!(typed_with_alt_gr(&held, layout), None);
+            // A digit alone is typed. In a shortcut it is its key.
+            for digit in '0'..='9' {
+                let key = VIRTUAL_KEY(digit as u16);
+                let digit = digit.to_string();
+                let typed = digit_alone(&Keys::new(&[], &digit), layout);
+                assert_eq!(typed, Some((key, digits_shift, false)), "{language:#x}");
+                for held in [Mod::Ctrl, Mod::Alt, Mod::Shift] {
+                    let shortcut = Keys::new(&[held], &digit);
+                    assert_eq!(digit_alone(&shortcut, layout), None);
+                    assert_eq!(virtual_key(&shortcut, layout), Some((key, false)));
+                }
+            }
             if !before.contains(&layout) {
                 let _ = unsafe { UnloadKeyboardLayout(layout) };
             }
@@ -551,8 +601,8 @@ mod tests {
     }
 
     /// What the Pencil's menu presses reaches a small window of this test,
-    /// also with a German keyboard. Nothing is sent unless that window is in
-    /// front.
+    /// also with a German and a French keyboard, and leaves a held Ctrl down.
+    /// Nothing is sent unless that window is in front.
     #[test]
     #[ignore = "takes the focus, in a signed-in session"]
     fn a_window_in_front_gets_the_pencils_keys() {
@@ -563,7 +613,8 @@ mod tests {
         use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows::Win32::UI::Input::KeyboardAndMouse::{
-            ActivateKeyboardLayout, GetKeyState, LoadKeyboardLayoutW, KLF_NOTELLSHELL,
+            ActivateKeyboardLayout, GetKeyState, LoadKeyboardLayoutW, KLF_NOTELLSHELL, VK_LCONTROL,
+            VK_RCONTROL,
         };
         use windows::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW,
@@ -648,16 +699,17 @@ mod tests {
         assert!(pump(Duration::from_secs(3), in_front), "not in front");
 
         let mut heard = Vec::new();
-        for id in [w!("00000409"), w!("00000407")] {
+        for id in [w!("00000409"), w!("00000407"), w!("0000040c")] {
             unsafe {
                 let layout = LoadKeyboardLayoutW(id, KLF_NOTELLSHELL).unwrap();
                 ActivateKeyboardLayout(layout, Default::default()).unwrap();
             }
             let mut source = Pencil(SendKeys);
-            let own_key = super::super::pencil::key(&serde_json::json!({"key": "p"})).unwrap();
+            let own_keys = ["p", "3"]
+                .map(|key| super::super::pencil::key(&serde_json::json!({ "key": key })).unwrap());
             let actions = ["brush", "redo", "bigger", "eraser", "smaller", "undo"];
             let actions = actions.map(|what| Do::new(BY, what, serde_json::Value::Null));
-            for (n, what) in actions.into_iter().chain([own_key]).enumerate() {
+            for (n, what) in actions.into_iter().chain(own_keys).enumerate() {
                 assert!(in_front(), "someone uses this computer");
                 assert_eq!(source.press(&what, &Press::on(Default::default())), Ok(()));
                 pump(Duration::from_secs(2), || HEARD.lock().unwrap().len() > n);
@@ -665,14 +717,40 @@ mod tests {
             pump(Duration::from_millis(200), || false);
             heard.push(std::mem::take(&mut *HEARD.lock().unwrap()));
         }
+        // As a keyboard's Ctrl, or one that waits for the next key.
+        let mut kept = Vec::new();
+        for ctrl in [VK_LCONTROL, VK_RCONTROL] {
+            let hold = |up| {
+                let mut edge = input(ctrl, up);
+                if ctrl == VK_RCONTROL {
+                    unsafe { edge.Anonymous.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY };
+                }
+                unsafe { SendInput(&[edge], size_of::<INPUT>() as i32) }
+            };
+            assert!(in_front(), "someone uses this computer");
+            hold(false);
+            let undo = Do::new(BY, "undo", serde_json::Value::Null);
+            for n in 0..2 {
+                let _ = Pencil(SendKeys).press(&undo, &Press::on(Default::default()));
+                pump(Duration::from_secs(2), || HEARD.lock().unwrap().len() > n);
+            }
+            let still_down = is_down(ctrl.0);
+            hold(true);
+            pump(Duration::from_millis(200), || false);
+            kept.push((still_down, std::mem::take(&mut *HEARD.lock().unwrap())));
+        }
         unsafe {
             let _ = ActivateKeyboardLayout(own, Default::default());
             let _ = DestroyWindow(window);
             let _ = SetForegroundWindow(before);
         }
-        println!("{heard:?}");
-        let expected = ["b", "ctrl shift Z", "]", "e", "[", "ctrl Z", "p"];
-        assert_eq!(heard, [expected, expected]);
+        println!("{heard:?}, with Ctrl held: {kept:?}");
+        let expected = ["b", "ctrl shift Z", "]", "e", "[", "ctrl Z", "p", "3"];
+        assert_eq!(heard, [expected; 3]);
+        for (still_down, heard) in kept {
+            assert!(still_down);
+            assert_eq!(heard, ["ctrl Z"; 2]);
+        }
     }
 
     /// What needs someone signed in. It opens the calculator and leaves it

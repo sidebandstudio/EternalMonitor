@@ -191,14 +191,16 @@ fn events(keys: &Keys, layout: Option<&KeyLayout>) -> Option<Vec<MacEvent>> {
     Some(events)
 }
 
-/// The key of a sign that stands alone, as `[` does in the Pencil's menu, where
-/// this keyboard types it only with Option.
+/// The key of a sign alone or with Shift, as `[` is in the Pencil's menu, where
+/// this keyboard types it only with Option. A digit only alone: with Shift it
+/// is its key.
 fn with_option(keys: &Keys, layout: Option<&KeyLayout>) -> Option<Stroke> {
-    if !keys.mods.is_empty() {
+    if !keys.alone() {
         return None;
     }
     let (sign, layout) = (keys.character()?, layout?);
-    if sign.is_alphanumeric() || layout.shortcut(sign, false).is_some() {
+    let digit = sign.is_ascii_digit() && keys.mods.is_empty();
+    if sign.is_alphanumeric() && !digit || layout.shortcut(sign, false).is_some() {
         return None;
     }
     layout.with_option(sign)
@@ -242,6 +244,13 @@ fn key_of(keys: &Keys, layout: Option<&KeyLayout>) -> Option<(u16, bool)> {
             keys.character()?.to_lowercase().next()?
         }
     };
+    // A digit alone is typed, so it takes the Shift a French keyboard needs
+    // for it. In a shortcut it is its key.
+    if character.is_ascii_digit() && keys.mods.is_empty() {
+        if let Some(stroke) = layout.and_then(|layout| layout.find(character, false)) {
+            return Some((stroke.kvk, stroke.shift));
+        }
+    }
     let command = keys.mods.contains(&Mod::Cmd);
     let found = layout.and_then(|layout| layout.shortcut(character, command));
     if let Some((kvk, shift)) = found {
@@ -414,9 +423,53 @@ mod tests {
         assert_eq!(pressed(&keys(&[], "["), Some(&french)), [0x3a, 0x38, 0x17]);
         assert_eq!(pressed(&keys(&[], "B"), Some(&german)), [0x0b]);
         assert_eq!(pressed(&keys(&[], "["), None), [0x21]);
+        // Shift stays where it was asked for.
+        for (sign, kvk) in [("[", 0x17), ("]", 0x16)] {
+            let shifted = keys(&[Mod::Shift], sign);
+            assert_eq!(pressed(&shifted, Some(&german)), [0x3a, 0x38, kvk]);
+        }
+        let shifted = keys(&[Mod::Shift], "[");
+        assert_eq!(pressed(&shifted, Some(&french)), [0x3a, 0x38, 0x17]);
+        assert_eq!(pressed(&shifted, None), [0x38, 0x21]);
         // With Command it would be another shortcut.
         let shortcut = pressed(&keys(&[Mod::Cmd], "["), Some(&german));
         assert_eq!(shortcut, [0x37, 0x21]);
+    }
+
+    /// A French keyboard types its digits with Shift, and a Kazakh one with
+    /// Option. In a shortcut they are their keys.
+    #[test]
+    fn a_digit_alone_is_typed_and_in_a_shortcut_is_its_key() {
+        let french = crate::input::mac::layout::tests::french();
+        let kazakh = KeyLayout::new(|kvk, held| match (kvk, held.option) {
+            (0x14, true) => Some('3'),
+            (0x14, false) => Some('і'),
+            _ => None,
+        });
+        let three = keys(&[], "3");
+        assert_eq!(pressed(&three, None), [0x14]);
+        assert_eq!(pressed(&three, Some(&french)), [0x38, 0x14]);
+        assert_eq!(pressed(&three, Some(&kazakh)), [0x3a, 0x14]);
+        for (held, kvk) in [(Mod::Cmd, 0x37), (Mod::Ctrl, 0x3b), (Mod::Shift, 0x38)] {
+            for layout in [None, Some(&french), Some(&kazakh)] {
+                assert_eq!(pressed(&keys(&[held], "3"), layout), [kvk, 0x14]);
+            }
+        }
+        // Down with Shift, and nothing stays down.
+        let events = events(&three, Some(&french)).unwrap();
+        let shift = FLAG_SHIFT | 0x0002;
+        let held = |down, flags| MacEvent::FlagsChanged {
+            kvk: 0x38,
+            down,
+            flags,
+        };
+        let key = |down| MacEvent::Key {
+            kvk: 0x14,
+            down,
+            flags: shift,
+        };
+        let expected = [held(true, shift), key(true), key(false), held(false, 0)];
+        assert_eq!(events, expected);
     }
 
     #[test]

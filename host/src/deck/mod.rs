@@ -12,6 +12,8 @@
 //! only while someone does. Each device has a talk of its own ([`talks`]).
 
 pub mod book;
+#[cfg(any(windows, test))]
+mod chord;
 #[cfg(any(windows, target_os = "macos"))]
 mod explorer;
 mod keys;
