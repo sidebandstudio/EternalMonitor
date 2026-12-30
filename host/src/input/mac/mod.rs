@@ -146,9 +146,12 @@ pub trait MacInjector {
         None
     }
     fn post(&mut self, event: &MacEvent);
-    /// [`Self::post`], and whether the event could be posted.
-    fn try_post(&mut self, event: &MacEvent) -> bool {
-        self.post(event);
+    /// A complete click, including its move. A fallible injector must prepare
+    /// the release before posting the press, or return false and post nothing.
+    fn post_click(&mut self, events: &[MacEvent]) -> bool {
+        for event in events {
+            self.post(event);
+        }
         true
     }
 }
@@ -163,7 +166,7 @@ const DOUBLE_CLICK_SLOP: f64 = 10.0;
 /// Synthesized events carry no click count of their own: macOS takes the
 /// one the event says. This counts presses of one button close in time and
 /// place, as the window server does for a real mouse.
-#[derive(Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 struct ClickCounter {
     last: Option<(Button, Point, Instant)>,
     count: i64,
@@ -366,15 +369,23 @@ impl MacInput {
         self.pen.skip_stroke |= self.pen.contact.is_some();
         self.end_pen(&mut events);
         self.follow_display(target, &mut events);
+        // Even if the click fails, the old stroke and display are finished.
+        for event in events.drain(..) {
+            injector.post(&event);
+        }
+        if self.buttons.contains(&Button::Right) {
+            return false;
+        }
+        let before = (self.pointer, self.clicks);
         for intent in right_click(at) {
             self.convert(intent, target, now, &|| None, &mut events);
         }
-        let mut pressed = false;
-        for event in &events {
-            let posted = injector.try_post(event);
-            pressed |= posted && matches!(event, MacEvent::MouseDown { .. });
+        if injector.post_click(&events) {
+            true
+        } else {
+            (self.pointer, self.clicks) = before;
+            false
         }
-        pressed
     }
 
     /// Input lands on `target` from here on. A press on the display shown

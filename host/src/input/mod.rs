@@ -1207,8 +1207,12 @@ impl InputRelay {
     fn right_click(&mut self, session_id: u32, at: NormPoint, output: CaptureGeometry) -> bool {
         // The Pencil hovers no more once its menu is open. If word of that was
         // lost, it leaves now: Windows takes a pen before a mouse.
-        if self.held.pen.is_some() {
+        if let Some(pen) = self.held.pen {
             self.leave_pen();
+            // The menu command and the samples travel separately. An older
+            // move can still be newer than our last sample. It must not be
+            // treated as a missing down and draw on the menu.
+            self.dropped.pen = matches!(pen.phase, PenPhase::Down | PenPhase::Move);
         }
         let screen = current_virtual_screen(output);
         self.log_mapping(session_id, output, screen);
@@ -1852,6 +1856,60 @@ mod tests {
             ));
             relay.reset();
             assert!(recorder::take().is_empty());
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_rest_of_a_stroke_cannot_press_on_the_right_click_menu() {
+        for clean_taps in [false, true] {
+            for lifted in [false, true] {
+                let mut relay = InputRelay::default();
+                relay.clean_taps = clean_taps;
+                let mut tip = event(KIND_PENCIL, PHASE_BEGAN, 500, 900);
+                tip.input_ver = 2;
+                relay.relay(1, &tip, OUTPUT);
+                tip.phase = PHASE_MOVED;
+                tip.event_id = 2;
+                tip.x_norm += 1;
+                relay.relay(1, &tip, OUTPUT);
+                recorder::take();
+
+                assert!(relay.right_click(1, NormPoint { x: 500, y: 900 }, OUTPUT));
+                let click = recorder::take();
+                assert!(matches!(
+                    click.first(),
+                    Some(Injection::Pen(PenSample {
+                        phase: PenPhase::Cancel,
+                        ..
+                    }))
+                ));
+                assert!(matches!(click.last(), Some(Injection::RightUp { .. })));
+                for id in [3, 3, 5, 4] {
+                    tip.event_id = id;
+                    tip.x_norm += 1200;
+                    relay.relay(1, &tip, OUTPUT);
+                }
+                if lifted {
+                    tip.event_id = 6;
+                    tip.phase = PHASE_ENDED;
+                    relay.relay(1, &tip, OUTPUT);
+                }
+                relay.keep_pen_alive(Some(OUTPUT));
+                assert!(recorder::take().is_empty());
+                tip.event_id = 7;
+                tip.phase = PHASE_BEGAN;
+                relay.relay(1, &tip, OUTPUT);
+                assert!(matches!(
+                    recorder::take().as_slice(),
+                    [Injection::Pen(PenSample {
+                        phase: PenPhase::Down,
+                        ..
+                    })]
+                ));
+                relay.reset();
+                recorder::take();
+            }
         }
     }
 

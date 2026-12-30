@@ -151,7 +151,7 @@ mod tests {
     struct Recorder {
         posted: Arc<Mutex<Vec<MacEvent>>>,
         blocked: Arc<Mutex<Option<InputBlocked>>>,
-        /// CoreGraphics builds no event.
+        /// The release, last in the click, cannot be built.
         broken: Arc<Mutex<bool>>,
     }
 
@@ -162,12 +162,20 @@ mod tests {
         fn post(&mut self, event: &MacEvent) {
             self.posted.lock().push(event.clone());
         }
-        fn try_post(&mut self, event: &MacEvent) -> bool {
-            let works = !*self.broken.lock();
-            if works {
-                self.post(event);
+        fn post_click(&mut self, events: &[MacEvent]) -> bool {
+            if *self.broken.lock()
+                && matches!(
+                    events.last(),
+                    Some(MacEvent::MouseUp {
+                        button: Button::Right,
+                        ..
+                    })
+                )
+            {
+                return false;
             }
-            works
+            self.posted.lock().extend_from_slice(events);
+            true
         }
     }
 
@@ -324,6 +332,54 @@ mod tests {
         *f.out.broken.lock() = true;
         assert!(!f.sink.right_click(1, at, PICTURE), "never posted");
         assert!(f.out.take().is_empty());
+    }
+
+    #[test]
+    fn a_failed_click_finishes_the_pen_without_counting_a_press() {
+        let at = NormPoint { x: 0, y: 0 };
+        let mut f = Fixture::on(SECOND);
+        f.send(&event(KIND_PENCIL, PHASE_BEGAN, 1));
+        *f.out.broken.lock() = true;
+        assert!(!f.sink.right_click(1, at, PICTURE));
+        assert!(matches!(
+            f.out.take()[..],
+            [
+                MacEvent::Pen {
+                    stroke: PenStroke::Up,
+                    ..
+                },
+                MacEvent::TabletProximity { enter: false, .. }
+            ]
+        ));
+        assert!(!f.sink.tick_needed());
+        *f.out.broken.lock() = false;
+        assert!(f.sink.right_click(1, at, PICTURE));
+        assert!(matches!(
+            f.out.take()[..],
+            [
+                MacEvent::MouseMoved { .. },
+                MacEvent::MouseDown {
+                    button: Button::Right,
+                    clicks: 1,
+                    ..
+                },
+                MacEvent::MouseUp {
+                    button: Button::Right,
+                    clicks: 1,
+                    ..
+                }
+            ]
+        ));
+    }
+
+    #[test]
+    fn a_click_cannot_release_an_existing_right_drag() {
+        let mut f = Fixture::on(SECOND);
+        f.sink.input.buttons.insert(Button::Right);
+        f.sink.input.display = Some(SECOND);
+        assert!(!f.sink.right_click(1, NormPoint { x: 0, y: 0 }, PICTURE));
+        assert!(f.out.take().is_empty());
+        assert!(f.sink.input.buttons.contains(&Button::Right));
     }
 
     /// Word that the Pencil lifted, or stopped hovering, was lost.

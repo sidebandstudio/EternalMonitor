@@ -167,8 +167,8 @@ impl Keyboard for SendKeys {
             .is_some_and(|(key, shift, alt_gr)| press(&keys.mods, key, shift, alt_gr))
     }
 
-    /// Nothing ever stands in the way. But this is asked at every look, so a
-    /// key Windows refused to let go comes up soon, without another press.
+    /// Give a persistently refused release another chance when the
+    /// computer is available again.
     fn blocked(&self) -> Option<Words> {
         chord::let_go(&mut KEYBOARD.lock().owed, send);
         None
@@ -189,8 +189,10 @@ fn press(mods: &[Mod], key: VIRTUAL_KEY, shift: bool, alt_gr: bool) -> bool {
     let (done, left) = chord::press(&modifiers, key.0, send);
     if !left.is_empty() {
         warn!(keys = ?left, "Windows refused to let go of a shortcut's keys");
+        keyboard.owed = left;
+        drop(keyboard);
+        chord::retry_releases(&KEYBOARD, send, std::thread::sleep);
     }
-    keyboard.owed = left;
     done
 }
 

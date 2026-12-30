@@ -89,6 +89,27 @@ pub(super) fn let_go(owed: &mut Vec<u16>, mut send: impl FnMut(&[Edge]) -> usize
     }
 }
 
+/// A shortcut can be the last thing the user does before closing the
+/// menu. Finish its releases on the shortcut worker even when the deck
+/// goes to sleep. Give the input thread the keyboard between attempts.
+/// Re-read what is owed each time in case a device key took over.
+pub(super) fn retry_releases(
+    keyboard: &parking_lot::Mutex<crate::input::send_input::Keyboard>,
+    mut send: impl FnMut(&[Edge]) -> usize,
+    mut wait: impl FnMut(std::time::Duration),
+) {
+    // At most half a second on a persistent refusal. Further attempts
+    // come with a fresh look or press, as before.
+    for ms in [8, 16, 32, 64, 128, 250] {
+        wait(std::time::Duration::from_millis(ms));
+        let mut state = keyboard.lock();
+        let_go(&mut state.owed, &mut send);
+        if state.owed.is_empty() {
+            break;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -251,6 +272,74 @@ mod tests {
                 assert_eq!(windows.down, before, "{takes}");
             }
         }
+    }
+
+    #[test]
+    fn closing_the_menu_never_strands_a_shortcuts_ctrl() {
+        use crate::input::send_input::Keyboard;
+        let keys = parking_lot::Mutex::new(Keyboard::default());
+        for takes in [vec![3, 0, 0], vec![3, 0, 0, 0, 0]] {
+            let mut windows = Windows {
+                takes,
+                ..Default::default()
+            };
+            let (done, owed) = windows.press(&[Mod::Ctrl], false, Z);
+            assert!(done);
+            assert_eq!(owed, [CONTROL]);
+            let delays = windows.takes.len() - 2;
+            keys.lock().owed = owed;
+            let mut waited = 0;
+            retry_releases(
+                &keys,
+                |batch| windows.send(batch),
+                |_| {
+                    assert!(
+                        keys.try_lock().is_some(),
+                        "a relay can deliver keys while we wait"
+                    );
+                    waited += 1;
+                },
+            );
+            assert_eq!(waited, delays);
+            assert!(keys.lock().owed.is_empty() && windows.down.is_empty());
+            assert_eq!(windows.typed.len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_device_press_during_a_shortcut_retry_keeps_its_own_release() {
+        use crate::input::{send_input::Keyboard, Injection};
+        let keys = parking_lot::Mutex::new(Keyboard::default());
+        keys.lock().owed.push(CONTROL);
+        retry_releases(
+            &keys,
+            |_| panic!("let go of the device key"),
+            |_| {
+                keys.lock().record(&[Injection::KeyDown {
+                    scan: 0x1d,
+                    extended: false,
+                }]);
+            },
+        );
+        let state = keys.lock();
+        assert!(state.held(LEFT_CONTROL) && state.owed.is_empty());
+    }
+
+    #[test]
+    fn a_permanent_refusal_leaves_the_release_for_the_next_press() {
+        let keys = parking_lot::Mutex::new(crate::input::send_input::Keyboard::default());
+        keys.lock().owed.push(CONTROL);
+        let mut waited = std::time::Duration::ZERO;
+        retry_releases(
+            &keys,
+            |batch| {
+                assert_eq!(batch, &[(CONTROL, false)]);
+                0
+            },
+            |delay| waited += delay,
+        );
+        assert!(waited.as_millis() > 0 && waited.as_millis() <= 500);
+        assert_eq!(keys.lock().owed, [CONTROL]);
     }
 
     #[test]
