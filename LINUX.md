@@ -181,12 +181,27 @@ sets a preference for drawing the window and automatic video encoding.
 VA-API uses the selected card's render node. An explicit encoder choice
 takes priority, and an unavailable card or driver triggers a fallback.
 
-Audio uses PulseAudio or PipeWire-Pulse. Deck uses `pactl` and `playerctl`
+## Sound, Deck and camera
+
+Audio uses PulseAudio or PipeWire-Pulse. When only the iPad should play,
+the host temporarily routes the default output to the iPad. Programs pinned
+to a different speaker keep playing there. Choosing another output restores
+sound on the computer for this session. To move sound back to the iPad,
+turn **Play on the PC too** on and then off.
+
+Deck uses `pactl` and `playerctl`
 for sound and playback. Shortcuts also require input permission. A Wayland
 keyboard permission prompt can appear when using Deck alone. Press the
-button again after approval. Set up OBS in the host. The camera appears
-as a PipeWire video source in compatible applications and requires approval
-on the iOS device.
+button again after approval. Set up OBS in the host. Deck can show local
+album art from the player's cache. It skips desktop thumbnails, remote
+images and files outside the user cache.
+
+Choose **EternalMonitor** in a PipeWire camera app and approve the request
+on the iPad or iPhone. The app can request 1920 × 1080, 1280 × 720 or
+640 × 480 at 30 fps. A new reader pauses the picture for everyone until
+you approve it or that reader closes. Restarting PipeWire or creating a
+new camera stream requires fresh approval. An app that only lists V4L2
+devices may not see a PipeWire source.
 
 On desktops with logind, the host requests a brief delay to tell a connected
 device when the computer goes to sleep or shuts down. Waking the computer
@@ -255,11 +270,23 @@ Use disposable test sessions for desktop integration tests. The
   `--refresh` to change only the second screen's refresh rate, 60 to
   120 Hz and back. The test checks the active rate in Mutter, including
   during a temporary slowdown, and verifies teardown after disconnect.
+  With GTK 3 and its Python bindings, `--touch` checks the coordinates of
+  two independent fingers, cancellation, release on detach and Deck
+  keyboard shortcuts at a native Wayland window on that monitor.
 - `scripts/test-linux-power.sh` tests sleep, wake, shutdown and cancellation
   on a private D-Bus with a simulated logind. The computer stays awake.
+- `scripts/test-linux-tray.sh` uses a private D-Bus session to check
+  tray actions, language changes, panel restarts and the notification
+  that lets you reopen the window on Wayland.
+- `scripts/test-linux-kwin.sh` checks cursor watcher cleanup with
+  a private Plasma 6 compositor. It needs `kwin_wayland`, `qdbus6`, `busctl` and `gdbus`.
 - `scripts/test-linux-media.sh` uses a separate PipeWire graph. Run it in
   a test VM without physical audio devices to check audio, volume, mute,
-  camera delivery and viewer disconnect.
+  silence on the original speaker, audio recovery after a helper crash
+  or server restart, camera size selection and viewer changes.
+- `scripts/test-linux-uninstall.sh` checks a release install in a disposable
+  home directory. It verifies which agent entries are removed, including
+  when the app and uninstaller use different profiles.
 
 ### Test all iPad roles against the Linux desktop
 

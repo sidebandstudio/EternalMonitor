@@ -120,11 +120,17 @@ jobs:
           sudo udevadm control --reload-rules
           sudo setfacl -m "u:$user:rw" /dev/uinput
           scripts/test-linux-mirror.sh --touch
+          ETERNAL_TEST_LINUX_PEN=1 scripts/linux-cargo.sh test --locked -p eternal-host --test gui_linux
           scripts/test-linux-wayland.sh --pencil
       - name: Exercise the Wayland portals on a private GNOME Shell
-        run: scripts/test-linux-wayland.sh
+        run: |
+          scripts/test-linux-wayland.sh
+          scripts/test-linux-wayland.sh --refresh
+          scripts/test-linux-wayland.sh --touch
       - name: Verify Linux sleep, wake and cancelled shutdown on a private bus
         run: scripts/test-linux-power.sh
+      - name: Exercise tray actions and notifications on a private session bus
+        run: scripts/test-linux-tray.sh
       - name: Stream sound and camera over a private PipeWire graph
         run: scripts/test-linux-media.sh
       - name: Test browser viewing on Linux
@@ -139,6 +145,8 @@ jobs:
           "$XDG_DATA_HOME/com.eternal.monitor/bin/eternal-host" --help
           python3 scripts/install-linux.py --uninstall
           test ! -e "$XDG_DATA_HOME/com.eternal.monitor"
+      - name: Check agent cleanup on uninstall with separate test profiles
+        run: scripts/test-linux-uninstall.sh
 
   rust-windows:
     name: Rust (windows, ${{ matrix.part }})
