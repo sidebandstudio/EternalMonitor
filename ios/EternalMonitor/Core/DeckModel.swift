@@ -317,8 +317,8 @@ final class DeckModel: ObservableObject {
     private func tell(_ failure: String) {
         changeFailure = failure
         failureTask?.cancel()
-        failureTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.secondsToTell))
+        failureTask = Task { [weak self, secondsToTell] in
+            try? await Task.sleep(for: .seconds(secondsToTell))
             guard !Task.isCancelled else { return }
             self?.changeFailure = nil
         }
@@ -411,8 +411,8 @@ final class DeckModel: ObservableObject {
             }
         }
         presses[4] = connected ? .failed(L("No answer")) : nil
-        // What a press says then stays, also for a test that looks late.
-        if !answers || !connected { secondsToTell = 3600 }
+        // Keep both press and edit failures visible to a test held up by the menu.
+        secondsToTell = !answers || !connected ? 3600 : Self.secondsToTell
         // So does Undo: a test can be held up for a minute after a menu.
         secondsToUndo = 3600
     }

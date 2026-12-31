@@ -322,6 +322,25 @@ final class DeckTests: XCTestCase {
         XCTAssertEqual(model.changeFailure, "This change couldn't be saved.")
     }
 
+    #if DEBUG
+    func testOnlyTheSilentPreviewKeepsTheEditFailureForALateLook() async {
+        let silent = DeckModel()
+        silent.previewPages(notReady: nil, connected: true, mac: false, answers: false)
+        let connected = model()
+        let failure = Data(#"{"unsaved":{"says":"No answer"}}"#.utf8)
+        for deck in [silent, connected] {
+            deck.hear(failure)
+            XCTAssertEqual(deck.changeFailure, "No answer")
+        }
+        let gone = expectation(description: "The normal edit message disappears")
+        let watch = connected.$changeFailure.filter { $0 == nil }.sink { _ in gone.fulfill() }
+        await fulfillment(of: [gone], timeout: 10)
+        watch.cancel()
+        XCTAssertNil(connected.changeFailure)
+        XCTAssertEqual(silent.changeFailure, "No answer")
+    }
+    #endif
+
     func testEveryPictureHasANameToBeRead() {
         let names = DeckSymbol.all.map { DeckSymbol.label($0.name) }
         XCTAssertEqual(Set(names).count, DeckSymbol.all.count)
