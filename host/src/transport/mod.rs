@@ -3559,15 +3559,8 @@ mod tests {
         }
     }
 
-    /// Review r2: the USB tunnel's control queue takes 64 datagrams and
-    /// refuses more while its writer is blocked. A 256x256 image is 194
-    /// chunks: they went out until the queue filled, the rest were dropped,
-    /// and the image counted as sent, so the iPad never had it whole. The
-    /// chunks now resume where the link refused them.
-    #[tokio::test]
-    async fn an_image_larger_than_the_usb_queue_arrives_whole_after_backpressure() {
-        use crate::capture::pointer::{PointerImage, Position};
-        use eternal_wire::v2::control::{parse_control, FEATURE_DRAWS_POINTER};
+    async fn pointer_link() -> (SharedControl, TransportLinks, tokio::io::DuplexStream) {
+        use eternal_wire::v2::control::FEATURE_DRAWS_POINTER;
         let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let shared = SharedControl::new(socket.local_addr().unwrap().port(), 15_000_000);
         shared.pairing.lock().required = false;
@@ -3589,24 +3582,7 @@ mod tests {
         .unwrap();
         links.adopt_for_test(std::sync::Arc::new(link));
         link::read_preamble(&mut ipad_end).await.unwrap();
-        let hello = ControlMessage::Hello2(Hello2 {
-            proto_min: 2,
-            proto_max: 2,
-            client_nonce: 1,
-            listen_port: 0,
-            decoder_caps: CAP_DECODE_H264,
-            feature_caps: FEATURE_DRAWS_POINTER,
-            screen_px_w: 1920,
-            screen_px_h: 1080,
-            screen_pt_w: 960,
-            screen_pt_h: 540,
-            refresh_hz: 60,
-            device_name: "cable test".into(),
-            device_id: 0,
-            preferred_fps: 0,
-            auth_token: [0; 16],
-            pairing_code: 0,
-        });
+        let hello = usb_hello(FEATURE_DRAWS_POINTER);
         shared
             .session
             .lock()
@@ -3615,6 +3591,84 @@ mod tests {
             shared.session.lock().pointer_session_id().is_some(),
             "a cable counts as answered"
         );
+        (shared, links, ipad_end)
+    }
+
+    /// A Mirror stream can lose its cursor before the iPad confirms the
+    /// first image. The pointer branches run ahead of video in the loop.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test]
+    async fn a_cursor_leaving_before_its_first_report_lets_video_through() {
+        use crate::capture::pointer::{PointerImage, Position};
+        use eternal_wire::v2::control::parse_control;
+
+        let (shared, links, mut ipad) = pointer_link().await;
+        let live = crate::supervisor::Publisher::live(&shared);
+        shared.pointer.set_shape(
+            live,
+            PointerImage {
+                source_type: 2,
+                flags: 0,
+                width: 1,
+                height: 1,
+                hot: (0, 0),
+                bytes: vec![255; 4],
+            },
+        );
+        shared.pointer.set_position(
+            live,
+            Position {
+                visible: true,
+                x: 12,
+                y: 34,
+                host_time_us: 0,
+            },
+        );
+        let mut sender = pointer::PointerSender::default();
+        let budget = crate::capture::frame_budget_for(shared.effective_fps());
+        send_pointer(&mut sender, &links, &shared).await;
+        let received = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let bytes = link::read_datagram(&mut ipad).await.unwrap();
+                if let Ok((_, ControlMessage::PointerState(state))) = parse_control(&bytes) {
+                    break state;
+                }
+            }
+        })
+        .await
+        .expect("the first position arrived");
+        assert_eq!(received.flags, 0);
+        assert_ne!(received.shape_id, 0);
+        assert!(sender.repeat_due(budget).is_some());
+        assert!(!shared.client_draws_pointer());
+        shared.pointer.set_withheld(live, true);
+        shared.note_pointer_report(received.shape_id);
+        sender.refresh(now());
+        send_pointer(&mut sender, &links, &shared).await;
+        let (shape, position) = pointer_latest(&shared);
+        assert!(shape.is_none());
+        assert!(!position.unwrap().visible);
+        assert_eq!(sender.next_poll(budget, position, None), None);
+
+        shared.pointer.set_withheld(live, false);
+        send_pointer(&mut sender, &links, &shared).await;
+        let (_, position) = pointer_latest(&shared);
+        assert!(position.unwrap().visible);
+        assert!(sender
+            .next_poll(budget, position, Some(received.shape_id))
+            .is_some());
+    }
+
+    /// Review r2: the USB tunnel's control queue takes 64 datagrams and
+    /// refuses more while its writer is blocked. A 256x256 image is 194
+    /// chunks: they went out until the queue filled, the rest were dropped,
+    /// and the image counted as sent, so the iPad never had it whole. The
+    /// chunks now resume where the link refused them.
+    #[tokio::test]
+    async fn an_image_larger_than_the_usb_queue_arrives_whole_after_backpressure() {
+        use crate::capture::pointer::{PointerImage, Position};
+        use eternal_wire::v2::control::parse_control;
+        let (shared, links, mut ipad_end) = pointer_link().await;
         let (side, total_bytes) = (256u16, 256usize * 256 * 4);
         let live = crate::supervisor::Publisher::live(&shared);
         let image = PointerImage {

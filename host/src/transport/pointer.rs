@@ -57,6 +57,9 @@ pub struct PointerSender {
     client_shape: Option<(u32, Instant)>,
     /// A visible position went this session.
     shown: bool,
+    /// No position can go until capture publishes another update. Keep
+    /// the last send for pacing if the pointer returns in the same budget.
+    waiting_for_position: bool,
 }
 
 impl PointerSender {
@@ -93,6 +96,7 @@ impl PointerSender {
     pub fn withhold(&mut self) -> bool {
         self.pending = None;
         self.retry_at = None;
+        self.waiting_for_position = !self.shown;
         self.shown
     }
 
@@ -137,6 +141,7 @@ impl PointerSender {
                 out.push(Send::Shape(Arc::clone(sending), *next));
             }
         }
+        self.waiting_for_position = position.is_none();
         let Some(position) = position else {
             return out;
         };
@@ -252,6 +257,9 @@ impl PointerSender {
 
     fn next_slot(&self, budget: Duration) -> Option<Instant> {
         self.session_id?;
+        if self.waiting_for_position {
+            return None;
+        }
         let (_, at) = self.sent?;
         let epoch = self.epoch?;
         let budget = budget.max(Duration::from_nanos(1));
@@ -499,6 +507,68 @@ mod tests {
             })],
             "no image, not even the one under way"
         );
+    }
+
+    #[test]
+    fn withholding_an_already_hidden_pointer_leaves_no_timer_ahead_of_video() {
+        let start = Instant::now();
+        let mut sender = PointerSender::default();
+        sender.serve(Some(1));
+        let hidden = Position {
+            visible: false,
+            ..at(5)
+        };
+        let sent = poll_all(&mut sender, start, BUDGET, (Some(shape(1)), Some(hidden)));
+        assert_eq!(states(&sent), [5]);
+
+        // When capture withholds the image its id becomes zero. The
+        // transport skips poll, so neither a changed id nor a heartbeat
+        // should leave a permanently ready timer ahead of the video queue.
+        assert!(!sender.withhold());
+        assert_eq!(sender.budget_end(BUDGET, Some(hidden), None), None);
+        assert_eq!(sender.repeat_due(BUDGET), None);
+        sender.keyframe(start);
+        assert_eq!(sender.next_poll(BUDGET, Some(hidden), None), None);
+
+        // Returning in the same budget still owes the next slot its state.
+        let visible = (Some(shape(1)), Some(at(6)));
+        let sent = poll_all(&mut sender, start + BUDGET / 2, BUDGET, visible.clone());
+        assert!(states(&sent).is_empty());
+        assert_eq!(
+            sender.next_poll(BUDGET, visible.1, Some(1)),
+            Some(start + BUDGET)
+        );
+        let sent = poll_all(&mut sender, start + BUDGET, BUDGET, visible);
+        assert_eq!(states(&sent), [6]);
+        assert!(sender.withhold(), "this time the iPad needs a hidden state");
+    }
+
+    #[test]
+    fn losing_the_position_stops_repeats_but_not_image_retries() {
+        let start = Instant::now();
+        let mut sender = PointerSender::default();
+        sender.serve(Some(1));
+        poll_all(&mut sender, start, BUDGET, (None, Some(at(1))));
+        let due = start + REPEAT_AFTER;
+        let sent = sender.poll(due, BUDGET, (Some(shape(2)), None));
+        assert!(matches!(sent.as_slice(), [Send::Shape(_, 0)]));
+        sender.shape_progress(2, 0, 1, true, due);
+        assert_eq!(sender.repeat_due(BUDGET), Some(due + SHAPE_RETRY));
+        poll_all(
+            &mut sender,
+            due + SHAPE_RETRY,
+            BUDGET,
+            (Some(shape(2)), None),
+        );
+        sender.refresh(due + SHAPE_RETRY);
+        assert_eq!(sender.repeat_due(BUDGET), None);
+        let sent = poll_all(
+            &mut sender,
+            due + BUDGET,
+            BUDGET,
+            (Some(shape(2)), Some(at(2))),
+        );
+        assert_eq!(states(&sent), [2]);
     }
 
     #[test]
