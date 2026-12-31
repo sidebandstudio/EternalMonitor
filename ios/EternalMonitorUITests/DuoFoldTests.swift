@@ -129,16 +129,35 @@ final class DuoFoldTests: UITestCase {
         assertAboveTheKeyboard([connect, app.buttons["connect.addressBack"]], app, on: .outer)
     }
 
-    /// Folding in the middle of any connect screen keeps that screen.
+    /// Start with the real greeting. Neither crossing the hinge nor choosing
+    /// a language should advance setup, restart it or change the preview.
     func testTheWelcomePreviewAndLanguageStayAcrossFolds() {
         fold(to: 0)
-        let app = launchPreview("welcome")
+        let app = XCUIApplication()
+        app.launchArguments = ["-allowUSB", "NO", "-checkForUpdates", "NO"]
+        app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
+        launchCleanly(app, withoutPairings: true)
+        let menu = app.buttons["welcome.language"]
+        let begin = app.buttons["welcome.continue"]
+        XCTAssertTrue(begin.waitForExistence(timeout: 15))
+        menu.tap()
+        XCTAssertTrue(app.chooseMenuItem("Français"))
+        XCTAssertTrue(begin.wait(for: \.label, toEqual: "Commencer", timeout: 5))
+        for (degrees, screen) in [(180.0, Screen.inner), (0, .outer)] {
+            fold(to: degrees, app: app, expecting: screen)
+            XCTAssertTrue(begin.isHittable && menu.isHittable)
+            XCTAssertEqual(begin.label, "Commencer")
+            capture("greeting", on: screen, app: app)
+        }
+        begin.tap()
         let deck = app.buttons["welcome.preview.deck"]
         XCTAssertTrue(deck.waitForExistence(timeout: 15))
         deck.tap()
         for (degrees, screen) in [(0.0, Screen.outer), (180, .inner), (0, .outer)] {
             fold(to: degrees, app: app, expecting: screen)
             XCTAssertTrue(deck.isSelected)
+            XCTAssertEqual(menu.value as? String, "Français")
+            XCTAssertFalse(begin.exists)
             for id in ["welcome.language", "welcome.getApp", "welcome.find"] {
                 XCTAssertTrue(app.buttons[id].isHittable, "\(id) at \(degrees)")
             }

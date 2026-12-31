@@ -23,7 +23,9 @@ final class WelcomeTests: UITestCase {
     }
 
     private func capture(_ name: String, _ app: XCUIApplication) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
+        // After a turn, XCTest can crop the app to its old portrait bounds.
+        let screen = XCUIDevice.shared.orientation.isLandscape ? XCUIScreen.main.screenshot() : app.screenshot()
+        let shot = XCTAttachment(screenshot: screen)
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
@@ -55,9 +57,32 @@ final class WelcomeTests: UITestCase {
         XCTAssertNotEqual(find.label, "Find my computer")
         XCTAssertFalse(app.descendants(matching: .any)["connect.progress"].exists)
         XCTAssertFalse(proceed.exists)
-        launchCleanly(app)
+        launchCleanly(app, useSavedLanguage: true)
         XCTAssertTrue(find.waitForExistence(timeout: 15))
         XCTAssertFalse(proceed.exists)
+        XCTAssertEqual(language.value as? String, "العربية")
+        XCTAssertNotEqual(find.label, "Find my computer")
+    }
+
+    func testGetStartedStaysInReachOnItsSide() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Only a phone has the short layout")
+        let app = XCUIApplication()
+        launchFresh(app, stayAtHello: true)
+        rotate(.landscapeLeft)
+        assertTurned(app, to: .landscapeLeft)
+        let start = app.buttons["welcome.continue"]
+        XCTAssertTrue(start.isHittable)
+        XCTAssertTrue(app.frame.contains(start.frame))
+        XCTAssertTrue(app.buttons["welcome.language"].isHittable)
+        capture("hello-landscape", app)
+        start.tap()
+        let find = app.buttons["welcome.find"]
+        XCTAssertTrue(find.waitForExistence(timeout: 5))
+        for button in [find, app.buttons["welcome.getApp"]] {
+            XCTAssertTrue(button.isHittable)
+            XCTAssertTrue(app.frame.contains(button.frame))
+        }
+        capture("previews-landscape", app)
     }
 
     /// The first screen follows iOS language order, even across regions.
@@ -250,6 +275,7 @@ final class WelcomeTests: UITestCase {
         launchCleanly(app)
         // The checklist at once: its app is there.
         XCTAssertTrue(app.buttons["connect.type"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.buttons["welcome.continue"].exists)
         XCTAssertFalse(app.buttons["welcome.find"].exists)
         XCTAssertFalse(app.buttons["connect.troubleshoot"].exists)
         // Leaves nothing for the tests after this one.
@@ -346,6 +372,7 @@ final class WelcomeTests: UITestCase {
         XCTAssertTrue(app.openAdvanced(toReveal: runSetup))
         runSetup.tap()
         XCTAssertTrue(find.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(proceed.exists, "Run setup again should go straight to the feature previews")
         find.tap()
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
     }
