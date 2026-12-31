@@ -97,7 +97,7 @@ struct WelcomeScreen: View {
             let layout = wide ? AnyLayout(HStackLayout(spacing: short ? 24 : 44)) : AnyLayout(VStackLayout(spacing: compact ? 14 : 18))
             ScrollView {
                 VStack(spacing: short ? 2 : 8) {
-                    header(window: window(proxy))
+                    header(window: window(proxy), height: size.height)
                         // The mark comes in over the page.
                         .zIndex(1)
                     Group {
@@ -160,7 +160,7 @@ struct WelcomeScreen: View {
         return compact ? 155 : min(254, size.height * 0.27)
     }
 
-    private func header(window: CGRect) -> some View {
+    private func header(window: CGRect, height: CGFloat) -> some View {
         HStack(spacing: 8) {
             if !Distribution.isDeveloper {
                 // With Reduce Motion it fades in where it stays.
@@ -177,7 +177,14 @@ struct WelcomeScreen: View {
             }
             .modifier(arrives)
             Spacer(minLength: 2)
-            WelcomeLanguageMenu().modifier(arrives).layoutPriority(1)
+            WelcomeLanguageMenu()
+                .overlay(alignment: .bottom) {
+                    if greeting {
+                        LanguageHint(availableHeight: height)
+                    }
+                }
+                .modifier(arrives)
+                .layoutPriority(1)
         }
     }
 
@@ -276,6 +283,49 @@ struct WelcomeScreen: View {
                 .foregroundStyle(Theme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+/// Draw once beneath the actual menu, independent of the greeting's language.
+private struct LanguageHint: View {
+    let availableHeight: CGFloat
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var drawn = false
+    @State private var finished = false
+
+    // The tip is at the top center, just outside the menu's tap target.
+    private static let arrow = Path { pen in
+        pen.move(to: CGPoint(x: 5, y: 94))
+        pen.addCurve(to: CGPoint(x: 53, y: 50), control1: CGPoint(x: 42, y: 90), control2: CGPoint(x: 77, y: 65))
+        pen.addCurve(to: CGPoint(x: 46, y: 65), control1: CGPoint(x: 33, y: 37), control2: CGPoint(x: 18, y: 65))
+        pen.addCurve(to: CGPoint(x: 100, y: 4), control1: CGPoint(x: 76, y: 65), control2: CGPoint(x: 101, y: 34))
+        pen.move(to: CGPoint(x: 85, y: 20))
+        pen.addQuadCurve(to: CGPoint(x: 100, y: 4), control: CGPoint(x: 91, y: 11))
+        pen.addQuadCurve(to: CGPoint(x: 110, y: 23), control: CGPoint(x: 107, y: 15))
+    }
+
+    var body: some View {
+        let scale = min(1, max(0, (availableHeight - 270) / 270))
+        Self.arrow
+            .applying(CGAffineTransform(scaleX: scale, y: scale))
+            .trim(from: 0, to: drawn || reduceMotion ? 1 : 0)
+            .stroke(Theme.accent, style: StrokeStyle(lineWidth: 2.8, lineCap: .round, lineJoin: .round))
+            .frame(width: 200 * scale, height: 100 * scale)
+            .environment(\.layoutDirection, .leftToRight)
+            .scaleEffect(x: direction == .rightToLeft ? -1 : 1, y: 1)
+            .offset(y: 100 * scale)
+            .opacity(finished || scale < 0.35 ? 0 : 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .task {
+                do {
+                    try await Task.sleep(for: .milliseconds(1300))
+                    withAnimation(.easeInOut(duration: 0.70)) { drawn = true }
+                    try await Task.sleep(for: .seconds(3))
+                    withAnimation(Motion.fade) { finished = true }
+                } catch { /* Leaving Hello cancels the cue. */ }
+            }
     }
 }
 
