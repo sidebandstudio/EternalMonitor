@@ -193,11 +193,14 @@ camera/receiver → camera/fit → PipeWire video source → linked viewers
 - `host/src/camera/linux.rs` publishes a PipeWire NV12 video source while
   enabled. Viewers negotiate one of the same three sizes. Each reader's
   identity combines the source connection and the reader's object serial.
-  A new reader interrupts the picture until everyone has approval. An
-  unidentified link blocks delivery. The source flushes queued frames when
-  readers change, and writes only to buffers it has dequeued. Stop, stale
-  pictures and pending requests show black. A replacement source needs new
-  approvals even if the sound and video server reuses the same serials.
+  The source requests a registry sync before each frame. When it learns
+  that readers changed, it invalidates pending draws, flushes the stream
+  and requires approval for the current set. An unidentified reader blocks
+  live frames. Stop, stale pictures and pending requests show black. A
+  replacement source needs fresh approvals even if the server reuses the
+  same serials. The host writes only to buffers it has dequeued. PipeWire
+  controls delivery after queueing. A sync covers earlier events and cannot
+  make the next handoff atomic with a new link or revoke a delivered frame.
 - `host/src/camera/wishes.rs` decides whom to ask. A program has taken pictures
   for a second without a break: every device that may is told its name, and asks.
   The first yes wins, and holds for that program. No message starts a camera: the

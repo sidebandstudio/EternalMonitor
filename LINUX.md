@@ -232,12 +232,18 @@ images and files outside the user cache.
 Choose **EternalMonitor** in a PipeWire camera app and approve the request
 on the iPad or iPhone. The app can request 1920 × 1080, 1280 × 720 or
 640 × 480 at 30 fps. The question shows the name the app gives PipeWire
-when available. Two apps can give the same name. A new reader pauses
-the picture for everyone until you approve it or that reader closes.
-Restarting PipeWire or creating a new camera stream requires fresh
-approval. When the window is hidden, the desktop can remind you to
-answer on the device. Opening that notification only brings back the
-window. An app that only lists V4L2 devices may not see a PipeWire source.
+when available. Two apps can give the same name. When PipeWire reports a
+new reader, EternalMonitor pauses the picture for everyone until you
+approve that reader or it closes. Restarting PipeWire or creating a new
+camera stream requires fresh approval.
+
+All approved readers share one picture. The host cannot recall frames
+already sent to PipeWire or tell which apps are watching through another
+app. Close other camera apps before sharing sensitive material.
+
+When the window is hidden, the desktop can remind you to answer on the
+device. Opening that notification only brings back the window. An app
+that only lists V4L2 devices may not see a PipeWire source.
 
 On desktops with logind, the host requests a brief delay to tell a connected
 device when the computer goes to sleep or shuts down. Waking the computer

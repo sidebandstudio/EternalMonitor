@@ -2,8 +2,9 @@
 //! the sizes of [`SIZES`], and a viewer chooses one. GStreamer's pipewiresink
 //! offers only the one size of its fixed caps, so the node is PipeWire's.
 //!
-//! The same thread hears of every link, so a viewer that joins finds the last
-//! picture gone before PipeWire hands it a buffer.
+//! The source handles link changes and queues buffers on one thread. A
+//! reported reader change invalidates the cached picture and pending draws.
+//! A registry round trip cannot retract buffers already handed to the graph.
 use super::Graph;
 use crate::camera::{Program, SIZES};
 use crate::pipewire_loop::Entered;
@@ -70,7 +71,7 @@ impl Shared {
     /// These read the node now.
     pub fn heard(&mut self, viewers: Vec<Program>) {
         if self.error.is_none() && self.viewers != viewers {
-            // Nobody sees what was meant for others.
+            // Do not queue another picture approved for the previous set.
             self.viewers = viewers;
             self.revoke();
         }
@@ -208,8 +209,8 @@ struct Watched {
 /// What only the PipeWire thread has.
 struct Node {
     shared: Arc<Mutex<Shared>>,
-    /// At most one frame per completed registry round trip. If the graph
-    /// changes after the request, that cycle can send only black.
+    /// At most one live frame per completed registry round trip. A change
+    /// observed between the request and fill invalidates that cycle.
     permitted: Cell<Option<u64>>,
     /// The generation of any live picture that might still be queued.
     queued_for: Cell<Option<u64>>,
