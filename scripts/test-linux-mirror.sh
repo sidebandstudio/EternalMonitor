@@ -33,6 +33,12 @@ if [[ $ETERNAL_TEST_DESKTOP == xorg* ]]; then
     server=()
 fi
 dbus-run-session -- "${server[@]}" bash -euc '
+    # Creating a host for the Xorg tests can activate Secret Service.
+    # Unlock this private keyring before any host tries to use it.
+    if [[ $ETERNAL_TEST_DESKTOP != xorg-touch ]]; then
+        printf %s disposable | gnome-keyring-daemon --unlock --components=secrets
+        gnome-keyring-daemon --start --components=secrets
+    fi
     if [[ $ETERNAL_TEST_DESKTOP == xorg* ]]; then
         export XAUTHORITY="$HOME/.Xauthority"
         export DISPLAY=:149
@@ -60,12 +66,13 @@ dbus-run-session -- "${server[@]}" bash -euc '
             exit
         fi
         scripts/linux-cargo.sh test --locked -p eternal-host --lib -- --ignored \
+            xorg_changes_only_the_rate_of_the_second_screen \
+            xorg_mirror_changes_capture_rate_without_changing_the_monitor \
+            xorg_removes_the_second_screen_even_when_the_canvas_already_fits \
             xorg_moves_rotates_crosses_and_removes_the_own_screen \
             xorg_tablet_points_and_releases_without_a_native_pen \
             xorg_releases_held_keys_and_buttons_before_closing_the_input_client --test-threads=1
     fi
-    printf %s disposable | gnome-keyring-daemon --unlock --components=secrets
-    gnome-keyring-daemon --start --components=secrets
     scripts/linux-cargo.sh test --locked -p eternal-host --test linux_mirror -- --ignored
     if [[ $ETERNAL_TEST_TWO_BUILDS == 1 ]]; then
         # The same home and keyring must hold two independent pairings.

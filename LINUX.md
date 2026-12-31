@@ -349,10 +349,14 @@ Use disposable test sessions for desktop integration tests. The
 - For a private Xorg dummy display on `:149`, first run
   `sudo install -m 644 scripts/linux-test-dummy.conf /etc/X11/linux-test-dummy.conf`
   in the test VM. Run `scripts/test-linux-mirror.sh --extended` to move and
-  rotate the screen, cross uneven edges, send input, verify separate content
-  and check cleanup. To test direct multi-touch, follow the **Test direct
-  multitouch** step in [the Linux workflow](.github/workflows/ci.yml) inside
-  a disposable VM. Set `RUNNER_TEMP` to a private temporary directory.
+  rotate the screen, cross uneven edges, send input and verify separate
+  content. It also checks 60 to 120 Hz and back on the virtual output,
+  changes the Mirror frame rate without changing the primary display and
+  checks cleanup even when the second screen fits the existing framebuffer.
+  For direct multi-touch, follow **Test Pencil targeting, direct multitouch
+  and contact release on the second screen** in
+  [the Linux workflow](.github/workflows/ci.yml) inside a disposable VM.
+  Set `RUNNER_TEMP` to a private temporary directory.
   That step enables hotplug for the test X server, grants temporary access
   to `/dev/uinput` and the test touchscreen, runs `--touch`, then restores
   the previous permissions. Never run this step on an active desktop.

@@ -185,17 +185,17 @@ fn mutter() -> bool {
     wayland() && gnome() && !kde()
 }
 
-/// The rate Mutter makes the second screen at: the most the viewer may get,
-/// not the moment's delivery while Smoother rests for a slow connection.
+/// Keep the monitor and capture source ready for the viewer's chosen rate
+/// while Smoother temporarily sends fewer pictures.
 fn requested_hz(shared: &SharedControl) -> u32 {
     shared.most_fps().clamp(1, 120)
 }
 
-/// The second screen `options` ask for, with its rate on Mutter only.
-fn mode_of(options: &Options, mutter: bool) -> Option<Mode> {
+/// Only track a rate when we control the timing of the virtual output.
+fn mode_of(options: &Options, track_rate: bool) -> Option<Mode> {
     options.extend.map(|size| Mode {
         size,
-        hz: mutter.then_some(options.fps),
+        hz: track_rate.then_some(options.fps),
     })
 }
 
@@ -385,8 +385,7 @@ impl Host {
     fn selected(&self, shared: &SharedControl) -> Options {
         let mut options = self.permissions();
         if self.window {
-            // KWin and X11 keep their earlier choice of the delivered rate.
-            options.fps = if mutter() {
+            options.fps = if !wayland() || mutter() {
                 requested_hz(shared)
             } else {
                 shared.effective_fps()
@@ -442,10 +441,11 @@ enum Video {
 }
 
 impl Video {
-    fn x11(source: String) -> Result<Self, Error> {
+    fn x11(source: String, fps: u32) -> Result<Self, Error> {
         let pipeline = gst::parse::launch(&format!(
-            "{source} ! videoconvert ! video/x-raw,format=BGRA ! appsink name=screen max-buffers=1 drop=true sync=false"
+            "{source} ! capsfilter name=rate ! videoconvert ! video/x-raw,format=BGRA ! appsink name=screen max-buffers=1 drop=true sync=false"
         ))?.downcast::<gst::Pipeline>().map_err(|_| "Missing capture pipeline")?;
+        Self::set_x11_rate(&pipeline, fps)?;
         let sink = pipeline
             .by_name("screen")
             .and_then(|s| s.downcast::<AppSink>().ok())
@@ -456,6 +456,17 @@ impl Video {
             return Err(e.into());
         }
         Ok(video)
+    }
+
+    // A mirror or logical RandR monitor has no timing of its own to set.
+    // Renegotiate ximagesrc in place without disturbing the user's output.
+    fn set_x11_rate(pipeline: &gst::Pipeline, fps: u32) -> Result<(), Error> {
+        let filter = pipeline.by_name("rate").ok_or("Missing X11 rate filter")?;
+        let caps = gst::Caps::builder("video/x-raw")
+            .field("framerate", gst::Fraction::new(fps.try_into()?, 1))
+            .build();
+        filter.set_property("caps", caps);
+        Ok(())
     }
 
     fn check(&self) -> Result<(), Error> {
@@ -651,7 +662,7 @@ impl Mirror {
                 "Sharing X11 area {}×{} at {},{}",
                 area.width, area.height, area.left, area.top
             );
-            (Video::x11(x11.source(options.fps))?, None, Some(x11))
+            (Video::x11(x11.source(), options.fps)?, None, Some(x11))
         } else {
             return Err("Run inside a Wayland or X11 desktop session".into());
         };
@@ -1245,8 +1256,14 @@ fn stream(
     let owner = options
         .extend
         .and_then(|_| screen_owner(shared, viewer.get()));
-    let mutter = mutter();
-    let mut requested = mode_of(options, mutter);
+    let track_rate = mutter()
+        || sharing
+            .display
+            .x11
+            .as_ref()
+            .is_some_and(x11::Display::reusable);
+    let mut requested = mode_of(options, track_rate);
+    let mut capture_fps = options.fps;
     let mut resize_due: Option<(Pending, bool)> = None;
     let mut last = None;
     let mut sent = Instant::now();
@@ -1326,6 +1343,15 @@ fn stream(
         super::heartbeat(&shared.hb_capture_loop_ms);
         if checked.elapsed() >= Duration::from_millis(200) {
             sharing.display.check()?;
+            if sharing.host.window && !track_rate {
+                if let Video::X11(pipeline, _) = &sharing.display.video {
+                    let fps = requested_hz(shared);
+                    if fps != capture_fps {
+                        Video::set_x11_rate(pipeline, fps)?;
+                        capture_fps = fps;
+                    }
+                }
+            }
             if sharing.display.wayland_display.is_some() {
                 refresh(shared);
                 let fresh = sharing.host.fresh.lock().take();
@@ -1352,7 +1378,7 @@ fn stream(
                 if scaling {
                     text.watch(shared);
                 }
-                let selected = mode_of(&sharing.host.selected(shared), mutter);
+                let selected = mode_of(&sharing.host.selected(shared), track_rate);
                 let Some(Mode { size, hz }) = selected else {
                     break;
                 };
@@ -1668,7 +1694,7 @@ mod tests {
         let chosen = mode_of(&options(requested_hz(&shared)), true);
         assert_eq!(chosen.unwrap().hz, Some(60));
         assert!(mode::needs_change(asked, chosen, live, false));
-        // KWin and X11 keep asking only for a size, at the rate delivered.
+        // A compositor with fixed modes keeps asking only for a size.
         let kwin = mode_of(&options(shared.effective_fps()), false);
         assert_eq!(kwin.unwrap().hz, None);
         assert!(!mode::needs_change(
@@ -1776,6 +1802,97 @@ mod tests {
             Ok("gnome-headless")
         );
         assert!(mutter());
+        check_refresh_changes("GNOME", gnome::refresh_rate);
+    }
+
+    #[test]
+    #[ignore = "scripts/test-linux-mirror.sh --extended starts a private Xorg server"]
+    fn xorg_changes_only_the_rate_of_the_second_screen() {
+        assert_eq!(std::env::var("ETERNAL_TEST_DESKTOP").as_deref(), Ok("xorg"));
+        assert!(!wayland());
+        check_refresh_changes("Xorg", x11::refresh_rate);
+    }
+
+    #[test]
+    #[ignore = "scripts/test-linux-mirror.sh --extended starts a private Xorg server"]
+    fn xorg_mirror_changes_capture_rate_without_changing_the_monitor() {
+        assert_eq!(std::env::var("ETERNAL_TEST_DESKTOP").as_deref(), Ok("xorg"));
+        let mut shared = SharedControl::new(0, 5_000_000);
+        install(&mut shared, None, &Default::default()).unwrap();
+        let host = shared.linux.as_ref().unwrap();
+        *shared.capture_target.lock() = CaptureTarget::PrimaryAuto;
+        shared.target_fps.store(120, Ordering::SeqCst);
+        shared.client_preferred_fps.store(30, Ordering::SeqCst);
+        super::super::tests::connect_ipad_at(&shared, 488, (1280, 720), 120);
+        let viewer = Cell::new(host.viewer(&shared).unwrap());
+        let publisher = Publisher::live(&shared);
+        let (slot, _frames) = super::super::frame_slot();
+        let original = test_layout();
+        let hz = x11::refresh_rate("DUMMY0").unwrap();
+        let options = host.selected(&shared);
+        let display = Mirror::open(host, &options, None, None, || true).unwrap();
+        let area = display.geometry().unwrap();
+        let Video::X11(_, sink) = &display.video else {
+            unreachable!();
+        };
+        let sink = sink.clone();
+        let mut sharing = Sharing {
+            host,
+            shared: &shared,
+            display,
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let _stop = Stop(&shared);
+                for fps in [30, 120, 60, 30] {
+                    shared.client_preferred_fps.store(fps, Ordering::SeqCst);
+                    let end = Instant::now() + Duration::from_secs(5);
+                    loop {
+                        assert!(Instant::now() < end, "No picture at {fps} fps");
+                        if let Some(sample) = sink.property::<Option<gst::Sample>>("last-sample") {
+                            let info = VideoInfo::from_caps(sample.caps().unwrap()).unwrap();
+                            assert_eq!((info.width(), info.height()), (1280, 720));
+                            if info.fps() == gst::Fraction::new(fps as i32, 1) {
+                                break;
+                            }
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    assert_eq!(test_layout(), original);
+                    assert_eq!(x11::refresh_rate("DUMMY0").unwrap(), hz);
+                }
+            });
+            let mut number = 0;
+            stream(
+                &mut sharing,
+                &slot,
+                publisher,
+                &mut number,
+                area,
+                &options,
+                &viewer,
+            )
+            .unwrap();
+            assert!(number > 0);
+        });
+    }
+
+    struct Stop<'a>(&'a SharedControl);
+    impl Drop for Stop<'_> {
+        fn drop(&mut self) {
+            self.0.running.store(false, Ordering::SeqCst);
+        }
+    }
+
+    fn test_layout() -> layout::Layout {
+        if wayland() {
+            desktop_layout().unwrap()
+        } else {
+            layout::Layout::x11(&x11::list().unwrap())
+        }
+    }
+
+    fn check_refresh_changes(desktop: &str, refresh: fn(&str) -> Result<f64, Error>) {
         let mut shared = SharedControl::new(0, 5_000_000);
         install(&mut shared, None, &Default::default()).unwrap();
         let host = shared.linux.as_ref().unwrap();
@@ -1783,7 +1900,7 @@ mod tests {
             input: true,
             ..Default::default()
         });
-        let original = desktop_layout().unwrap();
+        let original = test_layout();
         *shared.capture_target.lock() = CaptureTarget::VirtualExtended;
         shared.target_fps.store(120, Ordering::SeqCst);
         shared.client_preferred_fps.store(60, Ordering::SeqCst);
@@ -1798,12 +1915,6 @@ mod tests {
             .lock()
             .transport_resumed(Instant::now(), false);
         std::thread::scope(|scope| {
-            struct Stop<'a>(&'a SharedControl);
-            impl Drop for Stop<'_> {
-                fn drop(&mut self) {
-                    self.0.running.store(false, Ordering::SeqCst);
-                }
-            }
             let _stop = Stop(&shared);
             let running = scope.spawn(|| {
                 let mut number = 0;
@@ -1818,16 +1929,12 @@ mod tests {
             assert_eq!(host.notice.load(Ordering::Relaxed), 0);
             shared.disconnect_ipad();
             std::thread::sleep(Duration::from_millis(350));
-            assert_eq!(
-                desktop_layout().unwrap(),
-                original,
-                "no monitor without a viewer"
-            );
+            assert_eq!(test_layout(), original, "no monitor without a viewer");
             assert_eq!(*shared.display_monitor.lock(), None);
             super::super::tests::connect_ipad_at(&shared, 488, size, 120);
             let desired = (u32::from(size.0), u32::from(size.1));
             let wait = |hz| {
-                let end = Instant::now() + Duration::from_secs(70);
+                let end = Instant::now() + Duration::from_secs(if wayland() { 70 } else { 10 });
                 let mut seen = None;
                 loop {
                     assert!(
@@ -1840,10 +1947,10 @@ mod tests {
                     let name = shared.vdd_output.lock().clone();
                     let geometry = *shared.capture_geometry.lock();
                     if let (Some(name), Some(area)) = (name, geometry) {
-                        let active = gnome::refresh_rate(&name).ok().map(|r| r.round() as u32);
+                        let active = refresh(&name).ok().map(|r| r.round() as u32);
                         let mode = (area.width, area.height, active);
                         if seen != Some(mode) {
-                            eprintln!("GNOME requested {hz} Hz, active {name} {mode:?}");
+                            eprintln!("{desktop} requested {hz} Hz, active {name} {mode:?}");
                             seen = Some(mode);
                         }
                         if (area.width, area.height) == desired
@@ -1857,7 +1964,7 @@ mod tests {
                     }
                     assert!(
                         Instant::now() < end,
-                        "GNOME never reached {desired:?} at {hz} Hz, last {seen:?}"
+                        "{desktop} never reached {desired:?} at {hz} Hz, last {seen:?}"
                     );
                     std::thread::sleep(Duration::from_millis(100));
                 }
@@ -2056,7 +2163,7 @@ mod tests {
 
     fn wait_for_original(original: &layout::Layout) {
         let until = Instant::now() + Duration::from_secs(4);
-        while !desktop_layout().unwrap().matches(original) {
+        while !test_layout().matches(original) {
             assert!(Instant::now() < until, "The extra monitor was not removed");
             std::thread::sleep(Duration::from_millis(50));
         }

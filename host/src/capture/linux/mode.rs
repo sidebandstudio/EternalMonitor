@@ -1,7 +1,5 @@
-//! The second screen a viewer asked for. On GNOME its refresh rate is the
-//! most pictures a second the viewer may get, never the moment's delivery:
-//! Mutter keeps the rate its virtual monitor was made at, so a connection
-//! that slows down for a while must not leave it at 60 Hz for good.
+//! A virtual output on Mutter or a spare X11 connector follows the viewer's
+//! requested rate. A temporary slowdown must not leave it capped at 60 Hz.
 
 use super::Size;
 use std::time::Instant;
@@ -9,8 +7,8 @@ use std::time::Instant;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Mode {
     pub size: Size,
-    /// Only Mutter takes its rate from the stream. KWin and X11 choose the
-    /// rate for a size themselves: theirs is None and never changes alone.
+    /// None for a desktop that chooses the timing or a logical monitor
+    /// without its own connector.
     pub hz: Option<u32>,
 }
 
@@ -96,7 +94,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_new_rate_at_the_same_size_is_a_change_on_gnome() {
+    fn a_new_rate_at_the_same_size_changes_a_managed_mode() {
         let live = (2360, 1640);
         let at_60 = mode("2360x1640", Some(60));
         let at_120 = mode("2360x1640", Some(120));
@@ -105,7 +103,7 @@ mod tests {
         assert!(!needs_change(at_120, at_120, live, false));
         // A retry is for a refused size only, never for a rate.
         assert!(!needs_change(at_120, at_120, live, true));
-        // KWin and X11 have no rate of their own to change.
+        // An output with no controllable refresh rate keeps its size.
         let kwin = mode("2360x1640", None);
         assert!(!needs_change(kwin, kwin, live, false));
     }

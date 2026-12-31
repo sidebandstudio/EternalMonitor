@@ -22,7 +22,7 @@ pub(super) fn outputs() -> Vec<crate::capture::OutputInfo> {
     })
 }
 
-fn list() -> Result<Vec<crate::capture::OutputInfo>, Error> {
+pub(super) fn list() -> Result<Vec<crate::capture::OutputInfo>, Error> {
     let (c, index) = x11rb::connect(None)?;
     let root = c.setup().roots[index].root;
     randr::query_version(&c, 1, 5)?.reply()?;
@@ -267,7 +267,10 @@ impl Display {
             before: change.plan.clone(),
             plan,
         };
-        let replacement = if rect.width != self.rect.width || rect.height != self.rect.height {
+        let replacement = if rect.width != self.rect.width
+            || rect.height != self.rect.height
+            || fps != connector.requested_hz
+        {
             Some(Connector::enable(
                 (connector.id, connector.name.clone()),
                 size,
@@ -331,7 +334,7 @@ impl Display {
         Ok(())
     }
 
-    pub fn source(&self, fps: u32) -> String {
+    pub fn source(&self) -> String {
         let CaptureGeometry {
             left,
             top,
@@ -340,21 +343,22 @@ impl Display {
         } = self.rect;
         let right = left as u32 + width - 1;
         let bottom = top as u32 + height - 1;
-        format!("ximagesrc name=desktop show-pointer=true use-damage=false startx={left} starty={top} endx={right} endy={bottom} ! video/x-raw,framerate={fps}/1")
+        format!("ximagesrc name=desktop show-pointer=true use-damage=false startx={left} starty={top} endx={right} endy={bottom}")
     }
 
     fn restore(&self) -> Result<(), Error> {
         let (w, h, mm_w, mm_h) = self.before;
-        if self.canvas == (w, h) {
+        // A desktop can have unused framebuffer space. The connector or
+        // logical monitor still belongs to us even if it fit without a resize.
+        let Some(change) = &self.change else {
             return Ok(());
-        }
+        };
         let c = &self.connection;
         if let Some(connector) = &self.connector {
             self.check_output()?;
             connector.check(c)?;
             let now = c.get_geometry(self.root)?.reply()?;
             let off = ["--output", &connector.name, "--off"];
-            let change = self.change.as_ref().ok_or("Missing saved layout")?;
             if (now.width, now.height) == self.canvas && change.plan.matches(&Layout::x11(&list()?))
             {
                 change.apply(&off, (w, h), true)?;
@@ -365,16 +369,14 @@ impl Display {
             }
             return connector.discard();
         }
-        let unchanged = self.change.as_ref().is_some_and(|change| {
-            change.shifts()
-                && list().is_ok_and(|live| {
-                    let mut plan = change.plan.clone();
-                    if self.owned.is_none() {
-                        plan.0.pop();
-                    }
-                    plan.matches(&Layout::x11(&live))
-                })
-        });
+        let unchanged = change.shifts()
+            && list().is_ok_and(|live| {
+                let mut plan = change.plan.clone();
+                if self.owned.is_none() {
+                    plan.0.pop();
+                }
+                plan.matches(&Layout::x11(&live))
+            });
         if let Some(monitor) = &self.owned {
             self.check_output()?;
             randr::delete_monitor(c, self.root, monitor.name)?.check()?;
@@ -382,9 +384,7 @@ impl Display {
         let now = c.get_geometry(self.root)?.reply()?;
         if (now.width, now.height) == self.canvas {
             if unchanged {
-                if let Some(change) = &self.change {
-                    return change.apply(&[], (w, h), true);
-                }
+                return change.apply(&[], (w, h), true);
             }
             let remaining = randr::get_monitors(c, self.root, false)?.reply()?.monitors;
             if remaining.iter().all(|m| {
@@ -509,6 +509,7 @@ struct Connector {
     name: String,
     modeline: String,
     mode: u32,
+    requested_hz: u32,
 }
 impl Connector {
     fn check(&self, c: &RustConnection) -> Result<(), Error> {
@@ -594,8 +595,34 @@ impl Connector {
             name,
             modeline,
             mode,
+            requested_hz: fps,
         })
     }
+}
+
+/// Read the timing of the active RandR mode, independently of the frame
+/// rate negotiated with ximagesrc. The test driver uses progressive CVT.
+#[cfg(test)]
+pub(super) fn refresh_rate(name: &str) -> Result<f64, Error> {
+    let (c, index) = x11rb::connect(None)?;
+    let root = c.setup().roots[index].root;
+    let resources = randr::get_screen_resources_current(&c, root)?.reply()?;
+    for id in resources.outputs {
+        let out = randr::get_output_info(&c, id, resources.config_timestamp)?.reply()?;
+        if out.name != name.as_bytes() || out.crtc == 0 {
+            continue;
+        }
+        let crtc = randr::get_crtc_info(&c, out.crtc, resources.config_timestamp)?.reply()?;
+        let timing = resources
+            .modes
+            .iter()
+            .find(|m| m.id == crtc.mode)
+            .ok_or("Missing active X11 timing")?;
+        return Ok(f64::from(timing.dot_clock)
+            / f64::from(timing.htotal)
+            / f64::from(timing.vtotal));
+    }
+    Err("Missing active X11 output".into())
 }
 
 #[cfg(test)]
@@ -800,6 +827,29 @@ mod tests {
         assert!(!input.tick_needed());
         drop(display);
         assert!(Layout::x11(&list().unwrap()).matches(&original));
+    }
+
+    #[test]
+    #[ignore = "requires the isolated Xorg driver started by test-linux-mirror.sh --extended"]
+    fn xorg_removes_the_second_screen_even_when_the_canvas_already_fits() {
+        assert_eq!(std::env::var("ETERNAL_TEST_DESKTOP").as_deref(), Ok("xorg"));
+        let before = Layout::x11(&list().unwrap());
+        assert_eq!(before.0.len(), 1);
+        assert_eq!(before.bounds(), (1280, 720));
+        xrandr(&["--fb", "2560x720"]).unwrap();
+        let size = "1280x720".parse().unwrap();
+        let display = Display::open(Some(size), None, 60, true, Some(Side::Right)).unwrap();
+        assert_eq!(display.canvas(), (2560, 720));
+        assert_eq!(list().unwrap().len(), 2);
+        drop(display);
+        assert!(Layout::x11(&list().unwrap()).matches(&before));
+        let (c, index) = x11rb::connect(None).unwrap();
+        let screen = &c.setup().roots[index];
+        assert_eq!(
+            (screen.width_in_pixels, screen.height_in_pixels),
+            (2560, 720)
+        );
+        xrandr(&["--fb", "1280x720"]).unwrap();
     }
 
     #[test]
