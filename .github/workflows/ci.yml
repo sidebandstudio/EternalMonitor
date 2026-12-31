@@ -693,16 +693,18 @@ jobs:
               EternalMonitorUITests/ControlPanelTests
               EternalMonitorUITests/CameraScreenTests/testATapStartsTheCameraAndStopEndsIt
               EternalMonitorUITests/CameraScreenTests/testTheAnswersStayInViewUnderTheLargestText
+          # The connection help tests launch the app for each error. Run them
+          # here to leave time for the keyboard and rotation tests below.
           - part: closed, tour and settings
             tests: >-
               EternalMonitorUITests/TourTests
               EternalMonitorUITests/SettingsTests/testAdvancedIsFoldedAndHoldsTheRest
               EternalMonitorUITests/SettingsTests/testSettingsOverThePicture
+              EternalMonitorUITests/ConnectScreenTests/testEachProblemHasItsOneAction
+              EternalMonitorUITests/ConnectScreenTests/testHelpShowsTheReportBeforeItGoes
           - part: closed, connecting and buttons
             tests: >-
               EternalMonitorUITests/ConnectScreenTests/testThePCsAreTheButtons
-              EternalMonitorUITests/ConnectScreenTests/testEachProblemHasItsOneAction
-              EternalMonitorUITests/ConnectScreenTests/testHelpShowsTheReportBeforeItGoes
               EternalMonitorUITests/PairingLandscapeTests
               EternalMonitorUITests/DeckScreenTests
     env:
