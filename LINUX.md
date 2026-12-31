@@ -123,9 +123,10 @@ problems from a connection or permission problem.
   (9876 by default), your LAN firewall rules and guest Wi-Fi isolation.
   Keep access limited to your trusted network. No internet port forwarding
   is needed. If the pairing window reports a keyring problem, unlock the
-  desktop keyring and reopen the host. **Settings → Help → Check connection** shows
-  the port in use and, under **Firewall on this PC**, the commands below
-  for the device address you enter. The app never changes the firewall.
+  desktop keyring and reopen the host. Open **Settings → Help → Check
+  connection → Firewall on this PC** to see the streaming port. Once the
+  host is listening, enter the device's address to get a copyable UFW
+  rule. The app never changes the firewall.
 - **The computer connects but the picture waits.** Look on the Linux desktop
   for the sharing or input dialog. If sharing was refused, follow the
   instructions in the host and retry. Use the matching iOS build when
@@ -139,21 +140,29 @@ problems from a connection or permission problem.
 
 #### Allow one IP address through UFW
 
-Find the device's address on the iPad or iPhone: **Settings → Wi-Fi**, tap
-the info button next to the network, and read **IP Address**. The example
-uses `192.168.48.2` and the default port. Replace both with your own values.
-Check that EternalMonitor is listening on the port shown in **Check connection**.
-If another program is using that port, resolve the conflict first.
-Check whether UFW is active first. If it reports `inactive`, UFW isn't what
-blocks the stream.
+On the Linux computer, check whether UFW is active.
 
 ```sh
 sudo ufw status
+```
+
+If the status is `inactive`, skip the rule and continue with the network
+checks above. If another program owns the streaming port, resolve that
+conflict before changing any firewall rules.
+
+On the iPad or iPhone, open **Settings → Wi-Fi**, tap the info button next
+to the network and read **IP Address**. If UFW is active and you want to
+allow this address, replace `192.168.48.2` with that address and `9876` with
+the port shown in **Check connection**.
+
+```sh
 sudo ufw allow in proto udp from 192.168.48.2 to any port 9876
 ```
 
 This rule matches traffic from that source address. Other rules still apply.
-If you added this rule, use the same address and port to remove it later.
+To remove a rule you added, enter the address you used then and check
+**Original UDP port** in the same panel. You can still copy the removal
+command after Wi-Fi connects. This command removes the example rule.
 
 ```sh
 sudo ufw delete allow in proto udp from 192.168.48.2 to any port 9876
@@ -162,8 +171,8 @@ sudo ufw delete allow in proto udp from 192.168.48.2 to any port 9876
 DHCP can assign the address to another device. Reserve it in your router,
 or replace the rule when it changes. With another firewall, such as
 firewalld or nftables, allow inbound UDP on the streaming port from the
-device's address only. Discovery is separate: it uses multicast UDP 5353,
-and you can enter the computer's address on the device instead.
+device's address only. Discovery uses multicast UDP 5353. You can also
+enter the computer's address on the device.
 
 ## Displays and input
 
