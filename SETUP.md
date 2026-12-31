@@ -7,10 +7,10 @@ monitor. Touch, Apple Pencil and a keyboard on the iPad control the PC.
 Setup takes about 10 minutes. You install one app on the PC and one on the
 iPad. Then you connect them over Wi-Fi or with a USB cable.
 
-Already have EternalMonitor on your iPad or iPhone? Choose your language
-at the top and tap **Get it on my computer** to share the download link.
-If you started a search, tap the back arrow to return to setup. Once
-EternalMonitor is open on both devices, tap **Find my computer**.
+Started on your iPad or iPhone? If you see the handwritten greeting, tap
+**Get started**. Choose **Get it on my computer** to copy or share the
+download link. If you started a search, tap the back arrow to return to
+setup. Once EternalMonitor is open on both devices, tap **Find my computer**.
 
 ## What you need
 
@@ -48,10 +48,9 @@ These versions work together even when their version numbers differ.
    **Install**. This is the driver that lets the iPad be a second screen.
 7. When Setup is done, it closes and EternalMonitor opens by itself.
 
-The EternalMonitor window opens with a QR code and three ways to connect your
-iPad. There is nothing to set up first. **Language** and everything else are in
-**Settings**, at the top right. The first choices there are the ones most people
-want. Everything with a number is under **Advanced**, further down.
+On first launch, the QR code opens the iPad app download. Already installed
+it? Click **I have it already** to see the pairing code. You can choose your
+language at the top of the window or change it later in **Settings**.
 
 Keep EternalMonitor running while you use the iPad. You can close the window
 and keep your iPad connected.
@@ -99,7 +98,8 @@ on your iPad. Tap **Accept**, then **Install**.
 
 1. Make sure the PC and iPad are on the same network, and EternalMonitor is
    open on the PC.
-2. Open EternalMonitor on the iPad and tap **Find my computer**. When iPadOS asks
+2. Open EternalMonitor on the iPad. If you see **Get started**, tap it.
+   Tap **Find my computer**. When iPadOS asks
    whether EternalMonitor can **find and connect to devices on your local
    network**, tap **Allow**. Without this, the iPad cannot see your PC.
    You can change the language on the welcome screen or later in **Settings**.

@@ -27,7 +27,7 @@ struct GetAppScreen: View {
     /// Short, to type.
     static let site = "eternalmonitor.dev"
     /// What is sent opens on the downloads themselves.
-    static let link = URL(string: "https://\(site)/download")!
+    static let link = URL(string: "https://\(site)/download.html")!
 
     var body: some View {
         ConnectPage(glows: true) {
@@ -761,7 +761,7 @@ struct TroubleScreen: View {
             if let waiting = trouble.waiting { ConnectProgress(text: waiting.text).padding(.top, 22) }
             ConnectButtons {
                 if trouble.download {
-                    ShareLink(item: URL(string: "https://\(GetAppScreen.site)")!) {
+                    ShareLink(item: GetAppScreen.link) {
                         Label(L("Share the download link"), systemImage: "square.and.arrow.up")
                     }
                     .buttonStyle(ConnectButtonStyle(kind: .primary))
