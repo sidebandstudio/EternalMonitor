@@ -617,17 +617,8 @@ mod tests {
         assert_eq!(std::env::var("ETERNAL_TEST_AUDIO").as_deref(), Ok("null"));
         let mut output = Capture::open(&route::default_sink().unwrap()).unwrap();
         assert!(output.name.ends_with(".monitor"));
-        let signal =
-            gst::parse::launch("audiotestsrc is-live=true ! audioconvert ! pulsesink").unwrap();
-        signal.set_state(gst::State::Playing).unwrap();
-        let heard = (0..150).any(|_| {
-            output
-                .read()
-                .unwrap()
-                .is_some_and(|b| b.samples.iter().any(|v| v.abs() > 0.02))
-        });
-        signal.set_state(gst::State::Null).unwrap();
-        assert!(heard);
+        let _tone = route::tests::Tone::play();
+        assert!(route::tests::hears(&mut output));
     }
 
     #[test]

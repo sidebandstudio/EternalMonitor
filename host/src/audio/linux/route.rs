@@ -324,8 +324,13 @@ pub(super) mod tests {
     impl Tone {
         pub fn play() -> Self {
             gst::init().unwrap();
-            let tone =
-                gst::parse::launch("audiotestsrc is-live=true ! audioconvert ! pulsesink").unwrap();
+            // Use the system clock. A new Pulse stream can wait for more
+            // samples before its clock starts, leaving the live source
+            // waiting on that same clock after its first block.
+            let tone = gst::parse::launch(
+                "audiotestsrc is-live=true ! audioconvert ! pulsesink provide-clock=false",
+            )
+            .unwrap();
             tone.set_state(gst::State::Playing).unwrap();
             Self(tone)
         }
@@ -538,6 +543,8 @@ pub(super) mod tests {
         assert!(hears(&mut device), "a program that played follows");
         assert!(quiet(&mut speaker), "the PC is silent");
         drop(tone);
+        // Drain the first player's buffered tone before testing the next.
+        assert!(quiet(&mut device), "the first program stopped");
         let tone = Tone::play();
         assert!(hears(&mut device), "a new program plays on the device");
         assert!(quiet(&mut speaker));
