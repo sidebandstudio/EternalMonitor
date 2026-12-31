@@ -301,16 +301,24 @@ Switch **Control PC** in the iPad's **Settings**.
 | Drag | Move or drag |
 | Two fingers | Scroll |
 | Touch and hold | Right-click |
-| Three-finger tap | Open the controls |
+| Three-finger tap | Open the controls unless you're using Touchscreen mode |
 
-In 0.4 or later, you can also tap or pull down the small bar at the top of the picture. Slide it sideways if it covers something.
+## Open the controls or hide the bar
+
+In 0.4 or later, tap or pull down the small bar at the top of the picture. Slide it sideways if it covers something.
+
+To hide it, open **Settings** in EternalMonitor on your iPad or iPhone and turn on **Hide the bar over the picture**. The first time, tap **OK** on the hint. With VoiceOver or Switch Control, the bar stays visible.
+
+**If the bar is hidden**, hold one finger where it was to show the controls. If you use a keyboard to control your computer, press **Control + Option + Command + ↓**.
+
+To bring the bar back, open **Settings** and turn off **Hide the bar over the picture**.
 
 ## Fingers as a mouse or a touchscreen
 
 On Windows with 0.4 or later, open **iPad settings** on the PC and pick under **Fingers work as**:
 
 - **Mouse** uses the gestures above.
-- **Touchscreen** sends up to ten fingers to Windows, so apps scroll, pinch and rotate. Only the top bar opens the controls.
+- **Touchscreen** sends up to ten fingers to Windows, including three-finger taps. Use the bar or the keyboard shortcut above to open the controls.
 
    ![Mouse and Touchscreen, next to Fingers work as in the PC window: click Touchscreen.](https://eternalmonitor.dev/docs/pictures/touch-and-keyboard-touchscreen.webp)
 
@@ -460,7 +468,8 @@ The camera stays off until you tap **Front** or **Back**. While it runs, your de
 
 ## Good to know
 
-- No microphone audio is sent. Pick your microphone in your call app as usual.
+- The camera sends video only. Pick your microphone in your call app as usual.
+- Some experimental Windows builds let you [share your microphone separately](https://eternalmonitor.dev/privacy.html#microphone). If you're sharing it, audio continues after you stop the camera. Tap **Microphone on · Stop** on your iPad or iPhone to stop the audio too.
 - Video streams up to 1080p, dropping to 720p if your device gets warm or Wi-Fi is weak. A cable gives a steadier picture and charges your device.
 - If **EternalMonitor** isn't in your camera list, connect your device first, then close Zoom, Teams, Discord, or OBS completely and reopen it.
 - Video stays encrypted between your device and PC and never reaches our servers. EternalMonitor is free forever, with no account or ads.
@@ -492,7 +501,7 @@ The Deck turns your iPad or iPhone into on-screen buttons for sound, music, shor
 
 **Over your screen**
 
-1. On your iPad or iPhone, tap the small bar at the top of the picture, or tap with three fingers.
+1. On your iPad or iPhone, tap the small bar at the top of the picture. If you [hid the bar](https://eternalmonitor.dev/docs/touch-and-keyboard/#open-the-controls-or-hide-the-bar), hold one finger where it was. A three-finger tap also works outside Touchscreen mode.
 2. Switch from **Screen** to **Deck**.
 3. Tap **Full screen** to show only the buttons.
 
@@ -835,29 +844,34 @@ When it works, taps click your PC and harder strokes draw thicker lines.
 
 ## The second screen doesn't appear
 
-1. Second screen is built for Windows 11 and works only on some Windows 10 PCs.
-2. If Windows' display driver stopped responding, restart your PC.
-3. If files are missing or blocked, click **Download installer**, run `EternalMonitor-Setup.exe`, then click **Fix it** in 0.4 or later, or **Try again** in 0.3.9.
-4. If blurry, open Windows **Settings**, **System**, **Display**, pick your iPad, and raise **Display resolution**.
-5. If an extra monitor stays after disconnecting, right-click the icon by the clock, click **Quit**, and reopen EternalMonitor.
+Second screen is built for Windows 11 and works only on some Windows 10 PCs.
+
+1. Try **Mirror** on the same cable or Wi-Fi connection. Move a window on the PC and check whether it moves on the iPad.
+2. Switch back to **Second screen** and check the PC window. In 0.4 or later, click **What happened** under [The second screen didn't start](https://eternalmonitor.dev/docs/messages/#the-second-screen-didnt-start). In 0.3.9, follow the instructions under [The second screen couldn't start](https://eternalmonitor.dev/docs/messages/#the-second-screen-couldnt-start-so-your-main-screen-is-mirrored).
+3. If it still fails, [send a report](#something-else) with the exact message and what you saw on the iPad in both modes. Include the app version on each device, the time it happened and your time zone.
 
 When it works, you can drag a window onto your iPad.
+
+- If the picture is blurry, open Windows **Settings**, **System**, **Display**, pick your iPad, and raise **Display resolution**.
+- If an extra monitor stays after disconnecting, right-click the icon by the clock, click **Quit**, and reopen EternalMonitor.
 
 ## Something else
 
 Use **Send feedback** on your PC, [Sideband Discord](https://discord.gg/Xc7NykBZ6z), `hello@sideband.studio`, or a [GitHub issue](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose).
 
-Include what you tried, your iPad model, Wi-Fi or USB, and logs:
+Include what you tried, your iPad model and whether you used Wi-Fi or USB. Never post pairing codes, QR codes, support IDs or full logs in public.
 
 **In 0.4 and later**
 
-On your PC, open **Settings**, **Advanced**, **Performance**, **Copy logs**. On your iPad, open **Settings**, **Diagnostics**, then **Export diagnostics** or **Copy diagnostics**.
+On your PC, open **Settings**, **Advanced**, **Performance**, **Copy logs**. On your iPad, open **Settings**, **Diagnostics**, then **Export diagnostics** or **Copy diagnostics**. If you don't see **Diagnostics**, open **Advanced** first.
 
 **In 0.3.9**
 
 On your PC, open **Performance**, **Copy logs**. On your iPad, open **Settings**, **Support**, **Diagnostics**, then **Export diagnostics** or **Copy diagnostics**.
 
-Otherwise copy **Support ID** from that screen. Never share pairing or QR codes.
+If your iPad has shared diagnostics, tap **Copy Support ID** on that screen and email the ID to `hello@sideband.studio`. It helps us find your iPad report. If Windows shows an error, include the exact message too.
+
+Review logs before emailing them. They can include computer names and network addresses.
 
 ---
 
@@ -946,6 +960,8 @@ Your iPad couldn't become a second screen, so it mirrors your main screen instea
 - **Windows' display driver stopped responding. Restart the PC to use the second screen.** Restart Windows.
 - **The second screen isn't installed…** or **Part of the EternalMonitor install is missing or blocked…** Click **Download installer**, run `EternalMonitor-Setup.exe`, then click **Fix it**.
 - **Windows didn't add the second screen in time…** Click **Fix it**. If it keeps happening, run `EternalMonitor-Setup.exe` again.
+- **Windows added the second screen but kept your desktop off it…** Click **Fix it**. While the screen starts, press **Windows key + P** and choose **Extend**. You have 30 seconds. Windows remembers your choice.
+- **Windows added the second screen, but EternalMonitor couldn't get a picture from it…** Click **Fix it**. If it happens again, save your work and restart the PC.
 
 If the line ends with **EternalMonitor also tries again by itself later.**, EternalMonitor waits before retrying, from an hour up to a week, or until a driver, Windows, or EternalMonitor update. Click **Fix it** to try now.
 

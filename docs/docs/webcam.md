@@ -34,7 +34,8 @@ The camera stays off until you tap **Front** or **Back**. While it runs, your de
 
 ## Good to know
 
-- No microphone audio is sent. Pick your microphone in your call app as usual.
+- The camera sends video only. Pick your microphone in your call app as usual.
+- Some experimental Windows builds let you [share your microphone separately](https://eternalmonitor.dev/privacy.html#microphone). If you're sharing it, audio continues after you stop the camera. Tap **Microphone on · Stop** on your iPad or iPhone to stop the audio too.
 - Video streams up to 1080p, dropping to 720p if your device gets warm or Wi-Fi is weak. A cable gives a steadier picture and charges your device.
 - If **EternalMonitor** isn't in your camera list, connect your device first, then close Zoom, Teams, Discord, or OBS completely and reopen it.
 - Video stays encrypted between your device and PC and never reaches our servers. EternalMonitor is free forever, with no account or ads.
