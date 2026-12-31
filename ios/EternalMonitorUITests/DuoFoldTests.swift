@@ -142,10 +142,7 @@ final class DuoFoldTests: UITestCase {
             for id in ["welcome.language", "welcome.getApp", "welcome.find"] {
                 XCTAssertTrue(app.buttons[id].isHittable, "\(id) at \(degrees)")
             }
-            let shot = XCTAttachment(screenshot: app.screenshot())
-            shot.name = "welcome-\(screen.rawValue)"
-            shot.lifetime = .keepAlways
-            add(shot)
+            capture("welcome", on: screen, app: app)
         }
     }
 
