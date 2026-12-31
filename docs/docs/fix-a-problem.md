@@ -64,6 +64,10 @@ When it works, your PC appears with no code. It shows **Connected by cable** in 
 
 ## The picture is black or frozen
 
+**On a Mac**, [check Screen Recording and try H.264](mac.md#if-the-picture-is-black-or-freezes).
+
+**On Windows**
+
 1. Check your PC screen first. Windows pauses the picture for:
    - Lock screens or prompts. Unlock or answer them.
    - Full-screen apps or display changes. Wait a moment.
@@ -74,7 +78,7 @@ When it works, your PC appears with no code. It shows **Connected by cable** in 
 
 **In 0.4 and later**
 
-On your PC, click **Fix it** if it says **The picture keeps freezing**. Otherwise open **Settings**, **Advanced**, and set **Video format** to **Automatic**.
+On your PC, click **Fix it** if it says **The picture keeps freezing**. Otherwise open **Settings**, click **Advanced** and set **Video format** to **Automatic (H.264)**. For an ultrawide or tall display, see [Video format](picture-and-sound.md#video-format-hevc).
 
 **In 0.3.9**
 

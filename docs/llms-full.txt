@@ -388,15 +388,20 @@ On an iPad with ProMotion, open the app's **Settings** on the iPad and set **Fra
 
 ## Video format (HEVC)
 
-EternalMonitor uses H.264 by default and also supports HEVC. If the picture goes black with HEVC, open **Settings** on the PC and click **Advanced**:
-
 **In 0.4 and later**
 
-Set **Video format** to **Automatic**.
+On your computer, open EternalMonitor, click **Settings**, then **Advanced**, and find **Video format** under **Video**.
+
+- **Windows** starts on **Automatic (H.264)**. Try **HEVC** for a sharper picture on a supported iPad or iPhone. If the picture goes black or stutters, switch back to **Automatic (H.264)**.
+- **Mac** starts on **Automatic (HEVC)**. If the picture goes black or stutters, choose **H.264**.
+
+On Windows, a screen wider or taller than 4096 pixels can use HEVC even on Automatic. If the graphics card can't handle the size, the processor can take over. If motion slows down, try a lower display resolution or mirror a smaller screen.
+
+The browser viewer uses H.264 whichever option you choose.
 
 **In 0.3.9**
 
-Turn off **Sharper video format (HEVC)**.
+If the picture goes black with HEVC, open **Settings** on your PC, click **Advanced** and turn off **Sharper video format (HEVC)**.
 
 ## Fit or fill
 
@@ -646,6 +651,10 @@ The [webcam](https://eternalmonitor.dev/docs/webcam/), **Touchscreen**, **Drawin
 
 To update, follow the [Mac update steps](https://eternalmonitor.dev/docs/update/#on-a-mac).
 
+## If the picture is black or freezes
+
+Check [Screen Recording](#allow-the-three-permissions) first. If your iPad or iPhone connects but the picture stays black or freezes, open EternalMonitor on your Mac. Click **Settings**, then **Advanced**. Under **Video format**, choose **H.264**. To go back, choose **Automatic (HEVC)**.
+
 ---
 
 # Let your AI agent look after it
@@ -762,6 +771,10 @@ When it works, your PC appears with no code. It shows **Connected by cable** in 
 
 ## The picture is black or frozen
 
+**On a Mac**, [check Screen Recording and try H.264](https://eternalmonitor.dev/docs/mac/#if-the-picture-is-black-or-freezes).
+
+**On Windows**
+
 1. Check your PC screen first. Windows pauses the picture for:
    - Lock screens or prompts. Unlock or answer them.
    - Full-screen apps or display changes. Wait a moment.
@@ -772,7 +785,7 @@ When it works, your PC appears with no code. It shows **Connected by cable** in 
 
 **In 0.4 and later**
 
-On your PC, click **Fix it** if it says **The picture keeps freezing**. Otherwise open **Settings**, **Advanced**, and set **Video format** to **Automatic**.
+On your PC, click **Fix it** if it says **The picture keeps freezing**. Otherwise open **Settings**, click **Advanced** and set **Video format** to **Automatic (H.264)**. For an ultrawide or tall display, see [Video format](https://eternalmonitor.dev/docs/picture-and-sound/#video-format-hevc).
 
 **In 0.3.9**
 

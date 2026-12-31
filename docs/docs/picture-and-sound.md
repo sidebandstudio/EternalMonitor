@@ -32,15 +32,20 @@ On an iPad with ProMotion, open the app's **Settings** on the iPad and set **Fra
 
 ## Video format (HEVC)
 
-EternalMonitor uses H.264 by default and also supports HEVC. If the picture goes black with HEVC, open **Settings** on the PC and click **Advanced**:
-
 **In 0.4 and later**
 
-Set **Video format** to **Automatic**.
+On your computer, open EternalMonitor, click **Settings**, then **Advanced**, and find **Video format** under **Video**.
+
+- **Windows** starts on **Automatic (H.264)**. Try **HEVC** for a sharper picture on a supported iPad or iPhone. If the picture goes black or stutters, switch back to **Automatic (H.264)**.
+- **Mac** starts on **Automatic (HEVC)**. If the picture goes black or stutters, choose **H.264**.
+
+On Windows, a screen wider or taller than 4096 pixels can use HEVC even on Automatic. If the graphics card can't handle the size, the processor can take over. If motion slows down, try a lower display resolution or mirror a smaller screen.
+
+The browser viewer uses H.264 whichever option you choose.
 
 **In 0.3.9**
 
-Turn off **Sharper video format (HEVC)**.
+If the picture goes black with HEVC, open **Settings** on your PC, click **Advanced** and turn off **Sharper video format (HEVC)**.
 
 ## Fit or fill
 
