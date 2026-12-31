@@ -609,6 +609,53 @@ fn a_slow_disk_holds_up_nobody() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// Pages as the first 0.4 Beta saved them: all of it is shown, and saved again
+/// as it was.
+#[test]
+fn every_button_of_an_earlier_version_keeps_its_place_name_and_picture() {
+    let read = |file: &Path| -> Option<Value> {
+        let text = std::fs::read(file).ok()?;
+        Some(serde_json::from_slice::<Value>(&text).ok()?["pages"].take())
+    };
+    let old = "tests/fixtures/old/0.4.0-beta.235/changed/deck.json";
+    let old = Path::new(env!("CARGO_MANIFEST_DIR")).join(old);
+    let before = read(&old).unwrap();
+    let folder = folder("earlier");
+    let mine = folder.join("deck.json");
+    std::fs::copy(&old, &mine).unwrap();
+    let deck = Arc::new(Deck::sample());
+    deck.open(&folder);
+    until(|| !deck.view().starting);
+
+    let pages = deck.view().pages;
+    let shown: Vec<&ButtonView> = pages.iter().flat_map(|page| &page.buttons).collect();
+    let saved = before.as_array().unwrap().iter();
+    let saved: Vec<&Value> = saved
+        .flat_map(|page| page["buttons"].as_array().unwrap())
+        .collect();
+    assert_eq!((shown.len(), saved.len()), (40, 40));
+    for (shown, saved) in shown.iter().zip(saved) {
+        assert_eq!(json!(shown.id), saved["id"]);
+        assert_eq!(json!(shown.what), saved["do"]);
+        assert_eq!(shown.renamed, saved.get("name").is_some(), "{saved}");
+        if let Some(name) = saved.get("name") {
+            assert_eq!(json!(shown.name.shown()), *name);
+        }
+        if let Some(picture) = saved.get("picture") {
+            assert_eq!(json!(shown.symbol), *picture);
+        }
+    }
+
+    // A name is changed and taken back: all of it is saved again.
+    std::fs::remove_file(&mine).unwrap();
+    let (button, name) = (shown[0].id, Some("Another".to_string()));
+    deck.change(Change::Name { button, name }).unwrap();
+    until(|| read(&mine).is_some_and(|now| now != before));
+    deck.change(Change::Undo).unwrap();
+    until(|| read(&mine).as_ref() == Some(&before));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn a_change_that_cannot_be_saved_says_so() {
     let folder = folder("unsaved");

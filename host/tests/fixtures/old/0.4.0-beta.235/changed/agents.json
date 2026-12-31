@@ -1,0 +1,53 @@
+{
+  "version": "0.4.0",
+  "on": true,
+  "agents": {
+    "claude-code": {
+      "key": "a747c2bcd011d4b50cef4ae0e0eb205d08bb4aa36f4f53f98af14fb11c088d3e",
+      "may_change": true,
+      "seen": false
+    },
+    "cursor": {
+      "key": "e5ef2d0a77db54c027ca4576a3685ca861b5c1ddbcbc5013813f2ac7901b1fe6",
+      "may_change": false,
+      "seen": false
+    }
+  },
+  "changes": [
+    {
+      "id": 1,
+      "at": 1766000000,
+      "agent": "claude-code",
+      "device": 1001,
+      "kind": 2,
+      "before": 1,
+      "after": 2,
+      "undone": false,
+      "overruled": false
+    },
+    {
+      "id": 2,
+      "at": 1766000000,
+      "agent": "claude-code",
+      "device": 1001,
+      "setting": 1,
+      "before": [
+        1
+      ],
+      "after": [
+        0
+      ],
+      "undone": true,
+      "overruled": false
+    },
+    {
+      "id": 3,
+      "at": 1766000000,
+      "agent": "claude-code",
+      "picture_before": "automatic",
+      "picture": "sharper",
+      "undone": false,
+      "overruled": false
+    }
+  ]
+}

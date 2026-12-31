@@ -26,5 +26,5 @@ enum VersionMismatch: Equatable {
     }
 
     /// Used when the host gave no usable version.
-    static var unknownMessage: String { L("This app and EternalMonitor on your PC are different versions. Update both, then try again.") }
+    static var unknownMessage: String { L("This app and EternalMonitor on your computer are different versions. Update both, then try again.") }
 }

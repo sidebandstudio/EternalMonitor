@@ -2,7 +2,9 @@
 //! which level a stream needs, the frame rate a level can carry, and the
 //! rate-control values. No VideoToolbox calls, so all of it is unit tested.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use crate::control::DEFAULT_TARGET_FPS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Codec {
@@ -180,6 +182,9 @@ pub const MAX_H264_LEVEL_IDC: u8 = 52;
 /// H.264 is only for clients without HEVC decode, so it runs at up to 60.
 pub const MAX_H264_FPS: u32 = 60;
 
+/// The longest side the hardware takes as H.264, whatever the level allows.
+const MAX_H264_SIDE: u32 = 4096;
+
 /// VideoToolbox has no explicit HEVC levels and no tier setting: AutoLevel
 /// picks both when the session is prepared. Its tier follows the luma sample
 /// rate alone. Whatever the level or bitrate, it switches to High tier once
@@ -280,7 +285,8 @@ fn covers_picture(codec: Codec, row: &LevelLimits, width: u32, height: u32, fps:
             let frame_mbs = mb_w * mb_h;
             // A.3.1 (f): each dimension at most sqrt(8 * MaxFS) macroblocks.
             let max_dim = 8 * row.max_picture;
-            frame_mbs <= row.max_picture
+            width.max(height) <= MAX_H264_SIDE
+                && frame_mbs <= row.max_picture
                 && mb_w * mb_w <= max_dim
                 && mb_h * mb_h <= max_dim
                 && frame_mbs * u64::from(fps) <= row.max_rate
@@ -376,10 +382,11 @@ pub struct SessionPlan {
     pub height: u32,
     /// The rate the client asked for.
     pub target_fps: u32,
-    /// What the encoder runs at: `target_fps`, or a whole divisor of it when
-    /// the target needs a level or tier the limits rule out, or is H.264
-    /// above [`MAX_H264_FPS`]. Becomes `ExpectedFrameRate`, and is the rate
-    /// HELLO_ACK and heartbeats advertise.
+    /// What the encoder runs at: `target_fps`, or less when the target needs
+    /// a level or tier the limits rule out, or is H.264 above
+    /// [`MAX_H264_FPS`]: a whole divisor of it, or [`DEFAULT_TARGET_FPS`] before
+    /// one below that. Becomes `ExpectedFrameRate`, and is the rate HELLO_ACK
+    /// and heartbeats advertise.
     pub encode_fps: u32,
     pub tier: Tier,
     /// The lowest legal level at `encode_fps` and `level_bitrate_bps`.
@@ -399,11 +406,8 @@ impl SessionPlan {
         self.encode_fps < self.target_fps
     }
 
-    /// The shortest gap between submitted frames when capped, with a
-    /// tenth of an interval of slack for capture jitter.
-    pub fn min_frame_interval(&self) -> Option<Duration> {
-        self.is_rate_capped()
-            .then(|| Duration::from_secs_f64(0.9 / f64::from(self.encode_fps.max(1))))
+    fn frame_interval(&self) -> Duration {
+        Duration::from_secs(1) / self.encode_fps.max(1)
     }
 
     /// The bitrate a session of this plan may run at.
@@ -411,6 +415,42 @@ impl SessionPlan {
         bitrate_bps
             .max(MIN_BITRATE_BPS)
             .min(self.max_bitrate_bps.max(MIN_BITRATE_BPS))
+    }
+}
+
+/// Which of the pictures that come a rate capped session takes: `encode_fps`
+/// a second, and all of a film's that has no more. On a screen of 100 Hz a
+/// film of 60 pictures comes with gaps of 10 and 20 ms, so a picture after a
+/// long gap doesn't push back the next.
+#[derive(Debug, Default)]
+pub struct Thinning {
+    /// The last picture taken, and when the next is due.
+    taken: Option<(Instant, Instant)>,
+}
+
+impl Thinning {
+    pub fn takes(&self, plan: &SessionPlan, at: Instant) -> bool {
+        let Some((last, due)) = self.taken.filter(|_| plan.is_rate_capped()) else {
+            return true;
+        };
+        let interval = plan.frame_interval();
+        // Every other picture of a screen at twice the rate is even.
+        let due = if plan.target_fps.is_multiple_of(plan.encode_fps) {
+            last + interval
+        } else {
+            due
+        };
+        // A tenth of an interval of slack for capture jitter.
+        at + interval / 10 >= due
+    }
+
+    pub fn took(&mut self, plan: &SessionPlan, at: Instant) {
+        let interval = plan.frame_interval();
+        let due = self
+            .taken
+            .filter(|_| plan.is_rate_capped())
+            .map_or(at + interval, |(_, due)| (due + interval).max(at));
+        self.taken = Some((at, due));
     }
 }
 
@@ -433,12 +473,15 @@ pub fn plan_session(
     let (levels, factor) = table(codec);
     let allowed = || levels.iter().filter(|row| row.level.idc <= max_idc);
     // Divide the rate by the smallest whole factor that fits, so a 120 Hz
-    // source thins to every other frame (60) rather than an uneven 105.
-    for divisor in 1..=target_fps {
-        let fps = target_fps / divisor;
-        if divisor > 1 && fps == target_fps / (divisor - 1) {
-            continue;
-        }
+    // source thins to every other frame (60) rather than an uneven 105. A
+    // screen of 90 or 100 Hz never gets less than it would at 60.
+    let mut rates: Vec<u32> = (1..=target_fps).map(|by| target_fps / by).collect();
+    rates.dedup();
+    if target_fps > DEFAULT_TARGET_FPS {
+        let at = rates.partition_point(|&fps| fps >= DEFAULT_TARGET_FPS);
+        rates.insert(at, DEFAULT_TARGET_FPS);
+    }
+    for fps in rates {
         if fps > limits.max_fps || (codec == Codec::H264 && fps > MAX_H264_FPS) {
             continue;
         }
@@ -484,6 +527,45 @@ pub fn plan_session(
         height,
         max_level: allowed().next_back().map_or("?", |row| row.level.name),
     })
+}
+
+/// The size to capture a screen of `pixels` in: its own if a session takes
+/// it. Many Macs have a larger one (a 5K or 6K screen, a MacBook Pro set to
+/// "More Space", a 4K screen that looks like 2560x1440). Theirs is the largest
+/// of the same shape that also carries `target_fps`, or 60 of it.
+pub fn largest_picture(
+    codec: Codec,
+    pixels: (u32, u32),
+    target_fps: u32,
+    hevc: HevcLimit,
+) -> (u32, u32) {
+    let limits = Limits {
+        hevc,
+        ..Limits::default()
+    };
+    let rate = |(width, height)| {
+        plan_session(codec, width, height, target_fps, MIN_BITRATE_BPS, limits)
+            .map(|plan| plan.encode_fps)
+    };
+    if rate(pixels).is_ok() {
+        return pixels;
+    }
+    let (width, height) = (u64::from(pixels.0), u64::from(pixels.1));
+    // 4:2:0 needs even sides.
+    let even = |side: u64, of: u64, whole: u64| ((side * whole + of) / (2 * of) * 2) as u32;
+    let wanted = target_fps.clamp(1, DEFAULT_TARGET_FPS);
+    (1..=width.max(height) / 2)
+        .rev()
+        .map(|half| {
+            let side = 2 * half;
+            if width >= height {
+                (side as u32, even(side, width, height))
+            } else {
+                (even(side, height, width), side as u32)
+            }
+        })
+        .find(|&size| size.0.min(size.1) > 0 && rate(size).is_ok_and(|fps| fps >= wanted))
+        .unwrap_or(pixels)
 }
 
 /// What a live session does when the codec, size, rate or bitrate ceiling
@@ -719,8 +801,6 @@ mod tests {
             (60, Tier::Main, "5.1")
         );
         assert!(full.is_rate_capped());
-        let gap = full.min_frame_interval().unwrap();
-        assert!(gap > Duration::from_millis(14) && gap < Duration::from_millis(16));
         // 90 Hz stays under VideoToolbox's High-tier rate.
         let at_90 = plan(Codec::Hevc, FULL, 90, 15 * MBPS);
         assert_eq!((at_90.encode_fps, at_90.tier), (90, Tier::Main));
@@ -731,7 +811,51 @@ mod tests {
             (120, Tier::Main, "5.1")
         );
         assert!(!outer.is_rate_capped());
-        assert_eq!(outer.min_frame_interval(), None);
+        // An ultrawide screen of 100 Hz just misses it, and gets no less
+        // than at 60.
+        let ultrawide = plan(Codec::Hevc, (3440, 1440), 100, 15 * MBPS);
+        assert_eq!((ultrawide.encode_fps, ultrawide.tier), (60, Tier::Main));
+    }
+
+    /// How many pictures a second a session takes of `shown`, which come at
+    /// the next refresh of a screen of `hz`, and the shortest gap between two.
+    fn taken(codec: Codec, hz: f64, shown: f64) -> (u32, Duration) {
+        let plan = plan(codec, (3440, 1440), hz.round() as u32, 15 * MBPS);
+        let start = Instant::now();
+        let mut thinning = Thinning::default();
+        let (mut count, mut last, mut shortest) = (0, None, Duration::MAX);
+        for picture in 0..(shown * 10.0) as u32 {
+            let refresh = (f64::from(picture) * hz / shown - 1e-6).ceil();
+            // Captured up to a millisecond late.
+            let late = f64::from(picture % 3) * 0.0005;
+            let at = start + Duration::from_secs_f64(refresh / hz + late);
+            if thinning.takes(&plan, at) {
+                thinning.took(&plan, at);
+                count += 1;
+                if let Some(last) = last.replace(at) {
+                    shortest = shortest.min(at - last);
+                }
+            }
+        }
+        ((f64::from(count) / 10.0).round() as u32, shortest)
+    }
+
+    #[test]
+    fn a_film_of_60_keeps_its_pictures_on_a_screen_of_90_or_100() {
+        for codec in [Codec::Hevc, Codec::H264] {
+            for hz in [90.0, 100.0, 120.0] {
+                assert_eq!(taken(codec, hz, 60.0).0, 60, "{codec:?} {hz}");
+                assert_eq!(taken(codec, hz, 30.0).0, 30, "{codec:?} {hz}");
+            }
+        }
+        // A game with more fills the rate, and at 120 it stays even.
+        assert_eq!(taken(Codec::H264, 90.0, 90.0).0, 60);
+        assert_eq!(taken(Codec::H264, 100.0, 100.0).0, 60);
+        for hz in [119.88, 120.0] {
+            let (count, shortest) = taken(Codec::H264, hz, hz);
+            assert_eq!(count, 60, "{hz}");
+            assert!(shortest > Duration::from_millis(15), "{hz}: {shortest:?}");
+        }
     }
 
     #[test]
@@ -804,8 +928,8 @@ mod tests {
         // up, so H.264 runs at 60 there too, at the level 60 needs.
         let outer = plan(Codec::H264, OUTER, 120, 15 * MBPS);
         assert_eq!((outer.encode_fps, outer.level.name), (60, "5.1"));
-        // 90 Hz has no whole divisor between 60 and 90 except 45.
-        assert_eq!(plan(Codec::H264, FULL, 90, 15 * MBPS).encode_fps, 45);
+        // 90 Hz has no whole divisor between 45 and 90.
+        assert_eq!(plan(Codec::H264, FULL, 90, 15 * MBPS).encode_fps, 60);
         assert_eq!(
             plan(Codec::H264, (1920, 1080), 60, 15 * MBPS).encode_fps,
             60
@@ -837,6 +961,51 @@ mod tests {
         );
         assert!(error.to_string().contains("7680x4320"));
         assert!(error.to_string().contains("level 5.1"));
+    }
+
+    #[test]
+    fn a_screen_too_large_for_a_session_is_captured_in_the_largest_that_fits() {
+        let size = |codec, pixels, fps| largest_picture(codec, pixels, fps, HevcLimit::MainTier);
+        for (pixels, hevc, h264) in [
+            // 5K, 6K, and 5K2K.
+            ((5120, 2880), (3812, 2144), (3954, 2224)),
+            ((6016, 3384), (3812, 2144), (3954, 2224)),
+            ((5120, 2160), (4400, 1856), (4096, 1728)),
+            // "More Space" on a MacBook Pro of 14 inches, and of 15 on an Air.
+            ((4128, 2694), (3536, 2308), (3678, 2400)),
+            ((3840, 2486), (3560, 2304), (3682, 2384)),
+            // Upright.
+            ((2880, 5120), (2144, 3812), (2224, 3954)),
+        ] {
+            for (codec, expected) in [(Codec::Hevc, hevc), (Codec::H264, h264)] {
+                for fps in [60, 120] {
+                    let picture = size(codec, pixels, fps);
+                    assert_eq!(picture, expected, "{codec:?} {pixels:?} at {fps}");
+                    assert_eq!((picture.0 % 2, picture.1 % 2), (0, 0));
+                    assert_eq!(plan(codec, picture, fps, 15 * MBPS).encode_fps, 60);
+                    // The same shape, within the rounding to even sides.
+                    let shape = |(w, h): (u32, u32)| f64::from(w) / f64::from(h);
+                    let off = shape(picture) / shape(pixels) - 1.0;
+                    assert!(off.abs() < 0.001, "{picture:?} for {pixels:?}");
+                }
+            }
+        }
+        // Every screen that fits keeps its size, even where 60 don't.
+        for pixels in [
+            (3840, 2160),
+            (3600, 2338),
+            (3456, 2234),
+            (3440, 1440),
+            (2670, 1878),
+        ] {
+            for fps in [30, 60, 120] {
+                assert_eq!(size(Codec::Hevc, pixels, fps), pixels);
+                assert_eq!(size(Codec::H264, pixels, fps), pixels);
+            }
+        }
+        // The hardware takes no H.264 wider than 4096.
+        assert_eq!(size(Codec::Hevc, (5120, 1440), 60), (5120, 1440));
+        assert_eq!(size(Codec::H264, (5120, 1440), 60), (4096, 1152));
     }
 
     #[test]

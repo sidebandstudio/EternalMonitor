@@ -19,10 +19,14 @@ final class CameraModel: ObservableObject {
         case off(Why)
 
         /// From the yes on, also before there is a picture.
-        var isFilming: Bool {
+        var isFilming: Bool { filming != nil }
+
+        /// What films, and why it is less sharp.
+        var filming: (side: CameraSide, limit: CameraQuality.Limit?)? {
             switch self {
-            case .starting, .on: true
-            default: false
+            case .starting(let side): (side, nil)
+            case .on(let side, let limit): (side, limit)
+            default: nil
             }
         }
     }
@@ -66,7 +70,14 @@ final class CameraModel: ObservableObject {
     /// camera.
     var hiddenBy: CameraWanted.Other? { phase.isFilming ? other.flatMap { $0.isRefused ? $0 : nil } : nil }
     var isOn: Bool { if case .on = phase { true } else { false } }
-    var session: AVCaptureSession? { feed?.source.session }
+    /// Oneself, while the camera is on.
+    var previewLayer: CameraPreviewLayer? { feed?.source.preview }
+    /// How high the bar over the PC's screen is now, as large as its text.
+    @Published var barHeight: CGFloat = 0
+    /// What the bar takes of the bottom of the screen. The deck's keys end
+    /// above it.
+    var barRoom: CGFloat { phase.isFilming && barHeight > 0 ? barHeight + Self.barMargin : 0 }
+    static let barMargin: CGFloat = 12
 
     private let access: Access
     private let makeSource: () -> CameraSource
@@ -75,8 +86,13 @@ final class CameraModel: ObservableObject {
     /// A question that just came takes no tap for this long: it was meant for
     /// what was there before.
     private let settling: Duration
-    /// A camera that shows nothing for this long is turned off.
+    /// A camera that shows nothing for this long is turned off. Sooner than
+    /// the PC does it, which can't say why.
     private let darkness: Duration
+    /// The system may hold the camera back for this long. Then the app is as
+    /// good as gone from the screen, and the camera doesn't come back unasked.
+    private let absence: Duration
+    private let isOnTheScreen: () -> Bool
 
     private var send: CameraFeed.Send?
     private var feed: CameraFeed?
@@ -88,6 +104,7 @@ final class CameraModel: ObservableObject {
     private var epoch: UInt32 = 0
     private var ends: Task<Void, Never>?
     private var staysDark: Task<Void, Never>?
+    private var staysHeld: Task<Void, Never>?
     private var askedAt = ContinuousClock.now
     /// The last wish the person said no to, or stopped. After a new connection
     /// the PC still has it, and nobody is asked twice.
@@ -97,9 +114,12 @@ final class CameraModel: ObservableObject {
     private var answeredOther: CameraState.Other?
 
     init(access: Access = .device, silence: Duration = .seconds(3), settling: Duration = .milliseconds(500),
-         darkness: Duration = .seconds(5), makeSource: @escaping () -> CameraSource = { DeviceCamera() }) {
+         darkness: Duration = .seconds(4), absence: Duration = .seconds(4),
+         isOnTheScreen: @escaping () -> Bool = { UIApplication.shared.applicationState != .background },
+         makeSource: @escaping () -> CameraSource = { DeviceCamera() }) {
         (self.access, self.silence, self.makeSource) = (access, silence, makeSource)
         (self.settling, self.darkness) = (settling, darkness)
+        (self.absence, self.isOnTheScreen) = (absence, isOnTheScreen)
     }
 
     // MARK: The connection
@@ -246,11 +266,24 @@ final class CameraModel: ObservableObject {
             phase = .on(side, limit: limit)
             tell()
         case .ended(let end): turnOff(.ended(end))
+        case .held(let isHeld): held(isHeld)
+        }
+    }
+
+    /// It goes on only where the person sees it, and soon.
+    private func held(_ isHeld: Bool) {
+        staysHeld?.cancel()
+        guard isOnTheScreen() else { return leftTheScreen() }
+        guard isHeld else { return }
+        staysHeld = Task { [weak self, absence] in
+            try? await Task.sleep(for: absence)
+            if !Task.isCancelled { self?.leftTheScreen() }
         }
     }
 
     private func close() {
         staysDark?.cancel()
+        staysHeld?.cancel()
         feed?.stop()
         feed = nil
         other = nil
@@ -263,6 +296,7 @@ final class CameraModel: ObservableObject {
 
     private func turnOff(_ phase: Phase) {
         let wasOn = feed != nil
+        if wasOn { CameraFeed.note("off phase=\(phase)") }
         close()
         guard wish != 0 else { return }
         self.phase = phase
@@ -284,9 +318,15 @@ final class CameraModel: ObservableObject {
 enum StaysAwake {
     static var forPicture = false { didSet { update() } }
     static var forCamera = false { didSet { update() } }
-    static var forDeck = false { didSet { update() } }
+    /// The decks on the screen that want it. While one gives way to the next
+    /// there are two, and the old one leaves last.
+    private static var decks: Set<UUID> = [] { didSet { update() } }
 
-    private static func update() { UIApplication.shared.isIdleTimerDisabled = forPicture || forCamera || forDeck }
+    static func forDeck(_ view: UUID, _ isOn: Bool) {
+        if isOn { decks.insert(view) } else { decks.remove(view) }
+    }
+
+    private static func update() { UIApplication.shared.isIdleTimerDisabled = forPicture || forCamera || !decks.isEmpty }
 }
 
 #if DEBUG
@@ -297,13 +337,18 @@ extension CameraModel {
 
     /// The real camera, or for screenshots a picture made here.
     static func make() -> CameraModel {
-        guard UIPreview.mode.hasPrefix("camera") else { return CameraModel() }
+        guard UIPreview.mode.hasPrefix("camera") || UIPreview.filmsOnTheDeck else { return CameraModel() }
         let access = Access(status: { UIPreview.mode.hasSuffix("refused") ? .denied : .authorized }, request: { true })
-        return CameraModel(access: access, silence: .seconds(3600), settling: .zero) { TestCamera() }
+        return CameraModel(access: access, silence: .seconds(3600), settling: .zero) {
+            let camera = TestCamera()
+            camera.isDark = UIPreview.mode.hasSuffix("dark")
+            return camera
+        }
     }
 
     /// A program wants the camera. "-on" says yes, "-off" stops it again, and
     /// "-other" says yes before another program comes, which stays after a no.
+    /// With "-dark" no picture ever comes.
     func preview() {
         isSwitchedOn = true
         func wants(_ other: UInt8, isRefused: Bool = false) {
@@ -326,7 +371,7 @@ extension CameraModel {
             }
         }
         wants(0)
-        if UIPreview.mode.hasSuffix("on") || UIPreview.mode.hasSuffix("other") { start(.front) }
+        if UIPreview.mode.hasSuffix("on") || UIPreview.mode.hasSuffix("other") || UIPreview.filmsOnTheDeck { start(.front) }
         if UIPreview.mode.hasSuffix("other") { wants(2) }
         if UIPreview.mode.hasSuffix("off") { notNow() }
     }

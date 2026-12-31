@@ -4,13 +4,15 @@ import XCTest
 /// (`EM_UI_PREVIEW=deck|deck-panel`).
 final class DeckScreenTests: UITestCase {
     private func launch(_ preview: String, _ trouble: String? = nil, dimsAfter seconds: Int? = nil,
-                        named name: String? = nil, drawing: Bool = false, largeKeys: Bool = false) -> XCUIApplication {
+                        named name: String? = nil, drawing: Bool = false, largeKeys: Bool = false, films: Bool = false,
+                        _ arguments: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO", "-controlsFound", "YES",
-                               "-deck.largeKeys", largeKeys ? "YES" : "NO"]
+                               "-deck.largeKeys", largeKeys ? "YES" : "NO"] + arguments
         app.launchEnvironment = ["EM_UI_PREVIEW": preview, "EM_UI_PANEL": "deck"]
         app.launchEnvironment["EM_UI_DECK"] = trouble
+        app.launchEnvironment["EM_UI_CAMERA"] = films ? "1" : nil
         app.launchEnvironment["EM_UI_DIM"] = seconds.map(String.init)
         app.launchEnvironment["EM_UI_GIVEN_NAME"] = name
         app.launchEnvironment["EM_UI_PC_DRAWING"] = drawing ? "1" : nil
@@ -114,8 +116,168 @@ final class DeckScreenTests: UITestCase {
         XCTAssertTrue(waitUntil { isSeen(notes) })
     }
 
-    private func waitUntil(_ condition: @escaping () -> Bool) -> Bool {
-        XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)], timeout: 10) == .completed
+    /// The camera's bar has the bottom of the screen to itself, and the page's
+    /// dots and its place for one more button stay above it.
+    func testTheCamerasBarCoversNoButton() {
+        let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        for (name, side, arguments) in [("upright", UIDeviceOrientation.portrait, []), ("sideways", .landscapeLeft, []),
+                                        ("largest-text", .portrait, largest), ("arabic", .landscapeLeft, ["-appLanguage", "ar"])] {
+            rotate(side)
+            let app = launch("deck", "cover", largeKeys: true, films: true, arguments)
+            let stop = app.buttons["camera.stop"], first = app.buttons["deck.1"]
+            XCTAssertTrue(first.waitForExistence(timeout: 15), name)
+            XCTAssertTrue(stop.waitForExistence(timeout: 15), name)
+            assertTurned(app, to: side)
+            let bar = app.descendants(matching: .any)["camera.bar"].firstMatch, dot = app.buttons["deck.page.1"]
+            XCTAssertTrue(waitUntil { dot.isHittable && dot.frame.maxY <= bar.frame.minY + 12 }, "\(name): \(dot.frame) \(bar.frame)")
+            capture("deck-films-\(name)")
+            // Lower ones are a scroll away, under the edge of the page.
+            for key in app.buttons.matching(NSPredicate(format: "identifier MATCHES %@", "deck\\.[0-9]+")).allElementsBoundByIndex
+            where key.isHittable && !app.scrollViews.element(boundBy: 0).frame.isEmpty {
+                let seen = key.frame.intersection(app.scrollViews.element(boundBy: 0).frame)
+                XCTAssertFalse(seen.intersects(bar.frame), "\(name): \(key.identifier) \(seen) \(bar.frame)")
+            }
+            let add = app.buttons["deck.add"].firstMatch
+            XCTAssertTrue(app.swipeUp(toReveal: add), name)
+            XCTAssertTrue(add.isHittable, name)
+            // Changing the buttons, and the end of the camera.
+            app.buttons["deck.change"].tap()
+            XCTAssertTrue(app.buttons["deck.done"].waitForExistence(timeout: 5), name)
+            capture("deck-films-changing-\(name)")
+            app.buttons["deck.done"].tap()
+            let height = dot.frame.minY
+            stop.tap()
+            XCTAssertTrue(waitUntil { dot.frame.minY > height + 40 }, "\(name): the keys take the room back")
+        }
+        rotate(.portrait)
+    }
+
+    private func waitUntil(_ seconds: TimeInterval = 10, _ condition: @escaping () -> Bool) -> Bool {
+        XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)], timeout: seconds) == .completed
+    }
+
+    /// Undo, and why something failed, stand above the camera's bar.
+    func testTheCamerasBarCoversNeitherUndoNorAMessage() {
+        let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        // On iOS 27 an open menu over the camera's picture keeps XCTest waiting a
+        // minute at each step. The iPhone Duo is looked at upright only.
+        let ways: [(String, UIDeviceOrientation, [String])] = [("upright", .portrait, []), ("sideways", .landscapeLeft, []), ("largest-text", .portrait, largest)]
+        for (name, side, arguments) in ways.prefix(EMHingeAvailable() ? 1 : 3) {
+            for answers in [true, false] {
+                rotate(side)
+                let app = launch("deck", answers ? nil : "silent", films: true, arguments)
+                let bar = app.descendants(matching: .any)["camera.bar"].firstMatch, key = app.buttons["deck.edit.2"]
+                XCTAssertTrue(app.buttons["deck.2"].waitForExistence(timeout: 15), name)
+                assertTurned(app, to: side)
+                XCTAssertTrue(bar.waitForExistence(timeout: 5), name)
+                app.buttons["deck.change"].tap()
+                XCTAssertTrue(key.waitForExistence(timeout: 5), name)
+                key.tap()
+                let move = app.buttons["Move back"]
+                XCTAssertTrue(move.waitForExistence(timeout: 5), name)
+                move.tap()
+                if answers {
+                    let undo = app.buttons["deck.undo"]
+                    XCTAssertTrue(undo.waitForExistence(timeout: 5), name)
+                    XCTAssertTrue(waitUntil { undo.isHittable && !undo.frame.intersects(bar.frame) }, "\(name): \(undo.frame) \(bar.frame)")
+                    capture("undo-over-the-camera-\(name)")
+                    undo.tap()
+                    XCTAssertTrue(undo.waitForNonExistence(timeout: 5), "\(name): it was pressed")
+                } else {
+                    // The PC says nothing, so the button comes back, with the reason.
+                    let why = app.staticTexts["deck.why"]
+                    XCTAssertTrue(why.waitForExistence(timeout: 8), name)
+                    XCTAssertFalse(why.frame.intersects(bar.frame), "\(name): \(why.frame) \(bar.frame)")
+                    capture("no-answer-over-the-camera-\(name)")
+                }
+            }
+        }
+        rotate(.portrait)
+    }
+
+    /// Whoever types while the computer goes away keeps what they typed, and
+    /// adds it once it is back.
+    func testWhatIsTypedStaysWhileTheComputerIsAway() {
+        let app = launch("deck", "leaves-and-returns")
+        XCTAssertTrue(app.buttons["deck.5"].waitForExistence(timeout: 15))
+        app.buttons["deck.change"].tap()
+        app.buttons["deck.add"].firstMatch.tap()
+        let offer = app.buttons["deck.offer.b"], away = app.staticTexts["deck.away"]
+        XCTAssertTrue(offer.waitForExistence(timeout: 5))
+        XCTAssertFalse(away.exists)
+        // The PC leaves a second after this.
+        offer.tap()
+        app.buttons["deck.own.web"].tap()
+        let address = app.textFields["deck.web.address"], add = app.navigationBars.buttons["Add"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        address.tap()
+        address.typeText("example.org")
+        XCTAssertTrue(away.waitForExistence(timeout: 10))
+        XCTAssertEqual(away.label, "No connection. Trying again by itself.")
+        XCTAssertFalse(add.isEnabled)
+        address.typeText("\n")
+        capture("deck-draft-while-away")
+        XCTAssertTrue(address.exists, "Return keeps it too")
+        XCTAssertEqual(address.value as? String, "example.org")
+        XCTAssertTrue(waitUntil(40) { add.isEnabled })
+        XCTAssertFalse(away.exists)
+        XCTAssertEqual(address.value as? String, "example.org")
+        add.tap()
+        XCTAssertTrue(address.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["deck.add.done"].exists)
+    }
+
+    /// Without the computer nothing can be added, and that shows.
+    func testNothingIsAddedWhileTheComputerIsAway() {
+        let app = launch("deck", "leaves")
+        XCTAssertTrue(app.buttons["deck.5"].waitForExistence(timeout: 15))
+        app.buttons["deck.change"].tap()
+        let add = app.buttons["deck.add"].firstMatch, notes = app.buttons["deck.edit.5"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        XCTAssertTrue(add.isEnabled)
+        notes.tap()
+        app.buttons["Remove"].tap()
+        XCTAssertTrue(app.staticTexts["deck.trouble"].waitForExistence(timeout: 8))
+        XCTAssertTrue(waitUntil { !add.isEnabled })
+        capture("deck-changing-while-away")
+    }
+
+    /// The keyboard is on the microphone when somebody turns the page. Space
+    /// then presses nothing that isn't there.
+    func testSpacePressesNothingOfThePageBefore() throws {
+        try XCTSkipIf(EMHingeAvailable(), "The iPhone Duo's simulator passes on no hardware keys")
+        let app = launch("deck-panel", "silent")
+        let microphone = app.buttons["deck.2"], second = app.buttons["Page 2"], first = app.buttons["Page 1"]
+        XCTAssertTrue(microphone.waitForExistence(timeout: 15))
+        func onTheMicrophone() {
+            // Both tabs, the three parts of Volume, and there it is.
+            for _ in 0..<6 { app.typeKey(.tab, modifierFlags: []) }
+        }
+        onTheMicrophone()
+        capture("keyboard-on-the-microphone")
+        XCTAssertTrue(app.swipeUp(toReveal: second))
+        second.tap()
+        XCTAssertTrue(app.buttons["deck.8"].waitForExistence(timeout: 5))
+        app.typeKey(.space, modifierFlags: [])
+        first.tap()
+        XCTAssertTrue(microphone.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(microphone.value as? String, "Muted")
+        // The other tab.
+        app.buttons["display.tab.screen"].tap()
+        XCTAssertTrue(app.buttons["display.mode.2"].waitForExistence(timeout: 5))
+        app.typeKey(.space, modifierFlags: [])
+        app.buttons["display.tab.deck"].tap()
+        XCTAssertTrue(microphone.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(microphone.value as? String, "Muted")
+        // Where it is seen, one press is enough.
+        app.closeControls()
+        app.openControls()
+        XCTAssertTrue(microphone.waitForExistence(timeout: 5))
+        onTheMicrophone()
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(waitUntil { microphone.value as? String != "Muted" })
     }
 
     /// A Mac's keys, with the one most of its shortcuts begin with.
@@ -160,31 +322,67 @@ final class DeckScreenTests: UITestCase {
         return XCTWaiter().wait(for: [answer], timeout: seconds) == .completed
     }
 
-    /// In the dark nobody sees what they press. The first touch only wakes
-    /// it.
-    func testTheFirstTouchInTheDarkOnlyWakesIt() {
-        // Where the buttons are. In the dark not every iOS tells.
+    /// A computer that is there: it only gets a little darker, and a touch
+    /// presses what it is on.
+    func testTheFirstTouchPressesAButtonWhileTheComputerIsThere() {
         let light = launch("deck")
-        XCTAssertTrue(light.buttons["deck.6"].waitForExistence(timeout: 15))
-        let notes = light.buttons["deck.5"].frame, paint = light.buttons["deck.6"].frame
-        // The yellow beside the drawing in the picture of Notes.
-        let yellow = CGPoint(x: notes.midX - notes.width * 0.155, y: notes.minY + notes.height * 0.415)
+        XCTAssertTrue(light.buttons["deck.5"].waitForExistence(timeout: 15))
+        let notes = light.buttons["deck.5"].frame, yellow = yellow(of: notes)
         XCTAssertTrue(shows(150...255, at: yellow), "Not the picture")
 
         let app = launch("deck", "silent", dimsAfter: 1)
-        func touch(_ button: CGRect) {
-            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: button.midX, dy: button.midY)).tap()
-        }
-        XCTAssertTrue(shows(30...110, at: yellow), "It didn't get dark")
+        XCTAssertTrue(shows(100...148, at: yellow), "It didn't get darker")
+        capture("deck-darker")
+        touch(app, notes)
+        XCTAssertTrue(shows(150...255, at: yellow), "It stayed darker")
+        XCTAssertTrue(wasPressed(app.buttons["deck.5"], within: 45), "The touch was lost")
+    }
+
+    /// Without the computer it gets dark, and nobody sees what they press. The
+    /// first touch only wakes it.
+    func testTheFirstTouchInTheDarkOnlyWakesIt() {
+        // Where the buttons are. In the dark not every iOS tells.
+        let light = launch("deck", "lost")
+        XCTAssertTrue(light.buttons["deck.6"].waitForExistence(timeout: 15))
+        let notes = light.buttons["deck.5"].frame, paint = light.buttons["deck.6"].frame, yellow = yellow(of: notes)
+        XCTAssertTrue(shows(90...150, at: yellow), "Not the picture")
+
+        let app = launch("deck", "lost", dimsAfter: 1)
+        XCTAssertTrue(shows(15...60, at: yellow), "It didn't get dark")
         capture("deck-dark")
-        touch(notes)
-        XCTAssertTrue(shows(150...255, at: yellow), "It stayed dark")
-        touch(paint)
-        XCTAssertTrue(wasPressed(app.buttons["deck.6"], within: 45))
-        // Had the first touch pressed Notes, it would say so before this one
-        // and still say it.
-        let says = app.buttons["deck.5"].value as? String ?? ""
-        XCTAssertFalse(["Waiting", "No answer"].contains(says), says)
+        touch(app, notes)
+        XCTAssertTrue(shows(90...150, at: yellow), "It stayed dark")
+        touch(app, paint)
+        let notSent = NSPredicate(format: "value == %@", "Not sent")
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: notSent, object: app.buttons["deck.6"])], timeout: 45), .completed)
+        // Had the first touch pressed Notes, it would still say so.
+        XCTAssertNotEqual(app.buttons["deck.5"].value as? String, "Not sent")
+    }
+
+    /// The computer comes back while it is dark: the buttons are bright again
+    /// by themselves, and the first touch presses.
+    func testTheFirstTouchPressesOnceTheComputerIsBack() {
+        // The words about the lost computer move the buttons.
+        let places = ["lost", nil].map { trouble in
+            let light = launch("deck", trouble)
+            XCTAssertTrue(light.buttons["deck.5"].waitForExistence(timeout: 15))
+            return light.buttons["deck.5"].frame
+        }
+        let app = launch("deck", "returns", dimsAfter: 1)
+        XCTAssertTrue(shows(15...60, at: yellow(of: places[0])), "It didn't get dark")
+        let notes = places[1]
+        XCTAssertTrue(shows(150...255, at: yellow(of: notes)), "It stayed dark")
+        touch(app, notes)
+        XCTAssertTrue(wasPressed(app.buttons["deck.5"], within: 45), "The touch was lost")
+    }
+
+    private func touch(_ app: XCUIApplication, _ button: CGRect) {
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: button.midX, dy: button.midY)).tap()
+    }
+
+    /// The yellow beside the drawing in the picture of Notes.
+    private func yellow(of notes: CGRect) -> CGPoint {
+        CGPoint(x: notes.midX - notes.width * 0.155, y: notes.minY + notes.height * 0.415)
     }
 
     /// Waits until there is that much green at `place`.

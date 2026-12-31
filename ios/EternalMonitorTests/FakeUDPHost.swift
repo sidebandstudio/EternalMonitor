@@ -310,6 +310,19 @@ final class FakeUDPHost: @unchecked Sendable {
         sendFrame(frame, seq: 1, isKeyframe: true)
     }
 
+    /// Streams `frame` as the session's first keyframe, and once more each
+    /// time the iPad asks for one, as a PC does: a slow computer can lose the
+    /// first. Until `done`; what the iPad says meanwhile is read.
+    func sendKeyframe(_ frame: Data, until done: () -> Bool) {
+        var seq: UInt32 = 1
+        sendFrame(frame, seq: seq, isKeyframe: true)
+        while !done() {
+            guard let (data, _, _) = receive(), case .keyframeRequest? = Wire.parseControl(data)?.message else { continue }
+            seq += 1
+            sendFrame(frame, seq: seq, isKeyframe: true)
+        }
+    }
+
     /// Streams one access unit as frame `seq` of epoch 1.
     func sendFrame(_ frame: Data, seq: UInt32, isKeyframe: Bool) {
         Self.datagrams(of: frame, seq: seq, isKeyframe: isKeyframe).forEach(send)

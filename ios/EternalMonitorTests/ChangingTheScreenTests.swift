@@ -1,4 +1,5 @@
 import Combine
+import os
 import SwiftUI
 import XCTest
 @testable import EternalMonitor
@@ -16,7 +17,7 @@ final class ChangingTheScreenTests: XCTestCase {
         let store = RecentConnectionStore.shared
         let saved = store.connections
         let defaults = ["recentConnections", "lastHost", "lastPort", "allowUSB", "autoReconnect", "returnToLastPC", "returnByCable",
-                        "pictureFit", "controlPC", "drawingMode", "autoResumeOnForeground", "onlyDeck"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+                        "pictureFit", "controlPC", "drawingMode", "autoResumeOnForeground", "onlyDeck", "playPCaudio"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
         UserDefaults.standard.set(false, forKey: "allowUSB")
         UserDefaults.standard.set(true, forKey: "autoReconnect")
         UserDefaults.standard.set("fit", forKey: "pictureFit")
@@ -33,7 +34,8 @@ final class ChangingTheScreenTests: XCTestCase {
     }
 
     private func stream(_ host: FakeUDPHost, caps: UInt16 = caps, modeChangeSeconds: Double? = nil) async throws -> ConnectionManager {
-        var timing = ConnectionManager.Timing(connectTimeoutSeconds: 5, reconnectGraceSeconds: 0.1, reconnectBackoffSeconds: { _ in 0.05 })
+        // The app's own time for the first picture: a busy computer can stand still for five seconds.
+        var timing = ConnectionManager.Timing(reconnectGraceSeconds: 0.1, reconnectBackoffSeconds: { _ in 0.05 })
         timing.screenFailureSeconds = 1
         if let modeChangeSeconds { timing.modeChangeSeconds = modeChangeSeconds }
         let manager = ConnectionManager(timing: timing, pairingStore: PairingStore(storage: MemoryPairingStorage()))
@@ -48,7 +50,13 @@ final class ChangingTheScreenTests: XCTestCase {
         XCTAssertTrue(accepted, "the iPad never sent HELLO2")
         if caps & HelloAck.hostCapTablet == 0 {
             try await until("handshake") { manager.hostInfo != nil }
-            host.sendKeyframe(try FakeUDPHost.keyframe())
+            let frame = try FakeUDPHost.keyframe(), done = OSAllocatedUnfairLock(initialState: false)
+            let picture = Task.detached { host.sendKeyframe(frame) { done.withLock { $0 } } }
+            defer { done.withLock { $0 = true } }
+            try await until("streaming") { manager.state == .connected }
+            done.withLock { $0 = true }
+            await picture.value
+            return
         }
         try await until("streaming") { manager.state == .connected }
     }
@@ -69,6 +77,49 @@ final class ChangingTheScreenTests: XCTestCase {
     }
 
     private func wishes(_ host: FakeUDPHost) async -> [Wish] { await Task.detached { host.wishes() }.value }
+
+    /// A PC falls silent only for a device that says that it plays the sound,
+    /// and an older PC, which doesn't know the word, never gets it.
+    func testThePCHearsWhereItsSoundPlays() async throws {
+        UserDefaults.standard.set(true, forKey: "playPCaudio")
+        // A graphics tablet plays nothing.
+        UserDefaults.standard.set(false, forKey: "drawingMode")
+        let host = FakeUDPHost()
+        let manager = try await stream(host)
+        defer { manager.cancel() }
+        func asked() -> ScreenAsk? {
+            var screen = manager.screen
+            return screen.ask()
+        }
+        host.sendScreen(Self.state(.secondScreen), seq: 10)
+        try await until("the PC's screen") { manager.screen.side == .right }
+        XCTAssertNil(asked(), "nothing for an older PC")
+
+        var now = Self.state(.secondScreen)
+        (now.can, now.sound) = (now.can | Controls.Kind.sound.bit, Controls.Sound.onlyHere.rawValue)
+        host.sendScreen(now, seq: 11)
+        let first = await wishes(host)
+        XCTAssertEqual(first, [Wish(number: 1, kind: 7, value: Controls.Sound.here.rawValue)])
+        now.handled = 1
+        host.sendScreen(now, seq: 12)
+        try await until("read") { asked() == nil }
+
+        manager.refreshAudioPreference(false)
+        XCTAssertEqual(asked()?.wishes, [Wish(number: 2, kind: 7, value: Controls.Sound.notHere.rawValue)])
+        manager.refreshAudioPreference(true)
+        XCTAssertEqual(asked()?.wishes, [Wish(number: 3, kind: 7, value: Controls.Sound.here.rawValue)])
+        // A call has the sound, or its output failed: the PC plays meanwhile.
+        manager.hearPlayer(AudioStats(blocked: true))
+        manager.hearPlayer(AudioStats(blocked: true))
+        XCTAssertEqual(asked()?.wishes, [Wish(number: 4, kind: 7, value: Controls.Sound.notHere.rawValue)])
+        manager.hearPlayer(AudioStats(playing: false))
+        XCTAssertEqual(asked()?.wishes, [Wish(number: 5, kind: 7, value: Controls.Sound.here.rawValue)])
+        // A pause in what the PC plays says nothing.
+        manager.hearPlayer(AudioStats(playing: true))
+        manager.hearPlayer(AudioStats(playing: false))
+        XCTAssertEqual(asked()?.wishes, [Wish(number: 5, kind: 7, value: Controls.Sound.here.rawValue)])
+        XCTAssertNil(manager.screenFailure)
+    }
 
     /// From here until the picture is back, nothing may look like a lost
     /// connection.
@@ -139,6 +190,25 @@ final class ChangingTheScreenTests: XCTestCase {
         XCTAssertFalse(manager.deck.isConnected)
         XCTAssertTrue(manager.sessionTabletMode)
         XCTAssertEqual(manager.state, .connected)
+    }
+
+    func testDeckConnectsWithoutInputWhileThePCIsAGraphicsTablet() async throws {
+        UserDefaults.standard.set(true, forKey: "onlyDeck")
+        UserDefaults.standard.set(true, forKey: "controlPC")
+        let host = FakeUDPHost()
+        let caps = HelloAck.hostCapTablet | HelloAck.hostCapDeck | HelloAck.hostCapDeviceSettings
+        let manager = try await stream(host, caps: caps)
+        defer { manager.cancel() }
+        let offered = try XCTUnwrap(host.lastHello).featureCaps
+        XCTAssertNotEqual(offered & Hello2.featureOnlyDeck, 0)
+        XCTAssertEqual(offered & (Hello2.featureTablet | Hello2.featureWantsInput), 0)
+        XCTAssertTrue(manager.showsOnlyDeck)
+        XCTAssertTrue(manager.deck.isConnected)
+        XCTAssertFalse(manager.sessionTabletMode)
+        XCTAssertFalse(manager.sessionWantsInput)
+        XCTAssertNil(manager.videoDecoder)
+        let messages = await Task.detached { host.received(within: 1) }.value
+        XCTAssertTrue(messages.contains(.receiverReport))
     }
 
     /// The full screen of buttons waits for its PC. The way back works then

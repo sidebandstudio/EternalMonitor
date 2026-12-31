@@ -102,6 +102,65 @@ final class DisplayStateTests: UITestCase {
         app.tapControl("display.disconnect", until: app.buttons["settings.button"])
     }
 
+    /// The first steps make room for whoever draws, the strokes show and go
+    /// again, and none shows where none is wanted.
+    func testTabletShowsStrokesForAMoment() {
+        rotate(.portrait)
+        let app = XCUIApplication()
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlsFound", "YES", "-tablet.tool", "finger"]
+        app.launchEnvironment["EM_UI_PREVIEW"] = "tablet"
+        launchCleanly(app)
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 10))
+        func capture(_ name: String) {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        /// Beside the grid's lines, on the way of the finger.
+        let ways = (0..<12).map { CGPoint(x: app.frame.width * (0.3 + 0.033 * CGFloat($0)), y: app.frame.height * 0.5 + 14) }
+        func inked() -> Bool {
+            let picture = app.screenshot().image
+            return ways.filter { picture.green(at: $0) > 200 }.count >= 10
+        }
+        func draw() {
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            origin.withOffset(CGVector(dx: app.frame.width * 0.25, dy: ways[0].y))
+                .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: app.frame.width * 0.75, dy: ways[0].y)))
+        }
+        func choose(_ tile: String, _ value: String) {
+            app.openControls()
+            let tile = app.buttons[tile]
+            XCTAssertTrue(app.swipeUp(toReveal: tile))
+            for _ in 0..<3 where tile.value as? String != value { tile.tap() }
+            XCTAssertEqual(tile.value as? String, value)
+            app.closeControls()
+        }
+        choose("tablet.strokes", "Off")
+        choose("tablet.grid", "Fine")
+        capture("tablet-grid-fine")
+        draw()
+        XCTAssertFalse(inked(), "strokes are off")
+        choose("tablet.grid", "Off")
+        capture("tablet-grid-off")
+        choose("tablet.grid", "Wide")
+        choose("tablet.strokes", "For a few seconds")
+        draw()
+        // The card with the first steps would lie over it.
+        XCTAssertTrue(inked(), "the stroke shows at once")
+        capture("tablet-strokes")
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !inked() }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 20), .completed, "it goes by itself")
+        choose("tablet.moveOnly", "On")
+        draw()
+        XCTAssertFalse(inked(), "the finger only moves the pointer")
+        choose("tablet.moveOnly", "Off")
+        choose("tablet.blank", "On")
+        draw()
+        XCTAssertFalse(inked(), "a dark screen stays dark")
+        choose("tablet.blank", "Off")
+    }
+
     func testMissingTabletDisplayCanStillDisconnect() {
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO"]

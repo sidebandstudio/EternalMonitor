@@ -160,6 +160,7 @@ fn frame(n: u8) -> NALUnit {
         timestamp: Instant::now(),
         encode_duration_us: 0,
         is_keyframe: n == 0,
+        large_hevc: None,
     }
 }
 

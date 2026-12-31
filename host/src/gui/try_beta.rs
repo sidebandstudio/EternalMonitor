@@ -21,6 +21,12 @@ impl AnalyzerApp {
         }
     }
 
+    /// Whether this copy isn't a Beta and can become one by itself. The Mac app
+    /// doesn't update itself yet.
+    pub(super) fn can_get_the_beta(&self) -> bool {
+        self.platform == Platform::Windows && !crate::updates::is_beta(VERSION)
+    }
+
     /// Turning it on looks for the newest Beta, which is then offered like
     /// any update. Turning it off, only finished versions are.
     pub(super) fn get_betas(&mut self, on: bool) {
@@ -58,7 +64,9 @@ impl AnalyzerApp {
                 self.get_betas(wanted);
             }
             if wanted {
-                self.beta_note(ui);
+                if let Some(says) = self.beta_says() {
+                    widgets::row_note(ui, &says, TEXT_MUTED);
+                }
             }
         }
         widgets::rule(ui);
@@ -109,17 +117,16 @@ impl AnalyzerApp {
     }
 
     /// What looking for one came to.
-    fn beta_note(&self, ui: &mut Ui) {
+    pub(super) fn beta_says(&self) -> Option<String> {
         let found = self.updates.available_version();
-        let text = match (self.updates.check_status(), &found) {
+        Some(match (self.updates.check_status(), &found) {
             (CheckStatus::Checking, _) => tr("Checking").to_string(),
             (_, Some(version)) => trf("Version {version} is ready.", &[("version", version)]),
             (CheckStatus::UpToDate, None) => tr("You have the latest version.").to_string(),
             (CheckStatus::Failed, None) => {
                 tr("Can't check for updates. Is this PC online?").to_string()
             }
-            _ => return,
-        };
-        widgets::row_note(ui, &text, TEXT_MUTED);
+            _ => return None,
+        })
     }
 }

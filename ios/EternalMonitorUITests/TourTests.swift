@@ -285,17 +285,24 @@ final class TourTests: UITestCase {
         XCTAssertFalse(words(app).waitForExistence(timeout: 3))
     }
 
-    /// In the largest text, upright and on its side.
+    /// In the largest text, upright and on its side, and with little height
+    /// in the usual one.
     func testTheLargestTextLeavesRoomForThePanel() {
-        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+        let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        for (orientation, size) in [(UIDeviceOrientation.portrait, largest), (.landscapeLeft, largest), (.landscapeLeft, [])] {
             rotate(orientation)
-            let app = launch("second", [:], ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
-            assertTurned(app, to: orientation)
+            var app = launch("second", [:], size)
+            if !assertTurned(app, to: orientation) {
+                // It turned while the tour was on, and that ends it.
+                app.terminate()
+                app = launch("second", [:], size)
+                assertTurned(app, to: orientation)
+            }
             says(app, "Tap this small bar")
             app.touch(app.controlsHandle)
             says(app, "Too small to read?")
             let (panel, skip) = (app.controlPanel.frame, app.buttons["tour.skip"].frame)
-            XCTAssertGreaterThan(panel.height, 150)
+            XCTAssertGreaterThan(panel.height, size.isEmpty ? 100 : 150)
             XCTAssertLessThanOrEqual(skip.maxY, app.frame.maxY)
             XCTAssertGreaterThanOrEqual(words(app).frame.minY, panel.maxY)
             // What it points at is in view.

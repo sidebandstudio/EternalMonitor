@@ -9,8 +9,8 @@ struct ControlPanel: View, Equatable {
     /// Everything that can be pressed, also what the keyboard moves between.
     enum Action: Hashable {
         case mode(ScreenControls.Mode), side(ScreenControls.Side), text(ScreenControls.TextSize)
-        case turn, position, sound, keyboard, fit, stayAwake, touch, drawingMode
-        case tool, area, dim, moveOnly, matchDisplay, resetArea
+        case turn, position, sound, soundOnBoth, keyboard, fit, stayAwake, touch, drawingMode
+        case tool, area, dim, moveOnly, grid, strokes, matchDisplay, resetArea
         case slider(Slider)
         case settings, disconnect, done
         case tab(Page), deck(UInt32, Deck.Part), deckAdd(UInt32), deckPage(Int), onlyDeck
@@ -64,6 +64,8 @@ struct ControlPanel: View, Equatable {
         var hasPen = false
         var moveOnly = false
         var dimmed = false
+        var grid = TabletGrid.wide
+        var strokes = TabletStrokes.fading
         /// The pad shows, so there is something to dim.
         var canDim = true
         var area = TabletLayout()
@@ -92,10 +94,13 @@ struct ControlPanel: View, Equatable {
     private var narrow: Bool { width < 520 || textSize.isAccessibilitySize }
     /// Very large text on an upright iPhone: a word needs the whole width.
     private var slim: Bool { DeviceNoun.isPhone && width < 520 && textSize.isAccessibilitySize }
-    /// Settings and Disconnect stay in sight below the tiles.
     private var compact: Bool { low && !narrow }
+    /// Settings and Disconnect stay in sight below the tiles, however many
+    /// there are.
+    private var footStays: Bool { compact && page == .tiles }
     private var screen: ScreenControls { facts.screen }
     private var mac: Bool { screen.isMac }
+    private var kind: Computer.Kind { mac ? .mac : .windows }
     /// Second screen's own tiles stay in place while it comes.
     private var comes: Bool { screen.isChanging(.mode) }
     /// A Mac's screen can't be turned, and has no text size to set.
@@ -111,19 +116,22 @@ struct ControlPanel: View, Equatable {
 
     var body: some View {
         FitOrScroll {
-            TourScroll {
+            TourScroll(focus: focus, frames: frames) {
                 VStack(spacing: 12) {
-                    if facts.hasDeck, page == .tiles || page == .deck { tabs }
+                    if facts.hasDeck, page == .tiles || page == .deck { tabs.environment(\.panelPlace, .tabs) }
                     switch page {
-                    case .tiles: tiles
-                    case .position: position
-                    case .area: area
+                    case .tiles: tiles.environment(\.panelPlace, .page(.tiles))
+                    case .position: position.environment(\.panelPlace, .page(.position))
+                    case .area: area.environment(\.panelPlace, .page(.area))
                     case .deck:
-                        DeckPanel(model: deck, mover: mover, width: width - 36, focus: focus, frames: frames, act: act)
-                        foot.padding(.top, 2)
+                        Group {
+                            DeckPanel(model: deck, mover: mover, width: width - 36, focus: focus, frames: frames, act: act)
+                            foot.padding(.top, 2)
+                        }
+                        .environment(\.panelPlace, .page(.deck))
                     }
                 }
-                .padding(compact ? 13 : 18)
+                .padding(footStays ? [.horizontal, .top] : .all, compact ? 13 : 18)
                 // The longest words, as "Einstellungen", in one piece.
                 .dynamicTypeSize(...(slim ? .accessibility4 : .accessibility5))
                 .background(GeometryReader { Color.clear.preference(key: MoreBelow.self, value: $0.frame(in: .named(MoreBelow.panel)).maxY) })
@@ -133,6 +141,7 @@ struct ControlPanel: View, Equatable {
             .accessibilityIdentifier("display.panel")
             .coordinateSpace(.named(MoreBelow.panel))
             .overlayPreferenceValue(MoreBelow.self) { MoreBelow.Hint(end: $0) }
+            if footStays { foot.padding(.top, 12).padding([.horizontal, .bottom], 13).environment(\.panelPlace, .foot) }
         }
         .frame(width: width)
         .background(shape.fill(Color(hex: 0x111113)))
@@ -179,8 +188,9 @@ struct ControlPanel: View, Equatable {
                 EqualColumns(count: narrow ? 1 : modes.count, spacing: 10) {
                     ForEach(modes, id: \.self) { mode in
                         ModeCard(mode: mode, mac: mac, selected: screen.mode == mode, wide: compact || narrow && !slim, brief: compact,
-                                 enabled: screen.offers(mode), focused: focus == .mode(mode)) { act(.mode(mode)) }
+                                 focused: focus == .mode(mode)) { act(.mode(mode)) }
                             .panelItem(.mode(mode), frames)
+                            .disabled(!screen.offers(mode))
                     }
                 }
                 if !mac, !screen.offers(.tablet), facts.touch == nil {
@@ -195,30 +205,35 @@ struct ControlPanel: View, Equatable {
                 }
             }
             if screen.mode == .secondScreen, turnComes || screen.can(.text) { textRow }
+            if facts.hasSound, facts.soundHere, let both = screen.soundOnBoth {
+                switchRow(.soundOnBoth, L("Play on your PC too", on: kind),
+                          both ? L("The sound plays on both") : L("If possible, the sound plays only on this iPad"),
+                          on: both, id: "display.soundOnBoth")
+            }
             if let touch = facts.touch {
                 switchRow(.touch, mac ? L("Touch controls your Mac") : L("Touch controls your PC"), touch ? L("Tap to click, drag to move") : L("Off. You can only look"),
                           on: touch, id: "display.touch")
             }
             if let drawing = facts.drawingMode {
                 switchRow(.drawingMode, L("Drawing mode"),
-                          mac ? L("While it's on, your fingers do nothing on the picture and the Mac's sound is off.")
-                              : L("While it's on, your fingers do nothing on the picture and the PC's sound is off."),
+                          L("While it's on, your fingers do nothing on the picture and the PC's sound is off.", on: kind),
                           on: drawing, id: "display.drawingMode")
             }
             if facts.pcDecides {
-                note(L("To change the mode or the text size, use EternalMonitor on your PC."), "info.circle")
+                // A PC as old as that has no text size.
+                note(L("To change the mode, use EternalMonitor on your PC."), "info.circle")
             }
             if let failure = facts.failure {
                 note(failure.sentence(mac: mac), "exclamationmark.triangle", Theme.warning)
                     .accessibilityIdentifier("display.screenFailure")
             }
-            foot.padding(.top, 2)
+            if !footStays { foot.padding(.top, 2) }
         }
     }
 
     @ViewBuilder private var streamTiles: some View {
         if facts.hasSound {
-            tile(.sound, L("Sound"), facts.soundHere ? L("On this iPad") : L("On your PC"),
+            tile(.sound, L("Sound"), facts.soundHere ? L("On this iPad") : L("On your PC", on: kind),
                  facts.soundHere ? "speaker.wave.2" : "speaker.slash", on: facts.soundHere, id: "display.sound")
         }
         if facts.hasKeyboard {
@@ -263,6 +278,8 @@ struct ControlPanel: View, Equatable {
         tile(.dim, L("Dim screen"), facts.dimmed ? L("On") : L("Off"), "moon", on: facts.dimmed, enabled: facts.canDim, id: "tablet.blank")
         tile(.moveOnly, L("Move without clicking"), facts.moveOnly ? L("On") : L("Off"), "cursorarrow.motionlines",
              on: facts.moveOnly, id: "tablet.moveOnly")
+        tile(.grid, L("Grid"), facts.grid.words, "grid", on: facts.grid != .off, id: "tablet.grid")
+        tile(.strokes, L("Show strokes"), facts.strokes.words, "scribble.variable", on: facts.strokes != .off, id: "tablet.strokes")
     }
 
     private func tile(_ action: Action, _ title: String, _ detail: String, _ symbol: String, on: Bool = false, lit: Bool = false,
@@ -294,12 +311,12 @@ struct ControlPanel: View, Equatable {
             .frame(maxWidth: .infinity, minHeight: 78, maxHeight: .infinity, alignment: .topLeading)
         }
         .buttonStyle(PanelButtonStyle(fill: Theme.surfaceRaised, focused: focus == action))
-        .disabled(!enabled)
         .accessibilityLabel(title)
         .accessibilityValue(changing ? L("Changing…") : detail)
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityIdentifier(id)
         .panelItem(action, frames)
+        .disabled(!enabled)
     }
 
     private var textRow: some View {
@@ -309,7 +326,7 @@ struct ControlPanel: View, Equatable {
         return layout {
             VStack(alignment: .leading, spacing: 3) {
                 Text(L("Text size")).font(.app(15, .medium, relativeTo: .subheadline))
-                Text(changing ? L("Changing…") : screen.text?.words ?? L("Set on your PC"))
+                Text(changing ? L("Changing…") : screen.text?.words ?? L("Set on your PC", on: kind))
                     .font(.app(13.5, relativeTo: .footnote))
                     .foregroundStyle(Theme.textMuted)
             }
@@ -492,12 +509,12 @@ struct ControlPanel: View, Equatable {
             .frame(width: width, height: height)
         }
         .buttonStyle(PanelButtonStyle(fill: .clear, radius: 9, focused: focus == .side(side)))
-        .disabled(!screen.can(.side))
         .accessibilityLabel(side.words(mac: mac))
         .accessibilityValue(chosen && screen.isChanging(.side) ? L("Changing…") : "")
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityIdentifier("display.side.\(side.rawValue)")
         .panelItem(.side(side), frames)
+        .disabled(!screen.can(.side))
     }
 
     private var done: some View {
@@ -592,6 +609,25 @@ extension ScreenControls.TextSize {
     }
 }
 
+extension TabletGrid {
+    var words: String {
+        switch self {
+        case .off: L("Off")
+        case .wide: L("Wide")
+        case .fine: L("Fine")
+        }
+    }
+}
+
+extension TabletStrokes {
+    var words: String {
+        switch self {
+        case .off: L("Off")
+        case .fading: L("For a few seconds")
+        }
+    }
+}
+
 extension ScreenControls.Mode {
     var title: String {
         switch self {
@@ -632,7 +668,7 @@ extension ScreenControls.Failure {
         case .turn: L("Your PC couldn't turn this screen.")
         case .text: mac ? L("Your Mac couldn't change the text size.") : L("Your PC couldn't change the text size.")
         // The tour never fails.
-        case .fit, .tour: mac ? L("Your Mac couldn't change the picture.") : L("Your PC couldn't change the picture.")
+        case .fit, .tour, .sound: mac ? L("Your Mac couldn't change the picture.") : L("Your PC couldn't change the picture.")
         }
     }
 }
@@ -647,7 +683,7 @@ extension ControlPanel.Facts.Link {
     }
 
     func words(pc: Computer?) -> String {
-        let pc = pc?.fullInText ?? L("Your PC")
+        let pc = pc?.fullInText ?? L("Your computer")
         return switch self {
         case .cable: L("\(pc), cable")
         case .wifi(3...): L("\(pc), strong Wi-Fi")
@@ -670,7 +706,6 @@ private struct ModeCard: View {
     let wide: Bool
     /// Its name alone.
     let brief: Bool
-    let enabled: Bool
     let focused: Bool
     let action: () -> Void
 
@@ -702,7 +737,6 @@ private struct ModeCard: View {
         }
         .buttonStyle(PanelButtonStyle(fill: selected ? Color(hex: 0x1D1F12) : Theme.surface,
                                       border: selected ? Theme.accent : Theme.border, focused: focused))
-        .disabled(!enabled)
         .accessibilityLabel(mode.title)
         .accessibilityHint(mode.detail(mac: mac))
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -774,37 +808,58 @@ struct PanelButtonStyle: ButtonStyle {
     }
 }
 
-/// Scrolls to what the tour points at.
+/// Scrolls to what the tour points at, and to what the keyboard is on where
+/// that is out of sight.
 private struct TourScroll<Content: View>: View {
+    let focus: ControlPanel.Action?
+    let frames: PanelFrames
     @ViewBuilder let content: Content
     @Environment(\.tourTarget) private var target
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollViewReader { reader in
-            ScrollView { content }
-                .task(id: target) {
-                    // Laid out by then.
-                    if let target { withAnimation(Motion.screen) { reader.scrollTo(target, anchor: .center) } }
+            ScrollView {
+                content.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PanelFrames.space)) } action: { frames.content = $0 }
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PanelFrames.space)) } action: { frames.window = $0 }
+            .onChange(of: reduceMotion, initial: true) { _, reduceMotion in
+                frames.reveal = { control in
+                    withAnimation(reduceMotion ? nil : Motion.screen) { reader.scrollTo(control, anchor: .center) }
                 }
+            }
+            // Laid out by then.
+            .task(id: target) { if let target { frames.reveal?(target) } }
+            .task(id: focus) { if let focus, frames.hides(focus) { frames.reveal?(focus) } }
         }
     }
 }
 
-/// As tall as its content, or as there is room for, and then it scrolls.
+/// As tall as its content, or as there is room for, and then the first part
+/// scrolls. A second one stays below it.
 private struct FitOrScroll: Layout {
+    private func below(_ width: CGFloat?, _ subviews: Subviews) -> CGFloat {
+        subviews.dropFirst().reduce(0) { $0 + $1.sizeThatFits(.init(width: width, height: nil)).height }
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let whole = subviews[0].sizeThatFits(.init(width: proposal.width, height: nil))
-        return CGSize(width: whole.width, height: min(whole.height, proposal.height ?? .infinity))
+        return CGSize(width: whole.width, height: min(whole.height + below(proposal.width, subviews), proposal.height ?? .infinity))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews[0].place(at: bounds.origin, proposal: .init(bounds.size))
+        var y = bounds.minY + max(0, bounds.height - below(bounds.width, subviews))
+        subviews[0].place(at: bounds.origin, proposal: .init(width: bounds.width, height: y - bounds.minY))
+        for part in subviews.dropFirst() {
+            part.place(at: CGPoint(x: bounds.minX, y: y), proposal: .init(width: bounds.width, height: nil))
+            y += part.sizeThatFits(.init(width: bounds.width, height: nil)).height
+        }
     }
 }
 
 /// Where a scrolling panel ends. While that is out of sight, its edge shows
 /// that something follows.
-private struct MoreBelow: PreferenceKey {
+struct MoreBelow: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static let panel = "panel"
     /// How much has to follow, and how much of the edge is dark then.
@@ -901,6 +956,8 @@ private struct PanelItem: ViewModifier {
     let frames: PanelFrames
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.tourTarget) private var tourTarget
+    @Environment(\.panelPlace) private var place
+    @State private var id = UUID()
 
     func body(content: Content) -> some View {
         content
@@ -915,15 +972,12 @@ private struct PanelItem: ViewModifier {
             .anchorPreference(key: TourPlaces.self, value: .bounds) { TourPlaces(control: tourTarget == action ? $0 : nil) }
             .id(action)
             .background(GeometryReader { geometry in
-                let frame = geometry.frame(in: .named(PanelFrames.space))
+                // The keyboard passes over what can't be pressed.
+                let item = PanelFrames.Item(action: action, place: place, frame: geometry.frame(in: .named(PanelFrames.space)), isOn: isEnabled)
                 Color.clear
-                    .onAppear { note(frame, isEnabled) }
-                    .onChange(of: frame) { _, now in note(now, isEnabled) }
-                    .onChange(of: isEnabled) { _, now in note(frame, now) }
+                    .onAppear { frames.note(item, of: id) }
+                    .onChange(of: item) { _, now in frames.note(now, of: id) }
             })
-            .onDisappear { frames.of[action] = nil }
+            .onDisappear { frames.note(nil, of: id) }
     }
-
-    /// The keyboard passes over what can't be pressed.
-    private func note(_ frame: CGRect, _ enabled: Bool) { frames.of[action] = enabled ? frame : nil }
 }

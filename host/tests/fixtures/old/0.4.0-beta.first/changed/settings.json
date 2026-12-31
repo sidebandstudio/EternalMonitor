@@ -1,0 +1,68 @@
+{
+  "bitrate_mbps": 27.5,
+  "target_fps": 30,
+  "picture": null,
+  "max_dgram": 1200,
+  "target_ip": null,
+  "encoder_override": "h264_nvenc",
+  "encoder_input": "bgra",
+  "check_for_updates": false,
+  "beta_updates": false,
+  "capture_display": "\\\\.\\DISPLAY3",
+  "mirror_display": "\\\\.\\DISPLAY3",
+  "tablet_mode": true,
+  "tablet_display": "\\\\.\\DISPLAY2",
+  "hevc_enabled": true,
+  "stream_audio": false,
+  "require_pairing": false,
+  "auth_token_hex": "5a1ec0de5a1ec0de5a1ec0de5a1ec0de",
+  "listen_on": {
+    "adapter": "Ethernet 2"
+  },
+  "vdd_match_resolution": false,
+  "vdd_orientation": "portrait",
+  "start_on_boot": true,
+  "ask_start_on_boot": true,
+  "tour_due": true,
+  "new_ipads_normal_text": true,
+  "last_ipad": {
+    "id": 1001,
+    "name": "Sample iPad",
+    "last_seen": 1766000000,
+    "settings": [
+      {
+        "kind": 1,
+        "value": [
+          0
+        ]
+      }
+    ]
+  },
+  "ipad_fit": [
+    {
+      "ipad": 1001,
+      "fill": true
+    },
+    {
+      "ipad": 1002,
+      "fill": false
+    }
+  ],
+  "keep_running_in_tray": false,
+  "camera_for_calls": false,
+  "tray_icon_used": true,
+  "feedback_sessions": 3,
+  "feedback_ask_done": true,
+  "star_clicked": true,
+  "window_drawing": "vulkan",
+  "gpu_switch": {
+    "before": "GpuPreference=1;",
+    "preference": "HighPerformance",
+    "gpu": "Sample Graphics 100",
+    "checking": false,
+    "failed": true
+  },
+  "fix_resume": null,
+  "language": "de",
+  "computer_name": "Sample desk"
+}

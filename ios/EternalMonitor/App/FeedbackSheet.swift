@@ -125,6 +125,8 @@ struct FeedbackCopySheet: View {
                         .foregroundStyle(Theme.text)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        // English, also in an app that reads from the right.
+                        .environment(\.layoutDirection, .leftToRight)
                         .card(padding: 14)
                         .accessibilityIdentifier("feedback.message")
 

@@ -173,6 +173,20 @@ final class TouchRelayMachineTests: XCTestCase {
         let joined = sends(machine.touchBegan(at: P(x: 12000, y: 12000), isPencil: false, timeUs: t + 20_000))
         XCTAssertEqual(joined.count, 2)
         XCTAssertEqual(joined[0].phase, TouchRelayMachine.Phase.ended, "left button released before scrolling")
+        XCTAssertEqual([joined[0].xNorm, joined[0].yNorm], [12000, 10000], "where the first finger had it")
+    }
+
+    func testASecondFingerOnABarLeavesTheDraggedItemWhereItIs() {
+        _ = machine.touchBegan(at: P(x: 10000, y: 10000), isPencil: false, timeUs: t)
+        _ = machine.touchMoved(
+            to: P(x: 12000, y: 10000), centroid: nil, isPencil: false, force: 0, timeUs: t + 10_000
+        )
+        // Too soon after the last move to be sent, but the finger is there.
+        _ = machine.touchMoved(
+            to: P(x: 13000, y: 11000), centroid: nil, isPencil: false, force: 0, timeUs: t + 11_000
+        )
+        let joined = sends(machine.touchBegan(at: nil, isPencil: false, timeUs: t + 20_000))
+        XCTAssertEqual([joined[0].xNorm, joined[0].yNorm], [13000, 11000])
     }
 
     func testLongPressRightClicks() {

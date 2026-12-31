@@ -199,7 +199,8 @@ pub trait HostCredentials {
     /// The last committed timestamp for this `dev_id`, or 0.
     fn last_committed_timestamp(&self, dev_id: &Id16) -> u64;
     /// The HelloAck fields for message 2. `session_id` is filled in here.
-    fn accept_template(&self, dev_id: &Id16) -> Accept;
+    /// `hello` is what the device asks for.
+    fn accept_template(&self, dev_id: &Id16, hello: &HelloPayload) -> Accept;
     /// The slot status for a `SessionConfirmAck` or `SessionRefused`.
     fn slot_status(&self, dev_id: &Id16) -> SlotStatus;
 }
@@ -1157,7 +1158,7 @@ impl<A: PeerAddr> HostSessions<A> {
         }
         let hello = responder.payload().clone();
         let session_id = self.allocate_session_id();
-        let mut accept = creds.accept_template(&dev_id);
+        let mut accept = creds.accept_template(&dev_id, &hello);
         accept.session_id = session_id;
         self.dh_performed += 1;
         let Ok((msg2, Some(keys))) = responder.write_msg2(&Msg2Payload::Accept(accept)) else {
@@ -1970,7 +1971,7 @@ mod tests {
         fn last_committed_timestamp(&self, _: &Id16) -> u64 {
             *self.timestamp.borrow()
         }
-        fn accept_template(&self, _: &Id16) -> Accept {
+        fn accept_template(&self, _: &Id16, _: &HelloPayload) -> Accept {
             Accept {
                 host_name: "PC".into(),
                 ..Default::default()

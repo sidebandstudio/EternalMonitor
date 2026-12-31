@@ -5,6 +5,8 @@ pub(super) mod menu;
 mod popup;
 #[cfg(windows)]
 pub(crate) use popup::closing::ClosingSign;
+#[cfg(windows)]
+pub(super) use popup::high_contrast;
 
 use super::sign_in::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -91,10 +93,7 @@ impl super::AnalyzerApp {
                             camera.stop();
                         }
                     }
-                    TrayAction::Mode(mode) => {
-                        let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
-                        self.set_screen_mode(mode, running);
-                    }
+                    TrayAction::Mode(mode) => self.choose_in_tray(mode),
                 },
             }
         }
@@ -120,7 +119,8 @@ impl super::AnalyzerApp {
             session.asking_for_code(Instant::now()).is_some()
         };
         let now = if client.info.is_some() {
-            if mode == ScreenMode::Second && self.second_screen_problem().is_some() {
+            let shown = client.viewer().is_some();
+            if shown && mode == ScreenMode::Second && self.second_screen_problem().is_some() {
                 Now::Fallback
             } else if StreamState::of(&stats, client) == StreamState::Paused {
                 Now::Paused
@@ -148,7 +148,7 @@ impl super::AnalyzerApp {
                 .as_ref()
                 .map(|info| info.device_name.clone())
                 .unwrap_or_default(),
-            mode,
+            mode: self.chosen_in_tray(),
             camera: self.camera_on(),
         }
     }

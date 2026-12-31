@@ -27,6 +27,8 @@ const LIST: f32 = 272.0;
 pub(super) struct WhatsNew {
     /// The last version this window told about, as saved.
     pub(super) seen: Option<String>,
+    /// The one saved before that.
+    before: Option<String>,
     /// It came by itself after an update.
     by_itself: bool,
     /// What the page shows, from when it opens.
@@ -38,6 +40,8 @@ pub(super) struct WhatsNew {
     pub(super) small: Option<Since>,
     from: Option<Page>,
     chosen: usize,
+    /// An arrow key was pressed in the pass before: the focus moves after it.
+    arrow: bool,
     /// When the scene began, in the window's time.
     began: Option<f64>,
     fixes_open: bool,
@@ -186,7 +190,7 @@ impl AnalyzerApp {
         let from = self.updates.updated_from();
         let before = from
             .filter(|from| seen.is_some() || !whats_new::same_release(from, CURRENT))
-            .or(seen);
+            .or(seen.clone());
         let since = whats_new::since(before.as_deref(), CURRENT, self.platform);
         if since.cards.is_empty() {
             if !(since.others.is_empty() && since.fixes.is_empty()) {
@@ -199,6 +203,7 @@ impl AnalyzerApp {
             self.open_whats_new();
             self.news.shown = since;
             self.news.by_itself = true;
+            self.news.before = seen;
         }
         self
     }
@@ -218,13 +223,35 @@ impl AnalyzerApp {
         if self.page != Page::WhatsNew {
             self.news.from = (self.page != Page::Changes).then_some(self.page);
         }
+        let unseen = self.news.seen.as_deref() != Some(CURRENT);
         self.news = WhatsNew {
-            seen: self.news.seen.take(),
+            seen: Some(CURRENT.into()),
             shown: whats_new::latest_page(CURRENT, self.platform),
             from: self.news.from,
             ..Default::default()
         };
         self.page = Page::WhatsNew;
+        if unseen {
+            self.persist_settings();
+        }
+    }
+
+    /// A device asks for the code. The page that came by itself was hardly
+    /// seen: the bar at the top leads back to it, and so does the next start.
+    pub(super) fn whats_new_makes_way(&mut self) {
+        if self.page == Page::WhatsNew && self.news.by_itself {
+            self.news.waits = true;
+            self.news.seen = self.news.before.clone();
+            self.persist_settings();
+        }
+    }
+
+    pub(super) fn whats_new_is_back(&mut self) {
+        if self.page == Page::WhatsNew && self.news.by_itself {
+            self.news.waits = false;
+            self.news.seen = Some(CURRENT.into());
+            self.persist_settings();
+        }
     }
 
     pub(super) fn open_changes(&mut self) {
@@ -249,10 +276,7 @@ impl AnalyzerApp {
         widgets::automation_id(&heading, tr("What's new in EternalMonitor"));
         if self.news.by_itself && self.last_ipad.is_some() {
             ui.add_space(7.0);
-            let calm = self.platform.says(
-                tr("Your iPad and your settings are still here."),
-                tr("Your devices and your settings are still here."),
-            );
+            let calm = tr("Your iPad and your settings are still here.");
             calm_line(ui, calm);
         }
         ui.add_space(14.0);
@@ -265,8 +289,10 @@ impl AnalyzerApp {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 for (at, thing) in self.news.shown.cards.iter().enumerate() {
                     let card = thing_card(ui, thing, at == chosen);
-                    // The arrow keys go from card to card.
-                    if (card.clicked() || card.gained_focus()) && at != self.news.chosen {
+                    // The arrow keys go from card to card. Tab leaves the
+                    // chosen one alone, or it would never get to "Try it".
+                    let arrived = card.gained_focus() && self.news.arrow;
+                    if (card.clicked() || arrived) && at != self.news.chosen {
                         self.news.chosen = at;
                         self.news.began = None;
                     }
@@ -307,11 +333,16 @@ impl AnalyzerApp {
                 );
             }
         }
-        let escape =
-            ui.input(|input| input.key_pressed(Key::Escape)) && !egui::Popup::is_any_open(ui.ctx());
-        if escape {
-            self.leave_whats_new();
-        } else if let Some(leads_to) = leads_to {
+        self.news.arrow = ui.input(|input| {
+            let arrows = [
+                Key::ArrowUp,
+                Key::ArrowDown,
+                Key::ArrowLeft,
+                Key::ArrowRight,
+            ];
+            arrows.into_iter().any(|arrow| input.key_pressed(arrow))
+        });
+        if let Some(leads_to) = leads_to {
             self.try_it(leads_to);
         }
     }
@@ -405,9 +436,6 @@ impl AnalyzerApp {
                 self.news.open.retain(|release| *release != at);
                 self.news.open.extend(open.then_some(at));
             }
-        }
-        if ui.input(|input| input.key_pressed(Key::Escape)) {
-            self.leave_changes();
         }
     }
 

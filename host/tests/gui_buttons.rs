@@ -233,6 +233,56 @@ fn buttons_are_added_moved_named_and_taken_away() {
     until(&mut window, "the shortcut", |_| {
         names(&shared, 1) == ["Copy", "Ctrl + ⇧ + M"]
     });
+
+    // A full page takes no web page. Its address stays for the next page.
+    let address = |window: &Window| {
+        let field = window.get_by_role_and_label(Role::TextInput, "Address");
+        field.value().unwrap_or_default()
+    };
+    let add = |window: &mut Window| {
+        let mut all = window.get_all_by_role_and_label(Role::Button, "Add");
+        all.next().unwrap().click();
+        drop(all);
+        window.run_steps(4);
+    };
+    press(&mut window, "Page 1");
+    press(&mut window, "Programs");
+    let mut had = names(&shared, 0).len();
+    loop {
+        // The one in the list, after those on the page.
+        let mail = window.get_all_by_role_and_label(Role::Button, "Mail");
+        mail.last().unwrap().click();
+        window.run_steps(4);
+        let has = names(&shared, 0).len();
+        if has == had {
+            break;
+        }
+        had = has;
+    }
+    press(&mut window, "More");
+    window
+        .get_by_role_and_label(Role::TextInput, "Address")
+        .click();
+    window.run_steps(2);
+    window
+        .get_by_role_and_label(Role::TextInput, "Address")
+        .type_text("example.com/help");
+    window.run_steps(2);
+    add(&mut window);
+    window.get_by_label("This page is full.");
+    assert_eq!(names(&shared, 0).len(), had);
+    assert_eq!(address(&window), "example.com/help");
+    press(&mut window, "Page 2");
+    add(&mut window);
+    assert_eq!(names(&shared, 1).len(), 3);
+    assert_eq!(address(&window), "");
+    // As it was.
+    for _ in 0..=had - 5 {
+        press(&mut window, "Undo");
+    }
+    assert_eq!(names(&shared, 1), ["Copy", "Ctrl + ⇧ + M"]);
+    assert_eq!(names(&shared, 0).len(), 5);
+
     // What OBS has is at the end of the list, below the window's edge. The
     // scroll bar shows how long the list is.
     until(&mut window, "OBS in the list", |window| {

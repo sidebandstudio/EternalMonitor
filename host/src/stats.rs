@@ -269,6 +269,7 @@ impl PipelineStats {
     pub fn mark_pipeline_stopped(&mut self) {
         self.pipeline_running = false;
         self.active_encoder.clear();
+        self.using_software_fallback = false;
     }
 
     /// Records an encoder open and returns whether the pipeline still runs.
@@ -485,6 +486,19 @@ mod tests {
         stats.active_encoder = "h264_qsv".into();
         stats.reset_for_restart();
         assert_eq!(stats.active_encoder, "");
+    }
+
+    /// The notice that the processor stands in goes with the stream.
+    #[test]
+    fn nothing_stands_in_for_the_graphics_card_after_stop() {
+        let mut stats = PipelineStats::default();
+        stats.mark_pipeline_started();
+        stats.note_encoder_opened("libx264");
+        stats.set_software_fallback(true);
+        stats.mark_pipeline_stopped();
+        assert!(!stats.using_software_fallback);
+        stats.reset_for_restart();
+        assert!(!stats.using_software_fallback);
     }
 
     /// Stop leaves an encoder thread opening Quick Sync in the background:

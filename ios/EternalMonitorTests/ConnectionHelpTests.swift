@@ -24,6 +24,23 @@ final class ConnectionHelpTests: XCTestCase {
         XCTAssertFalse(AddressEntry.isPaste("1", over: ""))
     }
 
+    /// Each new page starts with the computer used last, also when the
+    /// settings in memory were read before it was saved.
+    func testTheAddressStartsWithTheComputerUsedLast() {
+        let defaults = UserDefaults.standard, saved = ["lastHost", "lastPort"].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        for (host, port, shown) in [("192.168.1.20", 9911, "9911"), ("studio.local", 9922, "9922"), ("192.168.1.21", 0, "9876"), ("192.168.1.22", 99_999, "65535")] {
+            defaults.set(host, forKey: "lastHost")
+            defaults.set(port, forKey: "lastPort")
+            XCTAssertEqual(AddressEntry.last, AddressEntry(host: host, port: shown))
+        }
+        defaults.set("", forKey: "lastHost")
+        XCTAssertEqual(AddressEntry.last, AddressEntry())
+        defaults.removeObject(forKey: "lastHost")
+        defaults.removeObject(forKey: "lastPort")
+        XCTAssertEqual(AddressEntry.last, AddressEntry())
+    }
+
     func testPairingCodeWithSpacesStillGetsTheSpecificExplanation() {
         for input in ["390 756", "390756", " 390\u{202f}756 "] {
             guard case let .ready(host, _) = ManualAddress(input, port: "9876") else {

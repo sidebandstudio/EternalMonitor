@@ -194,7 +194,8 @@ final class DiagnosticsUpload: NSObject, URLSessionTaskDelegate, @unchecked Send
     func status() async -> String {
         await withCheckedContinuation { continuation in queue.async {
             self.lossLock.lock(); let dropped = self.dropped; self.lossLock.unlock()
-            continuation.resume(returning: "\(self.statusText); installation_id=\(self.installationID); launch_id=\(self.launchID); dropped=\(dropped); pending_batches=\(self.files().count)")
+            let text = self.enabled ? self.statusText : "Automatic upload disabled"
+            continuation.resume(returning: "\(text); installation_id=\(self.installationID); launch_id=\(self.launchID); dropped=\(dropped); pending_batches=\(self.files().count)")
         } }
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }

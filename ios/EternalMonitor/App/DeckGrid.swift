@@ -73,6 +73,8 @@ struct DeckGrid: View {
             editor.edit(.add(page.id))
         }
             .modifier(FirstPlace(action: isFirst ? .deckAdd(page.id) : nil, frames: frames))
+            .disabled(editor.isAway)
+            .opacity(editor.isAway ? 0.5 : 1)
     }
 
     private var addWidth: Int { if case .key(let width) = keys?.add { width } else { 1 } }
@@ -122,6 +124,8 @@ enum DeckEdit: Equatable {
 struct DeckEditor {
     /// Changing is on: a tap opens the button's menu instead of pressing it.
     var isOn: Bool
+    /// The computer can't hear of a new button now.
+    var isAway = false
     let edit: (DeckEdit) -> Void
     let change: (DeckSaid.Change) -> Void
 }
@@ -312,6 +316,8 @@ struct DeckTile: View {
                 }
             }
             .opacity(now.look == .gone || !model.isConnected || model.deck.notReady != nil ? 0.5 : 1)
+            // Without it iOS 17 finds no button in a tile at half strength.
+            .contentShape(Rectangle())
             .background { if let editor, !isLifted { DeckSpot(mover: mover, kind: .button(button.id)) { menu(editor) } } }
             .accessibilityActions {
                 if let editor { ForEach(menu(editor).flat) { item in Button(item.spoken ?? item.title, action: item.act) } }
@@ -528,10 +534,14 @@ struct DeckTile: View {
     private var player: some View {
         shape(GeometryReader { room in
             let cover = min(room.size.height - 20, room.size.width / 3 - 20), scale = look.scale
+            // As round as the tile, ten points further in.
+            let radius = max(6, look.radius - 10), hasCover = now.picture.map { model.pictures[$0] != nil } ?? false
             HStack(spacing: 12 * scale) {
                 DeckPicture(model: model, picture: now.picture ?? button.picture, symbol: button.symbol, color: Theme.textMuted,
-                            size: cover - 10, symbolSize: cover * 0.4)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
+                            size: cover - 10, symbolSize: cover * 0.4, radius: hasCover ? radius : nil)
+                    .background {
+                        if !hasCover { RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Color.white.opacity(0.06)) }
+                    }
                 VStack(alignment: .leading, spacing: large ? 8 * scale : 0) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(press == nil ? now.says ?? button.name : says ?? button.name)
@@ -681,12 +691,14 @@ struct DeckPicture: View {
     var color = Theme.text
     var size: CGFloat = 22
     var symbolSize: CGFloat?
+    /// How round a picture is. A program's icon has corners of its own.
+    var radius: CGFloat?
 
     var body: some View {
         Group {
             if let picture, let image = model.pictures[picture] {
                 Image(uiImage: image).resizable().interpolation(.high).scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: size / 4, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: radius ?? size / 4, style: .continuous))
                     .frame(width: size + 10, height: size + 10)
             } else {
                 Image(systemName: DeckSymbol.name(symbol))

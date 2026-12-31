@@ -1,7 +1,7 @@
 //! What the small window next to the clock says and offers. It uses the home
 //! page's words and its rules.
 //! Coordinates are physical pixels, including on displays left of the primary.
-use super::super::home::{has_own_name, is_iphone};
+use super::super::home::{about_this, has_own_name};
 use super::super::ScreenMode;
 use crate::i18n::{self, tr};
 
@@ -87,7 +87,8 @@ pub(super) enum Dot {
 pub(super) struct TraySnapshot {
     pub now: Now,
     pub device: String,
-    pub mode: ScreenMode,
+    /// None while the device shows only its buttons.
+    pub mode: Option<ScreenMode>,
     /// The device whose camera is on, whichever shows the screen.
     pub camera: Option<String>,
 }
@@ -123,10 +124,15 @@ impl TraySnapshot {
         }
     }
 
+    /// Whether it is the button of the chosen mode.
+    pub fn is_chosen(&self, button: Button) -> bool {
+        button.mode().is_some() && button.mode() == self.mode
+    }
+
     /// What a screen reader says for a button. The chosen mode is lit.
     pub fn button_name(&self, button: Button) -> String {
         let caption = button.caption();
-        if button.mode() == Some(self.mode) {
+        if self.is_chosen(button) {
             label_with("{name} (chosen)", ("name", caption))
         } else {
             caption.to_owned()
@@ -176,9 +182,7 @@ impl TraySnapshot {
             Some(device) if has_own_name(device) => {
                 label_with("The camera of {device} is on", ("device", device))
             }
-            Some(device) => i18n::about_device(is_iphone(device), || {
-                label(tr("Your iPad's camera is on")).into()
-            }),
+            Some(device) => about_this(device, || label(tr("Your iPad's camera is on")).into()),
         }
     }
 
@@ -195,7 +199,7 @@ impl TraySnapshot {
     pub fn window_name(&self) -> String {
         let mode = Button::ALL
             .into_iter()
-            .find(|button| self.live() && button.mode() == Some(self.mode))
+            .find(|button| self.live() && self.is_chosen(*button))
             .map_or("", Button::caption);
         [
             "EternalMonitor",
@@ -277,7 +281,7 @@ mod tests {
         TraySnapshot {
             now,
             device: "Sam's iPad".into(),
-            mode: ScreenMode::Second,
+            mode: Some(ScreenMode::Second),
             camera: None,
         }
     }
@@ -385,8 +389,14 @@ mod tests {
             view.window_name(),
             "EternalMonitor · Sam's iPad · USB cable · Second screen"
         );
-        view.mode = ScreenMode::Tablet;
+        view.mode = Some(ScreenMode::Tablet);
         assert!(view.window_name().ends_with("Graphics tablet"));
+        // It shows its buttons.
+        view.mode = None;
+        assert_eq!(
+            view.window_name(),
+            "EternalMonitor · Sam's iPad · USB cable"
+        );
         view.now = Now::Ready;
         assert_eq!(
             view.window_name(),
@@ -415,6 +425,14 @@ mod tests {
         );
         assert_eq!(view.button_name(Button::Second), "Second screen (chosen)");
         assert_eq!(view.button_name(Button::Open), "Open");
+        // The device shows its buttons, and all three lead back.
+        let view = TraySnapshot { mode: None, ..view };
+        for button in Button::ALL {
+            assert_eq!(view.button_name(button), button.caption());
+            assert!(!view.is_chosen(button), "{button:?}");
+        }
+        let modes = Button::ALL.into_iter().filter(|b| b.mode().is_some());
+        assert!(modes.into_iter().all(|b| view.action(b).is_some()));
     }
 
     fn icon(left: i32, top: i32, width: i32, height: i32) -> Bounds {

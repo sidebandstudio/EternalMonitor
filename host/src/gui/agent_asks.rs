@@ -306,10 +306,7 @@ impl AnalyzerApp {
         let here = client.info.as_ref().map(|info| info.device_id);
         let possible = match &made.what {
             What::Screen { device, .. } | What::Device { device, .. } if here != Some(*device) => {
-                let away = self.platform.says(
-                    tr("Your iPad isn't connected"),
-                    tr("Your device isn't connected"),
-                );
+                let away = tr("Your iPad isn't connected");
                 return Err(away.to_owned());
             }
             What::Screen { kind, before, .. } => {

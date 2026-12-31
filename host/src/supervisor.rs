@@ -598,7 +598,7 @@ pub fn run(
 
         #[cfg(target_os = "macos")]
         {
-            let connected = shared.client_connected();
+            let connected = shared.presence() != crate::control::Presence::Nobody;
             speed.follow(connected);
             if shared.this_mac && connected {
                 machine.a_device_waits();
@@ -614,11 +614,12 @@ pub fn run(
         }
 
         let effect = match message {
-            Ok(SupMsg::Command(command)) => machine.on_queued_command(
-                command,
-                &PIPELINE_STATS,
-                crate::encoder::forget_launch_failures,
-            ),
+            Ok(SupMsg::Command(command)) => {
+                machine.on_queued_command(command, &PIPELINE_STATS, || {
+                    crate::encoder::forget_launch_failures();
+                    shared.sharp_text.restarted();
+                })
+            }
             Ok(SupMsg::Health {
                 generation: g,
                 stage,
@@ -1342,7 +1343,13 @@ mod tests {
             shared.wake_adapter.lock(),
             || {
                 let gpu = GpuInfo::software_fallback();
-                crate::encoder::note_encoder_opened(live, "libx264", 60, &gpu, true)
+                crate::encoder::note_encoder_opened(
+                    live,
+                    "libx264",
+                    60,
+                    &gpu,
+                    Some(crate::encoder::OnProcessor::StandsIn),
+                )
             },
             free("the card to wake"),
         );
@@ -1392,7 +1399,7 @@ mod tests {
                     "hevc_nvenc",
                     60,
                     &gpu,
-                    false,
+                    None,
                 );
                 let expected_status = match stop {
                     Some(SupervisorCommand::Stop) => StreamStatus::Stopped,

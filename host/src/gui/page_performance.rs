@@ -320,18 +320,21 @@ fn client_card(
         return;
     };
     widgets::stat_line(ui, tr("Connection"), tr(quality));
-    if tablet {
+    let shown = client.viewer().is_some();
+    if tablet || !shown {
         widgets::stat_line(
             ui,
             tr("Round-trip time"),
             &format!("{:.1} ms", f64::from(r.rtt_ms_x10) / 10.0),
         );
-        widgets::paragraph(
-            ui,
-            muted(tr(
-                "Adjust the active area or blank the screen on your iPad.",
-            )),
-        );
+        if shown {
+            widgets::paragraph(
+                ui,
+                muted(tr(
+                    "Adjust the active area or blank the screen on your iPad.",
+                )),
+            );
+        }
         return;
     }
     let total = f64::from(r.frags_received) + f64::from(r.frags_repaired) + f64::from(r.frags_lost);

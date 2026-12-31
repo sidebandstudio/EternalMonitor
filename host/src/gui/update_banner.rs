@@ -533,6 +533,9 @@ impl AnalyzerApp {
                 let checking = self.updates.rechecking();
                 let agents = self.control.shared.agents.any_connected();
                 let (title, body, again) = did_not_finish(*failure, agents);
+                // Trying again would end the picture without a word.
+                let waits = self.updates.would_interrupt();
+                let again = if waits { tr("When I'm done") } else { again };
                 let later = tr("Later");
                 let look = Look {
                     icon: Icon::Warning,
@@ -555,7 +558,10 @@ impl AnalyzerApp {
                     press(ui, Tone::Ghost, later, Action::Later);
                 });
                 if wants {
-                    action = Some(Action::UpdateNow);
+                    action = Some(match waits {
+                        true => Action::WhenDone,
+                        false => Action::UpdateNow,
+                    });
                 }
             }
             Notice::Incomplete(left_out) => {
@@ -707,7 +713,11 @@ impl AnalyzerApp {
             Action::UpdateNow => self.updates.update_now(),
             Action::WhenDone => self.updates.when_done(),
             Action::Force => self.updates.force_now(),
-            Action::Cancel => self.updates.cancel(),
+            Action::Cancel => {
+                self.updates.cancel();
+                // The window stays: closing it asks again.
+                self.quit_ask = Default::default();
+            }
             Action::Website => {
                 ctx.open_url(egui::OpenUrl::new_tab(WEBSITE_DOWNLOAD));
                 self.updates.later();
@@ -725,17 +735,23 @@ impl AnalyzerApp {
     }
 
     fn mismatch_banner(&mut self, ui: &mut Ui, side: OlderSide) {
+        let mac_page = self.build.website();
         let (title, body) = match self.platform {
             Platform::Windows => crate::updates::mismatch_text(side),
             Platform::Mac => mac_mismatch_text(side),
         };
         let mut update = false;
         match side {
-            // The Mac host has no updates to offer (no Windows installer, no
-            // download page for it): it says what is older, and that's all.
+            // The Mac app doesn't update itself yet.
             OlderSide::Pc if self.platform == Platform::Mac => {
-                widgets::banner(ui, WARNING, Icon::Warning, title, body, 60.0, |ui| {
-                    if widgets::button(ui, Tone::Secondary, None, tr("OK")).clicked() {
+                let (ok, download) = (tr("OK"), tr("Download"));
+                let width = widgets::buttons_width(ui, &[ok, download]);
+                widgets::banner(ui, WARNING, Icon::Warning, title, body, width, |ui| {
+                    if widgets::button(ui, Tone::Primary, None, download).clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(mac_page));
+                    }
+                    ui.add_space(8.0);
+                    if widgets::button(ui, Tone::Secondary, None, ok).clicked() {
                         crate::updates::clear_mismatch();
                     }
                 });
@@ -778,19 +794,24 @@ impl AnalyzerApp {
         }
     }
 
-    /// The rows in Settings > Advanced. The Mac host shows only its version:
-    /// it has no updates yet.
+    /// The rows in Settings > Advanced. The Mac app doesn't update itself yet:
+    /// its row says where new versions are.
     pub(super) fn update_rows(&mut self, ui: &mut Ui) {
         if self.platform == Platform::Mac {
+            let (download, page) = (tr("Download"), self.build.website());
             widgets::setting_row(
                 ui,
                 &trf(
                     "Version {version}",
                     &[("version", env!("CARGO_PKG_VERSION"))],
                 ),
-                tr("This Mac doesn't update itself yet. Ask for a new build to update it."),
-                0.0,
-                |_| {},
+                tr("This Mac doesn't update itself yet. New versions are on the website."),
+                widgets::button_width(ui, None, download),
+                |ui| {
+                    if widgets::button(ui, Tone::Secondary, None, download).clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(page));
+                    }
+                },
             );
             return;
         }
@@ -851,11 +872,11 @@ fn mac_mismatch_text(side: OlderSide) -> (&'static str, &'static str) {
     match side {
         OlderSide::Pc => (
             tr("EternalMonitor on this Mac is out of date"),
-            tr("The app on your iPhone or iPad is newer, so they can't connect. Ask for a new EternalMonitor build for this Mac."),
+            tr("The app on your iPhone or iPad is newer, so they can't connect. Download the new EternalMonitor for this Mac."),
         ),
         OlderSide::Ipad => (
             tr("Update the app on your iPhone or iPad to connect"),
-            tr("The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta."),
+            tr("The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the Beta."),
         ),
     }
 }
@@ -919,7 +940,10 @@ fn in_sight(ui: &mut Ui, list: impl FnOnce(&mut Ui)) {
         // The panel around it is only as high as it was a frame ago.
         .min_scrolled_height(height)
         .auto_shrink([false, true])
-        .show(ui, list);
+        .show(ui, |ui| {
+            list(ui);
+            widgets::follow_focus(ui);
+        });
 }
 
 enum Action {

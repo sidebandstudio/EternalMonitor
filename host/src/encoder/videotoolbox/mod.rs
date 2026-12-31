@@ -31,8 +31,8 @@ use tracing::{debug, error, info, warn};
 
 use self::bitstream::ProfileTierLevel;
 use self::config::{
-    plan_change, plan_session, Codec, HevcLimit, Limits, PlanChange, PlanError, SessionPlan, Tier,
-    VT_HEVC_MAIN_TIER_MAX_LUMA_RATE,
+    plan_change, plan_session, Codec, HevcLimit, Limits, PlanChange, PlanError, SessionPlan,
+    Thinning, Tier, VT_HEVC_MAIN_TIER_MAX_LUMA_RATE,
 };
 use self::session::{FrameInfo, OutputQueue, Tuning, VtError, VtSession};
 use super::NALUnit;
@@ -63,6 +63,24 @@ pub fn is_selected(override_name: Option<&str>, selected_encoder: &str) -> bool 
     selects_direct(override_name, selected_encoder, ffmpeg_requested, |name| {
         ffmpeg_next::encoder::find_by_name(name).is_some()
     })
+}
+
+/// What the connected client gets.
+pub fn negotiated(shared: &SharedControl) -> Codec {
+    Codec::negotiate(
+        shared.hevc_enabled.load(Ordering::SeqCst) && shared.session.lock().client_supports_hevc(),
+    )
+}
+
+/// The size to capture a screen of `pixels` in for a client that gets
+/// `codec` (see [`config::largest_picture`]).
+pub fn picture_for(shared: &SharedControl, codec: Codec, pixels: (u32, u32)) -> (u32, u32) {
+    let chosen = shared.encoder_override.lock().clone();
+    // `GpuInfo::detect` always selects VideoToolbox here.
+    if !is_selected(chosen.as_deref(), "h264_videotoolbox") {
+        return pixels;
+    }
+    config::largest_picture(codec, pixels, shared.effective_fps(), HevcLimit::from_env())
 }
 
 fn selects_direct(
@@ -130,6 +148,7 @@ impl Forwarder {
                             timestamp: frame.captured,
                             encode_duration_us: frame.encode_us,
                             is_keyframe: frame.keyframe,
+                            large_hevc: None,
                         };
                         if tx.blocking_send(nal).is_err() {
                             info!("NAL channel closed, stopping encoder");
@@ -169,7 +188,7 @@ fn note_session_opened(publisher: Publisher, gpu: &GpuInfo, plan: &SessionPlan) 
         Codec::H264 => "h264_videotoolbox",
     };
     // Hardware or nothing: this backend never falls back to software.
-    let accepted = super::note_encoder_opened(publisher, encoder_name, plan.encode_fps, gpu, false);
+    let accepted = super::note_encoder_opened(publisher, encoder_name, plan.encode_fps, gpu, None);
     if accepted {
         note_frame_rate(publisher, plan.encode_fps);
     }
@@ -340,7 +359,7 @@ pub(super) fn run_encode_loop(
     let mut failed_opens = 0u32;
     let mut failed_frames = 0u32;
     let mut reopen_after: Option<Instant> = None;
-    let mut last_submitted: Option<Instant> = None;
+    let mut thinning = Thinning::default();
     let mut level_checked = false;
     // The stream configuration (frame size, requested rate) VideoToolbox
     // wrote an HEVC tier `hevc_limit` rules out for, and what that led to
@@ -378,10 +397,7 @@ pub(super) fn run_encode_loop(
         // The level is planned for the user's ceiling, which the ABR's
         // pick never exceeds, so ABR steps stay live property changes.
         let ceiling = shared.bitrate_bps.load(Ordering::SeqCst).max(bitrate);
-        let negotiated = Codec::negotiate(
-            shared.hevc_enabled.load(Ordering::SeqCst)
-                && shared.session.lock().client_supports_hevc(),
-        );
+        let negotiated = negotiated(&shared);
         let size = (raw_frame.width, raw_frame.height);
         let configuration = (size, shared.effective_fps());
         if !raw_frame.cached {
@@ -487,10 +503,8 @@ pub(super) fn run_encode_loop(
 
         // A level that cannot carry the target rate (H.264 at full size and
         // 120 Hz) thins frames to the planned rate.
-        if let (Some(gap), Some(last)) = (plan.min_frame_interval(), last_submitted) {
-            if raw_frame.timestamp.saturating_duration_since(last) < gap {
-                continue;
-            }
+        if !thinning.takes(&plan, raw_frame.timestamp) {
+            continue;
         }
 
         // Backpressure: wait for the encoder and transport to catch up.
@@ -537,7 +551,7 @@ pub(super) fn run_encode_loop(
         match result {
             Ok(()) => {
                 failed_frames = 0;
-                last_submitted = Some(info.captured);
+                thinning.took(&plan, info.captured);
             }
             Err(VtError::SessionLost(status)) => {
                 warn!(status, "VideoToolbox session invalidated; reopening");
@@ -775,7 +789,7 @@ mod tests {
         let (reopens, state, plan) = drive(FULL, 90, HevcLimit::MainTier, 40, always_high);
         assert!(reopens <= 3, "{reopens} reopens");
         assert_eq!(state, TierFallback::H264);
-        assert_eq!((plan.codec, plan.encode_fps), (Codec::H264, 45));
+        assert_eq!((plan.codec, plan.encode_fps), (Codec::H264, 60));
         // After the terminal state nothing changes, however long it runs.
         let (more, _, _) = drive(FULL, 60, HevcLimit::MainTier, 400, always_high);
         assert_eq!(more, 1);
@@ -833,7 +847,7 @@ mod tests {
         );
         assert_eq!(
             (plan.codec, plan.encode_fps, plan.tier),
-            (Codec::Hevc, 45, Tier::Main)
+            (Codec::Hevc, 60, Tier::Main)
         );
     }
 

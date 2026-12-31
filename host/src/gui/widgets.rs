@@ -688,6 +688,42 @@ fn link_like(ui: &mut Ui, label: &str, icon: Icon, role: WidgetType) -> Response
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// Brings something new into view where the window is too low for all of it.
+pub fn scroll_to(ui: &Ui, rect: Rect) {
+    let still = moving(ui.ctx(), 1.0) == 0.0;
+    let animation = if still {
+        egui::style::ScrollAnimation::none()
+    } else {
+        ui.style().scroll_animation
+    };
+    ui.scroll_to_rect_animation(rect, None, animation);
+}
+
+/// Brings the control the keyboard has just come to into view, which egui
+/// leaves to its user. Call it at the end of what a scroll area holds.
+pub fn follow_focus(ui: &Ui) {
+    let focused = ui.memory(|memory| memory.focused());
+    let last = ui.id().with("followed");
+    let before = ui.data_mut(|data| {
+        std::mem::replace(
+            data.get_temp_mut_or_default::<Option<egui::Id>>(last),
+            focused,
+        )
+    });
+    let Some(id) = focused.filter(|_| focused != before) else {
+        return;
+    };
+    // `read_response` would take the focus back from what a click has just
+    // given it to.
+    let control = ui
+        .ctx()
+        .viewport(|viewport| viewport.this_pass.widgets.get(id).copied());
+    if let Some(control) = control.filter(|control| control.layer_id == ui.layer_id()) {
+        // With its ring.
+        scroll_to(ui, control.rect.expand(8.0));
+    }
+}
+
 pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
     if response.has_focus() {
         ui.painter().rect_stroke(
@@ -701,26 +737,40 @@ pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
 
 // ── Inputs ──────────────────────────────────────────────────────────────────
 
+pub const SWITCH: egui::Vec2 = vec2(40.0, 22.0);
+
 /// On/off switch. `label` is its accessible name in English. In a row
 /// whose title is translated it is named by that title as a screen reader
 /// reads it, so a switch reads in the same language as its row. Its
 /// AutomationId is its row's title in English, or `label` outside a row.
 pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
-    let (rect, mut response) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
+    let (rect, mut response) = ui.allocate_exact_size(SWITCH, Sense::click());
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
     }
-    let value = *on;
+    draw_switch(ui, rect, &response, *on, label);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// As [`toggle`], for what a click only asks for: it shows `on` until that
+/// has changed.
+pub fn switch(ui: &mut Ui, on: bool, label: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(SWITCH, Sense::click());
+    draw_switch(ui, rect, &response, on, label);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+fn draw_switch(ui: &Ui, rect: Rect, response: &Response, value: bool, label: &str) {
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, enabled, value, label));
     let title = row_title(ui);
     match title.as_deref().and_then(i18n::automation) {
         Some(names) if i18n::active() != i18n::Lang::En => {
-            set_automation(&response, &names.id, &names.name)
+            set_automation(response, &names.id, &names.name)
         }
-        Some(names) => set_automation(&response, &names.id, label),
-        None => set_automation(&response, title.as_deref().unwrap_or(label), label),
+        Some(names) => set_automation(response, &names.id, label),
+        None => set_automation(response, title.as_deref().unwrap_or(label), label),
     }
     if ui.is_rect_visible(rect) {
         let t = ui.ctx().animate_bool_with_time(response.id, value, 0.12);
@@ -743,9 +793,8 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
         let knob_x = egui::lerp((rect.left() + 11.0)..=(rect.right() - 11.0), t);
         let knob = TEXT_MUTED.lerp_to_gamma(ON_ACCENT, t);
         painter.circle_filled(pos2(knob_x, rect.center().y), 8.0, knob);
-        focus_ring(ui, &response, rect, 11.0);
+        focus_ring(ui, response, rect, 11.0);
     }
-    response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 /// A name while it is typed in a [`name_field`].
@@ -1269,11 +1318,35 @@ pub fn banner(
     if color == WARNING || color == DANGER {
         note_warning(ui.ctx());
     }
-    let shown = appear(ui, ui.id().with(("banner", title)), 0.28);
+    settle_in(ui, title, |ui| {
+        banner_frame(ui, color, icon, title, body, actions_width, actions, |_| {});
+    });
+}
+
+/// A [`banner`] about several things, with `rows` for them below. It comes in
+/// once, however many they are by now.
+#[allow(clippy::too_many_arguments)]
+pub fn banner_of(
+    ui: &mut Ui,
+    id: &str,
+    icon: Icon,
+    title: &str,
+    body: &str,
+    actions_width: f32,
+    actions: impl FnOnce(&mut Ui),
+    rows: impl FnOnce(&mut Ui),
+) {
+    settle_in(ui, id, |ui| {
+        banner_frame(ui, ACCENT, icon, title, body, actions_width, actions, rows);
+    });
+}
+
+fn settle_in(ui: &mut Ui, id: &str, content: impl FnOnce(&mut Ui)) {
+    let shown = appear(ui, ui.id().with(("banner", id)), 0.28);
     ui.add_space((1.0 - shown) * 6.0);
     ui.scope(|ui| {
         ui.set_opacity(shown);
-        banner_frame(ui, color, icon, title, body, actions_width, actions);
+        content(ui);
     });
 }
 
@@ -1291,6 +1364,7 @@ pub fn warning_shown(ctx: &egui::Context) -> bool {
     pass == Some(ctx.cumulative_pass_nr())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn banner_frame(
     ui: &mut Ui,
     color: Color32,
@@ -1299,6 +1373,7 @@ fn banner_frame(
     body: &str,
     actions_width: f32,
     actions: impl FnOnce(&mut Ui),
+    below: impl FnOnce(&mut Ui),
 ) {
     Frame::new()
         .fill(mix(SURFACE, color, 7))
@@ -1344,6 +1419,7 @@ fn banner_frame(
                     actions,
                 );
             });
+            below(ui);
         });
 }
 
@@ -1531,11 +1607,19 @@ pub fn combo_rich(
         })
 }
 
+/// One line of a menu or of an opened [`combo`].
+pub fn menu_item(ui: &mut Ui, item: egui::Button<'_>) -> Response {
+    let response = ui.add(item);
+    focus_ring(ui, &response, response.rect.shrink(4.0), 4.0);
+    response
+}
+
 /// Names a [`combo`] in a row by the row's title as a screen reader reads
 /// it, in English too, with the title's English as its AutomationId, and
 /// gives it the choice it shows, in reading order, as its value. Call it
 /// after `show_ui`, which describes the combo box.
 pub fn name_combo(ui: &Ui, response: &Response, shown: &str) {
+    focus_ring(ui, response, response.rect, 8.0);
     let value = i18n::automation(shown).map_or_else(|| shown.to_string(), |names| names.name);
     let title = row_title(ui).as_deref().and_then(i18n::automation);
     response.ctx.accesskit_node_builder(response.id, |node| {
@@ -1795,11 +1879,14 @@ pub fn tool_button(ui: &mut Ui, icon: Icon, label: &str) -> Response {
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// How wide [`letter_sizes`] is.
+pub const LETTER_SIZES: f32 = 114.0;
+
 /// Three letters, small to big: how large text is on the iPad. `names` say
 /// what each does. The one the user clicked, also the chosen one.
 pub fn letter_sizes(ui: &mut Ui, chosen: Option<usize>, names: [&str; 3]) -> Option<usize> {
-    const WIDTH: f32 = 36.0;
-    let (outer, _) = ui.allocate_exact_size(vec2(3.0 * WIDTH + 6.0, BUTTON_HEIGHT), Sense::hover());
+    const WIDTH: f32 = (LETTER_SIZES - 6.0) / 3.0;
+    let (outer, _) = ui.allocate_exact_size(vec2(LETTER_SIZES, BUTTON_HEIGHT), Sense::hover());
     ui.painter().rect(
         outer,
         10.0,

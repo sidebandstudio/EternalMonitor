@@ -481,6 +481,8 @@ pub(super) struct Shown {
     pub outer: Rect,
     /// Where the iPad is drawn.
     pub ipad: Rect,
+    /// Where the status is.
+    pub status: Rect,
     /// The side the user just put the iPad on.
     pub put: Option<Side>,
     /// The user wants to rename the PC: what they clicked.
@@ -616,9 +618,17 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Shown {
             };
             (at, room)
         });
-        let clicked = pc_name(ui, &painter, pc.0, align, desk, scale, pc.1, code);
-        rename = clicked.then(|| pc_name_id(ui));
-        paint_name(ui, &painter, ipad.0, align, desk.ipad, scale, ipad.1);
+        let named = pc_name(ui, &painter, pc.0, align, desk, scale, pc.1, code);
+        rename = named.clicked().then(|| pc_name_id(ui));
+        let room = if places.names_centred {
+            // What a short name leaves is for the other.
+            let edge = (ipad.0.x - outer.left()).min(outer.right() - ipad.0.x);
+            let free = 2.0 * between - named.rect.width();
+            free.min(2.0 * edge - 28.0).max(between)
+        } else {
+            ipad.1
+        };
+        paint_name(ui, &painter, ipad.0, align, desk.ipad, scale, room);
     }
     if let Some(mark) = desk.mark {
         let ipad = places.ipad;
@@ -636,7 +646,7 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Shown {
         };
         paint_mark(ui, &painter, to_window(point(at)).min, scale);
     }
-    status(ui, &painter, desk, outer.left_top() + vec2(18.0, 20.0));
+    let status = status(ui, &painter, desk, outer.left_top() + vec2(18.0, 20.0));
 
     if let Some(response) = ipad {
         describe(&response, desk);
@@ -650,6 +660,7 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Shown {
     Shown {
         outer,
         ipad: rect,
+        status,
         put,
         rename,
         picked,
@@ -823,10 +834,7 @@ fn side_name(platform: Platform, side: Option<Side>) -> &'static str {
 
 /// For a screen reader the iPad is a slider whose value is its side.
 fn describe(response: &Response, desk: &Desk<'_>) {
-    let label = desk.platform.says(
-        tr("Where your iPad sits. Use the arrow keys."),
-        tr("Where your device sits. Use the arrow keys."),
-    );
+    let label = tr("Where your iPad sits. Use the arrow keys.");
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Slider, true, label));
     widgets::automation_id(response, label);
     let side = side_name(desk.platform, desk.side);
@@ -1281,7 +1289,7 @@ fn pc_name_id(ui: &Ui) -> Id {
 }
 
 /// The PC's name, a button with a pencil that renames it. In a field beside
-/// the QR code, where a new user first sees it. Whether it was clicked.
+/// the QR code, where a new user first sees it.
 #[allow(clippy::too_many_arguments)]
 fn pc_name(
     ui: &Ui,
@@ -1292,7 +1300,7 @@ fn pc_name(
     scale: f32,
     room: f32,
     field: bool,
-) -> bool {
+) -> Response {
     const PAD: Vec2 = vec2(9.0, 5.0);
     const PENCIL: f32 = 12.0;
     const GAP: f32 = 7.0;
@@ -1343,7 +1351,6 @@ fn pc_name(
     response
         .on_hover_text(action)
         .on_hover_cursor(CursorIcon::PointingHand)
-        .clicked()
 }
 
 fn paint_name(
@@ -1388,7 +1395,7 @@ fn paint_mark(ui: &Ui, painter: &Painter, at: Pos2, scale: f32) {
 }
 
 /// The dot and the few words in the corner.
-fn status(ui: &Ui, painter: &Painter, desk: &Desk<'_>, at: Pos2) {
+fn status(ui: &Ui, painter: &Painter, desk: &Desk<'_>, at: Pos2) -> Rect {
     widgets::status_dot(ui, at, desk.status_color, 4.0, desk.status_dot);
     let galley = painter.layout_no_wrap(
         desk.status.to_owned(),
@@ -1400,6 +1407,7 @@ fn status(ui: &Ui, painter: &Painter, desk: &Desk<'_>, at: Pos2) {
     let response = ui.interact(rect, ui.id().with("desk-status"), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, desk.status));
     widgets::automation_id(&response, desk.status);
+    rect
 }
 
 #[cfg(test)]

@@ -36,6 +36,7 @@ use super::{
 };
 use crate::capture::{heartbeat, idle_heartbeat, FrameSlot, FrameUse, RawFrame};
 use crate::control::SharedControl;
+use crate::encoder::videotoolbox;
 use crate::input::mac::display::DisplayBounds;
 use crate::supervisor::Publisher;
 
@@ -428,7 +429,16 @@ pub(crate) fn capture_from(
             return Ok(());
         };
         let (mut bounds, pixels) = display_geometry(display_id);
-        let pixels = choice.picture(display_id).unwrap_or(pixels);
+        let screen = choice.picture(display_id).unwrap_or(pixels);
+        let mut codec = videotoolbox::negotiated(shared);
+        let pixels = videotoolbox::picture_for(shared, codec, screen);
+        if pixels != screen {
+            info!(
+                ?screen,
+                ?pixels,
+                "The screen is too large for the encoder; capturing it smaller"
+            );
+        }
         let settings = StreamSettings::new(display_id, pixels, shared.effective_fps());
         let stream = match ScreenStream::start(settings, &display.0, &mut keep_alive) {
             Ok(stream) => stream,
@@ -471,6 +481,16 @@ pub(crate) fn capture_from(
             }
             if shared.effective_fps() != settings.fps {
                 info!("Frame rate changed; restarting ScreenCaptureKit capture");
+                continue 'stream;
+            }
+            let now_codec = videotoolbox::negotiated(shared);
+            if std::mem::replace(&mut codec, now_codec) != now_codec
+                && videotoolbox::picture_for(shared, codec, screen) != pixels
+            {
+                info!(
+                    ?codec,
+                    "Another codec takes another size; restarting ScreenCaptureKit capture"
+                );
                 continue 'stream;
             }
             let chosen = choice.display(Instant::now());

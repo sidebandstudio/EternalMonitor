@@ -343,7 +343,10 @@ final class ControlChannel {
         guard sessionId == 0 else { return } // duplicate ack retransmit
         if ack.hostCaps & HelloAck.hostCapTablet != 0 {
             let offered = helloTemplate?.featureCaps ?? 0
-            guard offered & Hello2.featureTablet != 0, offered & Hello2.featureWantsInput != 0 else {
+            // The PC still advertises its tablet mode when we ask for just the buttons.
+            let onlyDeck = offered & Hello2.featureOnlyDeck != 0 && ack.hostCaps & HelloAck.hostCapDeck != 0
+            let tablet = offered & Hello2.featureTablet != 0 && offered & Hello2.featureWantsInput != 0
+            guard onlyDeck || tablet else {
                 clientNonce = 0
                 onRejected?(.tabletNeedsInput)
                 return

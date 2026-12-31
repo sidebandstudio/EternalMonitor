@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import EternalMonitor
 
@@ -109,6 +110,39 @@ final class StarAskTests: XCTestCase {
             var now = StarAround()
             now[keyPath: path] = true
             XCTAssertFalse(now.isCalm, "\(path)")
+        }
+    }
+
+    /// The card comes only once it is known that it lies on nothing.
+    func testNothingFitsBeforeItIsMeasured() {
+        XCTAssertNil(StarAsk.fits(top: nil, pageEnd: nil))
+        XCTAssertNil(StarAsk.fits(top: 900, pageEnd: nil))
+        XCTAssertNil(StarAsk.fits(top: nil, pageEnd: 700))
+        XCTAssertEqual(StarAsk.fits(top: 900, pageEnd: 896), true)
+        XCTAssertEqual(StarAsk.fits(top: 900, pageEnd: 897), false)
+    }
+
+    /// A page never says that it ends anywhere but where it does, also not
+    /// while it is laid out for the first time.
+    @MainActor
+    func testAPageSaysItsEndAtOnce() async throws {
+        final class Heard { var ends: [CGFloat?] = [], last: CGFloat = 0 }
+        for (tall, high) in [(300.0, 1100.0), (900, 1100), (900, 500)] {
+            let heard = Heard()
+            let page = ConnectPage {
+                Color.clear.frame(height: tall)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { heard.last = $0 }
+            }
+            .onPreferenceChange(PageEnd.self) { heard.ends.append($0) }
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 700, height: high))
+            window.rootViewController = UIHostingController(rootView: page)
+            window.isHidden = false
+            defer { window.isHidden = true }
+            let deadline = Date().addingTimeInterval(5)
+            while heard.last == 0 || heard.ends.last != heard.last, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(try XCTUnwrap(heard.ends.last ?? nil), heard.last, accuracy: 0.5, "\(tall) on \(high)")
+            for case let end? in heard.ends { XCTAssertGreaterThanOrEqual(end, tall, "\(tall) on \(high): \(heard.ends)") }
         }
     }
 }

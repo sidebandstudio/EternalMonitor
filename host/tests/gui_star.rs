@@ -320,7 +320,7 @@ fn it_asks_after_a_stream_that_ended_well(pc: &Pc, results: &mut SnapshotResults
     snapshot(&mut home, "star-question");
     assert_eq!(pc.saved().star_ask.asked, 1);
     // The page under it goes on as before.
-    home.get_by_label("Connect another iPad").click();
+    home.get_by_label("Connect another device").click();
     home.run_steps(4);
     assert!(shows(&home, "Back to Test iPad") && shows(&home, TITLE));
 

@@ -17,6 +17,8 @@ final class PairingModel: ObservableObject, Identifiable {
     /// The code just turned down, for the moment it still shows. What is
     /// typed next takes its place at once.
     private(set) var refused = ""
+    /// What asks for the code, if it said so.
+    var kind: Computer.Kind?
 
     /// Typed, pasted or from a hardware keyboard: only digits count. Nothing
     /// changes while the PC checks a code.
@@ -63,7 +65,7 @@ final class PairingModel: ObservableObject, Identifiable {
     /// The PC has no code on its screen, so it didn't look at this one.
     func showsNoCode() {
         submitting = false
-        error = L("This PC doesn't show a code right now. Open EternalMonitor on it, then type the code.")
+        error = L("This PC doesn't show a code right now. Open EternalMonitor on it, then type the code.", on: kind)
         clear()
     }
 
@@ -98,7 +100,7 @@ final class PairingModel: ObservableObject, Identifiable {
 
     func timedOut() {
         submitting = false
-        error = L("Your PC didn't answer. Type the code again.")
+        error = L("Your PC didn't answer. Type the code again.", on: kind)
         clear()
     }
 }

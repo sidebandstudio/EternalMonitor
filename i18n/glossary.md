@@ -78,10 +78,12 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Sound on PC | Sonido en el PC | الصوت على الكمبيوتر | 声音在电脑 | आवाज़ PC पर | Звук на ПК | 音はPCから | Som no PC | Son sur le PC | Ton am PC | 소리: PC |
 | Sound on Mac | Sonido en la Mac | الصوت على الـ Mac | 声音在 Mac | आवाज़ Mac पर | Звук на Mac | 音はMacから | Som no Mac | Son sur le Mac | Ton am Mac | 소리: Mac |
 | Sound on iPhone | Sonido en el iPhone | الصوت على iPhone | 声音在 iPhone | आवाज़ iPhone पर | Звук на iPhone | 音はiPhoneから | Som no iPhone | Son sur l’iPhone | Ton am iPhone | 소리: iPhone |
+| Play on the PC too | Reproducir también en el PC | تشغيل الصوت على الكمبيوتر أيضًا | 电脑也播放 | PC पर भी चलाएँ | Воспроизводить и на ПК | PCでも鳴らす | Tocar também no PC | Écouter aussi sur le PC | Auch am PC abspielen | PC에서도 재생 |
+| Play on the Mac too | Reproducir también en la Mac | تشغيل الصوت على الـ Mac أيضًا | Mac 也播放 | Mac पर भी चलाएँ | Воспроизводить и на Mac | Macでも鳴らす | Tocar também no Mac | Écouter aussi sur le Mac | Auch am Mac abspielen | Mac에서도 재생 |
 | Help | Ayuda | مساعدة | 帮助 | सहायता | Справка | ヘルプ | Ajuda | Aide | Hilfe | 도움말 |
 | Get help | Obtener ayuda | الحصول على مساعدة | 获取帮助 | मदद लें | Получить помощь | サポートに連絡 | Obter ajuda | Obtenir de l'aide | Hilfe holen | 도움받기 |
 | Use a second screen (in Get help) | Usar una segunda pantalla | استخدام شاشة ثانية | 使用第二屏幕 | दूसरी स्क्रीन इस्तेमाल करना | Использовать второй экран | セカンドスクリーンを使う | Usar uma segunda tela | Utiliser un second écran | Zweiten Bildschirm nutzen | 두 번째 화면 사용 |
-| Mirror my PC (in Get help) | Duplicar mi PC | عكس شاشة الكمبيوتر | 镜像我的电脑 | मेरे PC को मिरर करना | Повторить экран ПК | PC をミラーリング | Espelhar meu PC | Recopier l'écran de mon PC | Meinen PC spiegeln | 내 PC 미러링 |
+| Mirror my computer (in Get help) | Duplicar mi computadora | عكس شاشة الكمبيوتر | 镜像我的电脑 | मेरे कंप्यूटर को मिरर करना | Повторить экран компьютера | コンピューターをミラーリング | Espelhar meu computador | Recopier l'écran de mon ordinateur | Meinen Computer spiegeln | 내 컴퓨터 미러링 |
 | Draw (in Get help) | Dibujar | الرسم | 绘画 | ड्रॉ करना | Рисовать | 絵を描く | Desenhar | Dessiner | Zeichnen | 그림 그리기 |
 | Just connect (in Get help) | Solo conectarme | مجرد الاتصال | 只是连接 | बस कनेक्ट करना | Просто подключиться | 接続するだけ | Só conectar | Juste me connecter | Nur verbinden | 연결만 하기 |
 | Advanced | Avanzado | متقدم | 高级 | उन्नत | Дополнительно | 詳細 | Avançado | Avancé | Erweitert | 고급 |
@@ -100,6 +102,8 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Mouse | Ratón | الفأرة | 鼠标 | माउस | Мышь | マウス | Mouse | Souris | Maus | 마우스 |
 | Touchscreen | Pantalla táctil | شاشة لمس | 触摸屏 | टचस्क्रीन | Сенсорный экран | タッチスクリーン | Tela sensível ao toque | Écran tactile | Touchscreen | 터치스크린 |
 | Drawing area | Área de dibujo | منطقة الرسم | 绘画区域 | ड्रॉइंग क्षेत्र | Область рисования | 描画エリア | Área de desenho | Zone de dessin | Zeichenbereich | 그리기 영역 |
+| Grid (on the graphics tablet: Wide, Fine or Off) | Cuadrícula | الشبكة | 网格 | ग्रिड | Сетка | グリッド | Grade | Quadrillage | Raster | 격자 |
+| Show strokes | Mostrar trazos | إظهار ما ترسمه | 显示笔迹 | स्ट्रोक दिखाएँ | Показывать штрихи | 線を表示 | Mostrar traços | Afficher les traits | Striche zeigen | 획 표시 |
 | Bar (at the top of the picture, opens the controls) | barra | شريط | 横条 | पट्टी | полоска | バー | barra | barre | Balken | 막대 |
 | Automatic | Automático | تلقائي | 自动 | ऑटोमैटिक | Автоматически | 自動 | Automático | Automatique | Automatisch | 자동 |
 | Picture | Imagen | الصورة | 画面 | तस्वीर | Изображение | 映像 | Imagem | Image | Bild | 화면 |
@@ -124,6 +128,9 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Later | Más tarde | لاحقًا | 稍后 | बाद में | Позже | あとで | Mais tarde | Plus tard | Später | 다음에 |
 | Restart | Reiniciar | إعادة التشغيل | 重新启动 | रीस्टार्ट करें | Перезапустить | 再起動 | Reiniciar | Redémarrer | Neu starten | 다시 시작 |
 | Update now | Actualizar ahora | التحديث الآن | 立即更新 | अभी अपडेट करें | Обновить сейчас | 今すぐアップデート | Atualizar agora | Mettre à jour | Jetzt aktualisieren | 지금 업데이트 |
+| Beta | Beta | النسخة التجريبية | 测试版 | बीटा | Бета-версия | ベータ版 | Beta | Bêta | Beta | 베타 |
+| Beta app (the app from TestFlight) | app beta | التطبيق التجريبي | 测试版 App | बीटा ऐप | бета-версия приложения | ベータ版アプリ | app beta | app bêta | Beta-App | 베타 앱 |
+| Private connection (only the owner's own devices can read it) | conexión privada | اتصال خاص | 加密连接 | निजी कनेक्शन | защищённое подключение | 保護された接続 | conexão privada | connexion privée | private Verbindung | 비공개 연결 |
 
 When a new term comes up, use it the same way in every place it appears and
 list it in your report so it can be added here.

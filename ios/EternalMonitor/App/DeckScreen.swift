@@ -9,13 +9,23 @@ struct DeckScreen: View {
     @ObservedObject var model: DeckModel
     /// The same as `controls.deckMover`, to see what it does.
     @ObservedObject var mover: DeckMover
+    @ObservedObject var camera: CameraModel
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject private var computers = ComputerNames.shared
 
     @State private var editing = false
     @State private var shown: UInt32?
     /// Nobody touched it for a while.
-    @State private var dimmed = false
+    private enum Dimmed {
+        case not
+        /// Spares the screen. All of it can be read and pressed.
+        case little
+        /// The buttons do nothing now, as the computer is away.
+        case dark
+    }
+    @State private var dimmed = Dimmed.not
+    /// This view, among those that keep the screen on.
+    @State private var id = UUID()
     @State private var touched: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
@@ -24,14 +34,29 @@ struct DeckScreen: View {
         #if DEBUG
         if touched == nil, let seconds = UIPreview.secondsToDim { return seconds }
         #endif
-        return 60
+        return isThere ? 600 : 60
     }
+    /// The buttons work.
+    private var isThere: Bool { model.isConnected && trouble == nil }
     /// One page at a time, also where they fit together.
     @AppStorage("deck.largeKeys") private var largeKeys = false
     @State private var fitsTwo = false
     private static let headerHeight: CGFloat = 52
 
     private var pages: [Deck.Page] { mover.arranged(model.deck.pages ?? []) }
+
+    /// What the camera's bar takes of the bottom, once no button is held: that
+    /// one stays under the finger.
+    @State private var barRoom: CGFloat = 0
+    /// The header is at the very top of the screen, and at its right corner.
+    @State private var atTheTop = false
+    @State private var atTheCorner = false
+    private var isFilming: Bool { camera.phase.isFilming }
+
+    private func makeRoom() {
+        guard mover.held == nil, barRoom != camera.barRoom else { return }
+        withAnimation(reduceMotion ? nil : Motion.gentle) { barRoom = camera.barRoom }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -47,7 +72,11 @@ struct DeckScreen: View {
                     }
                 }
             }
+            // Undo and what went wrong stand at the lower edge too.
+            .padding(.bottom, barRoom)
         }
+        .onChange(of: camera.barRoom, initial: true) { makeRoom() }
+        .onChange(of: mover.held == nil) { makeRoom() }
         .foregroundStyle(Theme.text)
         .background(Theme.canvas.ignoresSafeArea())
         .overlay {
@@ -56,11 +85,12 @@ struct DeckScreen: View {
         .overlay {
             // Only there while it is dark. On iOS 17 and 18 VoiceOver finds
             // nothing under it, even where it takes no touches.
-            if dimmed {
-                Color.black.opacity(0.7)
+            if dimmed != .not {
+                Color.black.opacity(dimmed == .dark ? 0.7 : 0.35)
                     .ignoresSafeArea()
-                    // The first touch only wakes it.
+                    // The first touch in the dark only wakes it.
                     .onTapGesture(perform: touch)
+                    .allowsHitTesting(dimmed == .dark)
                     .accessibilityHidden(true)
                     .transition(.opacity)
             }
@@ -70,10 +100,11 @@ struct DeckScreen: View {
         .onChange(of: shown) { touch() }
         .onChange(of: editing) { touch() }
         .onChange(of: controls.hasSheet) { touch() }
-        .animation(reduceMotion ? nil : .easeInOut(duration: dimmed ? 1.2 : 0.15), value: dimmed)
+        .onChange(of: isThere) { touch() }
+        .animation(reduceMotion ? nil : .easeInOut(duration: dimmed == .not ? 0.15 : dimmed == .dark ? 1.2 : 2.5), value: dimmed)
         .task(id: touched) {
             try? await Task.sleep(for: .seconds(secondsToDim))
-            if !Task.isCancelled, !editing, !controls.hasSheet, mover.held == nil, settings.keepScreenAwake { dimmed = true }
+            if !Task.isCancelled, !editing, !controls.hasSheet, mover.held == nil, settings.keepScreenAwake { dimmed = isThere ? .little : .dark }
         }
         .statusBarHidden()
         .onAppear {
@@ -82,15 +113,15 @@ struct DeckScreen: View {
         }
         .onDisappear {
             model.look(false)
-            StaysAwake.forDeck = false
+            StaysAwake.forDeck(id, false)
         }
-        // Dark after a minute, but there. A computer that is gone for long,
-        // for the night most likely, lets this device sleep too.
+        // A computer that is gone for long, for the night most likely, lets
+        // this device sleep too.
         .task(id: StayingAwake(isOn: settings.keepScreenAwake, isConnected: model.isConnected)) {
-            StaysAwake.forDeck = settings.keepScreenAwake
+            StaysAwake.forDeck(id, settings.keepScreenAwake)
             guard !model.isConnected else { return }
             try? await Task.sleep(for: .seconds(Self.secondsAwakeAlone))
-            if !Task.isCancelled { StaysAwake.forDeck = false }
+            if !Task.isCancelled { StaysAwake.forDeck(id, false) }
         }
         .sheet(isPresented: $controls.settings) { SettingsView().appLanguage() }
     }
@@ -99,7 +130,7 @@ struct DeckScreen: View {
     private static let secondsAwakeAlone = 600.0
 
     private func touch() {
-        dimmed = false
+        dimmed = .not
         touched = Date()
     }
 
@@ -115,6 +146,33 @@ struct DeckScreen: View {
     private var computer: Computer? { connection.deckComputer }
 
     private var header: some View {
+        ViewThatFits(in: .horizontal) {
+            bar(says: true)
+            // The button's word goes before the computer's name does.
+            bar(says: false)
+        }
+        // The dot's light begins where the keys do, and the last symbol ends
+        // where they end: its place to touch is wider than it is.
+        .padding(.leading, DeckLayout.margin + 5)
+        .padding(.trailing, DeckLayout.margin - 12)
+        .frame(minHeight: Self.headerHeight)
+        .besideWindowButtons(.horizontal)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        // The camera's red edge is there.
+        .padding(.top, isFilming && atTheTop ? 6 : 0)
+        // And the system's green light, on the right in every language.
+        .padding(direction == .rightToLeft ? .leading : .trailing, isFilming && atTheCorner ? Self.lightWidth : 0)
+        .animation(reduceMotion ? nil : Motion.gentle, value: isFilming)
+        .onGeometryChange(for: [Bool].self) { [direction] room in
+            let edges = room.safeAreaInsets
+            let isTop = edges.top < 12
+            return [isTop, isTop && (direction == .rightToLeft ? edges.leading : edges.trailing) < 12]
+        } action: { (atTheTop, atTheCorner) = ($0[0], $0[1]) }
+    }
+    /// Its middle is about 26 points from both edges.
+    private static let lightWidth: CGFloat = 24
+
+    private func bar(says: Bool) -> some View {
         HStack(spacing: 10) {
             StatusDot(color: trouble == nil ? Theme.accent : Theme.warning, size: 8)
             // On a narrow screen the whole name says more than the picture.
@@ -125,7 +183,9 @@ struct DeckScreen: View {
                 }
                 name
             }
-            Spacer(minLength: 8)
+            // About six letters of a long name.
+            .frame(minWidth: 0, idealWidth: 64, maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, 18)
             if editing {
                 Button(L("Done")) { edit(false) }
                     .font(.app(16, .semibold, relativeTo: .callout))
@@ -133,7 +193,7 @@ struct DeckScreen: View {
                     .frame(minWidth: 44, minHeight: 44)
                     .accessibilityIdentifier("deck.done")
             } else {
-                backToTheScreen
+                backToTheScreen(says: says)
                 Button { edit(true) } label: { symbol("pencil") }
                     .disabled(!model.isConnected)
                     .accessibilityLabel(L("Change the buttons"))
@@ -154,16 +214,10 @@ struct DeckScreen: View {
                 .accessibilityLabel(L("More"))
                 .accessibilityIdentifier("deck.more")
         }
-        // The dot's light begins where the keys do, and the last symbol ends
-        // where they end: its place to touch is wider than it is.
-        .padding(.leading, DeckLayout.margin + 5)
-        .padding(.trailing, DeckLayout.margin - 12)
-        .frame(minHeight: Self.headerHeight)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     private var name: some View {
-        Text(computer?.name ?? (model.deck.computer.isEmpty ? L("Your PC") : model.deck.computer))
+        Text(computer?.name ?? (model.deck.computer.isEmpty ? L("Your computer") : model.deck.computer))
             .font(.app(17, .semibold, relativeTo: .headline))
             .lineLimit(1)
             .minimumScaleFactor(0.8)
@@ -178,12 +232,15 @@ struct DeckScreen: View {
 
     /// The way back, as the panel's button for the full screen is the way
     /// here.
-    private var backToTheScreen: some View {
+    private func backToTheScreen(says: Bool) -> some View {
         Button {
             Haptics.play(.choice)
             connection.beOnlyDeck(false)
         } label: {
-            Label(L("Screen"), systemImage: "arrow.down.right.and.arrow.up.left")
+            Group {
+                let symbol = "arrow.down.right.and.arrow.up.left"
+                if says { Label(L("Screen"), systemImage: symbol) } else { Image(systemName: symbol) }
+            }
                 .lineLimit(1)
                 .opacity(connection.isSwitchingDeck ? 0 : 1)
                 .overlay { if connection.isSwitchingDeck { ProgressView().controlSize(.small).tint(Theme.accent) } }
@@ -278,7 +335,7 @@ struct DeckScreen: View {
 
     private func whereTheyAre(_ size: CGSize) -> DeckMover.Room {
         var room = DeckMover.Room(plans: { plans($0, in: size) }, seen: seen.map { pages[$0].id }, isMirrored: direction == .rightToLeft,
-                                  isOff: dimmed || controls.hasSheet)
+                                  isOff: dimmed == .dark || controls.hasSheet)
         if !together, let at = seen.first {
             room.turn = { forward in
                 // The first page has no name until someone turned it.
@@ -354,7 +411,10 @@ struct DeckScreen: View {
                     Capsule().fill(seen.contains(at) ? Theme.text : Theme.textFaint.opacity(0.7))
                         .frame(width: seen.contains(at) ? 16 : 7, height: 7)
                         .frame(minWidth: 30, minHeight: 26)
+                        // As high as a finger needs, into the space around it.
+                        .padding(.vertical, 9)
                         .contentShape(Rectangle())
+                        .padding(.vertical, -9)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(L("Page \(at + 1)"))
@@ -388,6 +448,11 @@ struct DeckPanel: View {
 
     static let pageKey = "controls.deckPage"
 
+    /// The page that shows, of these.
+    static func page(of pages: [Deck.Page], _ shown: Int = UserDefaults.standard.integer(forKey: pageKey)) -> Deck.Page? {
+        pages.isEmpty ? nil : pages[min(max(0, shown), pages.count - 1)]
+    }
+
     var body: some View {
         DeckEditing(model: model) { editor in
             VStack(spacing: 12) {
@@ -398,6 +463,7 @@ struct DeckPanel: View {
                 if let pages = model.deck.pages.map(mover.arranged), !pages.isEmpty {
                     let at = min(max(0, shown), pages.count - 1)
                     DeckGrid(model: model, mover: mover, page: pages[at], columns: columns, cell: cell, editor: editor, focus: focus, frames: frames)
+                        .environment(\.panelPlace, .deck(pages[at].id))
                         .background(alignment: .top) { DeckField(mover: mover, room: whereTheyAre(pages, at)).frame(height: cell.height) }
                     if pages.count > 1 { tabs(pages.count, at) }
                 } else {
@@ -415,11 +481,13 @@ struct DeckPanel: View {
                 .accessibilityIdentifier("deck.only")
                 .panelItem(.onlyDeck, frames)
                 .givesWay(toNote: model.showsNote)
+                .disabled(model.showsNote)
             }
             .frame(maxWidth: .infinity)
         }
         .onAppear { model.look(true) }
         .onDisappear { model.look(false) }
+        .onChange(of: Self.page(of: model.deck.pages ?? [], shown)?.id) { controls.leavesPage(ofDeck: true) }
     }
 
     private func whereTheyAre(_ pages: [Deck.Page], _ at: Int) -> DeckMover.Room {
@@ -499,6 +567,8 @@ struct RoleChoice: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.app(19, .semibold, relativeTo: .headline))
+                        // Larger, a long word doesn't fit across an iPhone.
+                        .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility3 : .accessibility5))
                     Text(detail).font(.app(15, relativeTo: .subheadline)).foregroundStyle(Theme.textMuted)
                 }
                 .fixedSize(horizontal: false, vertical: true)

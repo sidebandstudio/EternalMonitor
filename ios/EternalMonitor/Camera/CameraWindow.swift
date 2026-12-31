@@ -22,7 +22,7 @@ struct CameraLayer: ViewModifier {
             }
             .task(id: notice) {
                 guard let shown = notice else { return }
-                try? await Task.sleep(for: .seconds(shown.asksAgain ? 8 : 4))
+                try? await Task.sleep(for: .seconds(shown.asksAgain || shown.offersAgain ? 8 : 4))
                 if !Task.isCancelled { notice = nil }
             }
     }

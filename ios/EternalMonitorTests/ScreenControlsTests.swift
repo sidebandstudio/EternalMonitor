@@ -96,6 +96,35 @@ final class ScreenControlsTests: XCTestCase {
         XCTAssertNil(controls.ask())
     }
 
+    /// Whether the PC plays too is its own to say. This device's word that it
+    /// plays the sound changes nothing about that, and never fails.
+    func testThePCPlaysTooOrNot() {
+        func hear(handled: UInt32, sound: UInt8, can: UInt8 = Kind.sound.bit, at now: Double = 0) -> [ScreenControls.Failure] {
+            seq += 1
+            return controls.hear(ScreenState(handled: handled, can: can, modes: 0x0E, mode: 1, sound: sound), seq: seq, at: now)
+        }
+        XCTAssertNil(controls.soundOnBoth, "an older PC has no such choice")
+        XCTAssertEqual(hear(handled: 0, sound: 4), [])
+        controls.choose(.sound, ScreenControls.Sound.here.rawValue, at: 0)
+        XCTAssertEqual(controls.ask()?.wishes, [Wish(number: 1, kind: 7, value: 2)])
+        XCTAssertEqual(controls.soundOnBoth, true)
+        XCTAssertEqual(hear(handled: 1, sound: 4), [])
+        XCTAssertNil(controls.ask())
+
+        controls.choose(.sound, ScreenControls.Sound.onlyHere.rawValue, at: 0)
+        XCTAssertEqual(controls.soundOnBoth, false, "at once")
+        controls.choose(.sound, ScreenControls.Sound.here.rawValue, at: 0)
+        XCTAssertEqual(controls.ask()?.wishes, [Wish(number: 2, kind: 7, value: 3)], "the choice says as much")
+        XCTAssertEqual(hear(handled: 2, sound: 3), [])
+        XCTAssertEqual(controls.soundOnBoth, false)
+
+        controls.choose(.sound, ScreenControls.Sound.onBoth.rawValue, at: 0)
+        XCTAssertEqual(hear(handled: 2, sound: 3, at: 1 + ScreenControls.secondsToChange), [])
+        XCTAssertEqual(controls.soundOnBoth, false, "the PC didn't")
+        XCTAssertEqual(hear(handled: 2, sound: 3, can: 0), [])
+        XCTAssertNil(controls.soundOnBoth, "no sound goes out")
+    }
+
     func testAWishIsSentUntilThePCHasReadIt() {
         controls.choose(.text, 3, at: 0)
         let first = controls.ask()

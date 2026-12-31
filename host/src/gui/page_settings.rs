@@ -24,7 +24,7 @@ impl AnalyzerApp {
         let heading = ui.label(title(tr("Settings")));
         widgets::automation_id(&heading, tr("Settings"));
         widgets::group(ui, tr("Everyday"), |ui| self.everyday_rows(ui));
-        let devices = self.platform.says(tr("Your iPads"), tr("Your devices"));
+        let devices = tr("Your iPads");
         widgets::group(ui, devices, |ui| self.ipad_rows(ui));
         widgets::group(ui, tr("Try the Beta"), |ui| self.beta_rows(ui));
         widgets::group(ui, tr("Help"), |ui| self.help_rows(ui));
@@ -101,7 +101,7 @@ impl AnalyzerApp {
         widgets::setting_row(
             ui,
             tr(super::page_agents::AGENTS_TITLE),
-            tr("Tell Claude what to change, instead of clicking."),
+            tr("Tell your agent what to change, instead of clicking."),
             widgets::button_width(ui, None, open),
             |ui| {
                 clicked = widgets::button(ui, Tone::Secondary, None, open).clicked();
@@ -126,7 +126,8 @@ impl AnalyzerApp {
             widgets::combo_rich(ui.id().with("language"), label(chosen), width).show_ui(ui, |ui| {
                 ui.set_min_width(width);
                 for option in std::iter::once(None).chain(Lang::ALL.map(Some)) {
-                    let response = ui.selectable_label(option == chosen, label(option));
+                    let item = eframe::egui::Button::selectable(option == chosen, label(option));
+                    let response = widgets::menu_item(ui, item);
                     widgets::automation_id_as(&response, id(option), label(option).text());
                     if response.clicked() {
                         choice = Some(option.map_or(i18n::SYSTEM, Lang::code));
@@ -141,14 +142,13 @@ impl AnalyzerApp {
 
     fn ipad_rows(&mut self, ui: &mut Ui) {
         self.paired_rows(ui);
-        let platform = self.platform;
         self.ask_for_a_code_row(ui);
         self.older_ipads_row(ui);
         let forget = tr("Forget");
         let mut clicked = false;
         widgets::setting_row(
             ui,
-            platform.says(tr("Forget all iPads"), tr("Forget all devices")),
+            tr("Forget all iPads"),
             tr("Each one types a new code next time."),
             widgets::button_width(ui, None, forget),
             |ui| {
@@ -172,10 +172,7 @@ impl AnalyzerApp {
         let platform = self.platform;
         let required = self.control.shared.pairing.lock().required;
         let mut ask = required;
-        let label = platform.says(
-            tr("Ask new iPads for a code"),
-            tr("Ask new devices for a code"),
-        );
+        let label = tr("Ask new iPads for a code");
         widgets::setting_row(
             ui,
             label,
@@ -202,49 +199,50 @@ impl AnalyzerApp {
             Some(Err(why)) => return self.no_list_row(ui, why),
             Some(Ok(devices)) => devices,
         };
-        let (remove, cancel) = (tr("Remove"), tr("Cancel"));
         for device in devices {
             let this = NewPairing {
-                name: device.name.clone(),
+                name: device.name,
                 slot: Some(device.slot),
             };
-            if self.removing.as_ref() == Some(&this) {
-                let (title, text) = self.remove_question(&this);
-                let width = widgets::buttons_width(ui, &[remove, cancel]);
-                let mut answer = None;
-                ui.push_id((device.slot, "question"), |ui| {
-                    widgets::setting_row(ui, &title, &text, width, |ui| {
-                        answer = widgets::remove_or_cancel(ui);
-                    });
-                });
-                widgets::rule(ui);
-                if let Some(yes) = answer {
-                    self.removing = None;
-                    if yes {
-                        self.remove_ipad(&this);
-                    }
-                }
-                continue;
-            }
-            let state = if device.connected {
-                tr("Connected")
-            } else {
-                ""
-            };
-            let width = widgets::button_width(ui, None, remove);
-            let mut clicked = false;
-            ui.push_id(device.slot, |ui| {
-                widgets::setting_row(ui, &device.name, state, width, |ui| {
-                    let button = widgets::button(ui, Tone::Secondary, None, remove);
-                    let name = format!("{remove}, {}", device.name);
-                    widgets::automation_id_as(&button, "Remove", &name);
-                    clicked = button.clicked();
+            self.pairing_row(ui, &this, device.connected);
+            widgets::rule(ui);
+        }
+    }
+
+    /// One paired device, with a way to remove it that asks first.
+    pub(super) fn pairing_row(&mut self, ui: &mut Ui, this: &NewPairing, connected: bool) {
+        let remove = tr("Remove");
+        if self.removing.as_ref() == Some(this) {
+            let (title, text) = self.remove_question(this);
+            let width = widgets::buttons_width(ui, &[remove, tr("Cancel")]);
+            let mut answer = None;
+            ui.push_id((this.slot, "question"), |ui| {
+                widgets::setting_row(ui, &title, &text, width, |ui| {
+                    answer = widgets::remove_or_cancel(ui);
                 });
             });
-            widgets::rule(ui);
-            if clicked {
-                self.removing = Some(this);
+            if let Some(yes) = answer {
+                self.removing = None;
+                if yes {
+                    self.remove_ipad(this);
+                }
             }
+            return;
+        }
+        let name = self.shown_name(this);
+        let state = if connected { tr("Connected") } else { "" };
+        let width = widgets::button_width(ui, None, remove);
+        let mut clicked = false;
+        ui.push_id(this.slot, |ui| {
+            widgets::setting_row(ui, name, state, width, |ui| {
+                let button = widgets::button(ui, Tone::Secondary, None, remove);
+                let name = format!("{remove}, {name}");
+                widgets::automation_id_as(&button, "Remove", &name);
+                clicked = button.clicked();
+            });
+        });
+        if clicked {
+            self.removing = Some(this.clone());
         }
     }
 
@@ -361,12 +359,12 @@ impl AnalyzerApp {
         widgets::fold(ui, "diagnostics", self.diagnostics_open, |ui| {
             widgets::row_note(ui, platform.says(
                 tr("Shared: error messages, stream numbers, the kind of PC, screens, graphics card and iPad, and network addresses."),
-                tr("Shared: error messages, stream numbers, the kind of Mac, screens and device, and network addresses."),
+                tr("Shared: error messages, stream numbers, the kind of Mac, screens and iPad, and network addresses."),
             ), TEXT_MUTED);
             ui.add_space(-6.0);
             widgets::row_note(ui, platform.says(
                 tr("Never shared: what is on your screen, sound, codes, and the names of you, your PC, your iPad and your speakers."),
-                tr("Never shared: what is on your screen, sound, codes, and the names of you, your Mac, your device and your speakers."),
+                tr("Never shared: what is on your screen, sound, codes, and the names of you, your Mac, your iPad and your speakers."),
             ), TEXT_MUTED);
             ui.add_space(-6.0);
             widgets::row_note(ui, &crate::telemetry::summary(), TEXT_FAINT);

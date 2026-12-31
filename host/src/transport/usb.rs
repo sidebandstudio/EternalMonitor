@@ -123,7 +123,7 @@ struct Cable {
     /// The iPad on it is disconnected and answers for itself.
     quiet: bool,
     /// The user asks for that iPad, or took its cable out to put it back
-    /// in, until it connects.
+    /// in, until it tries to connect.
     wanted: bool,
     /// It has yet to be told so.
     call: bool,
@@ -208,6 +208,17 @@ impl Cables {
             CallWish::Connect
         } else {
             CallWish::Waiting
+        }
+    }
+
+    /// The iPad at `peer` tries to connect, as it was asked to. If the person
+    /// has to answer something there first, or it is turned down, it holds the
+    /// line again, and asking once more would only repeat that.
+    pub(super) fn tried(&self, peer: PeerId) {
+        for cable in self.0.lock().values_mut() {
+            if cable.is_at(peer) {
+                cable.wanted = false;
+            }
         }
     }
 
@@ -1981,7 +1992,7 @@ mod tests {
     }
 
     /// Who takes the cable out and puts it back in wants the iPad to
-    /// connect. It hears so until it has.
+    /// connect. It hears so until it has tried.
     #[test]
     fn a_disconnected_ipad_is_asked_for_when_its_cable_is_back() {
         let cables = disconnected(3);
@@ -2011,6 +2022,19 @@ mod tests {
         cables.keep(&HashMap::new(), &HashMap::new());
         cables.connected(wifi, 7);
         cables.leave_alone(wifi, 7, true);
+        cables.plugged_in("one", 8);
+        assert_eq!(cables.quiet(PeerId::usb(8)), CallWish::Connect);
+
+        // It heard it and tried, and now waits for the person there, or was
+        // turned down: not asked for again before its cable was out.
+        cables.tried(PeerId::usb(7));
+        assert_eq!(cables.quiet(PeerId::usb(8)), CallWish::Connect);
+        cables.tried(PeerId::usb(8));
+        for _ in 0..2 {
+            assert_eq!(cables.quiet(PeerId::usb(8)), CallWish::Waiting);
+        }
+        assert!(cables.left_alone(None), "the home page offers it");
+        cables.keep(&HashMap::new(), &HashMap::new());
         cables.plugged_in("one", 8);
         assert_eq!(cables.quiet(PeerId::usb(8)), CallWish::Connect);
 

@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use tracing::{info, warn};
@@ -9,12 +10,20 @@ use crate::star::StarAsk;
 
 const SETTINGS_FILE_NAME: &str = "settings.json";
 const APP_FOLDER: &str = "EternalMonitor";
+/// Beside the settings since [`SettingsFile::leave_old_input`] looked at them.
+const INPUT_RECORD: &str = "encoder-input.txt";
+/// When 0.3.4 came out, in seconds since 1970: the first version whose new
+/// installs start with Automatic as the encoder input.
+const AUTOMATIC_SINCE: u64 = 1793742701;
 
 /// An iPad as it calls itself, with the id it sends when it connects.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnownIpad {
     pub id: u64,
     pub name: String,
+    /// Not in a file from before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iphone: Option<bool>,
     /// When it was connected last, in seconds since 1970.
     #[serde(default)]
     pub last_seen: Option<u64>,
@@ -96,6 +105,13 @@ pub struct SettingsFile {
     /// chooses the device.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stream_mac_audio: bool,
+    /// The PC plays its sound too while the device does, as it always did
+    /// before there was a choice. A new install starts without.
+    #[serde(default = "default_true")]
+    pub pc_plays_too: bool,
+    /// The same on a Mac, which was always silent then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mac_plays_too: bool,
     #[serde(default = "default_true")]
     pub require_pairing: bool,
     #[serde(default)]
@@ -228,7 +244,7 @@ pub fn default_hevc_enabled() -> bool {
     crate::capture::shares_this_mac()
 }
 
-/// The last settings each file was read with successfully, by path.
+/// The last settings each file was read or saved with successfully, by path.
 static LAST_GOOD: parking_lot::Mutex<std::collections::BTreeMap<PathBuf, SettingsFile>> =
     parking_lot::Mutex::new(std::collections::BTreeMap::new());
 
@@ -236,6 +252,63 @@ fn remember_good(path: &std::path::Path, settings: &SettingsFile) {
     LAST_GOOD
         .lock()
         .insert(path.to_path_buf(), settings.clone());
+}
+
+/// How long the start waits for a file that can't be read: another program can
+/// hold it for a moment, or be writing it.
+const READ_AGAIN: Duration = Duration::from_secs(2);
+
+/// Why the app started without the settings that are in its file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trouble {
+    /// It is there and can't be read. This run never saves over it.
+    Unreadable,
+    /// It was read and is no settings file. It is copied before the next save.
+    Damaged,
+}
+
+/// The files a run started without, by path.
+static TROUBLE: parking_lot::Mutex<std::collections::BTreeMap<PathBuf, Trouble>> =
+    parking_lot::Mutex::new(std::collections::BTreeMap::new());
+
+fn trouble(path: &Path) -> Option<Trouble> {
+    TROUBLE.lock().get(path).copied()
+}
+
+/// The settings file couldn't be read at the start, so nothing is saved.
+pub fn left_alone() -> bool {
+    settings_path().is_some_and(|path| trouble(&path) == Some(Trouble::Unreadable))
+}
+
+/// The settings in `path`, or none where there is no file.
+fn read_file(path: &Path) -> Result<Option<SettingsFile>, (Trouble, String)> {
+    let damaged = |error: String| (Trouble::Damaged, error);
+    let settings = match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| damaged(error.to_string()))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err((Trouble::Unreadable, error.to_string())),
+    };
+    remember_good(path, &settings);
+    Ok(Some(settings))
+}
+
+/// Copies a damaged settings file beside itself, under a name nothing has yet.
+fn keep_damaged(path: &Path) -> std::io::Result<()> {
+    let name = |number: u32| path.with_file_name(format!("settings.damaged-{number}.json"));
+    let copy = (1..).map(name).find(|copy| !copy.exists());
+    let copy = copy.expect("a free number");
+    match fs::copy(path, &copy) {
+        Ok(_) => {
+            info!(copy = %copy.display(), "Kept a copy of the damaged settings.json");
+            Ok(())
+        }
+        // Gone meanwhile: nothing is lost by a new one.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => {
+            let _ = fs::remove_file(&copy);
+            Err(error)
+        }
+    }
 }
 
 fn default_second_screen_grace_secs() -> u32 {
@@ -360,8 +433,8 @@ fn read_gpu_switch<'de, D: Deserializer<'de>>(
 /// The encoder input on disk. `encoder_input` keeps to the values every
 /// version reads (auto, bgra, yuv420): a version that can't read one resets
 /// every setting, the pairing too, as after a downgrade. A file from before
-/// Automatic keeps the input it names, yuv420 for nearly every PC, so an
-/// upgrade changes nothing that works. Automatic, given to fresh settings
+/// Automatic is read with the input it names, yuv420 for nearly every PC;
+/// [`SettingsFile::leave_old_input`] changes that once. Automatic, given to fresh settings
 /// or picked, is saved as yuv420 with `encoder_input_automatic`, which older
 /// versions ignore, reading their default YUV420.
 mod saved_input {
@@ -448,6 +521,8 @@ impl Default for SettingsFile {
             hevc_enabled: default_hevc_enabled(),
             stream_audio: true,
             stream_mac_audio: false,
+            pc_plays_too: true,
+            mac_plays_too: false,
             require_pairing: true,
             auth_token_hex: String::new(),
             listen_on: Default::default(),
@@ -491,9 +566,19 @@ impl SettingsFile {
         }
     }
 
+    /// Whether this computer goes on playing while the device has its sound.
+    pub fn computer_plays_too(&self, mac: bool) -> bool {
+        if mac {
+            self.mac_plays_too
+        } else {
+            self.pc_plays_too
+        }
+    }
+
     /// What a new install starts with, besides the defaults: a second screen
     /// where Windows can add one (`windows_11`), else a mirror, Normal text,
-    /// the one question and the short tour. Settings saved by any earlier run stay as they are.
+    /// the one question, the short tour, and sound that moves to the device.
+    /// Settings saved by any earlier run stay as they are.
     pub fn start_new_install(&mut self, windows_11: bool) {
         if windows_11 {
             self.capture_display = Some(crate::control::CAPTURE_VIRTUAL_SENTINEL.into());
@@ -504,6 +589,44 @@ impl SettingsFile {
         self.whats_new_seen = Some(env!("CARGO_PKG_VERSION").into());
         self.welcome = Welcome::GetApp;
         self.new_ipads_normal_text = true;
+        self.pc_plays_too = false;
+    }
+
+    /// Every version before 0.3.4 saved yuv420 as the encoder input, picked
+    /// or not, and updates kept it, so NVIDIA cards went without BGRA. On a
+    /// PC that had one of those versions it becomes Automatic, which changes
+    /// nothing for other cards. Once: a YUV420 picked later stays, also after
+    /// a downgrade. A PC whose settings folder in `dir` is newer had
+    /// Automatic from the start, so there YUV420 was picked.
+    pub fn leave_old_input(&mut self, dir: &Path) {
+        let made = fs::metadata(dir).and_then(|dir| dir.created());
+        self.leave_old_input_of(dir, made.ok());
+    }
+
+    fn leave_old_input_of(&mut self, dir: &Path, made: Option<SystemTime>) {
+        use crate::encoder::input::EncoderInput;
+        if trouble(&dir.join(SETTINGS_FILE_NAME)) == Some(Trouble::Unreadable) {
+            // The next start does it, with what the file says.
+            return;
+        }
+        let record = dir.join(INPUT_RECORD);
+        // There already, or it can't be kept: then nothing changes.
+        if fs::File::create_new(&record).is_err() {
+            return;
+        }
+        let automatic_came = SystemTime::UNIX_EPOCH + Duration::from_secs(AUTOMATIC_SINCE);
+        if self.encoder_input != EncoderInput::Yuv420 || !made.is_some_and(|at| at < automatic_came)
+        {
+            return;
+        }
+        self.encoder_input = EncoderInput::Automatic;
+        if self.save_to(&dir.join(SETTINGS_FILE_NAME)).is_ok() {
+            info!("Encoder input changed once from YUV420, an old version's default, to Automatic");
+        } else {
+            // The next start tries again.
+            self.encoder_input = EncoderInput::Yuv420;
+            let _ = fs::remove_file(&record);
+        }
     }
 
     /// Whether `version` is offered Betas.
@@ -527,8 +650,8 @@ impl SettingsFile {
         Ok(token)
     }
 
-    /// Load settings from `%APPDATA%/EternalMonitor/settings.json`. On any failure
-    /// (missing file, parse error, permission denied) returns `SettingsFile::default()`.
+    /// Load settings from `%APPDATA%/EternalMonitor/settings.json`, see
+    /// [`Self::load_from`].
     pub fn load() -> Self {
         let Some(path) = settings_path() else {
             return Self::default();
@@ -540,16 +663,12 @@ impl SettingsFile {
     /// cannot be read or parsed, so a live reader can keep what it had. A
     /// missing file is the defaults.
     pub fn read(path: &std::path::Path) -> Result<Self, String> {
-        let settings = match fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text).map_err(|error| error.to_string())?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
-            Err(error) => return Err(error.to_string()),
-        };
-        remember_good(path, &settings);
-        Ok(settings)
+        let settings = read_file(path).map_err(|(_, error)| error)?;
+        Ok(settings.unwrap_or_default())
     }
 
-    /// The last settings `path` was read with successfully in this process.
+    /// The last settings `path` was read or saved with successfully in this
+    /// process.
     pub fn last_good(path: &std::path::Path) -> Option<Self> {
         LAST_GOOD.lock().get(path).cloned()
     }
@@ -569,26 +688,37 @@ impl SettingsFile {
         })
     }
 
-    /// `load` from a given file.
+    /// `load` from a given file. Only a missing file means the defaults. One
+    /// that can't be read is read again for a while, unless this run knows its
+    /// settings; if that doesn't help the app starts with the defaults, and
+    /// [`Self::save_to`] takes care of the file.
     pub fn load_from(path: &std::path::Path) -> Self {
-        match fs::read_to_string(path) {
-            Ok(text) => match serde_json::from_str::<SettingsFile>(&text) {
-                Ok(settings) => {
+        let last_good = Self::last_good(path);
+        let waits = last_good.is_none() && trouble(path).is_none();
+        let started = Instant::now();
+        let (why, error) = loop {
+            match read_file(path) {
+                Ok(Some(settings)) => {
                     info!(path = %path.display(), "Loaded settings from disk");
-                    remember_good(path, &settings);
-                    settings
+                    return settings;
                 }
-                Err(error) => {
-                    warn!(
-                        path = %path.display(),
-                        error = %error,
-                        "Failed to parse settings.json — using defaults"
-                    );
-                    Self::default()
+                Ok(None) => return Self::default(),
+                Err(_) if waits && started.elapsed() < READ_AGAIN => {
+                    std::thread::sleep(Duration::from_millis(50));
                 }
-            },
-            Err(_) => Self::default(),
+                Err(failed) => break failed,
+            }
+        };
+        if let Some(settings) = last_good {
+            warn!(path = %path.display(), ?why, %error, "settings.json cannot be read; using its last good values");
+            return settings;
         }
+        warn!(path = %path.display(), ?why, %error, "settings.json cannot be read — using defaults");
+        let mut trouble = TROUBLE.lock();
+        if trouble.get(path) != Some(&Trouble::Unreadable) {
+            trouble.insert(path.to_path_buf(), why);
+        }
+        Self::default()
     }
 
     /// Writes settings.json atomically. Failures are logged here too;
@@ -601,8 +731,23 @@ impl SettingsFile {
         self.save_to(&path)
     }
 
-    /// `save` to a given file.
+    /// `save` to a given file. Never over one that this run couldn't read, and
+    /// a damaged one is copied first.
     pub fn save_to(&self, path: &std::path::Path) -> Result<(), String> {
+        match trouble(path) {
+            Some(Trouble::Unreadable) => {
+                warn!(path = %path.display(), "settings.json could not be read at the start; it stays as it is");
+                return Err("settings.json could not be read at the start".into());
+            }
+            Some(Trouble::Damaged) => {
+                if let Err(error) = keep_damaged(path) {
+                    warn!(path = %path.display(), %error, "Failed to keep a copy of the damaged settings.json");
+                    return Err(error.to_string());
+                }
+                TROUBLE.lock().remove(path);
+            }
+            None => {}
+        }
         if let Some(parent) = path.parent() {
             if let Err(error) = fs::create_dir_all(parent) {
                 warn!(
@@ -626,6 +771,7 @@ impl SettingsFile {
                     );
                     return Err(error.to_string());
                 }
+                remember_good(path, self);
                 Ok(())
             }
             Err(error) => {
@@ -772,6 +918,7 @@ mod tests {
                 target
             );
             assert!(saved.ask_start_on_boot && saved.tour_due && saved.new_ipads_normal_text);
+            assert!(!saved.computer_plays_too(false) && !saved.computer_plays_too(true));
             assert_eq!(saved.welcome, Welcome::GetApp);
             let now = Some(env!("CARGO_PKG_VERSION"));
             assert_eq!(saved.whats_new_seen.as_deref(), now, "nothing is new yet");
@@ -784,6 +931,8 @@ mod tests {
         assert!(!old.ask_start_on_boot && !old.tour_due && !old.new_ipads_normal_text);
         assert_eq!(old.welcome, Welcome::Over);
         assert_eq!(old.whats_new_seen, None);
+        // The PC goes on playing, and a Mac stays silent.
+        assert!(old.computer_plays_too(false) && !old.computer_plays_too(true));
     }
 
     #[test]
@@ -933,6 +1082,7 @@ mod tests {
             last_ipad: Some(KnownIpad {
                 id: 1,
                 name: "iPad".into(),
+                iphone: Some(false),
                 last_seen: Some(1),
                 settings: [1, 2]
                     .map(|kind| KnownSetting {
@@ -1025,9 +1175,9 @@ mod tests {
         }
     }
 
-    /// A settings file from before Automatic keeps the input it names, so
-    /// an upgraded PC keeps YUV420 until someone picks Automatic. Only a
-    /// fresh install (no file, or no input in it) starts on Automatic.
+    /// A settings file from before Automatic is read with the input it
+    /// names. A fresh install (no file, or no input in it) starts on
+    /// Automatic.
     #[test]
     fn upgraded_settings_keep_their_input_and_fresh_ones_get_automatic() {
         use crate::encoder::input::EncoderInput;
@@ -1065,6 +1215,110 @@ mod tests {
             read(r#"{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false}"#),
             EncoderInput::Automatic
         );
+    }
+
+    /// What each version's encoder input is after the first start of this
+    /// one, on a PC that had a version before 0.3.4 and on one that didn't.
+    /// The same again after the next start.
+    #[test]
+    fn an_old_yuv420_becomes_automatic_and_a_picked_input_stays() {
+        use crate::encoder::input::EncoderInput::{self, Auto, Automatic, Bgra, Yuv420};
+        const MARK: &str = r#","encoder_input_automatic":true"#;
+        // The versions, what they saved, and the input before and after an
+        // update from before 0.3.4, and on a PC that started later.
+        let table: [(&str, &str, &str, EncoderInput, EncoderInput); 8] = [
+            (
+                "0.3.0 to 0.3.3, the default",
+                "yuv420",
+                "",
+                Automatic,
+                Yuv420,
+            ),
+            ("0.3.0 to 0.3.3, picked", "bgra", "", Bgra, Bgra),
+            ("0.3.0 to 0.3.3, picked", "auto", "", Auto, Auto),
+            (
+                "0.3.4 to 0.4.0-beta.235, new",
+                "yuv420",
+                MARK,
+                Automatic,
+                Automatic,
+            ),
+            // Here an update looks like a pick, so the PC's age decides.
+            (
+                "0.3.4 to 0.4.0-beta.235, updated or picked",
+                "yuv420",
+                "",
+                Automatic,
+                Yuv420,
+            ),
+            ("0.3.4 to 0.4.0-beta.235, picked", "bgra", "", Bgra, Bgra),
+            ("0.3.4 to 0.4.0-beta.235, picked", "auto", "", Auto, Auto),
+            // Unreadable to this version: its default, as before.
+            ("a later version", "future", "", Automatic, Automatic),
+        ];
+        let came = SystemTime::UNIX_EPOCH + Duration::from_secs(AUTOMATIC_SINCE);
+        let day = Duration::from_secs(24 * 60 * 60);
+        for (version, input, mark, updated, started_later) in table {
+            for (made, expected) in [
+                (Some(came - day), updated),
+                (Some(came + day), started_later),
+                // Windows doesn't say: nothing changes.
+                (None, started_later),
+            ] {
+                let (dir, path) = temp_settings("old-input");
+                let token = "0123456789abcdef0123456789abcdef";
+                let text = format!(
+                    r#"{{"bitrate_mbps":25,"target_fps":120,"start_on_boot":false,"auth_token_hex":"{token}","encoder_input":"{input}"{mark}}}"#
+                );
+                fs::write(&path, text).unwrap();
+                for start in 1..=2 {
+                    let mut settings = SettingsFile::load_from(&path);
+                    settings.leave_old_input_of(&dir, made);
+                    assert_eq!(settings.encoder_input, expected, "{version}, start {start}");
+                    let saved = SettingsFile::read(&path).unwrap();
+                    assert_eq!(saved.encoder_input, expected, "{version}, start {start}");
+                    assert_eq!(saved.auth_token_hex, token);
+                    assert_eq!((saved.bitrate_mbps, saved.target_fps), (25.0, 120));
+                }
+                fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn the_encoder_input_changes_once_and_never_after_a_later_pick() {
+        use crate::encoder::input::EncoderInput;
+        let old = Some(SystemTime::UNIX_EPOCH);
+        let (dir, path) = temp_settings("input-once");
+        let start = |input| {
+            let mut settings = SettingsFile {
+                encoder_input: input,
+                ..Default::default()
+            };
+            settings.save_to(&path).unwrap();
+            settings.leave_old_input_of(&dir, old);
+            settings.encoder_input
+        };
+        assert_eq!(start(EncoderInput::Yuv420), EncoderInput::Automatic);
+        // Picked since, here or by an older version after a downgrade.
+        assert_eq!(start(EncoderInput::Yuv420), EncoderInput::Yuv420);
+        assert_eq!(start(EncoderInput::Automatic), EncoderInput::Automatic);
+        assert_eq!(start(EncoderInput::Yuv420), EncoderInput::Yuv420);
+
+        // Settings that can't be saved: nothing changes, and it is tried
+        // again.
+        let record = dir.join(INPUT_RECORD);
+        fs::remove_file(&record).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let mut settings = SettingsFile {
+            encoder_input: EncoderInput::Yuv420,
+            ..Default::default()
+        };
+        settings.leave_old_input_of(&dir, old);
+        assert_eq!(settings.encoder_input, EncoderInput::Yuv420);
+        assert!(!record.exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     /// How 0.3.2 and 0.3.3 read and save the file: unknown fields are
@@ -1303,6 +1557,166 @@ mod tests {
         let on_disk = SettingsFile::current_or_last_good(&path);
         assert!(!on_disk.mac_second_screen);
         assert_eq!(on_disk.mac_second_screen_grace_secs, 7);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The file as another program can hold it for a while: it is there, and
+    /// nobody else can read it until this is dropped.
+    struct Held {
+        #[cfg(unix)]
+        path: PathBuf,
+        #[cfg(windows)]
+        _file: fs::File,
+    }
+
+    impl Held {
+        #[cfg(unix)]
+        fn new(path: &Path) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+            Self { path: path.into() }
+        }
+
+        #[cfg(windows)]
+        fn new(path: &Path) -> Self {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut options = fs::OpenOptions::new();
+            let _file = options.read(true).share_mode(0).open(path).unwrap();
+            Self { _file }
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Held {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
+        }
+    }
+
+    fn mine() -> SettingsFile {
+        SettingsFile {
+            language: Some("de".into()),
+            computer_name: Some("Schreibtisch".into()),
+            auth_token_hex: "0123456789abcdef0123456789abcdef".into(),
+            ..Default::default()
+        }
+    }
+
+    /// Every file in `dir`, by name.
+    fn all_in(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+        let files = fs::read_dir(dir).unwrap().map(|file| {
+            let file = file.unwrap();
+            let name = file.file_name().to_string_lossy().into_owned();
+            (name, fs::read(file.path()).unwrap())
+        });
+        files.collect()
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_for_a_moment_is_read_again() {
+        let (dir, path) = temp_settings("moment");
+        fs::write(&path, serde_json::to_string(&mine()).unwrap()).unwrap();
+        let held = Held::new(&path);
+        let lets_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(held);
+        });
+        let read = SettingsFile::load_from(&path);
+        lets_go.join().unwrap();
+        assert_eq!(read.computer_name, mine().computer_name);
+        assert_eq!(read.auth_token_hex, mine().auth_token_hex);
+        // It was read, so it is saved as ever.
+        read.save_to(&path).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_stays_unreadable_is_the_same_after_every_save() {
+        let (dir, path) = temp_settings("unreadable");
+        // Laid out as this version never writes it.
+        let text = serde_json::to_string(&mine()).unwrap() + "\n\n";
+        fs::write(&path, &text).unwrap();
+        let before = all_in(&dir);
+        let held = Held::new(&path);
+        let mut started = SettingsFile::load_from(&path);
+        assert_eq!(started.computer_name, None, "nothing is known of it");
+        started.auth_token_hex = "f".repeat(32);
+        assert!(started.save_to(&path).is_err());
+        drop(held);
+        // Also once it could be read again: this run started without it.
+        started.bitrate_mbps = 40.0;
+        assert!(started.save_to(&path).is_err());
+        let _ = SettingsFile::load_from(&path);
+        assert!(started.save_to(&path).is_err());
+        // The one change that comes once per PC waits for the next start.
+        started.encoder_input = crate::encoder::input::EncoderInput::Yuv420;
+        started.leave_old_input_of(&dir, Some(SystemTime::UNIX_EPOCH));
+        assert_eq!(all_in(&dir), before);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_beside_the_new_one() {
+        let whole = serde_json::to_string_pretty(&mine()).unwrap();
+        let half = whole.as_bytes()[..whole.len() / 2].to_vec();
+        let without_one = whole.replace("\"target_fps\"", "\"target_fbs\"");
+        let broken = [half, without_one.into_bytes(), b"\xff\xfe\0".to_vec()];
+        for damaged in broken {
+            let (dir, path) = temp_settings("damaged");
+            fs::write(&path, &damaged).unwrap();
+            let mut settings = SettingsFile::load_from(&path);
+            assert_eq!(all_in(&dir).len(), 1, "reading it changes nothing");
+            assert_eq!(fs::read(&path).unwrap(), damaged);
+            for mbps in [20.0, 25.0] {
+                settings.bitrate_mbps = mbps;
+                settings.save_to(&path).unwrap();
+                assert_eq!(SettingsFile::read(&path).unwrap().bitrate_mbps, mbps);
+                let mut files = all_in(&dir);
+                files.remove(SETTINGS_FILE_NAME).unwrap();
+                assert_eq!(files.into_values().collect::<Vec<_>>(), [&damaged[..]]);
+            }
+            // Damaged once more, at a later start: both are kept.
+            LAST_GOOD.lock().remove(&path);
+            fs::write(&path, "{ again").unwrap();
+            SettingsFile::load_from(&path).save_to(&path).unwrap();
+            let kept: Vec<_> = all_in(&dir).into_values().collect();
+            assert_eq!(kept.len(), 3);
+            assert!(kept.contains(&damaged) && kept.contains(&b"{ again".to_vec()));
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_new_install_saves_as_ever() {
+        let (dir, path) = temp_settings("new");
+        let started = std::time::Instant::now();
+        let mut settings = SettingsFile::load_from(&path);
+        assert!(started.elapsed() < Duration::from_secs(1), "waits for none");
+        settings.start_new_install(true);
+        settings.auth_token_hex = mine().auth_token_hex;
+        settings.save_to(&path).unwrap();
+        let saved = SettingsFile::load_from(&path);
+        assert_eq!(saved.auth_token_hex, mine().auth_token_hex);
+        assert_eq!(saved.welcome, Welcome::GetApp);
+        saved.save_to(&path).unwrap();
+        assert_eq!(all_in(&dir).len(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What the last save wrote is known while the file can't be read, and
+    /// nobody waits for it then.
+    #[test]
+    fn later_in_a_run_the_last_settings_are_known() {
+        let (dir, path) = temp_settings("later");
+        mine().save_to(&path).unwrap();
+        let held = Held::new(&path);
+        assert_eq!(
+            SettingsFile::load_from(&path).computer_name,
+            mine().computer_name
+        );
+        drop(held);
+        mine().save_to(&path).unwrap();
         fs::remove_dir_all(dir).unwrap();
     }
 

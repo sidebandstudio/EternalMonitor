@@ -781,6 +781,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 turn: TURN_UPRIGHT,
                 text: TEXT_BIGGER,
                 fit: FIT_WHOLE_PICTURE,
+                sound: SOUND_ONLY_HERE,
             }),
         ),
     ));
@@ -1173,9 +1174,10 @@ fn screen_control_numbers_are_stable() {
             SCREEN_TURN,
             SCREEN_TEXT,
             SCREEN_FIT,
-            SCREEN_TOUR
+            SCREEN_TOUR,
+            SCREEN_SOUND
         ],
-        [1, 2, 3, 4, 5, 6]
+        [1, 2, 3, 4, 5, 6, 7]
     );
     assert_eq!([MODE_SECOND_SCREEN, MODE_MIRROR, MODE_TABLET], [1, 2, 3]);
     assert_eq!(
@@ -1186,6 +1188,10 @@ fn screen_control_numbers_are_stable() {
     assert_eq!([TEXT_MORE_ROOM, TEXT_NORMAL, TEXT_BIGGER], [1, 2, 3]);
     assert_eq!([FIT_WHOLE_PICTURE, FIT_FILL], [1, 2]);
     assert_eq!([TOUR_ON, TOUR_DONE, TOUR_BROKEN_OFF], [1, 2, 3]);
+    assert_eq!(
+        [SOUND_NOT_HERE, SOUND_HERE, SOUND_ONLY_HERE, SOUND_ON_BOTH],
+        [1, 2, 3, 4]
+    );
 }
 
 /// The pointer bits, and the fields their vectors carry.

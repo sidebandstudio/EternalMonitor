@@ -52,6 +52,9 @@ struct Person {
 
 /// What Windows keeps of the app for one person.
 trait Registry {
+    /// An output that is silent because the sound was on the device when the
+    /// app was ended by force: only the app knows that.
+    fn play_again(&mut self) -> Result<(), String>;
     /// Start with Windows, and the graphics card the app runs on.
     fn forget_app(&mut self) -> Result<(), String>;
     /// The camera in the lists of this person's programs. Only who made it can
@@ -63,6 +66,8 @@ trait Registry {
 
 fn clean_up(person: &Person, registry: &mut dyn Registry, settings: bool) -> i32 {
     let app = [
+        // Before its note goes with the settings.
+        registry.play_again().is_ok(),
         registry.forget_app().is_ok(),
         registry.forget_camera().is_ok(),
         disconnect_agents(person),
@@ -183,7 +188,21 @@ mod windows_registry {
 
     pub(super) struct Own;
 
+    /// Windows' sound service may hang, too.
+    const SOUND_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+
     impl super::Registry for Own {
+        fn play_again(&mut self) -> Result<(), String> {
+            let (done, plays) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                done.send(crate::audio::quiet::play_for_good(SOUND_WITHIN / 2))
+            });
+            match plays.recv_timeout(SOUND_WITHIN) {
+                Ok(true) => Ok(()),
+                other => Err(format!("{other:?}")),
+            }
+        }
+
         fn forget_app(&mut self) -> Result<(), String> {
             let exe = std::env::current_exe().map_err(|error| error.to_string())?;
             let exe = super::installed(&exe);
@@ -224,6 +243,9 @@ mod tests {
 
     #[derive(Default)]
     struct Fake {
+        /// The settings were still there when the sound came back.
+        plays_again: bool,
+        settings: Option<PathBuf>,
         app_forgotten: bool,
         camera_forgotten: bool,
         camera_stays: bool,
@@ -232,6 +254,11 @@ mod tests {
     }
 
     impl Registry for Fake {
+        fn play_again(&mut self) -> Result<(), String> {
+            self.plays_again = self.settings.as_ref().is_none_or(|it| it.exists());
+            Ok(())
+        }
+
         fn forget_app(&mut self) -> Result<(), String> {
             self.app_forgotten = true;
             Ok(())
@@ -420,9 +447,13 @@ mod tests {
     #[test]
     fn everything_goes_when_the_person_said_so() {
         let used = Used::new("clean-up-all");
-        let mut registry = Fake::default();
+        let mut registry = Fake {
+            settings: Some(used.person.settings.clone()),
+            ..Default::default()
+        };
         assert_eq!(clean_up(&used.person, &mut registry, true), 0);
         assert!(registry.app_forgotten && registry.pairings_forgotten);
+        assert!(registry.plays_again);
         assert!(!used.person.settings.exists());
         assert!(!used.person.local.exists());
         // Their neighbours stay.

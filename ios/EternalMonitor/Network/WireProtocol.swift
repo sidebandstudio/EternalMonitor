@@ -488,6 +488,8 @@ struct ScreenState: Equatable {
     var turn: UInt8 = 0
     var text: UInt8 = 0
     var fit: UInt8 = 0
+    /// Not from a PC before 0.4's second Beta.
+    var sound: UInt8 = 0
 }
 
 /// One change someone made on the PC to this device's settings.
@@ -962,7 +964,7 @@ extension Wire {
             }
         case .screenState(let s):
             body.appendLE(s.handled)
-            body.append(contentsOf: [s.can, s.busy, s.modes, s.mode, s.side, s.turn, s.text, s.fit])
+            body.append(contentsOf: [s.can, s.busy, s.modes, s.mode, s.side, s.turn, s.text, s.fit, s.sound])
         case .call(let wish):
             body.append(wish.rawValue)
         case .offer(let o):
@@ -1180,7 +1182,7 @@ extension Wire {
         case .screenState:
             guard let handled = r.readU32(), let b = r.take(8).map(Array.init) else { return nil }
             message = .screenState(ScreenState(handled: handled, can: b[0], busy: b[1], modes: b[2], mode: b[3],
-                                               side: b[4], turn: b[5], text: b[6], fit: b[7]))
+                                               side: b[4], turn: b[5], text: b[6], fit: b[7], sound: r.readU8() ?? 0))
         case .call:
             guard let raw = r.readU8(), let wish = CallWish(rawValue: raw) else { return nil }
             message = .call(wish)

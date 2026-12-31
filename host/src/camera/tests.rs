@@ -998,6 +998,104 @@ fn a_camera_that_gives_no_picture_is_turned_off() {
     device.is_seen(&programs, 90);
 }
 
+/// Collects what the camera's service logs. Give it to the thread of the
+/// service.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        lock(&self.0).extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Log {
+    /// The service, whose log this is from its first line on.
+    fn of_a_camera(&self) -> (Camera, TestPrograms) {
+        let programs = TestPrograms::default();
+        let (theirs, log) = (programs.clone(), self.clone());
+        let camera = Camera::start(true, move |on| {
+            let log = log.clone();
+            let lines = tracing_subscriber::fmt().with_ansi(false);
+            // For as long as the service's thread runs.
+            std::mem::forget(tracing::subscriber::set_default(
+                lines.with_writer(move || log.clone()).finish(),
+            ));
+            Ok(on.then(|| theirs.clone()))
+        });
+        (camera.unwrap(), programs)
+    }
+
+    fn line(&self, words: &str) -> String {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            let text = String::from_utf8_lossy(&lock(&self.0)).into_owned();
+            if let Some(line) = text.lines().find(|line| line.contains(words)) {
+                return line.to_owned();
+            }
+            assert!(Instant::now() < end, "never logged {words:?}: {text}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+/// The number of this field.
+fn field(line: &str, name: &str) -> u64 {
+    let start = line.split_once(&format!(" {name}=")).expect(line).1;
+    let end = start.find(' ').unwrap_or(start.len());
+    start[..end].parse().expect(line)
+}
+
+/// The log tells pictures that stopped from those that never came, and names
+/// nobody.
+#[test]
+fn the_log_says_how_far_the_pictures_came() {
+    for stops_after_some in [true, false] {
+        let log = Log::default();
+        let (camera, programs) = log.of_a_camera();
+        camera.is_with_only_deck(stops_after_some);
+        let mut device = TestDevice::connect(&camera, "Sam's iPad");
+        takes(&programs, Some(1));
+        device.until("the wish", |device| device.wanted.wish > 0);
+        device.starts(7);
+        if stops_after_some {
+            device.is_seen(&programs, 90);
+            // The device noticed it itself.
+            device.says(Doing::NoPicture);
+        }
+        let line = log.line("The camera gave no picture, so it is off");
+        for (name, there) in [
+            ("pieces", true),
+            ("complete", true),
+            ("decoded", true),
+            ("failed", false),
+        ] {
+            assert_eq!(
+                field(&line, name) > 0,
+                there && stops_after_some,
+                "{name}: {line}"
+            );
+        }
+        assert_eq!(field(&line, "epoch"), 7, "{line}");
+        assert_eq!(
+            field(&line, "width"),
+            if stops_after_some { 640 } else { 0 },
+            "{line}"
+        );
+        assert!(
+            line.contains(&format!("only_deck={stops_after_some}")),
+            "{line}"
+        );
+        for name in ["Sam", "iPad", "Call"] {
+            assert!(!line.contains(name), "{line}");
+        }
+    }
+}
+
 /// This app stands still for as long as no picture may be missing. Gives the
 /// device, whose pictures wait here if it `sends_on`.
 fn stands_still(sends_on: bool) -> (TestDevice, TestPrograms) {

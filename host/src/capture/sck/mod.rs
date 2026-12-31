@@ -814,6 +814,38 @@ mod tests {
         assert_eq!((odd.width, odd.height, odd.fps), (3440, 1440, 1));
     }
 
+    /// A 5K screen that looks like 2560x1440, captured smaller than it is.
+    #[test]
+    fn a_touch_lands_where_a_screen_captured_smaller_shows_it() {
+        use crate::input::mac::display::{
+            norm_to_display_point, point_to_capture_pixel, CapturePixels,
+        };
+        let bounds = DisplayBounds {
+            x: -2560.0,
+            y: 100.0,
+            width: 2560.0,
+            height: 1440.0,
+        };
+        let capture = CapturePixels {
+            width: 3812,
+            height: 2144,
+        };
+        for (at, point, pixel) in [
+            ((0, 0), (-2560.0, 100.0), (0, 0)),
+            ((32_768, 32_768), (-1280.0, 820.0), (1906, 1072)),
+            ((65_535, 65_535), (0.0, 1540.0), (3811, 2143)),
+        ] {
+            let touched = norm_to_display_point(at.0, at.1, bounds);
+            let off = ((touched.0 - point.0).abs(), (touched.1 - point.1).abs());
+            assert!(off.0 <= 1.0 && off.1 <= 1.0, "{at:?} lands on {touched:?}");
+            let shown = point_to_capture_pixel(touched.0, touched.1, bounds, capture);
+            assert!(
+                shown.0.abs_diff(pixel.0) <= 1 && shown.1.abs_diff(pixel.1) <= 1,
+                "{at:?} shows at {shown:?}"
+            );
+        }
+    }
+
     #[test]
     fn frame_statuses_map_from_sc_frame_status() {
         let all: Vec<_> = (0..=6).map(FrameStatus::from_raw).collect();

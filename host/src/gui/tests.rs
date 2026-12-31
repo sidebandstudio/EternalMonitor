@@ -354,6 +354,7 @@ fn a_connected_ipad_without_a_picture_is_not_shown_as_streaming() {
             device_name: "iPad".into(),
             device_id: 1,
             screen_px: (2388, 1668),
+            screen_pt: (1194, 834),
             refresh_hz: 120,
             preferred_fps: 60,
             decoder_caps: 1,
@@ -371,6 +372,14 @@ fn a_connected_ipad_without_a_picture_is_not_shown_as_streaming() {
     let (_, title, body) = capture_block_notice(client.capture_block, true).unwrap();
     assert!(title.contains("graphics card"), "{title}");
     assert!(body.contains("Power saving"), "{body}");
+
+    // A device that shows only its buttons has no picture to freeze.
+    let caps = |client: &mut ClientSnapshot, caps| {
+        client.info.as_mut().unwrap().feature_caps = caps;
+    };
+    caps(&mut client, eternal_wire::v2::control::FEATURE_ONLY_DECK);
+    assert!(StreamState::of(&snap, &client) == StreamState::Streaming);
+    caps(&mut client, 0);
 
     client.capture_block = None;
     assert!(StreamState::of(&snap, &client) == StreamState::Streaming);
@@ -927,11 +936,16 @@ fn the_second_screen_rows_say_only_what_is_true_now() {
         let text = orientation_text(false, on, turns);
         assert!(text.contains("Match the iPad"), "{text}");
     }
-    assert!(second_screen_size_text(false, true, true).contains("starts again"));
-    assert!(!second_screen_size_text(false, true, false).contains("again"));
+    assert!(second_screen_size_text(false, true, true, false).contains("starts again"));
+    assert!(!second_screen_size_text(false, true, false, false).contains("again"));
+    // Match the iPad, picked while the second screen has Windows' own sizes.
+    for connected in [false, true] {
+        assert!(second_screen_size_text(true, connected, true, false).contains("starts again"));
+        assert!(!second_screen_size_text(true, connected, true, true).contains("again"));
+    }
     // Another size needs an iPad to pick it for.
-    assert!(second_screen_size_text(true, false, true).contains("Connect your iPad"));
-    assert!(!second_screen_size_text(true, true, true).contains("Connect"));
+    assert!(second_screen_size_text(true, false, true, true).contains("Connect your iPad"));
+    assert!(!second_screen_size_text(true, true, true, true).contains("Connect"));
 }
 
 #[test]
@@ -942,6 +956,7 @@ fn feedback_details_leave_out_names_and_addresses() {
             device_name: "Jane Doe's iPad".into(),
             device_id: 0x5EC2E7,
             screen_px: (2420, 1668),
+            screen_pt: (1210, 834),
             refresh_hz: 120,
             preferred_fps: 60,
             decoder_caps: 1,

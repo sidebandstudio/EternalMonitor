@@ -158,7 +158,8 @@ pub(super) fn options(name: &str) -> ffmpeg_next::Dictionary<'_> {
 }
 
 /// Opens the session on a Direct3D 11 device of its own, on the card at this
-/// place in Windows' list. Fails on a card that is not NVIDIA's.
+/// place in Windows' list. Fails on a card of another make. AMF opens on a
+/// chosen card this way too (see [`super::amf`]).
 pub(super) fn open_on_direct3d(
     mut encoder: Video,
     options: ffmpeg_next::Dictionary<'_>,
@@ -189,7 +190,7 @@ fn card() -> Option<u32> {
     None
 }
 
-/// Whether this session runs on a device of its own: only
+/// Whether this NVENC session runs on a device of its own: only
 /// [`open_on_direct3d`] gives it one.
 pub(super) fn on_direct3d(encoder: &Encoder) -> bool {
     unsafe { !(*encoder.as_ptr()).hw_device_ctx.is_null() }

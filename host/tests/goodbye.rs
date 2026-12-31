@@ -93,6 +93,7 @@ const TABLET: ScreenState = ScreenState {
     turn: 0,
     text: 0,
     fit: 0,
+    sound: 0,
 };
 
 /// How the transport stops after the stream ended.

@@ -29,12 +29,17 @@ struct ConnectView: View {
     /// The PCs shown when "It isn't here" was tapped. A new one brings
     /// the list back.
     @State private var notMine: Set<String>?
-    @State private var address = AddressEntry()
+    /// Read once: what is typed stays, also when all of it is taken away.
+    @State private var address = AddressEntry.last
     @State private var showSettings = false
     @State private var showQRScanner = false
     @State private var preparingFeedback = false
     @State private var star: StarQuestion.Phase?
     @State private var starShows = false
+    /// The upper edge of the star's card, and where the page under it ends:
+    /// nil until each is measured.
+    @State private var starTop: CGFloat?
+    @State private var pageEnd: CGFloat?
     @State private var touches = TouchCount.Count()
     @ObservedObject private var whatsNew = WhatsNew.shared
     /// The iPad can't read its pairings, and the person starts over.
@@ -45,6 +50,7 @@ struct ConnectView: View {
     var body: some View {
         let facts = facts
         let screen = facts.screen
+        let starFits = StarAsk.fits(top: starTop, pageEnd: pageEnd)
         ZStack {
             Theme.canvas.ignoresSafeArea()
             content(screen)
@@ -52,19 +58,26 @@ struct ConnectView: View {
                 .transition(reduceMotion ? .opacity : .modifier(active: Rise(shown: false), identity: Rise(shown: true)))
             corners(screen)
             if let star {
-                StarQuestion(phase: star, star: openRepository, notNow: {
+                StarQuestion(phase: star, shows: starShows, star: openRepository, notNow: {
                     connectionManager.starNotNow()
                     starGoes()
                 })
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { starTop = $0 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, DeviceNoun.isPhone ? 12 : 24)
+                // On an iPhone it goes down beside the line at the lower edge.
+                .padding(.bottom, DeviceNoun.isPhone ? 22 : 24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .ignoresSafeArea(.container, edges: DeviceNoun.isPhone ? .bottom : [])
                 .opacity(starShows ? 1 : 0)
                 .modifier(Lowered(by: starShows || reduceMotion ? 0 : 12).ignoredByLayout())
                 .allowsHitTesting(starShows)
-                .onAppear { withAnimation(StarQuestion.comes) { starShows = true } }
+                .accessibilityHidden(!starShows)
+                .onChange(of: starFits) { _, fits in if starShows, fits == false { starGoes() } }
+                .task(id: starFits == nil) { if let starFits { starComes(fits: starFits) } }
             }
         }
+        // Of both, while one page takes the other's place.
+        .onPreferenceChange(PageEnd.self) { pageEnd = $0 }
         .background(TouchCount(count: touches))
         .task(id: connectionManager.streamEndedHere) { await askForStar() }
         .task(id: star == .thanks && scenePhase == .active) {
@@ -101,14 +114,14 @@ struct ConnectView: View {
                 scanned(value)
             }, onCancel: { showQRScanner = false })
         }
-        .alert(L("Forgetting your paired PCs can't be undone."), isPresented: $forgetsPairings) {
+        .alert(L("Forgetting your paired computers can't be undone."), isPresented: $forgetsPairings) {
             Button(L("Forget"), role: .destructive) {
                 // The screen stays if the iPad still can't.
                 if connectionManager.forgetPairedHosts() { goHome() }
             }
             Button(L("Cancel"), role: .cancel) {}
         }
-        .alert(connectionManager.attemptComputer.map { L("Forget \($0.inText)?") } ?? L("Forget this PC?"), isPresented: $forgetsPC) {
+        .alert(connectionManager.attemptComputer.map { L("Forget \($0.inText)?") } ?? L("Forget this computer?"), isPresented: $forgetsPC) {
             Button(L("Forget"), role: .destructive) {
                 connectionManager.forgetThisPC()
                 search()
@@ -125,7 +138,6 @@ struct ConnectView: View {
         .onAppear {
             connectionManager.discoveryForHelp = scanner
             scanner.searchesUntilStopped = true
-            address.fill(from: settings)
             if !didSeeOnboarding {
                 let new = FirstRun.isFreshInstall(saved: FirstRun.saved, hasPairings: pairings.hasPairings)
                 if new { UserDefaults.standard.set(true, forKey: Tour.waitsKey) } else { didSeeOnboarding = true }
@@ -224,7 +236,7 @@ struct ConnectView: View {
                            cable: manager.transportMode == "USB", again: manager.noPictureAgain,
                            isPrivate: !manager.attemptPrivatePCs.isEmpty)
         case .refusal?:
-            return manager.versionMismatch.map { Trouble($0, pc: manager.attemptComputer) } ?? manager.connectionError.map(Trouble.init(message:))
+            return manager.versionMismatch.map { Trouble($0, pc: manager.attemptComputer) } ?? manager.connectionError.map { Trouble(message: $0, scanFailed: manager.scanFailed) }
         case nil: return nil
         }
     }
@@ -234,13 +246,13 @@ struct ConnectView: View {
         if connectionManager.hostInfo != nil { return L("Almost there") }
         if connectionManager.transportMode == "USB" { return L("Connecting by cable") }
         // Mobile data and a VPN aren't Wi-Fi.
-        return connectionManager.attemptIsAtHome ? L("Connecting over Wi-Fi") : L("Connecting to your PC")
+        return connectionManager.attemptIsAtHome ? L("Connecting over Wi-Fi") : L("Connecting to your computer")
     }
 
     /// The PC answered; why there is no picture yet.
     private var slowNote: String? {
         if let card = connectionManager.pcGraphicsCard { return card.short }
-        return connectionManager.pictureIsSlow ? L("Your PC is still working on it.") : nil
+        return connectionManager.pictureIsSlow ? L("Your PC is still working on it.", on: connectionManager.sessionKind) : nil
     }
 
     // MARK: - The PCs
@@ -268,13 +280,13 @@ struct ConnectView: View {
     }
 
     private var pcsScreen: some View {
-        PCsScreen(pcs: pcs, notices: { notices }, connect: connect(to:),
+        PCsScreen(pcs: pcs, notices: { cards }, connect: connect(to:),
                   scan: { showQRScanner = true }, notHere: { notMine = Set(pcs.map(\.id)) },
                   cable: connectionManager.cableIsIn ? useCable : nil)
     }
 
     private var noneScreen: some View {
-        NoPCScreen(saved: saved, notices: { notices }, connect: connect(to:), scan: { showQRScanner = true },
+        NoPCScreen(saved: saved, notices: { cards }, connect: connect(to:), scan: { showQRScanner = true },
                    type: { typesAddress = true }, getApp: { getsApp = true }, cable: useCable, cableIsIn: connectionManager.cableIsIn)
     }
 
@@ -351,6 +363,8 @@ struct ConnectView: View {
         switch action {
         case .retry: connectionManager.retry()
         case .useCable: useCable()
+        // The search shows the computer, if this Wi-Fi has it.
+        case .useWiFi: goHome()
         case .openSettings:
             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
         case .editAddress:
@@ -360,6 +374,7 @@ struct ConnectView: View {
         case .pairAgain, .pair, .connect: connectionManager.pairAgain()
         case .forgetPC: forgetsPC = true
         case .forgetAll: forgetsPairings = true
+        case .scan: showQRScanner = true
         }
     }
 
@@ -392,6 +407,7 @@ struct ConnectView: View {
         }
         .padding(.horizontal, 20)
         .padding(.top, 14)
+        .besideWindowButtons(.horizontal)
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
@@ -400,6 +416,11 @@ struct ConnectView: View {
     /// The one-time feedback ask is on screen.
     private var asksForFeedback: Bool {
         connectionManager.isIdleOnConnect && connectionManager.feedbackAsk.due(streaming: false)
+    }
+
+    /// Larger, the app's name doesn't fit across a card on an iPhone.
+    private var cards: some View {
+        notices.dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility2 : .accessibility5))
     }
 
     /// Small cards above the PCs: an update, the feedback ask or an old PC
@@ -464,8 +485,19 @@ struct ConnectView: View {
         guard left > -1 else { return }
         try? await Task.sleep(for: .seconds(max(0, left)))
         guard !Task.isCancelled, touches.touches == before, UIApplication.shared.applicationState == .active,
-              connectionManager.asksForStar(around: around(facts.screen)) else { return }
-        star = .asks
+              connectionManager.starIsDue(around: around(facts.screen)) else { return }
+        (star, starTop) = (.asks, nil)
+    }
+
+    /// The card has its place now. Without room under the page it would lie on
+    /// a button: nobody saw it then, and it waits for another time.
+    private func starComes(fits: Bool) {
+        guard !starShows, star == .asks else { return }
+        guard fits, connectionManager.asksForStar(around: around(facts.screen)) else {
+            star = nil
+            return
+        }
+        withAnimation(StarQuestion.comes) { starShows = true }
     }
 
     /// From wherever it is, also while it comes in.
@@ -503,7 +535,7 @@ enum FirstRun {
     /// versions had.
     static let upgradeKeys: Set<String> = [
         "didSeeOnboarding", "lastHost", "lastPort", "recentConnections", "deviceId",
-        "playPCaudio", "allowUSB", "showHUD", "keepScreenAwake", "autoResumeOnForeground",
+        "playPCaudio", "allowUSB", "showHUD", "hidesHandle", "keepScreenAwake", "autoResumeOnForeground",
         "controlPC", "drawingMode", "commandAsControl", DeviceSettings.fingersAreTouchKey, "autoReconnect", "targetFPS", "pictureFit", "cameraForCalls",
         "preferUSB", "promotionEnabled",
         "checkForUpdates", "updateDismissedBuild", "updatePopupClosedBuild",

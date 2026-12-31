@@ -10,6 +10,7 @@ pub mod cable;
 pub mod camera;
 pub mod congestion;
 pub mod fault;
+mod large_hevc;
 pub mod link;
 mod on_the_way;
 pub mod pacer;
@@ -42,13 +43,14 @@ use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use crate::capture::second_screen;
-use crate::control::{SharedControl, SupervisorCommand, VddStatus};
+use crate::control::{Presence, SharedControl, SupervisorCommand, VddStatus};
 use crate::encoder::NALUnit;
 use crate::screen_controls::Asker;
 use crate::stats::PIPELINE_STATS;
 use abr::AbrController;
 use beat::Phase;
 use fault::FaultInjector;
+pub use large_hevc::RECORD as LARGE_HEVC_RECORD;
 use link::{LinkId, PeerId};
 use on_the_way::OnTheWay;
 use pacer::{Deadline, FramePacer, PacingClock};
@@ -290,21 +292,29 @@ pub(crate) fn test_stream_config(
 /// Connects an iPad that decodes H.265 to `shared`'s session.
 #[cfg(test)]
 pub(crate) fn test_hevc_session(shared: &SharedControl) {
-    use eternal_wire::v2::control::{Hello2, CAP_DECODE_H264, CAP_DECODE_HEVC};
+    use eternal_wire::v2::control::{CAP_DECODE_H264, CAP_DECODE_HEVC};
+    test_client(shared, CAP_DECODE_H264 | CAP_DECODE_HEVC);
+    assert!(shared.session.lock().client_supports_hevc());
+}
+
+/// Connects a client with `decoder_caps` to `shared`'s session.
+#[cfg(test)]
+pub(crate) fn test_client(shared: &SharedControl, decoder_caps: u16) {
+    use eternal_wire::v2::control::Hello2;
     shared.pairing.lock().required = false;
     let hello = ControlMessage::Hello2(Hello2 {
         proto_min: 2,
         proto_max: 2,
         client_nonce: 1,
         listen_port: 50_000,
-        decoder_caps: CAP_DECODE_H264 | CAP_DECODE_HEVC,
+        decoder_caps,
         feature_caps: 0,
         screen_px_w: 1920,
         screen_px_h: 1080,
         screen_pt_w: 960,
         screen_pt_h: 540,
         refresh_hz: 60,
-        device_name: "H.265 test".into(),
+        device_name: "codec test".into(),
         device_id: 0,
         preferred_fps: 0,
         auth_token: [0; 16],
@@ -318,8 +328,8 @@ pub(crate) fn test_hevc_session(shared: &SharedControl) {
     };
     let peer = PeerId::udp(SocketAddr::from(([127, 0, 0, 1], 50_000)));
     let mut session = shared.session.lock();
-    session.handle_control(peer, 0, hello, &config, Instant::now());
-    assert!(session.client_supports_hevc());
+    let accepted = session.handle_control(peer, 0, hello, &config, Instant::now());
+    assert!(accepted.new_target.is_some());
 }
 
 impl ConfigSource for SharedConfigSource<'_> {
@@ -495,10 +505,10 @@ fn this_mac_caps(
     caps & !missing | HOSTCAP_MAC
 }
 
-/// How often a stream looks at its chosen network while nobody streams.
+/// How often a stream looks at its chosen network while nobody is connected.
 const NETWORK_CHECK: Duration = Duration::from_secs(10);
 
-/// With Listen on set to one network: while nobody streams, a stream bound
+/// With Listen on set to one network: while nobody is connected, a stream bound
 /// to an address that network no longer gives restarts to listen on the
 /// one it gives now. The supervisor does that only while this stream still
 /// runs, never once the user stopped it.
@@ -509,7 +519,7 @@ fn look_at_network(
     supervisor: &StreamSupervisor,
 ) {
     if *listen_on == crate::network::ListenOn::All
-        || shared.client_connected()
+        || shared.presence() != Presence::Nobody
         || crate::network::listen_ip_now(listen_on) == bind_ip
     {
         return;
@@ -831,6 +841,10 @@ pub async fn start_sender(
                         }
                         let datagram = datagram.as_slice();
                         let classified = classify(datagram);
+                        let is_call = || matches!(eternal_wire::v2::control::parse_control(datagram), Ok((_, ControlMessage::Call(_))));
+                        if src.link.is_usb() && !is_call() {
+                            shared.cables.tried(src);
+                        }
                         // A browser's link is encrypted by the browser viewer.
                         if !matches!(src.link, LinkId::Browser { .. }) && !matches!(classified, Classified::LegacyHello) {
                             if let Some(actions) = v3::on_datagram(&shared, src, datagram, &config, now()) {
@@ -967,7 +981,9 @@ pub async fn start_sender(
                 let frag_count = frag_count_usize as u16;
                 let capture_ts_us = crate::clock::instant_to_us(nal.timestamp);
                 if nal.is_keyframe {
-                    shared.session.lock().note_keyframe_sent(session_id, stream_epoch, frame_seq);
+                    shared.session.lock().note_keyframe_sent(
+                        session_id, (stream_epoch, frame_seq), nal.large_hevc, now(),
+                    );
                 }
 
                 // A browser takes the picture whole: its own packets are
@@ -1858,11 +1874,15 @@ async fn send_talk(links: &TransportLinks, shared: &SharedControl) {
 
 /// Tells the camera's service whose device is connected.
 fn follow_camera(shared: &SharedControl) {
-    let sessions: Vec<_> = {
+    let (sessions, only_deck): (Vec<_>, _) = {
         let session = shared.session.lock();
         let name = session.client_info().map(|info| info.device_name);
-        session.session_id().into_iter().zip(name).collect()
+        let sessions = session.session_id().into_iter().zip(name).collect();
+        (sessions, session.only_deck())
     };
+    if let Some(camera) = shared.camera.get() {
+        camera.is_with_only_deck(only_deck);
+    }
     shared
         .camera_sessions
         .follow(&shared.camera, &sessions, |session| {
@@ -2217,12 +2237,22 @@ mod tests {
         shared.running.store(true, Ordering::SeqCst);
         let (tx, rx) = std_mpsc::channel();
         let supervisor = StreamSupervisor { tx, generation: 42 };
-        look_at_network(
-            &shared,
-            &crate::network::ListenOn::Adapter("a network that is no longer connected".into()),
-            std::net::Ipv4Addr::new(192, 0, 2, 10),
-            &supervisor,
-        );
+        let look = || {
+            look_at_network(
+                &shared,
+                &crate::network::ListenOn::Adapter("a network that is no longer connected".into()),
+                std::net::Ipv4Addr::new(192, 0, 2, 10),
+                &supervisor,
+            )
+        };
+        // Whoever is connected stays so: buttons need the connection too.
+        crate::capture::tests::connect_ipad(&shared, 1, (2420, 1668));
+        look();
+        crate::capture::tests::connect_buttons(&shared, 1);
+        look();
+        assert!(rx.try_recv().is_err());
+        shared.session.lock().link_lost(LinkId::Udp);
+        look();
         assert_eq!(
             rx.try_recv(),
             Ok(SupervisorCommand::RestartStream { generation: 42 })

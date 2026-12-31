@@ -228,7 +228,8 @@ pub enum Say {
     Nothing,
     /// Windows hasn't set the iPad up yet.
     GettingReady,
-    /// The iPad says nothing: it is locked, or asks whether to trust this PC.
+    /// The iPad says nothing. It may be locked, or ask whether to trust this
+    /// PC: nobody can tell from here.
     Unlock,
     /// The window: it didn't connect, and Apple Devices can do it.
     Sorry,

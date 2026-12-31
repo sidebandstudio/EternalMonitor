@@ -3,8 +3,10 @@
 pub mod encoder;
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(any(windows, test))]
+mod moving;
 pub mod pcm;
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod quiet;
 pub mod resample;
 mod stage;

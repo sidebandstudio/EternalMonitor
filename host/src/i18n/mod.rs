@@ -18,7 +18,7 @@ pub mod bidi;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{LazyLock, OnceLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -216,9 +216,52 @@ pub(crate) fn system_tag() -> Option<String> {
 
 // ── The owner's device ──────────────────────────────────────────────────────
 
-/// What an iPhone's owner reads where a text is about every device that may
-/// connect: an iPad may be among them.
-const EVERY_DEVICE: [(&str, &str); 17] = [
+/// Whose device a text is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Device {
+    /// An iPad, at an app that only goes with iPads.
+    Ipad,
+    /// An iPad, though iPhones connect as well.
+    IpadAmongOthers,
+    Iphone,
+    /// Nobody knows yet.
+    Either,
+}
+
+impl Device {
+    const ALL: [Self; 4] = [
+        Self::Ipad,
+        Self::IpadAmongOthers,
+        Self::Iphone,
+        Self::Either,
+    ];
+
+    pub fn of(iphone: bool) -> Self {
+        if iphone {
+            Self::Iphone
+        } else {
+            Self::Ipad
+        }
+    }
+
+    fn at(index: u8) -> Self {
+        Self::ALL[usize::from(index)]
+    }
+
+    /// `text`, about an iPad, about this device.
+    fn text(self, lang: Lang, text: &str) -> String {
+        match self {
+            Self::Ipad | Self::IpadAmongOthers => text.to_string(),
+            Self::Iphone => about_iphone(text),
+            Self::Either => about_either(lang, text),
+        }
+    }
+}
+
+/// What is read where a text is about every device that may connect, when that
+/// isn't iPads alone.
+const EVERY_DEVICE: [(&str, &str); 21] = [
     (
         "Forget all iPads",
         "Forget all devices",
@@ -287,6 +330,22 @@ const EVERY_DEVICE: [(&str, &str); 17] = [
         "Update EternalMonitor on the iPad, then it connects. Settings can let older apps in for 30 more days.",
         "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.",
     ),
+    (
+        "Another iPad wants to connect",
+        "Another device wants to connect",
+    ),
+    (
+        "An iPad with an older app wants to connect",
+        "A device with an older app wants to connect",
+    ),
+    (
+        "Older iPad apps can connect for 30 days",
+        "Older app versions can connect for 30 days",
+    ),
+    (
+        "Now connect again on the iPad.",
+        "Now connect again on that device.",
+    ),
 ];
 
 /// `text`, about an iPad, about an iPhone. No language translates or inflects
@@ -310,6 +369,27 @@ fn about_iphone(text: &str) -> String {
     text.replace("iPad", "iPhone")
 }
 
+/// `text`, about an iPad, about an iPhone or an iPad. The iPad stays last, so
+/// that what follows it still fits.
+fn about_either(lang: Lang, text: &str) -> String {
+    if text.contains("iPhone") {
+        return text.to_string();
+    }
+    let either = match lang {
+        Lang::En => "iPhone or iPad",
+        Lang::Es => "iPhone o iPad",
+        Lang::De => "iPhone oder iPad",
+        Lang::Fr | Lang::PtBr => "iPhone ou iPad",
+        Lang::Ru => "iPhone или iPad",
+        Lang::Ar => "iPhone أو iPad",
+        Lang::Hi => "iPhone या iPad",
+        Lang::Ja => "iPhoneまたはiPad",
+        Lang::Ko => "iPhone 또는 iPad",
+        Lang::ZhHans => "iPhone 或 iPad",
+    };
+    text.replace("iPad", either)
+}
+
 // ── Tables ──────────────────────────────────────────────────────────────────
 
 struct Table {
@@ -329,14 +409,14 @@ fn parse(json: &str) -> BTreeMap<String, String> {
 
 /// The table of `lang` about the owner's device.
 fn table(lang: Lang) -> &'static Table {
-    table_about(lang, IPHONE.with(Cell::get))
+    table_about(lang, DEVICE.with(Cell::get))
 }
 
-/// The table of `lang`, about an iPad or about an iPhone.
-fn table_about(lang: Lang, iphone: bool) -> &'static Table {
-    static TABLES: [[OnceLock<Table>; 2]; 11] = [const { [const { OnceLock::new() }; 2] }; 11];
+/// The table of `lang` about `device`.
+fn table_about(lang: Lang, device: Device) -> &'static Table {
+    static TABLES: [[OnceLock<Table>; 4]; 11] = [const { [const { OnceLock::new() }; 4] }; 11];
     let index = Lang::ALL.iter().position(|l| *l == lang).unwrap_or(0);
-    TABLES[index][usize::from(iphone)].get_or_init(|| {
+    TABLES[index][device as usize].get_or_init(|| {
         // Built once per language and kept for the process: a few kilobytes.
         let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
         let mut table = Table {
@@ -348,9 +428,8 @@ fn table_about(lang: Lang, iphone: bool) -> &'static Table {
         let strings = parse(lang.strings());
         for (key, value) in &strings {
             let value = match EVERY_DEVICE.iter().find(|(ipads, _)| ipads == key) {
-                _ if !iphone => value.clone(),
-                Some((_, devices)) => strings[*devices].clone(),
-                None => about_iphone(value),
+                Some((_, devices)) if device != Device::Ipad => strings[*devices].clone(),
+                _ => device.text(lang, value),
             };
             let key = leak(key.clone());
             let shown = if lang.is_rtl() {
@@ -372,11 +451,13 @@ thread_local! {
     // The window draws on one thread. Per thread, so the unit tests that
     // change it do not race each other.
     static ACTIVE: Cell<Lang> = const { Cell::new(Lang::En) };
-    static IPHONE: Cell<bool> = const { Cell::new(false) };
+    static DEVICE: Cell<Device> = const { Cell::new(Device::Ipad) };
+    // The device is another than the owner's: inside [`about_device`].
+    static ASIDE: Cell<bool> = const { Cell::new(false) };
     // Drawn text this pass → its English and its reading order, where the
-    // tables cannot tell: [`trf`] text with its values filled in, and a
-    // translation two keys share, by the key it was last drawn for. Cleared
-    // by [`begin_pass`].
+    // tables cannot tell: [`trf`] text with its values filled in, a text about
+    // another device than the owner's, and a translation two keys share, by
+    // the key it was last drawn for. Cleared by [`begin_pass`].
     static DRAWN: RefCell<HashMap<String, (String, String)>> = RefCell::new(HashMap::new());
 }
 
@@ -401,25 +482,26 @@ pub fn window() -> Lang {
     Lang::ALL.into_iter().find(is_it).unwrap_or(Lang::En)
 }
 
-/// Whom the texts are for from now on: someone with an iPhone, or an iPad.
-pub fn for_iphone(iphone: bool) {
-    IPHONE.with(|now| now.set(iphone));
-    WINDOW_IPHONE.store(iphone, Ordering::Relaxed);
+/// Whose device the texts are about from now on.
+pub fn set_device(device: Device) {
+    DEVICE.with(|now| now.set(device));
+    WINDOW_DEVICE.store(device as u8, Ordering::Relaxed);
 }
 
-static WINDOW_IPHONE: AtomicBool = AtomicBool::new(false);
+static WINDOW_DEVICE: AtomicU8 = AtomicU8::new(Device::Ipad as u8);
 
 /// Whom the window's texts are for, for text that another thread shows.
-pub fn window_for_iphone() -> bool {
-    WINDOW_IPHONE.load(Ordering::Relaxed)
+pub fn window_device() -> Device {
+    Device::at(WINDOW_DEVICE.load(Ordering::Relaxed))
 }
 
-/// What `text` gives about an iPhone or an iPad that need not be the owner's
-/// device: another one that pairs, or one that was used before.
-pub fn about_device<T>(iphone: bool, text: impl FnOnce() -> T) -> T {
-    let owner = IPHONE.replace(iphone);
+/// What `text` gives about `device`, which need not be the owner's: another
+/// one that pairs, or one that was used before.
+pub fn about_device<T>(device: Device, text: impl FnOnce() -> T) -> T {
+    let (owner, aside) = (DEVICE.replace(device), ASIDE.replace(true));
     let text = text();
-    IPHONE.set(owner);
+    DEVICE.set(owner);
+    ASIDE.set(aside);
     text
 }
 
@@ -431,11 +513,11 @@ pub fn is_rtl() -> bool {
 /// when untranslated.
 pub fn tr(key: &'static str) -> &'static str {
     match active() {
-        Lang::En if !IPHONE.with(Cell::get) => key,
+        Lang::En if DEVICE.with(Cell::get) == Device::Ipad => key,
         lang => {
             let table = table(lang);
             let shown = table.shown.get(key).copied().unwrap_or(key);
-            if table.shared.contains(shown) {
+            if table.shared.contains(shown) || ASIDE.with(Cell::get) {
                 remember(shown, key, table.logical.get(key).copied().unwrap_or(key));
             }
             shown
@@ -532,14 +614,8 @@ fn filled(text: &str, args: &[(&str, &str)]) -> String {
 /// `text`, which comes with a release instead of the tables, as drawn, and
 /// `english`, its English. Both are about the owner's device.
 pub fn given(text: &str, english: &str) -> String {
-    let about = |text: &str| {
-        if IPHONE.with(Cell::get) {
-            about_iphone(text)
-        } else {
-            text.to_string()
-        }
-    };
-    let (text, english) = (about(text), about(english));
+    let device = DEVICE.with(Cell::get);
+    let (text, english) = (device.text(active(), text), device.text(Lang::En, english));
     let shown = if is_rtl() {
         bidi::visual(&text)
     } else {
@@ -613,9 +689,9 @@ pub fn join(sentences: &[&str]) -> String {
 /// The table with the translation `shown`, and its key. It may be about
 /// another device than the owner's, see [`about_device`].
 fn translation(shown: &str) -> Option<(&'static Table, &'static str)> {
-    let iphone = IPHONE.with(Cell::get);
-    [iphone, !iphone].into_iter().find_map(|iphone| {
-        let table = table_about(active(), iphone);
+    let owner = std::iter::once(DEVICE.with(Cell::get));
+    owner.chain(Device::ALL).find_map(|device| {
+        let table = table_about(active(), device);
         Some((table, *table.keys.get(shown)?))
     })
 }

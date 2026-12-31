@@ -11,6 +11,10 @@ extension EnvironmentValues {
 extension CGSize {
     /// The room an iPhone on its side leaves. iPhone Duo has more both ways.
     var isLowScreen: Bool { DeviceNoun.isPhone && height < 430 && width > height }
+
+    /// The same for a connect screen: a closed iPhone Duo on its side has no
+    /// room for the large pictures and the buttons under them either.
+    var isLowPage: Bool { DeviceNoun.isPhone && height < 470 && width > height }
 }
 
 /// A connect screen: its content in the middle, scrolling when large text or
@@ -22,18 +26,78 @@ struct ConnectPage<Content: View>: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let low = geometry.size.isLowScreen
+            let low = geometry.size.isLowPage
             ScrollView {
                 VStack(spacing: 0) { content }
+                    // Known with the layout itself: by way of a state it would come a pass later, or be dropped.
+                    .background {
+                        GeometryReader { Color.clear.preference(key: PageEnd.self, value: $0.frame(in: .global).maxY) }
+                    }
                     .environment(\.lowScreen, low)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, geometry.size.width < 500 ? 24 : 60)
                     .padding(.vertical, low ? min(margin, 16) : margin)
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
+            .scrollsBesideTheCamera()
             .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicatorsFlash(onAppear: true)
             .background { if glows { ConnectGlow() } }
+            .overlayPreferenceValue(PageEnd.self, alignment: .bottom) { end in
+                // Not when the last button is all there beside the line at the edge.
+                let below = geometry.safeAreaInsets.bottom
+                if let end, end > geometry.frame(in: .global).maxY + max(below - 8, 4) { goesOn(below: below) }
+            }
         }
+    }
+
+    /// The page fades out where it goes on, also when a row ends at the edge.
+    private func goesOn(below: CGFloat) -> some View {
+        LinearGradient(stops: [.init(color: Theme.canvas.opacity(0), location: 0), .init(color: Theme.canvas.opacity(0.92), location: 0.8)],
+                       startPoint: .top, endPoint: .bottom)
+            .frame(height: 44 + below)
+            .offset(y: below)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// For a scroll view: on its side, the strip beside an iPhone's camera
+    /// scrolls the page too. What is on the page stays where it is.
+    func scrollsBesideTheCamera() -> some View {
+        GeometryReader { geometry in
+            contentMargins(.leading, geometry.safeAreaInsets.leading, for: .scrollContent)
+                .contentMargins(.trailing, geometry.safeAreaInsets.trailing, for: .scrollContent)
+                .ignoresSafeArea(.container, edges: .horizontal)
+        }
+    }
+
+    /// In a window of its own on an iPad, the window's own buttons lie over
+    /// the upper corner. What is there makes room for them, at the full size
+    /// it stays where it is.
+    @ViewBuilder func besideWindowButtons(_ edges: Edge.Set) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *), !DeviceNoun.isPhone { containerCornerOffset(edges, sizeToFit: true) } else { self }
+        #else
+        self
+        #endif
+    }
+}
+
+extension String {
+    /// No line ends inside "Wi-Fi", or between an Arabic article and the name it belongs to.
+    var keptTogether: String {
+        replacingOccurrences(of: "Wi-Fi", with: "Wi\u{2060}-\u{2060}Fi").replacingOccurrences(of: "\u{0640} ", with: "\u{0640}\u{00A0}")
+    }
+}
+
+/// Where the last thing on a connect screen's page ends, from the top of the
+/// app's window. Nil until it is measured.
+struct PageEnd: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        if let next = nextValue() { value = max(value ?? next, next) }
     }
 }
 
@@ -54,15 +118,18 @@ struct ConnectGlow: View {
 struct ConnectTitle: View {
     let text: String
     var size: CGFloat = 34
+    @Environment(\.lowScreen) private var low
 
     var body: some View {
-        Text(text)
+        Text(text.keptTogether)
+            .accessibilityLabel(text)
             .font(.app(size, .semibold, relativeTo: .largeTitle))
             // Larger, the app's name doesn't fit across an iPhone. It needs some of the page's margin too.
             .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
             .foregroundStyle(Theme.text)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, DeviceNoun.isPhone ? -8 : 0)
+            // On its side the buttons in the corners are beside it.
+            .padding(.horizontal, low ? 24 : DeviceNoun.isPhone ? -8 : 0)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("connect.title")
     }
@@ -72,7 +139,8 @@ struct ConnectText: View {
     let text: String
 
     var body: some View {
-        Text(text)
+        Text(text.keptTogether)
+            .accessibilityLabel(text)
             .font(.app(19, relativeTo: .title3))
             // The app's name in one piece on the narrowest iPhone.
             .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility4 : .accessibility5))
@@ -116,6 +184,8 @@ struct ConnectButtonStyle: ButtonStyle {
         let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
         ButtonText { configuration.label }
             .font(.app(18, kind == .primary ? .semibold : .medium, relativeTo: .headline))
+            // Larger, a long word doesn't fit across an iPhone.
+            .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility3 : .accessibility5))
             .multilineTextAlignment(.center)
             .padding(.horizontal, 24)
             .padding(.vertical, 8)
@@ -149,14 +219,20 @@ struct ButtonText: Layout {
     }
 }
 
-/// Buttons side by side, or one under the other when they don't fit.
+/// Buttons side by side, or one under the other when they don't fit. A phone
+/// on its side has no height for that, so they take a second row.
 struct ConnectButtons<Content: View>: View {
     @ViewBuilder let content: Content
+    @Environment(\.lowScreen) private var low
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) { content }
-            VStack(spacing: 10) { content }
+            if low {
+                FlowRow(spacing: 10, centered: true) { content }
+            } else {
+                VStack(spacing: 10) { content }
+            }
         }
     }
 }
@@ -478,7 +554,7 @@ private struct PCButton: ViewModifier {
         content
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: label.compactMap { $0 }.joined(separator: ". ")))
-            .accessibilityHint(ready ? L("Connects to this PC") : "")
+            .accessibilityHint(ready ? L("Connects to this computer") : "")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, connect)
             .accessibilityIdentifier("connect.pc")

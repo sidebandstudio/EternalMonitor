@@ -98,7 +98,7 @@ final class ConnectScreenTests: UITestCase {
                        ["Sam's PC. Windows PC, DESKTOP-7Q2, used today", "Sam's PC. Windows PC, DESKTOP-K41, new here"])
         for (mode, title) in [("returning", nil), ("connecting", "Connecting to Main Mac"), ("checking", "Lost Main Mac. Checking why"),
                               ("silent", "Main Mac isn't answering"), ("stopped-on-pc", "It was stopped on Main Mac"),
-                              ("pairing", "Type the code on Main Mac")] as [(String, String?)] {
+                              ("pairing", "Type the code shown on Main Mac")] as [(String, String?)] {
             app = launch(mode, given: "Main Mac")
             XCTAssertTrue(app.staticTexts[title ?? "Main Mac"].waitForExistence(timeout: 12), mode)
             XCTAssertTrue(app.staticTexts["Mac"].exists, mode)
@@ -181,6 +181,34 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertTrue(app.buttons["connect.button"].isEnabled)
     }
 
+    /// The address used last is where typing starts, and never comes over
+    /// what somebody typed or took away.
+    func testATypedAddressIsNotReplaced() {
+        let app = launch("none", ["-lastHost", "192.168.1.77", "-lastPort", "9922"])
+        let port = app.textFields["connect.port"]
+        XCTAssertEqual(openAddress(app).value as? String, "192.168.1.77")
+        XCTAssertEqual(port.value as? String, "9922")
+        func delete(_ count: Int, of field: XCUIElement) {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count))
+        }
+        // On an iPad the first tap can put only the keyboard away.
+        func goBack() {
+            for _ in 0..<3 where !app.buttons["connect.type"].waitForExistence(timeout: 1) { app.buttons["connect.addressBack"].tap() }
+        }
+        delete(2, of: app.textFields["connect.host"])
+        delete(1, of: port)
+        goBack()
+        XCTAssertEqual(openAddress(app).value as? String, "192.168.1.")
+        XCTAssertEqual(port.value as? String, "992")
+        delete(10, of: app.textFields["connect.host"])
+        goBack()
+        // Empty, it reads as its example.
+        XCTAssertFalse((openAddress(app).value as? String ?? "").contains("77"))
+        XCTAssertFalse(app.buttons["connect.button"].isEnabled)
+        XCTAssertEqual(port.value as? String, "992")
+    }
+
     func testCustomPortIsKeptUntilTheUserChooses() {
         let app = launch("address", ["-lastHost", "studio.local:9888", "-lastPort", "9955"])
         let keep = app.buttons["Keep 9955"]
@@ -226,7 +254,7 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertTrue(report.waitForExistence(timeout: 5))
         let whole = expectation(for: NSPredicate(format: "value CONTAINS 'support report'"), evaluatedWith: report)
         XCTAssertEqual(XCTWaiter().wait(for: [whole], timeout: 15), .completed, report.value as? String ?? "")
-        XCTAssertTrue((report.value as? String ?? "").contains("Trying to: Mirror my PC"))
+        XCTAssertTrue((report.value as? String ?? "").contains("Trying to: Mirror my computer"))
         capture("help", app)
         app.buttons["help.cancel"].tap()
         XCTAssertTrue(app.buttons["connect.help"].waitForExistence(timeout: 5))
@@ -286,12 +314,19 @@ final class ConnectScreenTests: UITestCase {
     func testTheStarIsAskedForOverAPageThatGoesOn() {
         var app = launchWithStar()
         let words = app.staticTexts["star.words"]
+        // A small iPhone's page needs all the room: there it waits for another time.
+        if app.frame.height < 700 {
+            XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 15))
+            XCTAssertFalse(words.waitForExistence(timeout: 8), "the question lies on the page")
+            return
+        }
         XCTAssertTrue(words.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertEqual(words.label, "Enjoying EternalMonitor?, It's free and open source. A GitHub star goes a long way")
         XCTAssertTrue(app.buttons["settings.button"].isHittable, "the page isn't held up")
         let card = app.otherElements["star.question"].frame, screen = app.frame
         XCTAssertGreaterThan(card.midY, screen.midY)
         XCTAssertLessThanOrEqual(card.maxY, screen.maxY)
+        liesOnNoButton(app)
         Thread.sleep(forTimeInterval: 0.6)  // It has faded in.
         capture("star-question", app)
         app.buttons["star.notNow"].tap()
@@ -319,13 +354,26 @@ final class ConnectScreenTests: UITestCase {
         capture("star-settings-filled", app)
     }
 
-    /// In the longest words, the largest text and another language.
-    func testTheStarFitsInLargeTextAndGerman() {
-        let app = launchWithStar(["-appLanguage", "de", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
-        XCTAssertTrue(app.staticTexts["star.words"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["star.yes"].isHittable && app.buttons["star.notNow"].isHittable)
-        Thread.sleep(forTimeInterval: 0.6)  // It has faded in.
-        capture("star-question-de-largest", app)
+    /// In the longest words, the largest text and another language: where the
+    /// page needs the room, the question waits for another time.
+    func testTheStarNeverLiesOnTheLargestPage() {
+        for language in ["en", "de"] {
+            let app = launchWithStar(["-appLanguage", language, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+            XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 15))
+            if app.staticTexts["star.words"].waitForExistence(timeout: 6) {
+                XCTAssertTrue(app.buttons["star.yes"].isHittable && app.buttons["star.notNow"].isHittable)
+                liesOnNoButton(app)
+            }
+            Thread.sleep(forTimeInterval: 0.6)  // It has faded in.
+            capture("star-question-\(language)-largest", app)
+        }
+    }
+
+    private func liesOnNoButton(_ app: XCUIApplication) {
+        let card = app.otherElements["star.question"].frame
+        for button in app.buttons.allElementsBoundByIndex where !button.identifier.hasPrefix("star.") {
+            XCTAssertFalse(button.frame.intersects(card), "\(button.identifier) \(button.label) is under the question")
+        }
     }
 
     private func launchWithStar(_ arguments: [String] = []) -> XCUIApplication {
@@ -349,7 +397,7 @@ final class ConnectScreenTests: UITestCase {
         launchCleanly(app)
         let card = app.descendants(matching: .any)["connect.oldPC"]
         XCTAssertTrue(card.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertTrue(card.label.contains("Your PC app is out of date"), card.label)
+        XCTAssertTrue(card.label.contains("EternalMonitor on your computer is out of date"), card.label)
         XCTAssertTrue(card.label.contains("Update EternalMonitor on Studio PC for faster, steadier streaming."), card.label)
         XCTAssertTrue(card.label.contains("eternalmonitor.dev"), card.label)
         XCTAssertTrue(app.buttons["connect.type"].exists, "connecting isn't blocked")

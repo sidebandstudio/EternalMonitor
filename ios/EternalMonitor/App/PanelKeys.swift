@@ -1,11 +1,69 @@
 import SwiftUI
 import UIKit
 
-/// Where the panel's controls are, for the arrow keys. Written during
-/// layout, so it isn't observed.
+/// Where the panel's controls are, for the keyboard. Written during layout,
+/// so it isn't observed.
 final class PanelFrames {
     static let space = "panel"
-    var of: [ControlPanel.Action: CGRect] = [:]
+
+    /// What a control is a part of. While a page fades out its controls are
+    /// still in the view, and nothing may press them any more.
+    enum Place: Hashable {
+        case tour, tabs, page(ControlPanel.Page), deck(UInt32)
+        /// Below what scrolls.
+        case foot
+        var scrolls: Bool { self != .foot && self != .tour }
+    }
+
+    struct Item: Equatable {
+        let action: ControlPanel.Action
+        let place: Place
+        let frame: CGRect
+        let isOn: Bool
+    }
+
+    /// By the view that shows it: two can show the same for a moment, one on
+    /// its way out.
+    private var items: [UUID: (item: Item, since: Int)] = [:]
+    private var count = 0
+
+    /// The part of the panel that scrolls, and all there is to scroll.
+    var window = CGRect.zero
+    var content = CGRect.zero
+    /// Scrolls to a control.
+    var reveal: ((ControlPanel.Action) -> Void)?
+
+    func note(_ item: Item?, of view: UUID) {
+        count += 1
+        items[view] = item.map { ($0, items[view]?.since ?? count) }
+    }
+
+    /// The newest last.
+    private var sorted: [Item] { items.values.sorted { $0.since < $1.since }.map(\.item) }
+
+    /// What can be pressed in `places`, also out of sight. What stays below
+    /// the scrolling part comes after all of it.
+    func frames(in places: Set<Place>) -> [ControlPanel.Action: CGRect] {
+        let below = max(0, content.maxY - window.maxY)
+        return sorted.filter { places.contains($0.place) }.reduce(into: [:]) { frames, item in
+            frames[item.action] = item.isOn ? item.frame.offsetBy(dx: 0, dy: item.place.scrolls ? 0 : below) : nil
+        }
+    }
+
+    /// It is scrolled away, or in the dark at the lower edge.
+    func hides(_ action: ControlPanel.Action) -> Bool {
+        guard let item = sorted.last(where: { $0.action == action && $0.place.scrolls }) else { return false }
+        let end = window.maxY - (content.maxY > window.maxY + MoreBelow.least ? MoreBelow.dark : 0)
+        // Of one that never fits, the middle.
+        guard item.frame.height <= window.height - 2 * MoreBelow.dark else {
+            return item.frame.midY < window.minY || item.frame.midY > end
+        }
+        return item.frame.minY < window.minY - 1 || item.frame.maxY > end + 1
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var panelPlace = PanelFrames.Place.tour
 }
 
 enum PanelKey: Equatable {

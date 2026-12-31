@@ -29,6 +29,7 @@ struct WhatsNewView: View {
                     .padding(EdgeInsets(top: wide ? 40 : 28, leading: wide ? 36 : 22, bottom: 20, trailing: wide ? 36 : 22))
                     .frame(maxWidth: .infinity)
                 }
+                .scrollsBesideTheCamera()
                 .scrollBounceBehavior(.basedOnSize)
                 // Nothing runs under the clock.
                 .overlay(alignment: .top) {
@@ -36,9 +37,10 @@ struct WhatsNewView: View {
                 }
                 .id(showsAll)
                 .transition(.opacity)
-                bottom(wide: wide)
+                bottom(wide: wide, low: geometry.size.isLowPage)
             }
         }
+        .besideWindowButtons(.top)
         .background(Theme.canvas.ignoresSafeArea())
         .animation(Motion.fade, value: showsAll)
         .accessibilityElement(children: .contain)
@@ -49,6 +51,8 @@ struct WhatsNewView: View {
     private func heading(_ text: String) -> some View {
         Text(text)
             .font(.app(30, .semibold, relativeTo: .title))
+            // Larger, the app's name doesn't fit across an iPhone.
+            .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility2 : .accessibility5))
             .foregroundStyle(Theme.text)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
@@ -181,8 +185,9 @@ struct WhatsNewView: View {
         }
     }
 
-    private func bottom(wide: Bool) -> some View {
-        BesideOrBelow(below: textSize.isAccessibilitySize) {
+    /// `low`: an iPhone on its side keeps its room for the page.
+    private func bottom(wide: Bool, low: Bool) -> some View {
+        BesideOrBelow(below: textSize.isAccessibilitySize && !low) {
             Button(showsAll ? L("Back") : L("All changes")) { showsAll.toggle() }
                 .buttonStyle(ConnectButtonStyle(kind: .quiet))
                 .accessibilityIdentifier("whatsNew.all")
@@ -193,6 +198,7 @@ struct WhatsNewView: View {
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("whatsNew.done")
         }
+        .dynamicTypeSize(...(low ? .xxxLarge : .accessibility5))
         .frame(maxWidth: wide ? 940 : 560)
         .padding(.horizontal, wide ? 36 : 22)
         .padding(.vertical, 14)

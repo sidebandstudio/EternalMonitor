@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use eternal_wire::v2::control::{
     ScreenState, Wish, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FEATURE_WANTS_INPUT, FIT_FILL,
     FIT_WHOLE_PICTURE, MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE,
-    SCREEN_SIDE, SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_BELOW, SIDE_BETWEEN,
-    SIDE_LEFT, SIDE_RIGHT, TURN_SIDEWAYS, TURN_UPRIGHT,
+    SCREEN_SIDE, SCREEN_SOUND, SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_BELOW,
+    SIDE_BETWEEN, SIDE_LEFT, SIDE_RIGHT, SOUND_NOT_HERE, SOUND_ONLY_HERE, SOUND_ON_BOTH,
+    TURN_SIDEWAYS, TURN_UPRIGHT,
 };
 use tracing::info;
 
@@ -81,13 +82,21 @@ impl AnalyzerApp {
         for wish in shared.screen_controls.waiting(asker) {
             // One restart at a time: of the taps made meanwhile only the
             // last is carried out after it. The rest needs the new stream.
-            if !matches!(wish.kind, SCREEN_FIT | SCREEN_TOUR) && self.asks.restarting() {
+            if !matches!(wish.kind, SCREEN_FIT | SCREEN_TOUR | SCREEN_SOUND)
+                && self.asks.restarting()
+            {
                 continue;
             }
-            if wish.kind == SCREEN_TOUR {
-                self.tour_on_ipad(wish.value, asker.session);
-            } else {
-                self.carry_out(wish, info);
+            match wish.kind {
+                SCREEN_TOUR => self.tour_on_ipad(wish.value, asker.session),
+                SCREEN_SOUND => {
+                    let plays = wish.value != SOUND_NOT_HERE;
+                    *shared.device_plays.lock() = Some((asker.session, plays));
+                    if matches!(wish.value, SOUND_ONLY_HERE | SOUND_ON_BOTH) {
+                        self.set_computer_plays_too(wish.value == SOUND_ON_BOTH);
+                    }
+                }
+                _ => self.carry_out(wish, info),
             }
             applied.push(wish);
         }
@@ -195,8 +204,16 @@ impl AnalyzerApp {
                 Some(false) => FIT_WHOLE_PICTURE,
                 None => 0,
             },
+            sound: if shared.computer_plays_too.load(Ordering::SeqCst) {
+                SOUND_ON_BOTH
+            } else {
+                SOUND_ONLY_HERE
+            },
             ..Default::default()
         };
+        if chosen != ScreenMode::Tablet && shared.audio_enabled.load(Ordering::SeqCst) {
+            state.can |= 1 << SCREEN_SOUND;
+        }
         if restarting || coming {
             state.busy |= 1 << SCREEN_MODE;
         }

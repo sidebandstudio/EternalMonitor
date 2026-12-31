@@ -44,7 +44,20 @@ const LONGEST_SIDE: u32 = 4096;
 /// A message to the device: its type and body.
 pub type Message = (u8, Vec<u8>);
 
+/// What came of a camera, for the log.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// Pieces of pictures, with the spare ones.
+    pub pieces: u64,
+    /// Pictures of which every piece was there.
+    pub complete: u64,
+    pub decoded: u64,
+    /// Those the decoder refused.
+    pub failed: u64,
+}
+
 pub struct Receiver {
+    counts: Counts,
     rebuilder: Rebuilder,
     assembler: Reassembler,
     decoder: decoder::Video,
@@ -118,6 +131,7 @@ impl Receiver {
     /// Takes the pictures from this epoch on.
     pub fn new(epoch: u32, now: Instant) -> Result<Self, ffmpeg_next::Error> {
         Ok(Self {
+            counts: Counts::default(),
             rebuilder: Rebuilder::default(),
             assembler: assembler(USUAL_ROUND_TRIP),
             decoder: open_decoder()?,
@@ -164,6 +178,7 @@ impl Receiver {
             self.arrivals = Arrivals::default();
             self.start_over(0);
         }
+        self.counts.pieces += 1;
         let is_spare = kind == SPARE;
         self.arrivals.piece(&header, is_spare);
         self.look_for_gone(header.frame_seq, now);
@@ -189,6 +204,15 @@ impl Receiver {
             self.report(now);
         }
         shown
+    }
+
+    pub fn counts(&self) -> Counts {
+        self.counts
+    }
+
+    /// The epoch of the newest pictures.
+    pub fn epoch(&self) -> u32 {
+        self.epoch
     }
 
     /// What to tell the device.
@@ -261,6 +285,7 @@ impl Receiver {
     fn take(&mut self, now: Instant, picture: &mut Video) -> bool {
         let mut shown = false;
         for frame in self.assembler.take_ready() {
+            self.counts.complete += 1;
             let follows = frame.seq == self.decoded.wrapping_add(1);
             if !frame.is_keyframe && (self.broken || !follows) {
                 self.broken = true;
@@ -271,10 +296,12 @@ impl Receiver {
                 Ok(new) => {
                     self.broken = false;
                     self.asked_whole_at = None;
+                    self.counts.decoded += u64::from(new);
                     shown |= new;
                 }
                 Err(error) => {
                     debug!(%error, "A picture of the camera could not be decoded");
+                    self.counts.failed += 1;
                     self.broken = true;
                 }
             }

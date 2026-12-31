@@ -1,11 +1,15 @@
 //! Event-driven loopback capture of the default console render endpoint.
 //! All COM interfaces and event handles remain on the dedicated audio thread.
 
+use std::any::Any;
+use std::collections::BTreeMap;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use windows::core::GUID;
+use windows::core::{implement, Interface, GUID, HRESULT};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_FAILED};
+use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Com::{
@@ -15,6 +19,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
+use super::moving::{From, Moving};
 use super::pcm::SampleEncoding;
 use super::resample::{PcmBlock, PcmFormat};
 use super::{AudioResult, DeviceInUse};
@@ -57,7 +62,7 @@ impl Drop for MixFormat {
     }
 }
 
-fn device_id(device: &IMMDevice) -> windows::core::Result<String> {
+pub(super) fn device_id(device: &IMMDevice) -> windows::core::Result<String> {
     unsafe {
         let id = device.GetId()?;
         let text = id.to_string();
@@ -137,12 +142,11 @@ fn in_use(
     }
 }
 
+/// A recording of what this PC plays.
 struct Loopback {
     capture: IAudioCaptureClient,
     client: IAudioClient,
     event: Event,
-    id: String,
-    name: String,
     format: PcmFormat,
     encoding: SampleEncoding,
     first: bool,
@@ -151,48 +155,64 @@ struct Loopback {
 }
 
 impl Loopback {
-    fn open(enumerator: &IMMDeviceEnumerator) -> AudioResult<Self> {
+    /// What `device` plays.
+    fn of_output(device: &IMMDevice) -> AudioResult<Self> {
         unsafe {
-            let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
-            let id = device_id(&device)?;
-            let name = match device_name(&device) {
-                Ok(name) => {
-                    crate::telemetry::note_audio_device(&name);
-                    name
-                }
-                Err(_) => "Default PC output".into(),
-            };
             let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
             let mix = MixFormat(client.GetMixFormat()?);
             let (format, encoding) = parse_format(&mix)?;
-            // Shared mode needs a zero periodicity. The requested buffer is
-            // 10 ms (100 ns units); WASAPI chooses its supported engine period.
-            client.Initialize(
-                AUDCLNT_SHAREMODE_SHARED,
-                AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-                100_000,
-                0,
-                mix.0,
-                None,
-            )?;
-            let event = Event(CreateEventW(None, false, false, None)?);
-            client.SetEventHandle(event.0)?;
-            let capture = client.GetService()?;
-            client.Start()?;
-            tracing::info!(device = %name, rate = format.rate, channels = format.channels, "WASAPI loopback active");
-            Ok(Self {
-                capture,
-                client,
-                event,
-                id,
-                name,
-                format,
-                encoding,
-                first: true,
-                idle: false,
-                last_packet: Instant::now(),
-            })
+            Self::start(client, mix.0, format, encoding)
         }
+    }
+
+    /// What every program plays, on any output and before its volume. Windows
+    /// mixes it in the format asked for.
+    fn of_programs() -> AudioResult<Self> {
+        let format = PcmFormat::STEREO_48K;
+        let encoding = SampleEncoding::Float32;
+        let frame = format.channels * encoding.bytes() as u16;
+        let wanted = WAVEFORMATEX {
+            wFormatTag: 3,
+            nChannels: format.channels,
+            nSamplesPerSec: format.rate,
+            nAvgBytesPerSec: format.rate * u32::from(frame),
+            nBlockAlign: frame,
+            wBitsPerSample: 32,
+            cbSize: 0,
+        };
+        unsafe { Self::start(programs()?, &wanted, format, encoding) }
+    }
+
+    unsafe fn start(
+        client: IAudioClient,
+        wave: *const WAVEFORMATEX,
+        format: PcmFormat,
+        encoding: SampleEncoding,
+    ) -> AudioResult<Self> {
+        // Shared mode needs a zero periodicity. The requested buffer is
+        // 10 ms (100 ns units); WASAPI chooses its supported engine period.
+        client.Initialize(
+            AUDCLNT_SHAREMODE_SHARED,
+            AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+            100_000,
+            0,
+            wave,
+            None,
+        )?;
+        let event = Event(CreateEventW(None, false, false, None)?);
+        client.SetEventHandle(event.0)?;
+        let capture = client.GetService()?;
+        client.Start()?;
+        Ok(Self {
+            capture,
+            client,
+            event,
+            format,
+            encoding,
+            first: true,
+            idle: false,
+            last_packet: Instant::now(),
+        })
     }
 
     fn read(&mut self) -> AudioResult<Option<PcmBlock>> {
@@ -298,9 +318,202 @@ impl Drop for Loopback {
     }
 }
 
+/// Windows tells it, on a thread of its own, that the client is there.
+#[implement(IActivateAudioInterfaceCompletionHandler)]
+struct Activated(mpsc::Sender<()>);
+
+impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
+    fn ActivateCompleted(
+        &self,
+        _: Option<&IActivateAudioInterfaceAsyncOperation>,
+    ) -> windows::core::Result<()> {
+        let _ = self.0.send(());
+        Ok(())
+    }
+}
+
+/// A PROPVARIANT that points to a block of bytes, as Windows lays it out.
+#[repr(C)]
+struct Blob {
+    kind: u16,
+    reserved: [u16; 3],
+    size: u32,
+    data: *const std::ffi::c_void,
+}
+const VT_BLOB: u16 = 65;
+
+/// Records every program but this one. Windows before 2020 has none.
+fn programs() -> AudioResult<IAudioClient> {
+    let wanted = AUDIOCLIENT_ACTIVATION_PARAMS {
+        ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+        Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+            ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+                TargetProcessId: std::process::id(),
+                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+            },
+        },
+    };
+    let blob = Blob {
+        kind: VT_BLOB,
+        reserved: [0; 3],
+        size: size_of_val(&wanted) as u32,
+        data: (&raw const wanted).cast(),
+    };
+    let (tell, told) = mpsc::channel();
+    let handler: IActivateAudioInterfaceCompletionHandler = Activated(tell).into();
+    // SAFETY: `blob` and what it points to outlive the call, which copies
+    // them, and nothing frees either. The result is read once it is there.
+    unsafe {
+        let operation = ActivateAudioInterfaceAsync(
+            VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+            &IAudioClient::IID,
+            Some((&raw const blob).cast()),
+            &handler,
+        )?;
+        told.recv_timeout(Duration::from_secs(2))
+            .map_err(|_| "Windows didn't answer about the programs' sound")?;
+        let mut result = HRESULT(0);
+        let mut client = None;
+        operation.GetActivateResult(&mut result, &mut client)?;
+        result.ok()?;
+        Ok(client.ok_or("Windows gave no audio client")?.cast()?)
+    }
+}
+
+/// Whether a program can be heard on `device`, or could be if that weren't
+/// muted. False when Windows doesn't say.
+fn plays(device: &IMMDevice) -> bool {
+    // SAFETY: asks each session of this output for numbers.
+    let ask = || -> windows::core::Result<bool> {
+        unsafe {
+            let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
+            let sessions = manager.GetSessionEnumerator()?;
+            for at in 0..sessions.GetCount()? {
+                let session = sessions.GetSession(at)?;
+                if session.GetState()? != AudioSessionStateActive
+                    || session.cast::<IAudioSessionControl2>()?.GetProcessId()?
+                        == std::process::id()
+                {
+                    continue;
+                }
+                let volume: ISimpleAudioVolume = session.cast()?;
+                let loud = session.cast::<IAudioMeterInformation>()?.GetPeakValue()?
+                    * volume.GetMasterVolume()?;
+                if loud > AUDIBLE && !volume.GetMute()?.as_bool() {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+    };
+    // If Windows can't say, better twice than not at all.
+    ask().unwrap_or(true)
+}
+
+/// -60 dB: what a recording can't have lost to rounding.
+const AUDIBLE: f32 = 0.001;
+
+/// How the sound of each output arrived while this PC was silent, by id.
+static ARRIVES: parking_lot::Mutex<BTreeMap<String, Option<From>>> =
+    parking_lot::Mutex::new(BTreeMap::new());
+
+fn known(id: &str) -> Option<From> {
+    let known = ARRIVES.lock().get(id).copied();
+    known.unwrap_or(Some(From::Output))
+}
+
+fn silence() -> Box<dyn Any> {
+    Box::new(super::quiet::Quiet::start().map_err(|error| {
+        tracing::warn!(%error, "This PC can't be silenced; it plays too");
+    }))
+}
+
+/// The default output, and the recording of its sound.
+struct Stream {
+    heard: Loopback,
+    from: From,
+    device: IMMDevice,
+    id: String,
+    name: String,
+}
+
+impl Stream {
+    fn open(enumerator: &IMMDeviceEnumerator) -> AudioResult<Self> {
+        let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole)? };
+        let id = device_id(&device)?;
+        let name = match device_name(&device) {
+            Ok(name) => {
+                crate::telemetry::note_audio_device(&name);
+                name
+            }
+            Err(_) => "Default PC output".into(),
+        };
+        let heard = Loopback::of_output(&device)?;
+        let format = heard.format;
+        tracing::info!(device = %name, rate = format.rate, channels = format.channels, "WASAPI loopback active");
+        Ok(Self {
+            heard,
+            from: From::Output,
+            device,
+            id,
+            name,
+        })
+    }
+
+    /// The next sound, with the PC silent if it `moves` to the device.
+    fn read(&mut self, moving: &mut Moving, moves: bool) -> AudioResult<Option<PcmBlock>> {
+        let from = moving.from(moves, silence);
+        if from != self.from {
+            self.record(from, moving)?;
+        }
+        let block = self.heard.read()?;
+        if let Some(block) = &block {
+            let quiet = |sample: &f32| sample.abs() < AUDIBLE / 100.0;
+            let silence = block.samples.iter().all(quiet);
+            moving.heard(silence, Instant::now(), || plays(&self.device));
+        }
+        self.remember(moving);
+        Ok(block)
+    }
+
+    fn remember(&self, moving: &Moving) {
+        let arrives = moving.arrives();
+        if known(&self.id) == arrives {
+            return;
+        }
+        ARRIVES.lock().insert(self.id.clone(), arrives);
+        match arrives {
+            Some(from) => {
+                tracing::info!(output = %self.name, ?from, "This PC's sound arrives another way while it is silent");
+            }
+            None => {
+                tracing::warn!(output = %self.name, "This PC plays too: its sound doesn't arrive while it is silent");
+            }
+        }
+    }
+
+    fn record(&mut self, from: From, moving: &mut Moving) -> AudioResult<()> {
+        self.heard = match from {
+            From::Output => Loopback::of_output(&self.device)?,
+            From::Programs => match Loopback::of_programs() {
+                Ok(programs) => programs,
+                Err(error) => {
+                    tracing::warn!(%error, "The programs' sound can't be recorded");
+                    moving.no_programs();
+                    return Ok(());
+                }
+            },
+        };
+        self.from = from;
+        Ok(())
+    }
+}
+
 pub struct WasapiSource {
     // Declaration order ensures interfaces are released before CoUninitialize.
-    stream: Option<Loopback>,
+    stream: Option<Stream>,
+    moving: Moving,
+    moves: Box<dyn Fn() -> bool>,
     enumerator: IMMDeviceEnumerator,
     _apartment: ComApartment,
     check_at: Instant,
@@ -309,11 +522,14 @@ pub struct WasapiSource {
 }
 
 impl WasapiSource {
-    pub fn new() -> AudioResult<Self> {
+    /// `moves`: this PC is to be silent while its sound is on the device.
+    pub fn new(moves: Box<dyn Fn() -> bool>) -> AudioResult<Self> {
         let apartment = ComApartment::new()?;
         let enumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
-        let stream = Loopback::open(&enumerator).map_err(in_use)?;
+        let stream = Stream::open(&enumerator).map_err(in_use)?;
         Ok(Self {
+            moving: Moving::new(known(&stream.id)),
+            moves,
             stream: Some(stream),
             enumerator,
             _apartment: apartment,
@@ -335,8 +551,9 @@ impl WasapiSource {
                 std::thread::sleep(Duration::from_millis(10));
                 return Ok(None);
             }
-            match Loopback::open(&self.enumerator) {
+            match Stream::open(&self.enumerator) {
                 Ok(stream) => {
+                    self.moving.follow(known(&stream.id));
                     self.stream = Some(stream);
                 }
                 Err(error) => {
@@ -370,7 +587,9 @@ impl WasapiSource {
                 return Ok(None);
             }
         }
-        match self.stream.as_mut().unwrap().read() {
+        let moves = (self.moves)();
+        let stream = self.stream.as_mut().unwrap();
+        match stream.read(&mut self.moving, moves) {
             Ok(block) => {
                 if block.is_some() {
                     self.unavailable_since = None;

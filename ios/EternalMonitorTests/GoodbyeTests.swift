@@ -55,6 +55,48 @@ final class GoodbyeTests: XCTestCase {
         }
     }
 
+    /// Whether an attempt got an answer or not, it goes when it ends.
+    func testAnAttemptLeavesNothingBehind() async throws {
+        let manager = ConnectionManager()
+        defer { manager.cancel() }
+        final class Kept {
+            weak var channel: AnyObject?
+            weak var connection: AnyObject?
+        }
+        var kept: [Kept] = []
+        func keep() throws {
+            let parts = Kept()
+            for (name, value) in Mirror(reflecting: manager).children {
+                if name == "controlChannel" { parts.channel = (value as? ControlChannel) }
+                if name == "privateConnection" { parts.connection = (value as? PrivateConnection) }
+            }
+            XCTAssertNotNil(parts.channel)
+            kept.append(parts)
+        }
+        let host = FakeUDPHost()
+        for _ in 0..<5 {
+            manager.connect(host: "127.0.0.1", port: host.port)
+            try keep()
+            manager.cancel()
+        }
+        // A session with buttons: they get to the PC over the same channel.
+        _ = await Task.detached { host.received(within: 0.3) }.value
+        manager.connect(host: "127.0.0.1", port: host.port)
+        try keep()
+        let types = await Task.detached {
+            host.acceptSession(hostCaps: HelloAck.hostCapDeck) ? host.received(within: 2) : []
+        }.value
+        XCTAssertNotNil(manager.hostInfo)
+        XCTAssertTrue(types.contains(.talk), "\(types)")
+        manager.cancel()
+        let deadline = Date().addingTimeInterval(10)
+        while kept.contains(where: { $0.channel != nil || $0.connection != nil }), Date() < deadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(kept.filter { $0.channel != nil }.count, 0, "of \(kept.count) channels")
+        XCTAssertEqual(kept.filter { $0.connection != nil }.count, 0, "of \(kept.count) private connections")
+    }
+
     func testDisconnectSendsEveryGoodbyeWithoutAProblem() async throws {
         let host = FakeUDPHost()
         let manager = try await connectedManager(host)

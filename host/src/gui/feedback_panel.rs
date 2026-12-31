@@ -15,13 +15,12 @@ use eframe::egui::{
 };
 use tracing::info;
 
-use super::home::is_iphone;
 use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Tone};
 use super::{AnalyzerApp, ClientSnapshot, Copied, Platform, ScreenMode};
 use crate::feedback::{self, Kind, EMAIL};
-use crate::i18n::tr;
+use crate::i18n::{self, tr};
 use crate::transport::link::LinkId;
 
 const ASK_TITLE: &str = "How's EternalMonitor working for you? :)";
@@ -86,7 +85,7 @@ pub(super) fn details(
             ScreenMode::Tablet => "Graphics tablet",
         },
         ipad: client.info.as_ref().map(|info| feedback::Ipad {
-            iphone: is_iphone(&info.device_name),
+            iphone: info.is_iphone(),
             usb: client
                 .peer
                 .is_some_and(|p| matches!(p.link, LinkId::Usb { .. })),
@@ -101,12 +100,18 @@ impl AnalyzerApp {
         self.open_check_feedback(String::new());
     }
 
-    /// Visible and editable before the user chooses to share anything.
+    /// Visible and editable before the user chooses to share anything. What
+    /// was written before comes first.
     pub(super) fn open_check_feedback(&mut self, message: String) {
-        self.feedback = Some(Draft {
-            message,
-            ..Draft::default()
-        });
+        let mut draft = self.feedback_kept.take().unwrap_or_default();
+        if !draft.message.contains(&message) {
+            if !draft.message.is_empty() {
+                draft.message.push_str("\n\n");
+            }
+            draft.message.push_str(&message);
+        }
+        draft.note = None;
+        self.feedback = Some(draft);
     }
 
     /// Feedback was sent or the ask answered: the ask never shows again.
@@ -206,7 +211,22 @@ impl AnalyzerApp {
                 // Everything between the greeting and the buttons scrolls, so
                 // a long message or a small window never pushes the buttons
                 // off screen.
-                let pinned = PINNED_HEIGHT + if draft.note.is_some() { 40.0 } else { 0.0 };
+                let mut pinned = PINNED_HEIGHT;
+                if draft.note.is_some() {
+                    pinned += 40.0;
+                }
+                let copies = [
+                    (Icon::Copy, tr("Copy message")),
+                    (Icon::Logs, tr("Copy with logs")),
+                ];
+                let row: f32 = copies
+                    .map(|(icon, label)| widgets::button_width(ui, Some(icon), label) + 8.0)
+                    .iter()
+                    .sum();
+                // Close goes under them.
+                if row + widgets::button_width(ui, None, tr("Close")) > ui.available_width() {
+                    pinned += 40.0;
+                }
                 let body_height = (ui.ctx().content_rect().height() - pinned).max(110.0);
                 egui::ScrollArea::vertical()
                     .id_salt("feedback-body")
@@ -258,6 +278,7 @@ impl AnalyzerApp {
                             ),
                             faint,
                         );
+                        widgets::follow_focus(ui);
                     });
                 ui.add_space(10.0);
 
@@ -388,7 +409,10 @@ impl AnalyzerApp {
             Some(Action::Close) => return,
             None => {}
         }
-        if !modal.should_close() {
+        if modal.should_close() {
+            // Escape, or a click beside it.
+            self.feedback_kept = Some(draft);
+        } else {
             self.feedback = Some(draft);
         }
     }
@@ -426,17 +450,19 @@ fn message_box(ui: &mut Ui, draft: &mut Draft) -> bool {
                 .max_height(MESSAGE_ROW * 8.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    changed = ui
-                        .add(
-                            egui::TextEdit::multiline(&mut draft.message)
-                                .id(id)
-                                .frame(Frame::NONE)
-                                .hint_text(egui::RichText::new(hint).color(TEXT_FAINT))
-                                .font(FontId::new(BODY, FontFamily::Proportional))
-                                .desired_rows(5)
-                                .desired_width(f32::INFINITY),
-                        )
-                        .changed();
+                    let field = ui.add(
+                        egui::TextEdit::multiline(&mut draft.message)
+                            .id(id)
+                            .frame(Frame::NONE)
+                            .hint_text(egui::RichText::new(hint).color(TEXT_FAINT))
+                            .font(FontId::new(BODY, FontFamily::Proportional))
+                            .desired_rows(5)
+                            .desired_width(f32::INFINITY),
+                    );
+                    let name = i18n::automation(hint).map_or(hint.into(), |names| names.name);
+                    ui.ctx()
+                        .accesskit_node_builder(field.id, |node| node.set_label(name));
+                    changed = field.changed();
                 });
         });
     changed

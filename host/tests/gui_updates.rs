@@ -5,7 +5,9 @@
 //! `snapshots/update-*.png` and `snapshots/whats-new-*.png`.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
+use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{
@@ -19,6 +21,7 @@ use eternal_host::arrangement::Screen;
 use eternal_host::control::{
     CaptureTarget, GuiControl, SharedControl, SupervisorCommand, CAPTURE_VIRTUAL_SENTINEL,
 };
+use eternal_host::deck::Deck;
 use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::pairing::Pairing;
 use eternal_host::settings::{KnownIpad, SettingsFile, Welcome};
@@ -276,11 +279,14 @@ fn an_update_from_the_offer_to_what_is_new() {
     a_long_list_scrolls_in_its_place(&pc, &mut results);
     a_connected_ipad_is_asked_about(&pc, &mut results);
     one_bar_from_the_click_on(&pc, &mut results);
+    a_cancelled_update_leaves_the_questions_at_the_end(&pc);
     what_went_wrong_has_one_button(&pc, &mut results);
     a_small_update_is_one_line(&pc, &mut results);
     a_big_one_shows_whats_new_once(&pc, &mut results);
+    a_device_that_asks_for_the_code_comes_before_whats_new(&pc, &mut results);
     the_first_start_comes_before_any_news(&pc, &mut results);
     the_beta_is_one_switch_away(&pc, &mut results);
+    the_first_start_has_this_pcs_beta_too(&pc, &mut results);
     the_other_languages_and_sizes(&pc, &mut results);
     eternal_host::i18n::activate(eternal_host::i18n::Lang::En);
 }
@@ -403,6 +409,38 @@ fn one_bar_from_the_click_on(pc: &Pc, results: &mut SnapshotResults) {
     results.extend_harness(&mut home);
 }
 
+/// "Update and close" was cancelled, so the window stays. Closed later, it
+/// asks about a microphone that is off by then, and not about the same update.
+fn a_cancelled_update_leaves_the_questions_at_the_end(pc: &Pc) {
+    let off = Arc::new(AtomicBool::new(false));
+    let mut shared = pc.opens(Some(CURRENT), "en", offered());
+    shared.deck = Arc::new(Deck::sample_with_a_microphone(off.clone(), false));
+    let mut home = window(&shared, OPENS, 1.0);
+    // Whether the window stays open when somebody quits.
+    let stays = |home: &mut Harness<'_, AnalyzerApp>| {
+        let viewports = &mut home.input_mut().viewports;
+        let root = viewports.entry(egui::ViewportId::ROOT).or_default();
+        root.events.push(egui::ViewportEvent::Close);
+        home.run_steps(1);
+        let told = &home.output().viewport_output[&egui::ViewportId::ROOT].commands;
+        let stays = told.contains(&egui::ViewportCommand::CancelClose);
+        home.run_steps(4);
+        stays
+    };
+    assert!(stays(&mut home));
+    assert!(shows(&home, "Update before it closes?"));
+    press(&mut home, "Update and close");
+    assert!(shows(&home, "Getting the new version"));
+    press(&mut home, "Cancel");
+    assert!(shows(&home, "Update now"));
+    assert!(!stays(&mut home), "it was asked about once");
+    off.store(true, Ordering::SeqCst);
+    assert!(stays(&mut home));
+    assert!(shows(&home, "Your microphone is still off."));
+    press(&mut home, "Leave it off");
+    assert!(!stays(&mut home), "answered");
+}
+
 fn what_went_wrong_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
     let went_wrong = [
         (
@@ -443,6 +481,22 @@ fn what_went_wrong_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
             snapshot(&mut home, &format!("update-{picture}"));
         }
         results.extend_harness(&mut home);
+
+        // Not while the iPad shows a picture: that would end.
+        live(&shared);
+        home.run_steps(4);
+        assert!(shows(&home, says) && !shows(&home, button), "{result}");
+        if picture == "refused" {
+            if let Some(folder) = std::env::var_os("EM_PICTURES") {
+                let to = PathBuf::from(folder).join("update-refused-connected.png");
+                home.render().unwrap().save(to).unwrap();
+            }
+        }
+        press(&mut home, "When I'm done");
+        assert!(shows(&home, "It updates when you disconnect"), "{result}");
+        press(&mut home, "Cancel");
+        assert!(shows(&home, "Update now") && shared.client_connected());
+        shared.disconnect_ipad();
     }
 }
 
@@ -522,6 +576,57 @@ fn a_big_one_shows_whats_new_once(pc: &Pc, results: &mut SnapshotResults) {
         assert_eq!((page, line), (comes, !comes), "{seen:?}");
         results.extend_harness(&mut home);
     }
+}
+
+/// What's new makes way for the code, and isn't seen by that: it comes back,
+/// also with the next start.
+fn a_device_that_asks_for_the_code_comes_before_whats_new(pc: &Pc, results: &mut SnapshotResults) {
+    const PAGE: &str = "What's new in EternalMonitor";
+    const CODE: &str = "Type this code on Test iPad";
+    let kept = ended(pc, "0.3.8", CURRENT, "setup_exit=0\n");
+    let shared = pc.opens(Some("0.3.8"), "en", kept);
+    let ask = |nonce| {
+        let mut hello = hello();
+        if let ControlMessage::Hello2(hello) = &mut hello {
+            hello.client_nonce = nonce;
+            hello.auth_token = [0; 16];
+        }
+        let from = PeerId::udp(([192, 0, 2, 77], 50000).into());
+        let mut session = shared.session.lock();
+        let actions = session.handle_control(from, 0, hello, &Fixture(&shared), Instant::now());
+        assert_eq!(actions.new_target, None);
+    };
+    let seen = || SettingsFile::load().whats_new_seen;
+    let mut home = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, PAGE));
+    ask(1);
+    home.run_steps(4);
+    assert!(shows(&home, CODE) && !shows(&home, PAGE));
+    let code = format!("{:06}", shared.pairing.lock().code());
+    assert!(shows(&home, &format!("{} {}", &code[..3], &code[3..])));
+    assert_eq!(seen().as_deref(), Some("0.3.8"));
+    // Nobody here wants that device: the page is back.
+    press(&mut home, "That's not my iPad");
+    assert!(shows(&home, PAGE));
+    assert_eq!(seen().as_deref(), Some(CURRENT));
+    ask(2);
+    home.run_steps(4);
+    assert!(shows(&home, CODE));
+    live(&shared);
+    home.run_steps(8);
+    assert!(!shows(&home, PAGE) && shows(&home, "What's new"));
+    results.extend_harness(&mut home);
+    drop(home);
+
+    shared.disconnect_ipad();
+    let mut again = window(&shared, OPENS, 1.0);
+    assert!(shows(&again, PAGE), "nobody has seen it");
+    press(&mut again, "Done");
+    results.extend_harness(&mut again);
+    drop(again);
+    let mut last = window(&shared, OPENS, 1.0);
+    assert!(!shows(&last, PAGE) && !shows(&last, "What's new"));
+    results.extend_harness(&mut last);
 }
 
 /// A new install has the first start and nothing about versions until that is
@@ -612,6 +717,27 @@ fn the_beta_is_one_switch_away(pc: &Pc, results: &mut SnapshotResults) {
     home.run_steps(4);
     let saved = SettingsFile::load();
     assert!(!saved.try_beta && !saved.beta_updates);
+    results.extend_harness(&mut home);
+}
+
+/// Only beside the Beta for the iPad, and without a step of its own.
+fn the_first_start_has_this_pcs_beta_too(pc: &Pc, results: &mut SnapshotResults) {
+    const TOO: &str = "Get the Beta on this PC too";
+    let shared = pc.opens(None, "en", json!({ "checked_at": now() }));
+    let mut first = SettingsFile::default();
+    first.start_new_install(true);
+    first.save().unwrap();
+    let mut home = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "Skip") && !shows(&home, TOO));
+    home.get_by_label("Get the app: Beta").click();
+    home.run_steps(20);
+    snapshot(&mut home, "home-first-beta-too");
+    press(&mut home, TOO);
+    assert!(SettingsFile::load().try_beta);
+    assert!(!shows(&home, TOO) && shows(&home, "I have it already"));
+    home.get_by_label("Get the app: App Store").click();
+    home.run_steps(20);
+    assert!(SettingsFile::load().try_beta, "asked for is asked for");
     results.extend_harness(&mut home);
 }
 

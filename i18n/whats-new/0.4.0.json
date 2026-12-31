@@ -60,15 +60,15 @@
    "try": "fix",
    "title": {
     "en": "Fix it finds the problem",
-    "es": "Corregir encuentra el problema",
+    "es": "“Corregir” encuentra el problema",
     "ar": "«إصلاح» يعثر على المشكلة",
     "zh-Hans": "“修复”帮你找出问题",
     "hi": "“ठीक करें” समस्या ढूँढता है",
     "ru": "«Исправить» найдёт причину",
     "ja": "「修復」が原因を見つけます",
-    "pt-BR": "Corrigir encontra o problema",
-    "fr": "Réparer trouve le problème",
-    "de": "Reparieren findet das Problem",
+    "pt-BR": "“Corrigir” encontra o problema",
+    "fr": "« Réparer » trouve le problème",
+    "de": "„Reparieren“ findet das Problem",
     "ko": "수정이 문제를 찾아요"
    },
    "text": {
@@ -165,30 +165,30 @@
    ],
    "scene": "cable",
    "title": {
-    "en": "The cable works by itself",
-    "es": "El cable funciona solo",
-    "ar": "يعمل الكابل من تلقاء نفسه",
-    "zh-Hans": "线缆插上就能用",
-    "hi": "केबल अपने-आप काम करता है",
-    "ru": "Кабель работает сам по себе",
-    "ja": "ケーブルをつなぐだけ",
-    "pt-BR": "O cabo funciona sozinho",
-    "fr": "Le câble marche tout seul",
-    "de": "Das Kabel geht von allein",
-    "ko": "케이블만 꽂으면 돼요"
+    "en": "Connect by cable",
+    "es": "Conectar por cable",
+    "ar": "الاتصال بالكابل",
+    "zh-Hans": "通过线缆连接",
+    "hi": "केबल से कनेक्ट करें",
+    "ru": "Подключение по кабелю",
+    "ja": "ケーブルで接続",
+    "pt-BR": "Conectar por cabo",
+    "fr": "Connexion par câble",
+    "de": "Verbindung per Kabel",
+    "ko": "케이블로 연결"
    },
    "text": {
-    "en": "Plug in your iPad and unlock it. You don't need Apple Devices any more.",
-    "es": "Conecta tu iPad y desbloquéalo. Ya no necesitas Apple Devices.",
-    "ar": "صِل iPad وافتح قفله. لم تعد تحتاج إلى Apple Devices.",
-    "zh-Hans": "接上 iPad 并解锁。不再需要 Apple Devices。",
-    "hi": "iPad को प्लग इन करें और अनलॉक करें। अब Apple Devices की ज़रूरत नहीं।",
-    "ru": "Подключите iPad и разблокируйте его. Apple Devices больше не нужно.",
-    "ja": "iPadをつないでロックを解除します。Apple Devicesはもう必要ありません。",
-    "pt-BR": "Conecte seu iPad e desbloqueie. O Apple Devices não é mais necessário.",
-    "fr": "Branchez votre iPad et déverrouillez-le. Plus besoin d’Apple Devices.",
-    "de": "Steck dein iPad an und entsperr es. Apple Devices brauchst du nicht mehr.",
-    "ko": "iPad를 꽂고 잠금을 해제하세요. 이제 Apple Devices가 필요 없어요."
+    "en": "Plug in your iPad and unlock it. If Windows needs Apple Devices, EternalMonitor tells you.",
+    "es": "Conecta tu iPad y desbloquéalo. Si Windows necesita Apple Devices, EternalMonitor te avisa.",
+    "ar": "صِل iPad وافتح قفله. إذا احتاج Windows إلى Apple Devices، فسيخبرك EternalMonitor.",
+    "zh-Hans": "接上 iPad 并解锁。如果 Windows 需要 Apple Devices，EternalMonitor 会提示你。",
+    "hi": "iPad को प्लग इन करें और अनलॉक करें। अगर Windows को Apple Devices चाहिए, तो EternalMonitor बता देगा।",
+    "ru": "Подключите iPad и разблокируйте его. Если Windows понадобится Apple Devices, EternalMonitor подскажет.",
+    "ja": "iPadをつないでロックを解除します。WindowsにApple Devicesが必要なときは、EternalMonitorがお知らせします。",
+    "pt-BR": "Conecte seu iPad e desbloqueie. Se o Windows precisar do Apple Devices, o EternalMonitor avisa.",
+    "fr": "Branchez votre iPad et déverrouillez-le. Si Windows a besoin d’Apple Devices, EternalMonitor vous le dit.",
+    "de": "Steck dein iPad an und entsperr es. Wenn Windows Apple Devices braucht, sagt EternalMonitor dir Bescheid.",
+    "ko": "iPad를 꽂고 잠금을 해제하세요. Windows에 Apple Devices가 필요하면 EternalMonitor가 알려 줘요."
    }
   },
   {
@@ -249,7 +249,7 @@
    },
    "text": {
     "en": "Text size has three steps, from more room to easier to tap.",
-    "es": "El tamaño del texto tiene tres pasos, de más espacio a más fácil de tocar.",
+    "es": "Elige uno de los tres tamaños de texto para ver más contenido o tocar los botones con mayor facilidad.",
     "ar": "لحجم النص ثلاث درجات، من مساحة أكبر إلى لمس أسهل.",
     "zh-Hans": "文字大小有三档，从更多空间到更易轻点。",
     "hi": "टेक्स्ट के आकार के तीन स्तर हैं, ज़्यादा जगह से लेकर आसान टैप तक।",
@@ -342,13 +342,13 @@
     "es": "Tus dedos funcionan como en una pantalla táctil",
     "ar": "تعمل أصابعك كما على شاشة لمس",
     "zh-Hans": "手指操作就像在触摸屏上",
-    "hi": "उँगलियाँ टचस्क्रीन जैसी चलती हैं",
+    "hi": "iPad को टचस्क्रीन की तरह इस्तेमाल करके उँगलियों से PC चलाएँ",
     "ru": "Пальцы работают как на сенсорном экране",
-    "ja": "指がタッチスクリーンのように使えます",
+    "ja": "iPadをタッチスクリーンのように使って、指でPCを操作できます",
     "pt-BR": "Seus dedos funcionam como em uma tela sensível ao toque",
     "fr": "Vos doigts agissent comme sur un écran tactile",
     "de": "Deine Finger wirken wie auf einem Touchscreen",
-    "ko": "손가락을 터치스크린처럼 쓰세요"
+    "ko": "iPad를 터치스크린처럼 사용해 손가락으로 PC를 조작할 수 있어요"
    },
    "text": {
     "en": "Scroll, zoom and tap. On your PC, open iPad settings and choose Touchscreen under Fingers work as.",
@@ -410,13 +410,13 @@
     "es": "Usa los dedos en el iPad como en una pantalla táctil",
     "ar": "استخدم أصابعك على iPad كما على شاشة لمس",
     "zh-Hans": "在 iPad 上像用触摸屏一样用手指操作",
-    "hi": "iPad पर उँगलियाँ टचस्क्रीन की तरह इस्तेमाल करें",
+    "hi": "iPad को टचस्क्रीन की तरह इस्तेमाल करके उँगलियों से PC चलाएँ",
     "ru": "Работайте пальцами на iPad как на сенсорном экране",
-    "ja": "iPadで指をタッチスクリーンのように使えます",
+    "ja": "iPadをタッチスクリーンのように使って、指でPCを操作できます",
     "pt-BR": "Use os dedos no iPad como em uma tela sensível ao toque",
     "fr": "Utilisez vos doigts sur l’iPad comme sur un écran tactile",
     "de": "Benutz deine Finger auf dem iPad wie auf einem Touchscreen",
-    "ko": "iPad에서 손가락을 터치스크린처럼 쓰세요"
+    "ko": "iPad를 터치스크린처럼 사용해 손가락으로 PC를 조작할 수 있어요"
    }
   },
   {
@@ -689,6 +689,26 @@
    }
   },
   {
+   "id": "restart-moved",
+   "kind": "better",
+   "for": [
+    "windows"
+   ],
+   "title": {
+    "en": "To restart streaming, open Settings and choose Advanced",
+    "es": "Para reiniciar la transmisión, abre Ajustes y elige Avanzado",
+    "ar": "لإعادة تشغيل البث، افتح الإعدادات واختر متقدم",
+    "zh-Hans": "要重新启动串流，请打开“设置”并选择“高级”",
+    "hi": "स्ट्रीमिंग रीस्टार्ट करने के लिए सेटिंग्स में “उन्नत” चुनें",
+    "ru": "Перезапуск трансляции теперь в «Настройки» > «Дополнительно»",
+    "ja": "ストリーミングの再起動は「設定」の「詳細」にあります",
+    "pt-BR": "Para reiniciar a transmissão, abra Configurações e escolha Avançado",
+    "fr": "Pour redémarrer la diffusion, ouvrez Paramètres, puis Avancé",
+    "de": "Streaming neu starten: in den Einstellungen unter „Erweitert“",
+    "ko": "스트리밍을 다시 시작하려면 설정에서 고급을 여세요"
+   }
+  },
+  {
    "id": "taskbar",
    "kind": "better",
    "for": [
@@ -742,17 +762,17 @@
     "iphone"
    ],
    "title": {
-    "en": "Pull out the cable, and the picture goes on over Wi-Fi",
-    "es": "Quita el cable y la imagen sigue por Wi-Fi",
-    "ar": "انزع الكابل وتستمر الصورة عبر Wi-Fi",
-    "zh-Hans": "拔掉线缆，画面通过 Wi-Fi 继续",
-    "hi": "केबल निकालें, तस्वीर Wi-Fi पर चलती रहती है",
-    "ru": "Отключите кабель, и изображение продолжится по Wi-Fi",
-    "ja": "ケーブルを抜いても、映像はWi-Fiで続きます",
-    "pt-BR": "Tire o cabo e a imagem continua pelo Wi-Fi",
-    "fr": "Débranchez le câble, l’image continue en Wi-Fi",
-    "de": "Zieh das Kabel ab, und das Bild läuft über Wi-Fi weiter",
-    "ko": "케이블을 뽑아도 화면은 Wi-Fi로 이어져요"
+    "en": "When you unplug the cable, the picture can go on over Wi-Fi",
+    "es": "Al quitar el cable, la imagen puede seguir por Wi-Fi",
+    "ar": "عند نزع الكابل، يمكن أن تستمر الصورة عبر Wi-Fi",
+    "zh-Hans": "拔掉线缆后，画面可以通过 Wi-Fi 继续",
+    "hi": "केबल निकालने पर तस्वीर Wi-Fi से जारी रह सकती है",
+    "ru": "Если отсоединить кабель, передача может продолжиться по Wi-Fi",
+    "ja": "ケーブルを抜いたあと、Wi-Fiで映像を続けられます",
+    "pt-BR": "Ao tirar o cabo, a imagem pode continuar pelo Wi-Fi",
+    "fr": "Quand vous débranchez le câble, l’image peut continuer en Wi-Fi",
+    "de": "Wenn du das Kabel abziehst, kann das Bild über Wi-Fi weiterlaufen",
+    "ko": "케이블을 뽑은 뒤에도 Wi-Fi로 화면을 이어 볼 수 있어요"
    }
   },
   {
@@ -846,7 +866,7 @@
     "iphone"
    ],
    "title": {
-    "en": "It finds your computer again when that wakes up",
+    "en": "EternalMonitor finds your computer again when it wakes up",
     "es": "Vuelve a encontrar tu computadora cuando se activa",
     "ar": "يعثر على الكمبيوتر مجددًا عند استيقاظه",
     "zh-Hans": "电脑唤醒后，会重新找到它",

@@ -8,7 +8,7 @@ use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
 use super::{AnalyzerApp, StatsSnapshot};
-use crate::i18n::{about_device, tr, trf};
+use crate::i18n::{about_device, tr, trf, Device};
 use crate::transport::apple_usb::APPLE_DEVICES_STORE_URL;
 use crate::transport::cable::way::{NotInstalled, Order, Say};
 use crate::transport::cable::{order, Progress, View, STORE_TERMS};
@@ -26,7 +26,7 @@ fn terms() -> [(&'static str, &'static str); 3] {
 /// A card on the home page for what isn't said in the window: the title, the
 /// text, and whether **Fix it** helps. About an `iphone`, or an iPad.
 pub(super) fn card(say: Say, iphone: bool) -> Option<(&'static str, &'static str, bool)> {
-    about_device(iphone, || card_words(say))
+    about_device(Device::of(iphone), || card_words(say))
 }
 
 fn card_words(say: Say) -> Option<(&'static str, &'static str, bool)> {
@@ -37,8 +37,8 @@ fn card_words(say: Say) -> Option<(&'static str, &'static str, bool)> {
             false,
         ),
         Say::Unlock => (
-            tr("Unlock your iPad"),
-            tr("Tap Trust if it asks. The cable connects by itself then."),
+            tr("The cable is waiting for your iPad"),
+            tr("Unlock it if it's locked, and tap Trust if it asks. Wi-Fi works meanwhile."),
             false,
         ),
         say if say.failed() => (
@@ -149,7 +149,7 @@ impl AnalyzerApp {
         if !self.cable_window_open {
             return;
         }
-        let words = about_device(snap.cable.iphone, || words(&snap.cable));
+        let words = about_device(Device::of(snap.cable.iphone), || words(&snap.cable));
         let mut answer = None;
         let modal = egui::Modal::new(egui::Id::new("cable-window"))
             .backdrop_color(Color32::from_black_alpha(140))
@@ -260,7 +260,7 @@ impl AnalyzerApp {
             )),
             _ => None,
         };
-        let Some((title, body, button)) = about_device(snap.cable.iphone, words) else {
+        let Some((title, body, button)) = about_device(Device::of(snap.cable.iphone), words) else {
             return;
         };
         let width = button.map_or(0.0, |label| widgets::button_width(ui, None, label));

@@ -97,6 +97,7 @@ fn skipped_capture_frames_leave_no_gap_on_the_wire() {
                 timestamp: Instant::now(),
                 encode_duration_us: 0,
                 is_keyframe: n == 0,
+                large_hevc: None,
             })
             .unwrap();
     }

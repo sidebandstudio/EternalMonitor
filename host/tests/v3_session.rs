@@ -33,7 +33,8 @@ use eternal_host::transport;
 use eternal_host::transport::probe;
 use eternal_wire::v2::control::{
     encode_control, ControlMessage, Finger, FingerPhase, Fingers, InputEvent, Nack, ReceiverReport,
-    CAP_DECODE_H264, CONTROL_HEADER_SIZE, FEATURE_SUPPORTS_NACK, FEATURE_WANTS_INPUT,
+    CAP_DECODE_H264, CAP_DECODE_HEVC, CONTROL_HEADER_SIZE, FEATURE_SUPPORTS_NACK,
+    FEATURE_WANTS_INPUT,
 };
 use eternal_wire::v2::media::MediaHeader;
 use eternal_wire::v2::{classify, Classified, PacketType, MAX_DGRAM_SIZE};
@@ -50,6 +51,7 @@ use tokio::time::Instant;
 /// at a time.
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+const WIDE: (u32, u32) = (5120, 1440);
 const HOST_ID: Id16 = [0xB0; 16];
 const FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
 const STEP: Duration = Duration::from_millis(10);
@@ -158,6 +160,10 @@ struct Ipad {
     /// Cleartext packets that reached the iPad.
     cleartext: usize,
     next_report: Duration,
+    /// The newest frame, as `(stream_epoch, frame_seq)`, and whether its
+    /// decoder shows what arrives.
+    newest: (u32, u32),
+    shows: bool,
     /// A QR pairing in progress, and the key and answer it got.
     pairing: Option<PairingClient>,
     paired: Option<(ClientKey, Option<PairResult>)>,
@@ -165,12 +171,16 @@ struct Ipad {
 
 impl Ipad {
     fn new(host: SocketAddr, start: Instant) -> Self {
+        Self::decoding(CAP_DECODE_H264, host, start)
+    }
+
+    fn decoding(decoder_caps: u16, host: SocketAddr, start: Instant) -> Self {
         let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         socket.set_nonblocking(true).unwrap();
         let address = socket.local_addr().unwrap();
         let hello = HelloPayload {
             listen_port: address.port(),
-            decoder_caps: CAP_DECODE_H264,
+            decoder_caps,
             feature_caps: FEATURE_WANTS_INPUT | FEATURE_SUPPORTS_NACK,
             screen_px_w: 1280,
             screen_px_h: 720,
@@ -202,6 +212,8 @@ impl Ipad {
             repaired: Vec::new(),
             cleartext: 0,
             next_report: Duration::MAX,
+            newest: (1, 0),
+            shows: true,
             pairing: None,
             paired: None,
         }
@@ -314,6 +326,7 @@ impl Ipad {
             self.lost = Some(header);
             return;
         }
+        self.newest = (header.stream_epoch, header.frame_seq);
         let key = (header.session_id, header.frame_seq);
         if header.is_retransmit && !self.partial.contains_key(&key) {
             return; // a second copy, of a frame that's whole by now
@@ -381,11 +394,12 @@ impl Ipad {
         self.act(outputs).await;
         if self.client.live_session().is_some() && now >= self.next_report {
             self.next_report = now + Duration::from_millis(500);
-            let frames = self.video.len() as u32;
             let report = ControlMessage::ReceiverReport(ReceiverReport {
-                stream_epoch: 1,
-                highest_seq: frames,
-                frames_complete: frames,
+                stream_epoch: self.newest.0,
+                highest_seq: self.newest.1,
+                frames_complete: self.video.len() as u32,
+                assembler_depth: self.partial.len() as u8,
+                decode_fps_x10: if self.shows { 600 } else { 0 },
                 ..ReceiverReport::default()
             });
             self.seal_and_send(PacketType::ReceiverReport, &report)
@@ -498,19 +512,27 @@ impl Sim {
             );
         };
         let encoder = {
-            let force = shared.force_next_idr.clone();
+            let shared = shared.clone();
             tokio::spawn(async move {
                 let mut next = Instant::now();
+                let mut was_hevc = false;
                 for sequence in 0.. {
                     tokio::time::sleep_until(next).await;
                     next += FRAME_INTERVAL;
-                    let is_keyframe = force.swap(false, Ordering::SeqCst);
+                    // A very wide screen, as the real encoder decides.
+                    let hevc = {
+                        let session = shared.session.lock();
+                        session.client_supports_hevc() && !session.large_hevc_refused(WIDE)
+                    };
+                    let changed = std::mem::replace(&mut was_hevc, hevc) != hevc;
+                    let is_keyframe = shared.force_next_idr.swap(false, Ordering::SeqCst) | changed;
                     let nal = NALUnit {
                         data: frame(is_keyframe),
                         sequence,
                         timestamp: Instant::now().into_std(),
                         encode_duration_us: 0,
                         is_keyframe,
+                        large_hevc: hevc.then_some(WIDE),
                     };
                     if nal_tx.send(nal).await.is_err() {
                         break;
@@ -780,6 +802,39 @@ fn a_conflicting_record_is_refused_with_its_tombstone() {
         sim.run_for(Duration::from_secs(1)).await;
         assert!(sim.ipad.live().is_some());
         sim.stop().await;
+    });
+}
+
+/// A screen wider than 4096 pixels goes out as HEVC. An iPad that gets it and
+/// shows nothing is taken back to H.264 in the same session, before it gives
+/// up at 10 s, and stays with it when it connects again. One that shows it
+/// keeps it.
+#[test]
+fn a_very_wide_screen_goes_back_to_h264_for_an_ipad_that_shows_nothing() {
+    run(async {
+        for shows in [true, false] {
+            let mut sim = Sim::start(&[(0x21, 2, None, false)]).await;
+            let caps = CAP_DECODE_H264 | CAP_DECODE_HEVC;
+            sim.ipad = Ipad::decoding(caps, sim.ipad.host, sim.ipad.start);
+            sim.ipad.shows = shows;
+            let refused = |sim: &Sim| sim.shared.session.lock().large_hevc_refused(WIDE);
+            sim.ipad.connect(0x21).await;
+            sim.run_for(Duration::from_secs(1)).await;
+            let first = sim.ipad.live().expect("live");
+            assert!(!refused(&sim), "HEVC is tried");
+            sim.run_for(Duration::from_secs(5)).await;
+            assert_eq!(refused(&sim), !shows);
+            assert_eq!(sim.ipad.live(), Some(first), "the same connection");
+            let before = sim.ipad.video_of(first);
+            sim.run_for(Duration::from_secs(1)).await;
+            assert!(sim.ipad.video_of(first) > before + 30, "it goes on");
+
+            sim.ipad.connect(0x21).await;
+            sim.run_for(Duration::from_secs(1)).await;
+            assert_ne!(sim.ipad.live().expect("live again"), first);
+            assert_eq!(refused(&sim), !shows, "remembered");
+            sim.stop().await;
+        }
     });
 }
 

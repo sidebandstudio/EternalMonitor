@@ -26,13 +26,13 @@ final class CameraTests: XCTestCase {
     private var asked = 0
 
     private func model(silence: Duration = .seconds(60), settling: Duration = .zero, darkness: Duration = .seconds(60),
-                       source: CameraSource? = nil) -> CameraModel {
+                       absence: Duration = .seconds(60), isOnTheScreen: @escaping () -> Bool = { true }, source: CameraSource? = nil) -> CameraModel {
         let access = CameraModel.Access(status: { self.status }, request: {
             self.asked += 1
             self.status = .authorized
             return true
         })
-        let model = CameraModel(access: access, silence: silence, settling: settling, darkness: darkness) { source ?? self.source }
+        let model = CameraModel(access: access, silence: silence, settling: settling, darkness: darkness, absence: absence, isOnTheScreen: isOnTheScreen) { source ?? self.source }
         model.connected(to: "STUDIO-PC", send: pc.gets)
         return model
     }
@@ -255,6 +255,161 @@ final class CameraTests: XCTestCase {
         XCTAssertTrue(pc.states.contains(CameraState(wish: 1, doing: .noPicture, side: .front, epoch: 0).body))
     }
 
+    /// iPadOS says that the camera runs, and no picture comes any more.
+    func testACameraThatStopsGivingPicturesIsStartedAgain() async {
+        let camera = StallingCamera(stallsAgain: false)
+        let model = model(darkness: .seconds(4), source: camera)
+        model.heard(CameraMessage.wanted, wanted(1))
+        model.start(.front)
+        await wait("the end of the pictures") { camera.hasStalled }
+        await wait("the camera to start again") { camera.restarts == 1 }
+        pc.forget()
+        await wait("pictures again") { self.pc.pieces.count > 30 }
+        XCTAssertEqual(model.phase, .on(.front, limit: nil))
+        // It stays on for longer than a dark one would.
+        try? await Task.sleep(for: .seconds(5))
+        XCTAssertEqual(model.phase, .on(.front, limit: nil))
+        XCTAssertEqual(camera.restarts, 1)
+        model.stop()
+    }
+
+    /// Nor does that wait for the main thread, which may wait for the camera.
+    func testItIsStartedAgainWhileNothingOnTheScreenMoves() async {
+        let camera = StallingCamera(stallsAgain: false)
+        let model = model(source: camera)
+        model.heard(CameraMessage.wanted, wanted(1))
+        model.start(.front)
+        await wait("the end of the pictures") { camera.hasStalled }
+        let end = Date() + 30
+        while camera.restarts == 0, Date() < end { usleep(5000) }
+        XCTAssertEqual(camera.restarts, 1)
+        model.stop()
+    }
+
+    /// Then it is off after a while, and says why. Nobody has to wait for the
+    /// PC, which can't.
+    func testACameraThatStopsForGoodEnds() async {
+        let camera = StallingCamera(stallsAgain: true)
+        let model = model(darkness: .seconds(4), source: camera)
+        model.heard(CameraMessage.wanted, wanted(1))
+        model.start(.front)
+        await wait("the end of the pictures") { camera.hasStalled }
+        let stalled = ContinuousClock.now
+        await wait("the end") { !model.phase.isFilming }
+        XCTAssertEqual(model.phase, .off(.ended(.noPicture)))
+        XCTAssertEqual(camera.restarts, 1)
+        XCTAssertLessThan(ContinuousClock.now - stalled, .seconds(20))
+        XCTAssertTrue(pc.states.contains(CameraState(wish: 1, doing: .noPicture, side: .front, epoch: 0).body))
+    }
+
+    /// iPadOS holds the camera back, for example while the app moves to a
+    /// device's other screen. Nothing is wrong with it, so it goes on.
+    func testACameraThatIsHeldBackForAMomentGoesOn() async {
+        let camera = HeldCamera()
+        let model = model(darkness: .milliseconds(500), source: camera)
+        model.heard(CameraMessage.wanted, wanted(1))
+        model.start(.front)
+        await wait("the camera") { model.isOn }
+        camera.hold(true)
+        // The program takes more now, which waits.
+        model.heard(CameraMessage.wanted, wanted(1, 1080))
+        // Longer than a camera without pictures would have.
+        try? await Task.sleep(for: .seconds(2.5))
+        XCTAssertEqual(model.phase, .on(.front, limit: nil))
+        XCTAssertEqual(camera.restarts, 0)
+        pc.forget()
+        camera.hold(false)
+        await wait("pictures again") { self.pc.pieces.count > 30 }
+        model.heard(CameraMessage.wanted, wanted(1, 1080))
+        XCTAssertEqual(model.phase, .on(.front, limit: nil))
+        XCTAssertEqual(camera.restarts, 0)
+        model.stop()
+    }
+
+    /// Then the app has left, and it is as if the person had stopped it.
+    func testACameraThatIsHeldBackForLongIsOff() async {
+        let camera = HeldCamera()
+        let model = model(absence: .milliseconds(300), source: camera)
+        model.heard(CameraMessage.wanted, wanted(1))
+        model.start(.front)
+        await wait("the camera") { model.isOn }
+        camera.hold(true)
+        await wait("the end") { !model.phase.isFilming }
+        XCTAssertEqual(model.phase, .off(.stopped))
+        await wait("the camera's end") { camera.isStopped }
+        pc.forget()
+        camera.hold(false)
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(model.phase, .off(.stopped), "it doesn't come back unasked")
+        XCTAssertTrue(pc.pieces.isEmpty)
+    }
+
+    /// Nobody would see that it runs.
+    func testACameraDoesNotGoOnBehindAnotherApp() async {
+        for leavesAtOnce in [true, false] {
+            let camera = HeldCamera()
+            var isOnTheScreen = true
+            let model = model(isOnTheScreen: { isOnTheScreen }, source: camera)
+            model.heard(CameraMessage.wanted, wanted(1))
+            model.start(.front)
+            await wait("the camera") { model.isOn }
+            if leavesAtOnce { isOnTheScreen = false }
+            camera.hold(true)
+            if !leavesAtOnce {
+                try? await Task.sleep(for: .milliseconds(200))
+                XCTAssertTrue(model.isOn)
+                isOnTheScreen = false
+                camera.hold(false)
+            }
+            await wait("the end") { !model.phase.isFilming }
+            XCTAssertEqual(model.phase, .off(.stopped))
+        }
+    }
+
+    /// The notifications of iPadOS, made up.
+    func testAnInterruptionHoldsTheCameraBackOrEndsIt() throws {
+        let camera = DeviceCamera()
+        let queue = DispatchQueue(label: "test")
+        var heard: [String] = []
+        camera.onHeld = { heard.append("held \($0)") }
+        camera.onEnd = { heard.append("\($0)") }
+        camera.watch(on: queue)
+        let session = try XCTUnwrap(camera.preview?.session)
+        func post(_ name: Notification.Name, _ info: [String: Any] = [:]) {
+            NotificationCenter.default.post(name: name, object: session, userInfo: info)
+            queue.sync {}
+        }
+        func interrupts(_ reason: AVCaptureSession.InterruptionReason) {
+            post(AVCaptureSession.wasInterruptedNotification, [AVCaptureSessionInterruptionReasonKey: reason.rawValue])
+        }
+        interrupts(.videoDeviceNotAvailableInBackground)
+        post(AVCaptureSession.interruptionEndedNotification)
+        interrupts(.videoDeviceInUseByAnotherClient)
+        interrupts(.videoDeviceNotAvailableWithMultipleForegroundApps)
+        interrupts(.videoDeviceNotAvailableDueToSystemPressure)
+        post(AVCaptureSession.runtimeErrorNotification, [AVCaptureSessionErrorKey: NSError(domain: AVFoundationErrorDomain, code: -11819)])
+        XCTAssertEqual(heard, ["held true", "held false", "noCamera", "notAlone", "tooWarm", "noCamera"])
+    }
+
+    /// What happened, and the way back to the question where nothing else
+    /// shows one.
+    func testWithoutAPictureItSaysSoAndOffersTheCameraAgain() throws {
+        for overPicture in [true, false] {
+            let notice = try XCTUnwrap(CameraNotice(from: .on(.front, limit: nil), to: .off(.ended(.noPicture)), overPicture: overPicture))
+            XCTAssertEqual(notice.words, L("No picture came from the camera, so it is off."))
+            XCTAssertEqual(notice.offersAgain, overPicture)
+            XCTAssertFalse(notice.asksAgain)
+        }
+    }
+
+    func testTheDiagnosticsSayWhyTheCameraStopped() {
+        let error = NSError(domain: AVFoundationErrorDomain, code: -11819)
+        XCTAssertEqual(DeviceCamera.words(Notification(name: AVCaptureSession.runtimeErrorNotification, userInfo: [AVCaptureSessionErrorKey: error])),
+                       "runtime error domain=AVFoundationErrorDomain code=-11819")
+        XCTAssertEqual(DeviceCamera.words(Notification(name: AVCaptureSession.wasInterruptedNotification, userInfo: [AVCaptureSessionInterruptionReasonKey: 1])),
+                       "interrupted reason=1")
+    }
+
     func testTheSideCanChangeBeforeThereIsAPicture() async {
         source.isDark = true
         let model = model()
@@ -365,6 +520,19 @@ final class CameraTests: XCTestCase {
         model.stop()
         XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled, "for the PC's picture")
         StaysAwake.forPicture = false
+        XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
+    }
+
+    /// From the deck to the screen and back at once: the first deck leaves
+    /// after the second one is there.
+    func testTheDeckKeepsTheDeviceAwakeUntilTheLastOneIsGone() {
+        StaysAwake.forPicture = false
+        let (first, second) = (UUID(), UUID())
+        StaysAwake.forDeck(first, true)
+        StaysAwake.forDeck(second, true)
+        StaysAwake.forDeck(first, false)
+        XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
+        StaysAwake.forDeck(second, false)
         XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
     }
 
@@ -594,7 +762,8 @@ final class CameraTests: XCTestCase {
 private final class SlowCamera: CameraSource, @unchecked Sendable {
     var onPicture: ((CVPixelBuffer, CMTime) -> Void)?
     var onEnd: ((CameraFeed.End) -> Void)?
-    let session: AVCaptureSession? = nil
+    var onHeld: ((Bool) -> Void)?
+    let preview: CameraPreviewLayer? = nil
     let mayGoOn = DispatchSemaphore(value: 0)
     private let lock = NSLock()
     private var log: [String] = []
@@ -608,7 +777,89 @@ private final class SlowCamera: CameraSource, @unchecked Sendable {
         return true
     }
 
+    func restart() -> Bool { true }
     func stop() { lock.withLock { log.append("ends") } }
+}
+
+/// The system can hold its pictures back.
+private final class HeldCamera: CameraSource, @unchecked Sendable {
+    var onPicture: ((CVPixelBuffer, CMTime) -> Void)? {
+        get { pictures.onPicture }
+        set { pictures.onPicture = newValue }
+    }
+    var onEnd: ((CameraFeed.End) -> Void)?
+    var onHeld: ((Bool) -> Void)?
+    let preview: CameraPreviewLayer? = nil
+    private let pictures = TestCamera()
+    private let lock = NSLock()
+    private var queue: DispatchQueue?
+    private var (started, stopped) = (0, false)
+
+    var restarts: Int { lock.withLock { started } }
+    var isStopped: Bool { lock.withLock { stopped } }
+
+    func hold(_ isHeld: Bool) {
+        lock.withLock { queue }?.async { [self] in
+            pictures.isDark = isHeld
+            onHeld?(isHeld)
+        }
+    }
+
+    func start(_ side: CameraSide, lines: Int, on queue: DispatchQueue) -> Bool {
+        lock.withLock { self.queue = queue }
+        // As the system does while it holds the camera back.
+        return pictures.start(side, lines: lines, on: queue) && !pictures.isDark
+    }
+
+    func restart() -> Bool {
+        lock.withLock { started += 1 }
+        return true
+    }
+
+    func stop() {
+        pictures.stop()
+        lock.withLock { stopped = true }
+    }
+}
+
+/// Gives a few pictures and then none, and says that it runs.
+private final class StallingCamera: CameraSource, @unchecked Sendable {
+    var onPicture: ((CVPixelBuffer, CMTime) -> Void)?
+    var onEnd: ((CameraFeed.End) -> Void)?
+    var onHeld: ((Bool) -> Void)?
+    let preview: CameraPreviewLayer? = nil
+    private let pictures = TestCamera()
+    private let stallsAgain: Bool
+    private let lock = NSLock()
+    private var left = 3
+    private var started = 0
+
+    init(stallsAgain: Bool) { self.stallsAgain = stallsAgain }
+
+    var hasStalled: Bool { lock.withLock { left < 0 } }
+    var restarts: Int { lock.withLock { started } }
+
+    func start(_ side: CameraSide, lines: Int, on queue: DispatchQueue) -> Bool {
+        pictures.onPicture = { [weak self] picture, time in
+            guard let self else { return }
+            let gives = lock.withLock {
+                self.left -= 1
+                return self.left >= 0
+            }
+            if gives { onPicture?(picture, time) }
+        }
+        return pictures.start(side, lines: lines, on: queue)
+    }
+
+    func restart() -> Bool {
+        lock.withLock {
+            started += 1
+            if !stallsAgain { left = .max }
+        }
+        return true
+    }
+
+    func stop() { pictures.stop() }
 }
 
 /// Decodes H.264 with start codes, as the PC does.

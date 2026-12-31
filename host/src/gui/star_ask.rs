@@ -29,6 +29,8 @@ pub const REPO_URL: &str = "https://github.com/sidebandstudio/EternalMonitor";
 /// The English words stand on one line.
 const WIDTH: f32 = 330.0;
 const FROM_THE_EDGE: f32 = 20.0;
+/// Over the links at the foot of the page.
+const FROM_THE_FOOT: f32 = 54.0;
 const COMES: f64 = 0.22;
 const GOES: f64 = 0.16;
 const RISES: f32 = 12.0;
@@ -155,7 +157,7 @@ impl AnalyzerApp {
     /// Before every pass and while the window is minimised: counts the days
     /// and notices the end of a stream.
     pub(super) fn star_logic(&mut self, ctx: &egui::Context, client: &ClientSnapshot) {
-        let picture = client.info.as_ref().filter(|info| !info.only_deck());
+        let picture = client.viewer();
         let stream = client
             .session_id
             .zip(picture.map(|info| info.connected_at.elapsed()));
@@ -323,7 +325,7 @@ fn somebody_acts(ctx: &egui::Context) -> bool {
 fn draw(ctx: &egui::Context, card: &mut Card, now: f64) -> Option<Press> {
     let shown = card.glide.at(now);
     let below = (1.0 - shown) * widgets::moving(ctx, RISES);
-    let corner = ctx.content_rect().right_bottom() - vec2(FROM_THE_EDGE, FROM_THE_EDGE);
+    let corner = ctx.content_rect().right_bottom() - vec2(FROM_THE_EDGE, FROM_THE_FOOT);
     let mut press = None;
     Area::new(Id::new("star-question"))
         .order(Order::Middle)

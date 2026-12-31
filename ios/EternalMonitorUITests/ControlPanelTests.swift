@@ -5,10 +5,10 @@ import XCTest
 final class ControlPanelTests: UITestCase {
     /// `handle`: where it sits. Fixed for the whole run: with nil it can move.
     private func launch(_ preview: String, _ environment: [String: String] = [:], _ arguments: [String] = [],
-                        handle: String? = "0.5") -> XCUIApplication {
+                        handle: String? = "0.5", soundHere: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO", "-pictureFit", "fit",
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", soundHere ? "YES" : "NO", "-pictureFit", "fit",
                                "-controlPC", "YES", "-controlsFound", "YES"] + (handle.map { ["-controls.handle", $0] } ?? []) + arguments
         app.launchEnvironment = environment
         app.launchEnvironment["EM_UI_PREVIEW"] = preview
@@ -28,6 +28,50 @@ final class ControlPanelTests: UITestCase {
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
+    }
+
+    /// Hidden in Settings, the bar says once how to get it back. Then a tap in
+    /// its place is the PC's, and a finger held there opens the panel.
+    func testAHiddenBarSaysTheWayBackAndAlwaysOpens() {
+        let app = launch("second", ["EM_UI_HANDLE_GOES": "1"], ["-hidesHandle", "YES"])
+        let place = app.controlsHandle.frame
+        let ok = app.buttons["display.handleGoes.ok"]
+        XCTAssertTrue(ok.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(ok.frame.height, 44)
+        // It is there before it has faded in.
+        Thread.sleep(forTimeInterval: 1)
+        capture("bar-goes", app: app)
+        ok.tap()
+        XCTAssertTrue(ok.waitForNonExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 0.5)
+        capture("bar-hidden", app: app)
+        let there = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: place.midX, dy: place.midY))
+        let disconnect = app.buttons["display.disconnect"]
+        there.tap()
+        XCTAssertFalse(disconnect.waitForExistence(timeout: 1.5), "a tap belongs to the PC")
+        there.press(forDuration: 1)
+        XCTAssertTrue(disconnect.waitForExistence(timeout: 5), "a finger held there opens the panel")
+        app.closeControls()
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            app.typeKey(.downArrow, modifierFlags: [.control, .option, .command])
+            XCTAssertTrue(disconnect.waitForExistence(timeout: 5), "and so does the keyboard")
+        }
+    }
+
+    /// The first hint is all on the screen in the largest text, with the
+    /// handle in the middle and at either end.
+    func testTheHintStaysOnTheScreen() {
+        for place in ["0.5", "0.05", "0.95"] {
+            let app = launch("second", [:], ["-controlsFound", "NO", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"],
+                             handle: place)
+            let hint = app.buttons["Tap here for text size, sound and more"]
+            XCTAssertTrue(hint.waitForExistence(timeout: 10), place)
+            Thread.sleep(forTimeInterval: 0.6)  // It has faded in.
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(hint.frame), "\(place): \(hint.frame) in \(app.windows.firstMatch.frame)")
+            // Its tip may reach into the room for a finger, not over the bar.
+            XCTAssertGreaterThan(hint.frame.minY, app.controlsHandle.frame.midY + 3, place)
+            capture("hint-\(place)", app: app)
+        }
     }
 
     func testEveryChoiceIsMadeAndConfirmed() {
@@ -62,6 +106,42 @@ final class ControlPanelTests: UITestCase {
         XCTAssertTrue(app.buttons["tablet.area"].waitForExistence(timeout: 5))
         app.closeControls()
         XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 5))
+    }
+
+    /// Beside the sound it is about, and only while that plays here. The
+    /// made-up PC sends none.
+    func testThePCPlaysTooWhenAsked() {
+        let quiet = launch("second")
+        quiet.openControls()
+        XCTAssertEqual(quiet.buttons["display.sound"].value as? String, "On your PC")
+        XCTAssertFalse(quiet.switches["display.soundOnBoth"].exists)
+        for (preview, name) in [("second", "sound-on-both"), ("mirror", "sound-on-both-mirror")] {
+            let app = launch(preview, soundHere: true)
+            app.openControls()
+            let both = app.switches["display.soundOnBoth"]
+            XCTAssertTrue(app.swipeUp(toReveal: both))
+            XCTAssertEqual(both.label, "Play on your PC too")
+            XCTAssertEqual(both.value as? String, "0", "only here until someone wants both")
+            capture("\(name)-off", app: app)
+            both.tap()
+            wait(both, "value == %@", "1")
+            capture("\(name)-on", app: app)
+        }
+    }
+
+    /// The row in the languages and sizes that need the most room.
+    func testTheSoundRowFitsEveryLanguage() {
+        for (name, arguments) in [("de", ["-AppleLanguages", "(de)", "-appLanguage", "de"]), ("ar", ["-AppleLanguages", "(ar)", "-appLanguage", "ar"]),
+                                  ("largest", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])] {
+            let app = launch("second", [:], arguments, soundHere: true)
+            app.openControls()
+            let both = app.switches["display.soundOnBoth"]
+            XCTAssertTrue(app.swipeUp(toReveal: both), name)
+            // With the largest text it's higher than what is left below, and scrolls.
+            let window = app.windows.firstMatch.frame
+            XCTAssertTrue(both.frame.minX >= window.minX - 1 && both.frame.maxX <= window.maxX + 1, "\(name): \(both.frame)")
+            capture("sound-on-both-\(name)", app: app)
+        }
     }
 
     /// A Mac: what it can't do isn't there, and everything that is works.
@@ -114,7 +194,9 @@ final class ControlPanelTests: UITestCase {
         app.buttons["display.settings"].tap()
         let moved = app.descendants(matching: .any)["settings.moved"].firstMatch
         XCTAssertTrue(moved.waitForExistence(timeout: 10))
-        XCTAssertEqual(moved.label, "Touch and picture are now on Studio Mac: open EternalMonitor there and click Device settings.")
+        // The button is called after this device.
+        let button = UIDevice.current.userInterfaceIdiom == .phone ? "iPhone settings" : "iPad settings"
+        XCTAssertEqual(moved.label, "Touch and picture are now on Studio Mac: open EternalMonitor there and click \(button).")
         capture("mac-settings-moved", app: app)
     }
 
@@ -263,7 +345,10 @@ final class ControlPanelTests: UITestCase {
             XCTAssertFalse(app.buttons[hidden].exists, hidden)
         }
         let sentence = NSPredicate(format: "label CONTAINS %@", "use EternalMonitor on your PC")
-        XCTAssertTrue(app.controlPanel.descendants(matching: .any).matching(sentence).firstMatch.exists)
+        let said = app.controlPanel.descendants(matching: .any).matching(sentence).firstMatch
+        XCTAssertTrue(said.exists)
+        XCTAssertFalse(said.label.contains("text size"), "it has none: \(said.label)")
+        capture("older-pc", app: app)
     }
 
     /// What 0.3.9 stored for the graphics tablet.
@@ -389,15 +474,50 @@ final class ControlPanelTests: UITestCase {
         wait(app.buttons["display.turn"], "label == %@", "Sideways")
     }
 
-    /// In the largest text everything in the panel can still be reached.
-    func testTheLargestTextScrollsToDisconnect() {
+    /// In the largest text the last button is far below. The keyboard brings it
+    /// into sight, and Space presses it only there.
+    func testTheKeyboardPressesOnlyWhatIsSeen() throws {
+        try XCTSkipIf(EMHingeAvailable(), "The iPhone Duo's simulator passes on no hardware keys")
         let app = launch("second", [:], ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         app.openControls()
-        let disconnect = app.buttons["display.disconnect"]
-        for _ in 0..<8 where !disconnect.isHittable { app.controlPanel.swipeUp() }
-        XCTAssertTrue(disconnect.isHittable)
-        XCTAssertLessThanOrEqual(app.controlPanel.frame.maxY, app.frame.maxY)
-        disconnect.tap()
-        XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
+        let disconnect = app.buttons["display.disconnect"], panel = app.controlPanel
+        func isSeen() -> Bool {
+            disconnect.frame.minY >= panel.frame.minY && disconnect.frame.maxY <= panel.frame.maxY && disconnect.isHittable
+        }
+        func wait(_ what: String, _ condition: @escaping () -> Bool) {
+            let seen = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
+            XCTAssertEqual(XCTWaiter().wait(for: [seen], timeout: 5), .completed, "\(what): \(disconnect.frame) in \(panel.frame)")
+        }
+        XCTAssertFalse(isSeen())
+        // Not Shift and Tab: the simulator can lose Shift from the first key
+        // after a launch, in an empty app too. The arrows stop at the last row.
+        for _ in 0..<16 { app.typeKey(.downArrow, modifierFlags: []) }
+        app.typeKey(.rightArrow, modifierFlags: [])
+        wait("The arrows bring it", isSeen)
+        capture("keyboard-on-disconnect", app: app)
+        // Scrolled away with a finger.
+        for _ in 0..<4 { panel.swipeDown() }
+        wait("away", { !isSeen() })
+        app.typeKey(.space, modifierFlags: [])
+        wait("Space brings it back", isSeen)
+        XCTAssertTrue(panel.exists, "and presses nothing")
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 5), "the next one is for it")
+        XCTAssertFalse(app.controlsHandle.exists)
+    }
+
+    /// In the largest text everything in the panel can still be reached, also
+    /// with the longer words of the drawing mode.
+    func testTheLargestTextScrollsToDisconnect() {
+        for drawing in ["NO", "YES"] {
+            let app = launch("second", [:], ["-drawingMode", drawing, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+            app.openControls()
+            let disconnect = app.buttons["display.disconnect"]
+            // Not half under the arrow at the panel's lower edge, which takes the tap.
+            XCTAssertTrue(app.swipeUp(toReveal: disconnect), drawing)
+            XCTAssertLessThanOrEqual(app.controlPanel.frame.maxY, app.frame.maxY)
+            disconnect.tap()
+            XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10), drawing)
+        }
     }
 }

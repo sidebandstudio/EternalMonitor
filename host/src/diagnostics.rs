@@ -509,7 +509,7 @@ pub fn session_summary(
         EndReason::Refused(_) => "error",
         _ if streamed => "streamed",
         EndReason::Goodbye(ByeReason::UserDisconnect) => "user_ended",
-        EndReason::Goodbye(ByeReason::Error) | EndReason::Liveness if end.tablet => "error",
+        EndReason::Goodbye(ByeReason::Error) | EndReason::Liveness if end.pictureless => "error",
         EndReason::Goodbye(ByeReason::Error) | EndReason::Liveness => "no_picture",
         EndReason::Goodbye(_)
         | EndReason::Superseded
@@ -523,8 +523,8 @@ pub fn session_summary(
         EndReason::Refused(_) => "other",
         EndReason::LinkLost if matches!(end.link, LinkId::Usb { .. }) => "usb_lost",
         EndReason::LinkLost => "other",
-        EndReason::Liveness if end.tablet => "signal_lost",
-        EndReason::Goodbye(ByeReason::Error) if end.tablet => "other",
+        EndReason::Liveness if end.pictureless => "signal_lost",
+        EndReason::Goodbye(ByeReason::Error) if end.pictureless => "other",
         EndReason::Liveness | EndReason::Goodbye(ByeReason::Error) if !streamed && gpu_refused => {
             "capture_failed"
         }
@@ -578,8 +578,8 @@ pub fn session_summary(
          ttff_ms={ttff} duration_ms={} os={} hw={hw} gpu={} hybrid={hybrid}",
         end.client_nonce,
         // The v1 summary only names video modes. Keep its vocabulary and
-        // never count an input-only session as a failed mirror attempt.
-        if end.tablet {
+        // never count a session without a picture as a failed mirror attempt.
+        if end.pictureless {
             "unknown"
         } else if second_screen {
             "second_screen"
@@ -869,7 +869,7 @@ pub(crate) mod tests {
 
     fn end(reason: EndReason, first_video_ms: Option<u64>, duration_ms: u64) -> SessionEnd {
         SessionEnd {
-            tablet: false,
+            pictureless: false,
             session_id: (!matches!(reason, EndReason::Refused(_))).then_some(2_654_435_769),
             client_nonce: 0x0e2e_0001,
             link: LinkId::Udp,
@@ -893,9 +893,24 @@ pub(crate) mod tests {
     #[test]
     fn losing_a_tablet_session_is_not_a_missing_picture() {
         let mut session = end(EndReason::Liveness, None, 30_000);
-        session.tablet = true;
+        session.pictureless = true;
         let line = session_summary(&session, false, None, false, &pc());
         assert!(line.contains(" mode=unknown "));
+        assert_eq!(
+            tokens(&line),
+            ["accepted", "error", "signal_lost", "liveness"]
+        );
+    }
+
+    /// Nor is that of a device that shows only its buttons.
+    #[test]
+    fn losing_a_device_with_nothing_but_buttons_is_not_a_missing_picture() {
+        let shared = SharedControl::new(9876, 15_000_000);
+        crate::capture::tests::connect_buttons(&shared, 1);
+        let mut lost = shared.session.lock().link_lost(LinkId::Udp).ended.unwrap();
+        lost.reason = EndReason::Liveness;
+        let line = session_summary(&lost, true, None, false, &pc());
+        assert!(line.contains(" mode=unknown "), "{line}");
         assert_eq!(
             tokens(&line),
             ["accepted", "error", "signal_lost", "liveness"]

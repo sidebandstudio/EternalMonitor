@@ -39,7 +39,7 @@ enum Source {
 
 impl Source {
     /// `this_mac`: the app on a Mac, not a test on one.
-    fn open(this_mac: bool) -> AudioResult<Self> {
+    fn open(this_mac: bool, shared: &SharedControl) -> AudioResult<Self> {
         let selection = std::env::var("ETERNAL_AUDIO").ok();
         if selection
             .as_deref()
@@ -47,9 +47,16 @@ impl Source {
         {
             return Err("ETERNAL_AUDIO must be synthetic or wasapi".into());
         }
+        #[cfg(any(windows, target_os = "macos"))]
+        let moves = {
+            let shared = shared.clone();
+            Box::new(move || shared.sound_moves())
+        };
         #[cfg(windows)]
         if selection.as_deref() != Some("synthetic") {
-            return Ok(Self::Wasapi(Box::new(super::wasapi::WasapiSource::new()?)));
+            let moves = super::moving::here_only(moves, crate::power::switched_away);
+            let source = super::wasapi::WasapiSource::new(moves)?;
+            return Ok(Self::Wasapi(Box::new(source)));
         }
         #[cfg(not(windows))]
         if selection.as_deref() == Some("wasapi") {
@@ -57,10 +64,12 @@ impl Source {
         }
         #[cfg(target_os = "macos")]
         if this_mac && selection.is_none() {
-            return Ok(Self::Mac(super::mac::MacSource::new()));
+            return Ok(Self::Mac(super::mac::MacSource::new(moves)));
         }
         #[cfg(not(target_os = "macos"))]
         let _ = this_mac;
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let _ = shared;
         Ok(Self::Synthetic {
             source: SyntheticSource::default(),
             next: Instant::now(),
@@ -401,7 +410,8 @@ pub fn run_audio_stage(
     let this_mac = shared.this_mac;
     #[cfg(not(target_os = "macos"))]
     let this_mac = false;
-    let open = || Source::open(this_mac);
+    let control = shared.clone();
+    let open = || Source::open(this_mac, &control);
     run_stage(tx, shared, generation, reporter, open, &SystemClock);
 }
 
@@ -451,6 +461,9 @@ fn run_stage(
         }
         let session_id = wanted.unwrap();
         let now = clock.now();
+        if shared.audio_again.swap(false, Ordering::SeqCst) {
+            failed_session = None;
+        }
         if failed_session == Some(session_id)
             || !stalled.due(now)
             || in_use.as_ref().is_some_and(|wait| !wait.retry.due(now))
@@ -993,18 +1006,13 @@ mod tests {
             let crate::supervisor::SupMsg::Health {
                 generation,
                 stage: Stage::Audio,
-                outcome: StageOutcome::Completed,
+                outcome: outcome @ (StageOutcome::Completed | StageOutcome::Failed(_)),
             } = message
             else {
                 panic!("{message:?}")
             };
             assert_eq!(
-                machine.on_stage_exit(
-                    *generation,
-                    Stage::Audio,
-                    &StageOutcome::Completed,
-                    clock.now()
-                ),
+                machine.on_stage_exit(*generation, Stage::Audio, outcome, clock.now()),
                 crate::supervisor::Effect::None
             );
         }
@@ -1085,6 +1093,33 @@ mod tests {
         let (lines, _) = run_stepped(&shared, open, &clock);
         let waiting = ("Waiting for the graphics driver".to_string(), None);
         assert_eq!(opens.borrow()[1..], [(500, waiting)], "{lines}");
+        assert_eq!(*seen.borrow(), Some(("Streaming".to_string(), None)));
+    }
+
+    #[test]
+    fn sound_that_failed_starts_with_one_click() {
+        let _stats = crate::audio::STATS_TEST_LOCK.lock();
+        ffmpeg_next::init().unwrap();
+        let (shared, _) = audio_session();
+        let clock = StepClock::new(|elapsed| {
+            if at(elapsed, 500) {
+                assert!(audio_status().1.is_some());
+                shared.audio_again.store(true, Ordering::SeqCst);
+            }
+        });
+        let seen = Default::default();
+        let opens = std::cell::RefCell::new(Vec::new());
+        let open = || {
+            opens.borrow_mut().push(clock.ms());
+            if opens.borrow().len() == 1 {
+                return Err("no output device".into());
+            }
+            Ok(tone_then_stop(&shared, &seen))
+        };
+        let (lines, packets) = run_stepped(&shared, open, &clock);
+        // Not before the click, and at once after it.
+        assert_eq!(opens.into_inner(), [0, 500], "{lines}");
+        assert!(!packets.is_empty());
         assert_eq!(*seen.borrow(), Some(("Streaming".to_string(), None)));
     }
 
@@ -1228,8 +1263,9 @@ mod tests {
         let mut late_starts = 0;
         for delay in delays.split(',').map(|value| value.parse::<u64>().unwrap()) {
             for trial in 0..trials {
-                let source =
-                    Source::Wasapi(Box::new(super::super::wasapi::WasapiSource::new().unwrap()));
+                let source = Source::Wasapi(Box::new(
+                    super::super::wasapi::WasapiSource::new(Box::new(|| false)).unwrap(),
+                ));
                 std::thread::sleep(Duration::from_millis(delay));
                 let mut session = CaptureSession {
                     id: 1,

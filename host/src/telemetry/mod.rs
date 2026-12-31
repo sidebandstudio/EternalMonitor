@@ -772,7 +772,8 @@ fn run(
             }
             let mut failed = false;
             for path in files(&directory)?.into_iter().take(8) {
-                if stop.load(Ordering::SeqCst) {
+                // Switched off, the next pass removes the rest.
+                if stop.load(Ordering::SeqCst) || !enabled() {
                     break;
                 }
                 if upload(&agent, &config, &path).is_err() {
@@ -1103,6 +1104,35 @@ mod tests {
         // The rest wait for next launch.
         assert!(messages.iter().filter(|m| *m == "queued").count() >= 7);
         fs::remove_dir_all(quit.directory).unwrap();
+    }
+
+    #[test]
+    fn switching_sharing_off_stops_between_uploads_and_removes_the_rest() {
+        let _sharing = SHARING
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let directory = outbox_with_batches(8);
+        let answer = std::sync::Arc::new(AtomicBool::new(false));
+        let (endpoint, arrived) = held_server(answer.clone());
+        let config = Config {
+            endpoint,
+            ingest_key: "write-only".into(),
+            enabled: true,
+            allow_http: true,
+        };
+        let (_sender, uploader) = Uploader::spawn(config, directory.clone());
+        wait_for_upload(&arrived);
+        ENABLED.store(false, Ordering::Relaxed);
+        answer.store(true, Ordering::SeqCst);
+        let deadline = std::time::Instant::now() + PATIENCE;
+        while !files(&directory).unwrap().is_empty() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let left = files(&directory).unwrap().len();
+        drop(uploader);
+        ENABLED.store(true, Ordering::Relaxed);
+        assert_eq!((arrived.load(Ordering::SeqCst), left), (1, 0));
+        fs::remove_dir_all(directory).unwrap();
     }
 
     /// A point in the upload code where a test holds the threads of one

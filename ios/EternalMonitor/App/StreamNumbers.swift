@@ -63,7 +63,7 @@ struct StreamNumbers: View {
             ?? L("unknown latency")
         return [L("Stream statistics: \(Int(connectionManager.fps)) frames per second"), latency, transportName,
                 L("\(connectionManager.stats.bars) of 4 signal bars"),
-                audioPlaying ? L("PC audio playing") : L("PC audio muted or unavailable")].joined(separator: ", ")
+                audioPlaying ? L("PC audio playing", on: connectionManager.sessionKind) : L("PC audio muted or unavailable", on: connectionManager.sessionKind)].joined(separator: ", ")
     }
 
     private var qualityBars: some View {

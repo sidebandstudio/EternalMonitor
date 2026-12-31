@@ -15,7 +15,8 @@ use eternal_credstore::{Disk, NewRecord, Recovery};
 use eternal_wire::v2::control::{
     encode_control, DeviceAsk, DeviceState, DeviceWish, FailedReason, HelloAck, InputEvent,
     ScreenState, StreamConfig, DEVICE_ALLOWS, DEVICE_NAME, DEVICE_SENDS_INPUT,
-    DEVICE_SETTINGS_VERSION, FEATURE_ONLY_DECK, FEATURE_TABLET, HOSTCAP_V3,
+    DEVICE_SETTINGS_VERSION, FEATURE_ONLY_DECK, FEATURE_TABLET, HOSTCAP_CONTIGUOUS_FRAME_SEQ,
+    HOSTCAP_V3,
 };
 use eternal_wire::v3::client::{Client, ClientClose, ClientConfig, ClientKey, ClientOutput};
 use eternal_wire::v3::code::{CodeClient, CodeEvent};
@@ -24,6 +25,7 @@ use eternal_wire::v3::SeededRandom;
 
 use crate::pairing::Pairing;
 
+mod every_role;
 mod whole_pc;
 
 const HOST_ID: Id16 = [0xB0; 16];
@@ -3535,6 +3537,8 @@ fn a_device_with_nothing_but_buttons_has_a_sealed_session() {
         let mut pad = Pad::with_features(50_000, features);
         connect(&mut rig, &mut pad, 0x21);
         assert!(has_buttons(&pad), "{:?}", pad.declined());
+        assert!(!says(&pad, HOSTCAP_TABLET));
+        assert!(!tablet || says(&pad, HOSTCAP_CONTIGUOUS_FRAME_SEQ));
         assert!(rig.session.only_deck());
         assert_eq!(rig.session.deck_session(), pad.live());
         assert!(!rig.any_action(|a| a.force_idr));

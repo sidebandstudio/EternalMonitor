@@ -1,0 +1,14 @@
+{
+  "00000000000003e9": {
+    "width_px": 2360,
+    "height_px": 1640,
+    "refresh_hz": 60,
+    "hidpi": true
+  },
+  "00000000000003ea": {
+    "width_px": 2752,
+    "height_px": 2064,
+    "refresh_hz": 120,
+    "hidpi": false
+  }
+}

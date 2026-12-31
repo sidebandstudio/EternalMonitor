@@ -16,6 +16,7 @@ struct SettingsPage<Content: View>: View {
             VStack(spacing: 14) { content }
                 .padding(EdgeInsets(top: 10, leading: 22, bottom: 24, trailing: 22))
         }
+        .scrollsBesideTheCamera()
         .background(Self.background.ignoresSafeArea())
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)

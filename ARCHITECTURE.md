@@ -32,9 +32,9 @@ when it cannot fit behind them.
 
 DXGI captures the selected desktop rectangle and composites the cursor. Synthetic
 capture supplies a deterministic moving pattern and an encoded frame counter on
-macOS and in tests. On fresh settings NVIDIA's encoders take BGRA and convert
-it on the graphics card, and every other encoder takes YUV420P (NV12 on Quick
-Sync); settings from earlier versions keep the input they saved.
+macOS and in tests. Unless someone picked another input, NVIDIA's encoders take
+BGRA and convert it on the graphics card, and every other encoder takes YUV420P
+(NV12 on Quick Sync).
 BGRA and Auto check the selected codec's advertised formats; software x264
 stays YUV. Windows converts with swscale, which reads the capture buffer
 directly (capture pads it by FFmpeg's 64 bytes); the macOS development path uses a tested Accelerate conversion with a
@@ -263,6 +263,12 @@ it. UDP audio is unpaced; USB uses the existing frame wrapper.
 On a Mac, ScreenCaptureKit gives everything the Mac plays except EternalMonitor's
 own sound, with the Screen Recording permission the picture needs anyway. The sound
 stays on the Mac until the user chooses the device.
+
+While the device has the sound, the computer is silent, or plays too if the user
+wants both. A Mac is silent unless told otherwise. A PC is silent only for a device
+that says that it plays the sound (`SCREEN_SOUND`, or `sound` in a browser's word),
+so with an older app it plays as before. New installs move the sound; settings from
+before the choice keep both. [Why another process does it](docs/decisions.md).
 
 The iPad builds libopus from the pinned Swift package and uses one decoder path
 on simulator and device. A bounded jitter buffer starts at 60 ms, grows to 120 ms

@@ -30,7 +30,7 @@ struct HelpSheet: View {
         var title: Phrase {
             switch self {
             case .secondScreen: return Phrase("Use a second screen")
-            case .mirror: return Phrase("Mirror my PC")
+            case .mirror: return Phrase("Mirror my computer")
             case .draw: return Phrase("Draw")
             case .cable: return Phrase("Use a cable")
             case .connect: return Phrase("Just connect")
@@ -45,6 +45,7 @@ struct HelpSheet: View {
             }
             .padding(EdgeInsets(top: 20, leading: 24, bottom: 24, trailing: 24))
         }
+        .scrollsBesideTheCamera()
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
         // Not as the presentation's own background: on iOS 17 that, the corners
@@ -132,7 +133,7 @@ struct HelpSheet: View {
             .accessibilityIdentifier("help.details")
             Rectangle().fill(Theme.border).frame(height: 1)
             Toggle(isOn: $leavesOutNames) {
-                Text(L("Leave out PC names and addresses")).font(.app(17, relativeTo: .body)).foregroundStyle(Theme.text)
+                Text(L("Leave out computer names and addresses")).font(.app(17, relativeTo: .body)).foregroundStyle(Theme.text)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -227,6 +228,7 @@ struct HelpSheet: View {
 /// Buttons in rows, as many to a row as fit.
 struct FlowRow: Layout {
     var spacing: CGFloat
+    var centered = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let rows = rows(width: proposal.width ?? .infinity, subviews)
@@ -237,7 +239,7 @@ struct FlowRow: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var y = bounds.minY
         for row in rows(width: bounds.width, subviews) {
-            var x = bounds.minX
+            var x = bounds.minX + (centered ? (bounds.width - row.width) / 2 : 0)
             for index in row.items {
                 let size = subviews[index].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
                 subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))

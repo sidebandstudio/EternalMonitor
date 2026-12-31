@@ -1,74 +1,194 @@
 //! The notices at the top of the home page, and the words for what can go
 //! wrong with the picture, the second screen and the connection.
 
+use std::time::Instant;
+
 use eframe::egui::{self, RichText, Ui};
 
 #[cfg(target_os = "macos")]
 use super::connection_check::{action_label, Action};
+use super::home::Stage;
 use super::icons::Icon;
+use super::store_code::Store;
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
 use super::{AnalyzerApp, Platform, StatsSnapshot, ENCODER_AUTO_LABEL};
 use crate::capture::recovery::CaptureBlock;
 use crate::control::VddStatus;
 use crate::encoder::{NvidiaDriverUpdate, NVENC_MIN_DRIVER};
-use crate::i18n::{join, tr, trf};
+use crate::i18n::{self, join, tr, trf, Lang};
+use crate::pairing::NewPairing;
+use crate::transport::v3::Paired;
 use crate::vdd::VddTaskHealth;
 use crate::vdd_device::VddProblem;
 #[cfg(target_os = "macos")]
 use crate::virtual_display::SecondScreenStatus;
 
-/// Devices said to have paired at once. The others follow.
-const PAIRED_SHOWN: usize = 3;
+/// `names` in one line, each once, with how many there are of it.
+fn counted(names: &[&str]) -> String {
+    let mut each: Vec<(&str, usize)> = Vec::new();
+    for name in names {
+        match each.iter_mut().find(|(known, _)| known == name) {
+            Some((_, count)) => *count += 1,
+            None => each.push((name, 1)),
+        }
+    }
+    let each = each.iter().map(|(name, count)| match count {
+        1 => (*name).to_owned(),
+        _ => format!("{name} ({count})"),
+    });
+    each.collect::<Vec<_>>().join(match i18n::active() {
+        Lang::ZhHans | Lang::Ja => "、",
+        Lang::Ar => "، ",
+        _ => ", ",
+    })
+}
 
 impl AnalyzerApp {
-    /// Every device that paired since the window last heard of it, the newest
-    /// first, with a way to turn it out again.
+    /// Every device that paired since the window last heard of it, with a way
+    /// to turn it out again: one by itself, several in one notice.
     fn paired_notices(&mut self, ui: &mut Ui) {
         let news = self.control.shared.pairing.lock().news().to_vec();
-        for new in news.iter().rev().take(PAIRED_SHOWN) {
-            let asks = self.removing.as_ref() == Some(new);
-            let (title, body) = if asks {
-                self.remove_question(new)
-            } else {
-                (
-                    self.paired_with(new),
-                    tr("Not yours? Remove it.").to_owned(),
-                )
-            };
-            let other = if asks { tr("Cancel") } else { tr("Dismiss") };
-            let width = widgets::buttons_width(ui, &[tr("Remove"), other]);
-            let (mut remove, mut leave) = (false, false);
-            ui.push_id((&new.name, new.slot, asks), |ui| {
-                widgets::banner(ui, ACCENT, Icon::Tablet, &title, &body, width, |ui| {
-                    if asks {
-                        let answer = widgets::remove_or_cancel(ui);
-                        (remove, leave) = (answer == Some(true), answer == Some(false));
-                    } else {
-                        leave = widgets::button(ui, Tone::Secondary, None, other).clicked();
-                        ui.add_space(8.0);
-                        remove = widgets::button(ui, Tone::Ghost, None, tr("Remove")).clicked();
-                    }
-                });
-            });
-            ui.add_space(GAP - 10.0);
-            match (asks, remove, leave) {
-                (false, true, _) => self.removing = Some(new.clone()),
-                (false, _, true) => self.control.shared.pairing.lock().seen(new),
-                (true, true, _) => {
-                    self.removing = None;
-                    self.remove_ipad(new);
-                }
-                (true, _, true) => self.removing = None,
-                _ => {}
+        match news.as_slice() {
+            [] => self.pairings_open = false,
+            [new] => {
+                self.pairings_open = false;
+                self.paired_notice(ui, new);
             }
+            several => self.several_paired_notice(ui, several),
+        }
+    }
+
+    fn paired_notice(&mut self, ui: &mut Ui, new: &NewPairing) {
+        let asks = self.removing.as_ref() == Some(new);
+        let (title, body) = if asks {
+            self.remove_question(new)
+        } else {
+            (
+                self.paired_with(new),
+                tr("Not yours? Remove it.").to_owned(),
+            )
+        };
+        let other = if asks { tr("Cancel") } else { tr("Dismiss") };
+        let width = widgets::buttons_width(ui, &[tr("Remove"), other]);
+        let (mut remove, mut leave) = (false, false);
+        ui.push_id((&new.name, new.slot, asks), |ui| {
+            widgets::banner(ui, ACCENT, Icon::Tablet, &title, &body, width, |ui| {
+                if asks {
+                    let answer = widgets::remove_or_cancel(ui);
+                    (remove, leave) = (answer == Some(true), answer == Some(false));
+                } else {
+                    leave = widgets::button(ui, Tone::Secondary, None, other).clicked();
+                    ui.add_space(8.0);
+                    remove = widgets::button(ui, Tone::Ghost, None, tr("Remove")).clicked();
+                }
+            });
+        });
+        ui.add_space(GAP - 10.0);
+        match (asks, remove, leave) {
+            (false, true, _) => self.removing = Some(new.clone()),
+            (false, _, true) => self.control.shared.pairing.lock().seen(new),
+            (true, true, _) => {
+                self.removing = None;
+                self.remove_ipad(new);
+            }
+            (true, _, true) => self.removing = None,
+            _ => {}
+        }
+    }
+
+    /// How many, and which. Each is removed by itself, in its own row, which
+    /// asks first.
+    fn several_paired_notice(&mut self, ui: &mut Ui, several: &[NewPairing]) {
+        // The newest first.
+        let names: Vec<_> = several
+            .iter()
+            .rev()
+            .map(|new| self.shown_name(new))
+            .collect();
+        draw_names(ui.ctx(), &names);
+        // A question that was open stays open when another device pairs.
+        self.pairings_open |= (self.removing.as_ref()).is_some_and(|new| several.contains(new));
+        let open = self.pairings_open;
+        let number = several.len().to_string();
+        let title = trf("{number} devices were paired", &[("number", &number)]);
+        let body = if open {
+            tr("Not yours? Remove it.").to_owned()
+        } else {
+            trf(
+                "{devices}. Not all yours? Show them and remove the one that isn't.",
+                &[("devices", &i18n::name_in_text(&counted(&names)))],
+            )
+        };
+        let (show, dismiss) = (tr("Show"), tr("Dismiss"));
+        let width = match open {
+            true => widgets::button_width(ui, None, dismiss),
+            false => widgets::buttons_width(ui, &[show, dismiss]),
+        };
+        let (mut shows, mut leaves) = (false, false);
+        let buttons = |ui: &mut Ui| {
+            let leave = widgets::button(ui, Tone::Secondary, None, dismiss);
+            leaves = leave.clicked();
+            if !open {
+                ui.add_space(8.0);
+                let button = widgets::button(ui, Tone::Ghost, None, show);
+                shows = button.clicked();
+                if shows && button.has_focus() {
+                    // Its button goes.
+                    leave.request_focus();
+                }
+            }
+        };
+        let rows = |ui: &mut Ui| {
+            widgets::fold(ui, "pairings", open, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.add_space(14.0);
+                let paired = crate::transport::v3::paired(&self.control.shared);
+                let paired = paired.and_then(Result::ok).unwrap_or_default();
+                for new in several.iter().rev() {
+                    let is_it = |device: &Paired| device.connected && new.slot == Some(device.slot);
+                    widgets::rule(ui);
+                    // Under the title, which has a picture before it.
+                    let inset = egui::Margin {
+                        left: 26,
+                        ..Default::default()
+                    };
+                    egui::Frame::new().inner_margin(inset).show(ui, |ui| {
+                        self.pairing_row(ui, new, paired.iter().any(is_it));
+                    });
+                }
+            });
+        };
+        let (icon, id) = (Icon::Tablet, "several paired");
+        widgets::banner_of(ui, id, icon, &title, &body, width, buttons, rows);
+        ui.add_space(GAP - 10.0);
+        self.pairings_open |= shows;
+        if leaves {
+            // Those that were shown. One that paired meanwhile has its own.
+            let mut pairing = self.control.shared.pairing.lock();
+            several.iter().for_each(|new| pairing.seen(new));
+            drop(pairing);
+            self.removing = None;
+            self.pairings_open = false;
+        }
+    }
+
+    /// What to call a device in a list, also one that gave no name.
+    pub(super) fn shown_name<'a>(&self, device: &'a NewPairing) -> &'a str {
+        match device.name.as_str() {
+            "" if self.goes_with_iphones => "iPhone / iPad",
+            "" => "iPad",
+            name => name,
         }
     }
 
     /// Once, when the last day for iPads without a private connection is over.
     fn older_ipads_notice(&mut self, ui: &mut Ui) {
-        if !self.control.shared.pairing.lock().ipads.last_day_came() {
-            return;
+        {
+            let ipads = &self.control.shared.pairing.lock().ipads;
+            if !ipads.last_day_came() || ipads.wants_in(crate::ipads::now_s()).is_some() {
+                return;
+            }
         }
         let dismiss = tr("Dismiss");
         let width = widgets::button_width(ui, None, dismiss);
@@ -88,9 +208,165 @@ impl AnalyzerApp {
         }
     }
 
+    /// An iPad whose app is from before the private connection was turned
+    /// away, and its App Store may have nothing newer. A PC can let it in for
+    /// a while, with a click here. A Mac never takes one.
+    pub(super) fn older_ipad_card(&mut self, ui: &mut Ui, stage: &Stage) {
+        if *stage != Stage::Waiting {
+            // It is back, or another one is here.
+            self.older_let_in = None;
+            return;
+        }
+        if !self.control.shared.pairing.lock().ipads.takes_older() {
+            // Settings has turned them away again.
+            self.older_let_in = None;
+        }
+        let ok = tr("OK");
+        if let Some(knock) = self.older_let_in {
+            let mut seen = false;
+            widgets::banner(
+                ui,
+                ACCENT,
+                Icon::Tablet,
+                match knock.ipad {
+                    true => tr("Older iPad apps can connect for 30 days"),
+                    false => tr("Older app versions can connect for 30 days"),
+                },
+                match knock.ipad {
+                    true => tr("Now connect again on the iPad."),
+                    false => tr("Now connect again on that device."),
+                },
+                widgets::button_width(ui, None, ok),
+                |ui| seen = widgets::button(ui, Tone::Secondary, None, ok).clicked(),
+            );
+            ui.add_space(GAP - 10.0);
+            if seen {
+                self.older_let_in = None;
+            }
+            return;
+        }
+        let now_s = crate::ipads::now_s();
+        let wants_in = self.control.shared.pairing.lock().ipads.wants_in(now_s);
+        let Some(knock) = wants_in else {
+            return;
+        };
+        let can_let_in = self.platform == Platform::Windows;
+        let title = match can_let_in && knock.ipad {
+            true => tr("An iPad with an older app wants to connect"),
+            false => tr("A device with an older app wants to connect"),
+        };
+        // What letting it in means is said before the click.
+        let body = match (self.platform, self.build) {
+            (Platform::Windows, Store::AppStore) => tr(
+                "You can let older apps in for 30 days, but that isn't private. The new app is.",
+            ),
+            (Platform::Windows, Store::Beta) => tr(
+                "You can let older apps in for 30 days, but that isn't private. The Beta app is.",
+            ),
+            (Platform::Mac, Store::AppStore) => tr(
+                "This Mac only takes the private connection. Update EternalMonitor on that device.",
+            ),
+            (Platform::Mac, Store::Beta) => tr(
+                "This Mac only takes the private connection. The Beta app on that device has it.",
+            ),
+        };
+        let (get, page) = match self.build {
+            Store::AppStore => (tr("Get the app"), self.build.link()),
+            Store::Beta => (tr("Get the Beta app"), self.build.website()),
+        };
+        let (let_in, not_now) = (tr("Let it connect"), tr("Not now"));
+        let labels = [not_now, get, let_in];
+        let labels = &labels[..if can_let_in { 3 } else { 2 }];
+        let width = widgets::buttons_width(ui, labels);
+        let mut clicked = None;
+        widgets::banner(ui, ACCENT, Icon::Tablet, title, body, width, |ui| {
+            for &label in labels.iter().rev() {
+                let tone = match label {
+                    _ if label == not_now => Tone::Ghost,
+                    _ if Some(&label) == labels.last() => Tone::Primary,
+                    _ => Tone::Secondary,
+                };
+                if widgets::button(ui, tone, None, label).clicked() {
+                    clicked = Some(label);
+                }
+                ui.add_space(8.0);
+            }
+        });
+        ui.add_space(GAP - 10.0);
+        match clicked {
+            Some(label) if label == let_in => {
+                crate::transport::v3::take_older(&self.control.shared, true);
+                self.older_let_in = Some(knock);
+            }
+            Some(label) if label == get => ui.ctx().open_url(egui::OpenUrl::new_tab(page)),
+            Some(_) => self.control.shared.pairing.lock().ipads.not_now(now_s),
+            None => {}
+        }
+    }
+
+    /// Another device wants to connect while one is, and its app says that the
+    /// code is shown here.
+    pub(super) fn another_card(&mut self, ui: &mut Ui, stage: &Stage) {
+        let shared = &self.control.shared;
+        let session = shared.session.lock().session_id();
+        let Some(session) = session.filter(|_| *stage == Stage::Live) else {
+            return;
+        };
+        let now_s = crate::ipads::now_s();
+        if !shared.pairing.lock().ipads.is_asked_beside(session, now_s) {
+            return;
+        }
+        let title = tr("Another iPad wants to connect");
+        let body = tr("Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.");
+        let (disconnect, not_now) = (tr("Disconnect"), tr("Not now"));
+        let width = widgets::buttons_width(ui, &[not_now, disconnect]);
+        let (mut leave, mut no) = (false, false);
+        widgets::banner(ui, ACCENT, Icon::Tablet, title, body, width, |ui| {
+            leave = widgets::button(ui, Tone::Secondary, None, disconnect).clicked();
+            ui.add_space(8.0);
+            no = widgets::button(ui, Tone::Ghost, None, not_now).clicked();
+        });
+        ui.add_space(GAP - 10.0);
+        if leave {
+            shared.session.lock().make_room(Instant::now());
+            shared.disconnect_ipad();
+        } else if no {
+            shared.pairing.lock().ipads.not_beside(now_s);
+            self.back_to_what_was_open();
+        }
+    }
+
+    /// Another program holds settings.json, or the user may not read it: the
+    /// app runs with its defaults, and nothing changed in it is kept.
+    fn settings_left_alone_notice(&mut self, ui: &mut Ui) {
+        if !crate::settings::left_alone() {
+            return;
+        }
+        let restart = tr("Restart EternalMonitor");
+        let width = widgets::button_width(ui, Some(Icon::Refresh), restart);
+        let mut clicked = false;
+        widgets::banner(
+            ui,
+            WARNING,
+            Icon::Warning,
+            tr("Settings"),
+            tr("EternalMonitor can't read its settings file, so it didn't change it."),
+            width,
+            |ui| {
+                let icon = Some(Icon::Refresh);
+                clicked = widgets::button(ui, Tone::Secondary, icon, restart).clicked();
+            },
+        );
+        ui.add_space(GAP - 10.0);
+        if clicked {
+            self.restart_now(crate::relaunch::Reason::Plain);
+        }
+    }
+
     /// Restart and fault notices, most urgent first. What keeps an iPad from
     /// connecting has its place on the home page itself (see `home.rs`).
     pub(super) fn notices(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
+        self.settings_left_alone_notice(ui);
         let progress = crate::firewall_fix::progress();
         // Its own banner, whatever the firewall reads now: a fix that went
         // part of the way can leave no notice to show the failure in.
@@ -448,10 +724,7 @@ impl AnalyzerApp {
             ACCENT,
             Icon::Refresh,
             tr("Restart the stream to use your changes"),
-            self.platform.says(
-                tr("Your iPad reconnects by itself."),
-                tr("Your device reconnects by itself."),
-            ),
+            tr("Your iPad reconnects by itself."),
             width,
             |ui| {
                 restart = widgets::button(ui, Tone::Primary, None, label).clicked();

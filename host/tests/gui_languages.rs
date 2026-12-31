@@ -7,6 +7,8 @@
 //! The home page is drawn at the window's smallest size, where it must fit
 //! in every language.
 
+use std::sync::atomic::Ordering;
+
 use eframe::egui;
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::{AccessKitNode, By, NodeT, Queryable};
@@ -16,6 +18,7 @@ use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::pairing::Pairing;
 use eternal_host::settings::SettingsFile;
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
+use eternal_host::supervisor::StreamStatus;
 use eternal_host::transport::session::ConfigSource;
 use eternal_wire::v2::control::{ControlMessage, Hello2, StreamConfig, FEATURE_CHECKS_UPDATES};
 
@@ -131,6 +134,8 @@ fn languages_home_and_settings() {
     upgrades_are_no_new_installs(&dir, &shared);
     a_new_install_opens_at_home_and_a_language_applies_at_once(&dir, &shared);
     home_fits_in_every_language(&shared, &mut results);
+    an_older_app_fits_in_every_language(&shared, &mut results);
+    several_new_pairings_fit_in_every_language();
     the_cable_window_fits_in_every_language(&shared, &mut results);
     every_translation_keeps_an_english_id(&shared);
     every_switch_has_an_english_id(&shared);
@@ -277,7 +282,12 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         save_language(Some(code));
         let mut h = harness(shared, SMALLEST);
         state("waiting", &mut h, "Scan the code");
-
+        shared.tablet_requested.store(true, Ordering::SeqCst);
+        h.run_steps(6);
+        assert!(h.query(id("Use Mirror")).is_some(), "{code}");
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, waiting as a tablet"));
+        shared.tablet_requested.store(false, Ordering::SeqCst);
+        h.run_steps(6);
         ask_without_the_code(shared, n);
         state("pairing", &mut h, "That's not my iPad");
 
@@ -295,6 +305,11 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         eternal_host::capture::second_screen::set_test_second_screen(shared);
         let mut h = harness(shared, SMALLEST);
         state("connected", &mut h, "Text size");
+        assert!(h.query(id("Streaming").role(Role::CheckBox)).is_some());
+        PIPELINE_STATS.lock().stream_status = Some(StreamStatus::Stopped);
+        h.run_steps(6);
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, switched off"));
+        PIPELINE_STATS.lock().stream_status = None;
         // One card more, for a device that can be nothing but buttons.
         shared.deck.sample_on_a_device(Some(false));
         h.run_steps(6);
@@ -305,6 +320,18 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
             results.extend_harness(&mut h);
         }
         shared.deck.sample_on_a_device(None);
+        // Another iPad wants to connect, and doesn't any more.
+        let session = shared.session.lock().session_id().unwrap();
+        let now_s = eternal_host::ipads::now_s();
+        let asks = |at| shared.pairing.lock().ipads.asks_beside(session, at);
+        asks(now_s);
+        h.run_steps(6);
+        let why = "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.";
+        let height = h.get(id(why)).rect().height();
+        assert!(height < 60.0, "{code}, another iPad: {height}");
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, another iPad"));
+        asks(now_s - 3600);
+        h.run_steps(6);
         shared.cables.plug_in_for_test(7);
         click(&mut h, Role::Button, "Disconnect");
         PIPELINE_STATS.lock().usb_service_reachable = true;
@@ -318,6 +345,78 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
             (stats.usb_devices, stats.usb_ipads) = (0, 0);
         }
         *shared.capture_target.lock() = eternal_host::control::CaptureTarget::PrimaryAuto;
+    }
+}
+
+/// The card about a device whose app is too old: two lines of text at most
+/// beside its three buttons.
+fn an_older_app_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotResults) {
+    let before = shared.session.lock().connections();
+    let turns_away = eternal_host::transport::session::Connections::V3;
+    shared.session.lock().set_connections(turns_away);
+    ask_without_the_code(shared, 90);
+    let mut long = vec![];
+    for lang in eternal_host::i18n::Lang::ALL {
+        let code = lang.code();
+        save_language(Some(code));
+        let mut h = harness(shared, SMALLEST);
+        h.run_steps(20);
+        for (version, says) in [
+            (
+                "0.4.0-beta.20261224.1",
+                "You can let older apps in for 30 days, but that isn't private. The Beta app is.",
+            ),
+            (
+                "0.4.0",
+                "You can let older apps in for 30 days, but that isn't private. The new app is.",
+            ),
+        ] {
+            h.state_mut().as_version(version);
+            h.run_steps(4);
+            for text in ["An iPad with an older app wants to connect", says] {
+                let height = h.get(id(text)).rect().height();
+                if height > 42.0 {
+                    long.push((code, text, height));
+                }
+            }
+            nothing_is_covered(&h, SMALLEST.x, &format!("{code}, older app, {version}"));
+        }
+        if code == "de" {
+            snapshot(&mut h, shared, "lang-de-home-older-app");
+            results.extend_harness(&mut h);
+        }
+    }
+    assert_eq!(long, []);
+    shared.session.lock().set_connections(before);
+    let ipads = &mut shared.pairing.lock().ipads;
+    ipads.not_now(eternal_host::ipads::now_s());
+}
+
+/// Three devices that paired, closed and with each of them.
+fn several_new_pairings_fit_in_every_language() {
+    // That turns pairing private, for good.
+    let shared = SharedControl::new(9876, 15_000_000);
+    shared.pairing.lock().configure(true, TOKEN);
+    shared.pairing.lock().turn_private();
+    for (name, slot) in [("iPhone", 1), ("iPhone", 2), ("The iPad in the studio", 3)] {
+        let slot = Some([slot; 16]);
+        let new = eternal_host::pairing::NewPairing {
+            name: name.into(),
+            slot,
+        };
+        shared.pairing.lock().paired(new);
+    }
+    for lang in eternal_host::i18n::Lang::ALL {
+        let code = lang.code();
+        save_language(Some(code));
+        let mut h = harness(&shared, SMALLEST);
+        h.run_steps(20);
+        assert!(h.query(id("3 devices were paired")).is_some(), "{code}");
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, several paired"));
+        click(&mut h, Role::Button, "Show");
+        h.run_steps(20);
+        assert_eq!(h.query_all(id("Remove")).count(), 3, "{code}");
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, each of several"));
     }
 }
 
@@ -565,29 +664,30 @@ fn every_translation_keeps_an_english_id(shared: &SharedControl) {
         save_language(Some(code));
         let mut h = harness(shared, egui::vec2(820.0, 3000.0));
         let lang = Lang::from_code(code).unwrap();
-        // Key → (as drawn, as written), where the translation differs.
-        let translations: Vec<(&str, &str, String)> = keys
-            .iter()
-            .filter_map(|key| {
-                let shown = tr(key);
-                let written = eternal_host::i18n::logical(shown).unwrap_or(shown);
-                (shown != *key).then(|| (*key, shown, written.to_string()))
-            })
-            .collect();
-        // Which translation `text` is, and whether it is in reading order.
-        let translation = |text: &str| -> Option<bool> {
-            translations.iter().find_map(|(_, shown, written)| {
-                let matches = |form: &str| text == form || text == form.to_uppercase();
-                if matches(written) {
-                    Some(true)
-                } else if matches(shown) {
-                    Some(false)
-                } else {
-                    None
-                }
-            })
-        };
         let check = |h: &Harness<'_, AnalyzerApp>, place: &str| {
+            // Key → (as drawn, as written), where the translation differs. Some
+            // are about the device there is.
+            let translations: Vec<(&str, &str, String)> = keys
+                .iter()
+                .filter_map(|key| {
+                    let shown = tr(key);
+                    let written = eternal_host::i18n::logical(shown).unwrap_or(shown);
+                    (shown != *key).then(|| (*key, shown, written.to_string()))
+                })
+                .collect();
+            // Which translation `text` is, and whether it is in reading order.
+            let translation = |text: &str| -> Option<bool> {
+                translations.iter().find_map(|(_, shown, written)| {
+                    let matches = |form: &str| text == form || text == form.to_uppercase();
+                    if matches(written) {
+                        Some(true)
+                    } else if matches(shown) {
+                        Some(false)
+                    } else {
+                        None
+                    }
+                })
+            };
             for node in h.root().children_recursive() {
                 let node = node.accesskit_node();
                 // What someone types is checked in `typed_text_stays_as_typed`.
@@ -704,7 +804,11 @@ const SWITCHES: [(&str, &str, bool); 6] = [
         "Include app and PC details",
         true,
     ),
-    ("Ask new iPads for a code", "Ask new iPads for a code", true),
+    (
+        "Ask new iPads for a code",
+        "Ask new devices for a code",
+        true,
+    ),
     (
         "Check for updates automatically",
         "Check for updates automatically",
@@ -837,6 +941,15 @@ fn help_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         if LANGUAGES.contains(&code) {
             snapshot(&mut h, shared, &format!("lang-{code}-feedback"));
             results.extend_harness(&mut h);
+        }
+        // In a low window the middle scrolls, and the rest stays in sight.
+        h.set_size(SMALLEST);
+        h.run_steps(8);
+        for part in ["Tell us how it's going", "Close", "Copy email address"] {
+            let rect = h.get(id(part)).rect();
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, SMALLEST);
+            let inside = window.shrink(28.0).contains_rect(rect);
+            assert!(inside, "{code}: {part:?} at {rect:?}");
         }
     }
 }

@@ -675,6 +675,16 @@ mod tests {
     }
 
     #[test]
+    fn the_microphones_an_earlier_version_turned_off_are_known() {
+        let old = "tests/fixtures/old/0.4.0-beta.235/changed";
+        let old = Path::new(env!("CARGO_MANIFEST_DIR")).join(old);
+        assert!(any_noted(&old));
+        let off = TurnedOff::at(old.join(FILE)).microphones;
+        assert_eq!(off["Sample microphone"], Off::Switch);
+        assert_eq!(off["Sample headset"], Off::Volume(0.5));
+    }
+
+    #[test]
     fn microphones_stay_off_after_the_end_until_somebody_wants_them_on() {
         let folder = std::env::temp_dir().join(format!("em-microphones-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();

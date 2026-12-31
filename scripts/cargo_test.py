@@ -83,9 +83,14 @@ def main(args):
     cargo = os.environ.get('CARGO', 'cargo')
     if os.environ.get('GITHUB_ACTIONS') != 'true' or '--' in args:
         return subprocess.call([cargo, 'test', *args])
-    code, lines = run([cargo, 'test', *args, *([] if '--no-fail-fast' in args else ['--no-fail-fast'])])
+    return one_more_try(args, *run([cargo, 'test', *args, *([] if '--no-fail-fast' in args else ['--no-fail-fast'])]))
+
+
+def one_more_try(args, code, lines):
+    """The code of a run that ended with `code` and `lines`, after a second try of what failed."""
     if code == 0:
         return 0
+    cargo = os.environ.get('CARGO', 'cargo')
     programs = failed(lines)
     if not programs or sum(len(names) for _, names in programs) > MOST:
         return code

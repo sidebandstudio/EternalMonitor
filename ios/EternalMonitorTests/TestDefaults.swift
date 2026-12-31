@@ -4,10 +4,19 @@ import XCTest
 /// XCTest makes one before the first test. The PC in most tests has no private
 /// connection, so they start without one; a test that wants it says so.
 @objc(TestDefaults)
-final class TestDefaults: NSObject {
+final class TestDefaults: NSObject, XCTestObservation {
     override init() {
         super.init()
         UserDefaults.standard.register(defaults: ["privateConnection": false])
+        XCTestObservationCenter.shared.addTestObserver(self)
+    }
+
+    /// The UI tests can come next, in the same app. A PC that a test here saved
+    /// would show them the page for someone who comes back.
+    func testBundleDidFinish(_ testBundle: Bundle) {
+        guard let app = Bundle.main.bundleIdentifier else { return }
+        UserDefaults.standard.removePersistentDomain(forName: app)
+        UserDefaults.standard.synchronize()
     }
 }
 

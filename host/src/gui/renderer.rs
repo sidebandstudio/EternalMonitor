@@ -2170,6 +2170,29 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
+    /// Drivers that failed in an earlier version (`tests/fixtures/old`) are
+    /// still avoided.
+    #[test]
+    fn the_history_of_every_version_is_read() {
+        let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/old");
+        let mut versions = 0;
+        for version in fs::read_dir(old).unwrap() {
+            let version = version.unwrap().path();
+            let directory = version.join("changed/renderer");
+            if !directory.exists() {
+                continue; // Before there was one.
+            }
+            let history = read_history(&directory);
+            assert_eq!(history.len(), 1, "{}", version.display());
+            let failure = &history[0];
+            assert_eq!(failure.gpu, "Sample Graphics 100 1.2.3");
+            assert_eq!(failure.backend, "vulkan");
+            assert_eq!((failure.failures, failure.clean_launches), (2, 1));
+            versions += 1;
+        }
+        assert!(versions >= 8, "{versions}");
+    }
+
     #[test]
     fn a_quit_from_the_driver_notice_leaves_no_marker_and_no_worker_writes_it_again() {
         let directory = temp_dir("abandon");

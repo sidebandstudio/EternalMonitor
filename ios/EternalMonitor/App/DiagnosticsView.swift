@@ -57,7 +57,7 @@ struct DiagnosticsView: View {
                     SettingsRow(title: L("Could not export diagnostics"), detail: error) { EmptyView() }
                 }
             }
-            SettingsNote(text: L("The report has device and app versions, connection history, stream statistics and errors, also from before the app was restarted. It includes the name and address of the PC you connect to. Pairing codes and tokens are removed."))
+            SettingsNote(text: L("The report has device and app versions, connection history, stream statistics and errors, also from before the app was restarted. It includes the name and address of the computer you connect to. Pairing codes and tokens are removed."))
             SettingsCard {
                 SettingsRow(title: L("Support ID"), detail: supportID) { EmptyView() }
                     .accessibilityElement(children: .combine)
@@ -96,7 +96,7 @@ struct DiagnosticsView: View {
                     .environment(\.layoutDirection, .leftToRight)
                     .accessibilityIdentifier("diagnostics.uploadStatus")
             }
-            SettingsNote(text: L("Device details, app errors and stream statistics go to EternalMonitor support while the app runs. What couldn't be sent is sent later. The PC's address is in them. Your screen, sound and pairing codes never are."))
+            SettingsNote(text: L("Device details, app errors and stream statistics go to EternalMonitor support while the app runs. What couldn't be sent is sent later. The computer's address is in them. Your screen, sound and pairing codes never are."))
         }
         .task {
             while !Task.isCancelled {
@@ -119,7 +119,7 @@ struct DiagnosticsView: View {
     @ViewBuilder private var connectedPC: some View {
         if let computer = connectionManager.sessionComputer, let config = connectionManager.hostStreamConfig {
             SettingsCard {
-                SettingsValue(title: computer.kind?.words ?? L("PC"), value: computer.fullInText)
+                SettingsValue(title: computer.kind?.words ?? L("PC", on: nil), value: computer.fullInText)
                 SettingsLine()
                 SettingsValue(title: L("Resolution"),
                               value: L("\(Int(config.width)) × \(Int(config.height)) at \(Int(config.fps)) fps"))
@@ -130,9 +130,9 @@ struct DiagnosticsView: View {
                 SettingsLine()
                 SettingsValue(title: L("Audio"), value: audioDescription, id: "settings.hostAudio")
             }
-            SettingsNote(text: L("You change these in EternalMonitor on your PC."))
+            SettingsNote(text: L("You change these in EternalMonitor on your PC.", on: connectionManager.sessionKind))
         } else {
-            SettingsCard { SettingsValue(title: L("PC"), value: L("Not connected")) }
+            SettingsCard { SettingsValue(title: L("PC", on: nil), value: L("Not connected")) }
         }
     }
 
