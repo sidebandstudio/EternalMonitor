@@ -1957,6 +1957,9 @@ pub(crate) mod tests {
             capacity: 1,
             ..Limits::default()
         });
+        // Begin can still occupy the only slot when the worker first
+        // reports pen availability. Let it drain before blocking the sink.
+        harness.settled(0);
         harness.stuck();
         harness.send(KIND_KEY, PHASE_BEGAN, 1);
         let injector = harness.injector.as_ref().unwrap();
