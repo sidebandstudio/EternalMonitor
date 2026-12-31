@@ -269,7 +269,7 @@ final class ConnectionManager: ObservableObject {
     /// clears it.
     @Published private(set) var pcRestarting = false
     /// When the last frame was decoded, by the system uptime clock.
-    private var lastFrameAt: TimeInterval?
+    private(set) var lastFrameAt: TimeInterval?
     /// Shows the restarting pill once the picture has been held long enough.
     private var restartNoticeTask: Task<Void, Never>?
     /// Second screen needs Windows 11, so the PC mirrors its main screen.

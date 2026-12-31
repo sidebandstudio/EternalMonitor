@@ -332,13 +332,20 @@ final class StreamRecoveryTests: XCTestCase {
     func testARestartingPCIsShownOnceThePictureIsHeldAWhile() async throws {
         let host = FakeUDPHost()
         let manager = try await streaming(host)
-        let lastFrame = Date()
+        // The decoder can finish well before the main actor returns from
+        // streaming(). Measure both ends on the clock the notice uses.
+        let lastFrame = try XCTUnwrap(manager.lastFrameAt)
+        var shownAt: TimeInterval?
+        let watch = manager.$pcRestarting.first(where: { $0 }).sink { _ in
+            shownAt = ProcessInfo.processInfo.systemUptime
+        }
+        defer { watch.cancel() }
         host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
         try await Task.sleep(nanoseconds: 700_000_000)
         host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
-        XCTAssertFalse(manager.pcRestarting, "shown before the picture was held a moment")
         try await until("the PC says it is restarting") { manager.pcRestarting }
-        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(lastFrame), 1.3)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(shownAt) - lastFrame, 1.3,
+                                    "shown before the picture was held a moment")
         XCTAssertEqual(manager.state, .connected)
         // The restart is over: the first new frame clears it.
         host.sendHeartbeat(notice: Heartbeat.noticeRestarting)

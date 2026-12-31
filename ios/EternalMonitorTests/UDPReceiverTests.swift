@@ -1,4 +1,5 @@
 import Darwin
+import Network
 import os
 import XCTest
 @testable import EternalMonitor
@@ -180,21 +181,21 @@ final class UDPReceiverTests: XCTestCase {
                                  "Dropped media for foreign session 41", "Dropped media for foreign session 43"])
     }
 
-    /// A path that isn't ready (here a name that doesn't resolve) is
-    /// reported once per connection, however often Network.framework
-    /// re-evaluates it.
+    /// Network.framework can re-evaluate a waiting path more than once.
+    /// Deliver the events on the receiver's queue. A real name lookup can
+    /// time out without ever delivering a waiting event.
     func testAPathThatIsNotReadyIsReportedOncePerConnection() {
-        let receiver = UDPReceiver(port: 9, backend: .networkFramework)
-        let errors = OSAllocatedUnfairLock<[LinkError.Kind]>(initialState: [])
-        let first = expectation(description: "path not ready")
-        receiver.onError = { error in
-            if errors.withLock({ $0.append(error.kind); return $0.count }) == 1 { first.fulfill() }
+        let receiver = UDPReceiver(port: 9, backend: .networkFramework) { connection, queue in
+            dispatchPrecondition(condition: .onQueue(queue))
+            connection.stateUpdateHandler?(.waiting(.posix(.ENETDOWN)))
+            connection.stateUpdateHandler?(.waiting(.posix(.ENETUNREACH)))
         }
-        XCTAssertTrue(receiver.start(host: "no-such-pc.invalid"))
-        wait(for: [first], timeout: 10)
-        // Network.framework re-checks a waiting path; give it the time it took the field.
-        Thread.sleep(forTimeInterval: 3)
-        receiver.stop()
-        XCTAssertEqual(errors.withLock { $0 }, [.pathUnavailable])
+        let errors = OSAllocatedUnfairLock<[LinkError.Kind]>(initialState: [])
+        receiver.onError = { error in errors.withLock { $0.append(error.kind) } }
+        for count in 1...2 {
+            XCTAssertTrue(receiver.start(host: "127.0.0.1"))
+            receiver.stop() // Waits for the queued start and both callbacks.
+            XCTAssertEqual(errors.withLock { $0 }, Array(repeating: .pathUnavailable, count: count))
+        }
     }
 }
