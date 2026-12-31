@@ -187,16 +187,32 @@ runfile.write_bytes(plistlib.dumps(data))
 print(runfile)
 PYRUN
 )
-status=0
 # GitHub's machines stand still for seconds now and then, and another test runs
 # into its time limit each time. There a test that failed gets one more try,
 # and the run names it. A real fault fails twice.
 again=()
 if [ "${GITHUB_ACTIONS:-}" = true ]; then again=(-retry-tests-on-failure -test-iterations 2); fi
-xcodebuild test-without-building -xctestrun "$RUNFILE" \
-    -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO \
-    -resultBundlePath "$RESULT" ${again[@]+"${again[@]}"} \
-    "$@" >> "$LOG" 2>&1 || status=$?
+run_ios_tests() {
+    status=0
+    xcodebuild test-without-building -xctestrun "$RUNFILE" \
+        -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO \
+        -resultBundlePath "$RESULT" ${again[@]+"${again[@]}"} \
+        "$@" >> "$LOG" 2>&1 || status=$?
+}
+run_ios_tests "$@"
+# XCTest can abort while loading the UI runner, before it has a test to
+# retry. Keep the crash report and give that launch one more try on CI.
+# Never replay a suite that started, even if a later runner stalls.
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ "$status" = 65 ] &&
+    grep -Fq 'operation never finished bootstrapping' "$LOG" &&
+    grep -Fq 'EternalMonitorUITests-Runner at -[XCTWaiter(StallHandling) handleStalledWait:]' "$LOG" &&
+    ! grep -Eiq 'Test (Case|Suite) |Executed [1-9][0-9]* tests?' "$LOG" &&
+    [ ! -e "${RESULT%.xcresult}-bootstrap.xcresult" ] && [ ! -e "${LOG%.log}-bootstrap.log" ]; then
+    echo "::warning::XCTest stalled before the first test. Retrying the UI runner once."
+    mv "$LOG" "${LOG%.log}-bootstrap.log"
+    if [ -d "$RESULT" ]; then mv "$RESULT" "${RESULT%.xcresult}-bootstrap.xcresult"; fi
+    run_ios_tests "$@"
+fi
 tail -60 "$LOG"
 if [ ${#again[@]} -gt 0 ]; then
     python3 "$ROOT/scripts/ios_second_tries.py" "$LOG"
