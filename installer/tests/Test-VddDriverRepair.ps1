@@ -50,6 +50,16 @@ function Nothing { !(Get-Vdd) -and !(Test-Path $markerFile) -and !(Test-Path "$r
 function Get-Routine([string]$Text, [string]$Header) {
     [regex]::Match($Text, '(?s)\n' + [regex]::Escape($Header) + '.*?\nend;').Value
 }
+# Setup runs this timer even inside Windows' drag loop. Showing the
+# publisher advice must not take the window out of the user's hand.
+function Test-DriverWindow([string]$Text) {
+    $frame = Get-Routine $Text 'procedure NextFrame(Window, Message, Id, Time: Longword);'
+    $moves = Get-Routine $Text 'procedure LetItMove;'
+    return ($frame -match '(?m)^\s*LetItMove;' -and
+        $frame -match 'if not StaysHidden and \(GetCapture = 0\) then\s*MakeRoom;' -and
+        $frame -match 'if PressNext and \(GetCapture = 0\) then begin' -and
+        $moves -match 'GetLastActivePopup\(WizardForm\.Handle\) = WizardForm\.Handle\) then\s*EnableWindow\(WizardForm\.Handle, True\);')
+}
 # Setup ships the scripts, runs the driver ones with a deadline, installs or repairs the driver before
 # the tasks disable the device, updates it after that and before the check, tells an in-app update from
 # a run by hand, checks only the device the repair kept, names each outcome, and goes on when extra
@@ -548,6 +558,20 @@ $ping = Start-Process -PassThru -WindowStyle Hidden ping.exe '-n 60 127.0.0.1'
         if ($code -ne 13 -or $said -notmatch 'was stopped' -or $said -notmatch 'taken back' -or $ping -or $clock.Elapsed.TotalSeconds -gt 40) { $failures += "deadline passed: exit $code after $([int]$clock.Elapsed.TotalSeconds) s, left running '$($ping.Id)', said $said" }
         $env:windir = "$root\windows"
     } else { $failures += 'There is no deadline: vdd-run.ps1 is missing' }
+
+    $window = Get-Content -Raw (Join-Path $PSScriptRoot '..\window.iss')
+    if (!(Test-DriverWindow $window)) { $failures += 'The driver prompt and the movable window no longer work together' }
+    $brokenWindows = [ordered]@{
+        'cannot move' = $window.Replace('  LetItMove;', '')
+        'takes focus during drag' = $window.Replace('if not StaysHidden and (GetCapture = 0) then', 'if not StaysHidden then')
+        'starts Setup during drag' = $window.Replace('if PressNext and (GetCapture = 0) then', 'if PressNext then')
+        'enables the window behind a prompt' = $window.Replace('GetLastActivePopup(WizardForm.Handle)', 'WizardForm.Handle')
+    }
+    foreach ($case in $brokenWindows.Keys) {
+        if ($brokenWindows[$case] -ceq $window -or (Test-DriverWindow $brokenWindows[$case])) {
+            $failures += "The driver window check missed a broken copy: $case"
+        }
+    }
 
     $failures += @(Get-SetupFailures $iss)
     # Each broken copy of Setup must fail.
