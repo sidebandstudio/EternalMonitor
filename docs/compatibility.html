@@ -93,7 +93,7 @@
         "description": "Which PCs, Macs, iPads and iPhones work with EternalMonitor, and what we measured over Wi-Fi and USB.",
         "url": "https://eternalmonitor.dev/compatibility.html",
         "image": "https://eternalmonitor.dev/assets/og/second-screen.png",
-        "dateModified": "2026-12-25",
+        "dateModified": "2026-12-31",
         "author": {
           "@type": "Organization",
           "name": "Sideband Studio",
@@ -174,7 +174,7 @@
     <section class="page-head">
       <div class="container">
         <h1>What works with EternalMonitor</h1>
-        <p class="lead">Check what you need and see how EternalMonitor ran on our test PC and iPad.</p>
+        <p class="lead">Check what you need, see <a href="#tested">our test results</a> or read <a href="#community">community reports</a>.</p>
       </div>
     </section>
 
@@ -182,16 +182,16 @@
       <article class="post" id="requirements" aria-labelledby="requirements-title">
         <h2 id="requirements-title">What you need</h2>
         <ul class="post-list">
-          <li>64‑bit Windows 10 version 1809 or later, or Windows 11. Mirror works on both. Second screen works on Windows 11 and some Windows 10 PCs.</li>
-          <li>NVIDIA, AMD or Intel graphics. Supported cards encode the video with NVENC, AMF or Quick Sync, in H.264 or HEVC.</li>
-          <li>iPadOS 17 or later (all iPads from 2018 onward and 2017 iPad Pro models)</li>
+          <li>A 64‑bit <strong>Windows PC</strong> with Windows 10 version 1809 or later, or Windows 11. Mirror works on both. Second screen works on Windows 11 and some Windows 10 PCs.</li>
+          <li>Or a <a href="docs/mac/">Mac</a> with an Apple chip (M1 or later) and macOS 14 or later.</li>
+          <li>Connect either computer to an <strong>iPad</strong> with iPadOS 17 or later (2017 iPad Pro models and all iPads from 2018 onward), or an <a href="docs/iphone/">iPhone or iPhone Duo</a> with iOS 17 or later. For a Mac or iPhone, install EternalMonitor 0.4 or later on both devices.</li>
+          <li>On Windows, supported NVIDIA, AMD and Intel graphics cards encode video with NVENC, AMF or Quick Sync. See <a href="docs/picture-and-sound/#video-format-hevc">video format settings</a> for H.264 and HEVC.</li>
           <li>For Wi‑Fi, put both devices on the same network. Guest networks often keep devices apart.</li>
           <li>For USB, use a cable that carries data. On Windows, the first connection needs internet access. No Apple app is required.</li>
           <li>For the webcam, Windows 11 and version 0.4 or later on both devices.</li>
           <li>For pressure, Apple Pencil (1st or 2nd generation) or Apple Pencil Pro.</li>
-          <li>Or a <a href="download.html#mac">Mac</a> with an Apple chip (M1 or later) and macOS 14 or later, and an iPhone or iPhone Duo with iOS 17 or later. Install EternalMonitor 0.4 or later on both sides. The results below are from a Windows PC and an iPad.</li>
         </ul>
-        <p>Source: the <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md#what-you-need" target="_blank" rel="noopener">setup guide</a>.</p>
+        <p>See the <a href="docs/install/#what-you-need">setup guide for your devices</a>.</p>
       </article>
 
       <article class="post" id="tested" aria-labelledby="tested-title">
@@ -266,9 +266,21 @@
         </div>
       </article>
 
+      <article class="post" id="community" aria-labelledby="community-title">
+        <h2 id="community-title">Community reports</h2>
+        <p>Each report describes one setup. We list it here with the person’s permission.</p>
+        <div class="post-update">
+          <h3>Windows 11, Intel UHD Graphics 630 and an iPad</h3>
+          <p>Second screen wouldn’t start over a cable. We don’t yet know why. The report didn’t include the iPad model or the app versions.</p>
+          <p><a href="https://github.com/sidebandstudio/EternalMonitor/issues/493" target="_blank" rel="noopener">Read the December 30, 2026 report on GitHub</a></p>
+        </div>
+        <p>If this happens to you, try Mirror with the same cable. Then follow the <a href="docs/fix-a-problem/#the-second-screen-doesnt-appear">Second screen checks</a>.</p>
+      </article>
+
       <article class="post" id="report" aria-labelledby="report-title">
         <h2 id="report-title">Share your results</h2>
-        <p>Tell us your PC, graphics card, iPad, connection and how it went. Without a GitHub account, use the <a href="download.html#feedback">feedback form</a> or email <a href="mailto:hello@sideband.studio?subject=My%20EternalMonitor%20setup">hello@sideband.studio</a>.</p>
+        <p>Tell us which computer and iPad or iPhone you used, the app version on each, and how the picture, touch and sound worked over Wi‑Fi or USB. We’d especially like to hear <a href="https://github.com/sidebandstudio/EternalMonitor/issues/450" target="_blank" rel="noopener">how it went on a Mac</a>.</p>
+        <p>The GitHub form is public. You can choose whether to list your setup here. For private reports, use the <a href="download.html#feedback">feedback form</a> or email <a href="mailto:hello@sideband.studio?subject=My%20EternalMonitor%20setup">hello@sideband.studio</a>.</p>
         <div class="studio-actions">
           <a href="https://github.com/sidebandstudio/EternalMonitor/issues/new?template=compatibility.yml" class="btn btn-primary" target="_blank" rel="noopener">Add your setup</a>
           <a href="https://github.com/sidebandstudio/EternalMonitor" class="btn btn-secondary" target="_blank" rel="noopener">
