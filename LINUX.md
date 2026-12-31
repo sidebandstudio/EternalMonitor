@@ -224,11 +224,15 @@ takes priority, and an unavailable card or driver triggers a fallback.
 
 ## Sound, Deck, camera and microphone
 
-Audio uses PulseAudio or PipeWire-Pulse. When only the iPad should play,
-the host temporarily routes the default output to the iPad. Programs pinned
-to a different speaker keep playing there. Choosing another output restores
-sound on the computer for this session. To move sound back to the iPad,
-turn **Play on the PC too** on and then off.
+Audio uses PulseAudio or PipeWire-Pulse. With **Play on the PC too** off,
+the desktop app moves sound to the iPad once it confirms playback. That
+confirmation uses the screen controls. In a view-only session (all three
+input permissions off in **Desktop access**) or when running without a
+window with `--sound`, sound continues on the computer too.
+
+Programs pinned to a different speaker keep playing there. Choosing another
+output restores sound on the computer for this session. To move sound back
+to the iPad, turn **Play on the PC too** on and then off.
 
 Deck uses `pactl` and `playerctl`
 for sound and playback. Shortcuts also require input permission. A Wayland
