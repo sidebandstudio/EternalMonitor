@@ -452,6 +452,9 @@ pub(super) mod tests {
                     "audio::linux::route::tests::another_host_holding_a_route",
                     "--ignored",
                     "--test-threads=1",
+                    // The test harness normally reports a panic on stdout,
+                    // which this fixture discards. Keep it on stderr.
+                    "--nocapture",
                 ])
                 .env(ANOTHER_HOST, &ready)
                 .stdin(Stdio::null())
@@ -466,10 +469,9 @@ pub(super) mod tests {
                 "the other host moves the sound",
                 Duration::from_secs(20),
                 || {
-                    assert!(
-                        host.process.try_wait().unwrap().is_none(),
-                        "the other host ended early"
-                    );
+                    if let Some(status) = host.process.try_wait().unwrap() {
+                        panic!("the other host ended before moving the sound ({status})");
+                    }
                     match std::fs::read_to_string(&ready) {
                         Ok(sink) if restore::is_route_sink(&sink) => {
                             host.sink = sink;

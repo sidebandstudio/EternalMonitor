@@ -296,8 +296,9 @@ pub(super) fn make_default(
         if active == note.sink {
             return Ok(());
         }
-        if active != note.original || Instant::now() >= until {
-            return Err("Could not move the audio output".into());
+        still_former(note, &active)?;
+        if Instant::now() >= until {
+            return Err("The audio server accepted the switch but kept the former output".into());
         }
         std::thread::sleep(Duration::from_millis(40));
     }
@@ -596,6 +597,7 @@ mod tests {
             self.check()?;
             self.log.borrow_mut().push(format!("default {sink}"));
             *self.default.borrow_mut() = Some(sink.into());
+            self.answered("set_default");
             Ok(())
         }
         fn unload(&self, module: u32) -> AudioResult<()> {
@@ -821,6 +823,24 @@ mod tests {
         make_default(&server, &notes, &mut moved).unwrap();
         assert_eq!(*server.log.borrow(), [format!("default {OURS}")]);
         assert!(notes.all()[0].moved, "noted before the switch");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_choice_after_the_server_accepts_the_switch_is_never_retried() {
+        let dir = tempdir();
+        let notes = Notes::at(dir.clone());
+        let server = Fake::with("speaker", &["speaker", "headphones"], &[(31, OURS)]);
+        *server.pick_after.borrow_mut() = Some(("set_default", "headphones".into()));
+        let mut moved = note(OURS, false);
+        let error = make_default(&server, &notes, &mut moved).unwrap_err();
+        assert_eq!(error.to_string(), "The audio output changed during setup");
+        assert_eq!(give_back_stale(&notes, || Ok(&server)), 0);
+        assert_eq!(
+            *server.log.borrow(),
+            [format!("default {OURS}"), "unload 31".to_owned()]
+        );
+        assert_eq!(server.chosen().as_deref(), Some("headphones"));
         let _ = std::fs::remove_dir_all(dir);
     }
 
