@@ -102,10 +102,22 @@ function Add-BundledPackage {
 # host/src/capture/second_screen/memory.rs). One slow start is not enough. The update turns the device
 # on, and on some PCs with more than one graphics card that turns the built-in screen off until a
 # restart. So nothing changes there, and nowhere that Windows can't tell.
-function Get-KeepReason {
+function Get-KeepReason([string]$Version) {
     try {
         $note = Read-Json $noteFile
-        if ([int]$note.failures -lt 2) { return 'it works' }
+        if (!$note) { return 'no failure record' }
+        # The bundled upgrade replaces only the vendor's 25.05.03 package. The host
+        # identifies it by the registered version, not the INF's 23.40.36.27.
+        # Another version can leave its note behind until the next failed start.
+        if (!$Version -or $note.driver -isnot [string] -or $note.driver -cne $Version) {
+            return 'the failures do not identify this driver'
+        }
+        # Match the types in memory.rs. A cast alone rounds 1.7 failures up to two.
+        if (($note.format -isnot [int] -and $note.format -isnot [long]) -or $note.format -ne 1 -or
+            ($note.failures -isnot [int] -and $note.failures -isnot [long]) -or
+            $note.failures -lt 0 -or $note.failures -gt [uint32]::MaxValue -or
+            $note.panel_lost -isnot [bool]) { return 'unrecognized failure record' }
+        if ($note.failures -lt 2) { return 'it works' }
         if ($note.panel_lost -or @(Get-StateFiles | Where-Object { (Read-Json $_).failure.panel_lost })) {
             return 'the second screen turned the built-in screen off before'
         }
@@ -274,7 +286,10 @@ try {
             exit 0
         }
         $id = $working[0].InstanceId
-        $keep = Get-KeepReason
+        # If the vendor's Setup was interrupted before registration, the only eligible
+        # old package is still 25.05.03, identified above by its exact INF hash.
+        $version = if ($registration) { $registration.DisplayVersion } else { '25.05.03' }
+        $keep = Get-KeepReason $version
         if ($keep) {
             if ($unfinished) { Undo-Update }
             Write-Output "Not updating the Virtual Display Driver: $keep."

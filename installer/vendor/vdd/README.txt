@@ -28,8 +28,8 @@ itself (installer\scripts\vdd-driver-repair.ps1):
  - On a PC without the driver it adds the package and one device.
  - A working 25.05.03 driver normally stays in place. To try an upgrade,
    Setup needs one disabled device that EternalMonitor installed and at least
-   two recorded driver failures since the last working picture. It skips PCs
-   that lost their built-in panel, and PCs with several graphics cards and an
+   two failures on that version since the last working picture. It skips PCs
+   that lost their built-in panel and PCs with several graphics cards and an
    active built-in panel. Get-KeepReason lists the checks.
  - After a switch, the device must start and expose a monitor. Otherwise
    Setup tries to restore the old package from the Windows driver store. If

@@ -174,8 +174,9 @@ setup and then adding the new package would ask twice.
 
 A working installation keeps its current driver. Setup considers switching
 an older driver only after the host records at least two qualifying failures
-since the last working picture. A missing monitor alone on Windows 10 does
-not count. The PC must have one disabled device that EternalMonitor installed.
+for that version since the last working picture. Setup ignores incomplete
+records and failures from other versions. A missing monitor alone on Windows 10
+does not count. The PC must have one disabled device that EternalMonitor installed.
 Setup skips the switch after a built-in panel disappeared or when several
 graphics cards share a PC with an active built-in panel. See `Get-KeepReason`
 for the checks when Windows cannot identify the hardware.

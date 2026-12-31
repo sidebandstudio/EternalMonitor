@@ -368,7 +368,19 @@ try {
         Expect 'no update, two graphics cards and screens not read' 0 '' '*' { Untouched } $arguments
         Reset-Update; ($global:EMPC.Devices | Where-Object InstanceId -eq 'PCI\GPU').Class = 'System'; $global:EMPC.Screens = @([pscustomobject]@{Internal=$false})
         Expect 'no update, no graphics card seen' 0 '' '*' { Untouched } $arguments
-        foreach ($bad in '{', '', '{"failures":"many"}') {
+        # Setups can outlive several drivers. Only the host's note for the registered
+        # driver counts, with the same types the host itself would read.
+        foreach ($bad in @(
+            '{', '', '{"failures":"many"}',
+            '{"format":1,"driver":"26.12.3.103","failures":2,"panel_lost":false}',
+            '{"format":1,"driver":"unknown","failures":2,"panel_lost":false}',
+            '{"format":2,"driver":"25.05.03","failures":2,"panel_lost":false}',
+            '{"format":1,"driver":"25.05.03","failures":2}',
+            '{"format":1,"driver":"25.05.03","failures":1.7,"panel_lost":false}',
+            '{"format":1,"driver":"25.05.03","failures":"2","panel_lost":false}',
+            '{"format":1,"driver":"25.05.03","failures":2,"panel_lost":0}',
+            '{"failures":2}'
+        )) {
             Reset-Update; [IO.File]::WriteAllText($noteFile, $bad)
             Expect "no update, note says '$bad'" 0 '' '*' { Untouched } $arguments
         }
@@ -460,7 +472,11 @@ try {
     Set-Note 2; [IO.File]::WriteAllBytes($settings, (New-Object byte[] 2789))
     [IO.File]::WriteAllText("$store\$old", 'MttVDD 25.05.03'); Add-Vdd $old 0 | Out-Null
     Expect '0.3.8 cut short, next Setup' 0 '' $d1 { Only $d1 }
-    Turn-Off; Expect '0.3.8 cut short, then the update' 0 $there '*' { (On $new) -and (Finished) -and (Saved).Devices -contains $d1 -and [IO.File]::ReadAllText($settings).Contains('<D3D12SwapChain>false<') } $update
+    Turn-Off
+    [IO.File]::WriteAllText($noteFile, '{"format":1,"driver":"26.12.3.103","failures":2,"panel_lost":false}')
+    Expect '0.3.8 cut short, failures on a different driver' 0 '' '*' { On $old } $update
+    Set-Note 2
+    Expect '0.3.8 cut short, then the update' 0 $there '*' { (On $new) -and (Finished) -and (Saved).Devices -contains $d1 -and [IO.File]::ReadAllText($settings).Contains('<D3D12SwapChain>false<') } $update
     # Left alone: a device that runs, none, two, a broken one, another package, another app's.
     foreach ($left in @(@($old, 0), @($old, 43), @('oem77.inf', 22))) {
         Reset-PC; Set-Note 2; Add-Vdd $left[0] $left[1] | Out-Null

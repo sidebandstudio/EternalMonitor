@@ -93,7 +93,7 @@ function Reset-PC {
 # The app's note: the driver failed this often in a row.
 function Set-Note([int]$Failures, [bool]$PanelLost = $false) {
     New-Item -ItemType Directory -Force "$root\settings" | Out-Null
-    [IO.File]::WriteAllText($noteFile, (@{format=1; driver='25.7.23'; failures=$Failures; panel_lost=$PanelLost} | ConvertTo-Json))
+    [IO.File]::WriteAllText($noteFile, (@{format=1; driver='25.05.03'; failures=$Failures; panel_lost=$PanelLost} | ConvertTo-Json))
 }
 # Runs the driver step as Setup does: a step that needs the package first says so before it changes
 # anything, and runs again once Windows has it (RunVddDriverStep in EternalMonitor.iss).
