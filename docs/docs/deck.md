@@ -25,7 +25,7 @@ The Deck turns your iPad or iPhone into on-screen buttons for sound, music, shor
 
 **Over your screen**
 
-1. On your iPad or iPhone, tap the small bar at the top of the picture, or tap with three fingers.
+1. On your iPad or iPhone, tap the small bar at the top of the picture. If you [hid the bar](touch-and-keyboard.md#open-the-controls-or-hide-the-bar), hold one finger where it was. A three-finger tap also works outside Touchscreen mode.
 2. Switch from **Screen** to **Deck**.
 3. Tap **Full screen** to show only the buttons.
 

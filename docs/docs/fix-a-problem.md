@@ -146,26 +146,31 @@ When it works, taps click your PC and harder strokes draw thicker lines.
 
 ## The second screen doesn't appear
 
-1. Second screen is built for Windows 11 and works only on some Windows 10 PCs.
-2. If Windows' display driver stopped responding, restart your PC.
-3. If files are missing or blocked, click **Download installer**, run `EternalMonitor-Setup.exe`, then click **Fix it** in 0.4 or later, or **Try again** in 0.3.9.
-4. If blurry, open Windows **Settings**, **System**, **Display**, pick your iPad, and raise **Display resolution**.
-5. If an extra monitor stays after disconnecting, right-click the icon by the clock, click **Quit**, and reopen EternalMonitor.
+Second screen is built for Windows 11 and works only on some Windows 10 PCs.
+
+1. Try **Mirror** on the same cable or Wi-Fi connection. Move a window on the PC and check whether it moves on the iPad.
+2. Switch back to **Second screen** and check the PC window. In 0.4 or later, click **What happened** under [The second screen didn't start](messages.md#the-second-screen-didnt-start). In 0.3.9, follow the instructions under [The second screen couldn't start](messages.md#the-second-screen-couldnt-start-so-your-main-screen-is-mirrored).
+3. If it still fails, [send a report](#something-else) with the exact message and what you saw on the iPad in both modes. Include the app version on each device, the time it happened and your time zone.
 
 When it works, you can drag a window onto your iPad.
+
+- If the picture is blurry, open Windows **Settings**, **System**, **Display**, pick your iPad, and raise **Display resolution**.
+- If an extra monitor stays after disconnecting, right-click the icon by the clock, click **Quit**, and reopen EternalMonitor.
 
 ## Something else
 
 Use **Send feedback** on your PC, [Sideband Discord](https://discord.gg/Xc7NykBZ6z), `hello@sideband.studio`, or a [GitHub issue](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose).
 
-Include what you tried, your iPad model, Wi-Fi or USB, and logs:
+Include what you tried, your iPad model and whether you used Wi-Fi or USB. Never post pairing codes, QR codes, support IDs or full logs in public.
 
 **In 0.4 and later**
 
-On your PC, open **Settings**, **Advanced**, **Performance**, **Copy logs**. On your iPad, open **Settings**, **Diagnostics**, then **Export diagnostics** or **Copy diagnostics**.
+On your PC, open **Settings**, **Advanced**, **Performance**, **Copy logs**. On your iPad, open **Settings**, **Diagnostics**, then **Export diagnostics** or **Copy diagnostics**. If you don't see **Diagnostics**, open **Advanced** first.
 
 **In 0.3.9**
 
 On your PC, open **Performance**, **Copy logs**. On your iPad, open **Settings**, **Support**, **Diagnostics**, then **Export diagnostics** or **Copy diagnostics**.
 
-Otherwise copy **Support ID** from that screen. Never share pairing or QR codes.
+If your iPad has shared diagnostics, tap **Copy Support ID** on that screen and email the ID to `hello@sideband.studio`. It helps us find your iPad report. If Windows shows an error, include the exact message too.
+
+Review logs before emailing them. They can include computer names and network addresses.
