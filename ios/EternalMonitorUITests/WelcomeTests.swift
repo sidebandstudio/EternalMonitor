@@ -30,7 +30,7 @@ final class WelcomeTests: UITestCase {
     }
 
     /// The handwriting can change on its own. The interface changes only
-    /// through the picker, and Continue leaves the search for another tap.
+    /// through the picker. Get started opens the previews without searching.
     func testHelloKeepsTheChosenLanguageAndOnlyAppearsOnce() {
         let app = XCUIApplication()
         launchFresh(app, stayAtHello: true)
@@ -40,13 +40,13 @@ final class WelcomeTests: UITestCase {
         XCTAssertTrue(proceed.isHittable)
         XCTAssertTrue(language.isHittable)
         XCTAssertEqual(hello.label, "Hello")
-        XCTAssertEqual(proceed.label, "Continue")
+        XCTAssertEqual(proceed.label, "Get started")
         XCTAssertFalse(app.buttons["welcome.find"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["connect.progress"].exists)
         capture("hello", app)
         language.tap()
         XCTAssertTrue(app.chooseMenuItem("العربية"))
-        XCTAssertTrue(proceed.wait(for: \.label, toEqual: "متابعة", timeout: 5))
+        XCTAssertTrue(proceed.wait(for: \.label, toEqual: "ابدأ", timeout: 5))
         XCTAssertEqual(hello.label, "مرحبًا")
         capture("hello-rtl", app)
         proceed.tap()

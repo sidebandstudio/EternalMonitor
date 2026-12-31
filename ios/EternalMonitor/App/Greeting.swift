@@ -41,7 +41,7 @@ struct Greeting: View {
                 AccessibilityNotification.ScreenChanged().post()
             } label: {
                 HStack(spacing: 10) {
-                    Text(L("Continue"))
+                    Text(L("Get started"))
                     Image(systemName: "arrow.forward").accessibilityHidden(true)
                 }
             }
