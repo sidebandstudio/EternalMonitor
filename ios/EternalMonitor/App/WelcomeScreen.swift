@@ -56,14 +56,9 @@ enum LaunchMark {
     }
 }
 
-private struct FromLaunchScreen: ViewModifier, Animatable {
-    var progress: CGFloat
+private struct FromLaunchScreen: ViewModifier {
+    let progress: CGFloat
     let window: CGRect
-
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
 
     func body(content: Content) -> some View {
         content
@@ -76,8 +71,8 @@ private struct FromLaunchScreen: ViewModifier, Animatable {
     }
 }
 
-/// A single page, with a stable action area and no timed slides. The same
-/// selection lives through a fold, a language change and a trip back from Find.
+/// The greeting and previews share a header. The selected feature survives
+/// a fold, a language change and a trip back from Find.
 struct WelcomeScreen: View {
     @Binding var feature: WelcomeFeature
     let find: () -> Void
@@ -88,6 +83,7 @@ struct WelcomeScreen: View {
     @Environment(\.layoutDirection) private var direction
     /// The mark left the middle of the launch screen, and the page is there.
     @State private var landed = LaunchMark.isOver
+    @State private var greeting = Greeting.startsHere
     private let choices = WelcomeFeature.choices(pencil: DeviceNoun.takesPencil)
 
     var body: some View {
@@ -104,12 +100,22 @@ struct WelcomeScreen: View {
                     header(window: window(proxy))
                         // The mark comes in over the page.
                         .zIndex(1)
-                    layout {
-                        showcase(height: artworkHeight(in: size, wide: wide, tablet: tablet, compact: compact),
-                                 small: short || compact)
-                            .frame(maxWidth: tablet ? 600 : wide ? 460 : 430)
-                        setup(compact: short || compact)
-                            .frame(maxWidth: tablet ? 480 : wide ? 390 : 420)
+                    Group {
+                        if greeting {
+                            Greeting(short: short) {
+                                withAnimation(reduceMotion ? Motion.fade : Motion.screen) { greeting = false }
+                            }
+                            .transition(.opacity)
+                        } else {
+                            layout {
+                                showcase(height: artworkHeight(in: size, wide: wide, tablet: tablet, compact: compact),
+                                         small: short || compact)
+                                    .frame(maxWidth: tablet ? 600 : wide ? 460 : 430)
+                                setup(compact: short || compact)
+                                    .frame(maxWidth: tablet ? 480 : wide ? 390 : 420)
+                            }
+                            .transition(.opacity)
+                        }
                     }
                     .frame(maxWidth: .infinity, minHeight: max(0, size.height - (short ? 66 : 100)))
                     .modifier(arrives)
@@ -123,7 +129,7 @@ struct WelcomeScreen: View {
             .multilineTextAlignment(.center)
             .besideWindowButtons(.horizontal)
         }
-        // At once: everything can be tapped while the mark is on its way.
+        // The controls work while the mark is on its way.
         .onAppear { landed = true }
     }
 

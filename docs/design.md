@@ -10,6 +10,12 @@ is; never recolor, redraw or stretch it. The PNG sources in `host/assets` and
 `docs/assets` have transparent corners. The iPad and iPhone `LogoImage`
 is the same artwork at 96 points, also in the middle of the launch screen.
 
+On a fresh install the mark settles into the header above a handwritten
+greeting. Only the greeting cycles. The language picker controls the app
+language and holds the selected greeting. With Reduce Motion or VoiceOver,
+the word stays still. Continue works immediately and opens the feature
+previews. Returning to setup skips the greeting.
+
 ## Color
 
 | Token | Hex | Use |

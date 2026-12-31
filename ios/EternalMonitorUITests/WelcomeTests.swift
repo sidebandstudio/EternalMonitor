@@ -8,11 +8,14 @@ final class WelcomeTests: UITestCase {
     private let arguments = ["-appLanguage", "", "-allowUSB", "NO"]
 
     /// A fresh install with no preferences and no paired computers.
-    private func launchFresh(_ app: XCUIApplication) {
+    private func launchFresh(_ app: XCUIApplication, stayAtHello: Bool = false) {
         app.launchArguments = arguments
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
         launchCleanly(app, withoutPairings: true)
         app.launchEnvironment["EM_FRESH_INSTALL"] = nil
+        let proceed = app.buttons["welcome.continue"]
+        XCTAssertTrue(proceed.waitForExistence(timeout: 15), app.debugDescription)
+        if !stayAtHello { proceed.tap() }
     }
 
     override func setUpWithError() throws {
@@ -24,6 +27,37 @@ final class WelcomeTests: UITestCase {
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
+    }
+
+    /// The handwriting can change on its own. The interface changes only
+    /// through the picker, and Continue leaves the search for another tap.
+    func testHelloKeepsTheChosenLanguageAndOnlyAppearsOnce() {
+        let app = XCUIApplication()
+        launchFresh(app, stayAtHello: true)
+        let language = app.buttons["welcome.language"]
+        let proceed = app.buttons["welcome.continue"]
+        let hello = app.descendants(matching: .any)["welcome.hello"].firstMatch
+        XCTAssertTrue(proceed.isHittable)
+        XCTAssertTrue(language.isHittable)
+        XCTAssertEqual(hello.label, "Hello")
+        XCTAssertEqual(proceed.label, "Continue")
+        XCTAssertFalse(app.buttons["welcome.find"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["connect.progress"].exists)
+        capture("hello", app)
+        language.tap()
+        XCTAssertTrue(app.chooseMenuItem("العربية"))
+        XCTAssertTrue(proceed.wait(for: \.label, toEqual: "متابعة", timeout: 5))
+        XCTAssertEqual(hello.label, "مرحبًا")
+        capture("hello-rtl", app)
+        proceed.tap()
+        let find = app.buttons["welcome.find"]
+        XCTAssertTrue(find.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(find.label, "Find my computer")
+        XCTAssertFalse(app.descendants(matching: .any)["connect.progress"].exists)
+        XCTAssertFalse(proceed.exists)
+        launchCleanly(app)
+        XCTAssertTrue(find.waitForExistence(timeout: 15))
+        XCTAssertFalse(proceed.exists)
     }
 
     /// A fresh install says the computer needs the app too. It offers that and
@@ -262,6 +296,8 @@ final class WelcomeTests: UITestCase {
         let app = XCUIApplication()
         app.launchArguments = arguments
         launchCleanly(app)
+        let proceed = app.buttons["welcome.continue"]
+        if proceed.waitForExistence(timeout: 3) { proceed.tap() }
         // Passed by hand: a launch argument would win over what Run setup
         // again saves.
         let find = app.buttons["welcome.find"]

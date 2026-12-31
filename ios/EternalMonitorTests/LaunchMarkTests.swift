@@ -50,6 +50,22 @@ final class LaunchMarkTests: XCTestCase {
         }
     }
 
+    func testEveryGreetingHasDistinctStrokesInsideItsBounds() {
+        var drawings = Set<String>()
+        for language in AppLanguage.allCases {
+            let ink = GreetingInk(language)
+            XCTAssertTrue(drawings.insert(ink.path.description).inserted, language.rawValue)
+            for size in [CGSize(width: 246, height: 64), CGSize(width: 280, height: 104)] {
+                let word = ink.fitted(to: size)
+                XCTAssertGreaterThan(word.width, 0, language.rawValue)
+                let bounds = word.path.cgPath.boundingBoxOfPath.insetBy(dx: -word.width / 2, dy: -word.width / 2)
+                XCTAssertTrue(CGRect(origin: .zero, size: size).insetBy(dx: -0.01, dy: -0.01).contains(bounds), language.rawValue)
+                XCTAssertEqual(bounds.midX, size.width / 2, accuracy: 0.01)
+                XCTAssertEqual(bounds.midY, size.height / 2, accuracy: 0.01)
+            }
+        }
+    }
+
     /// Back, Run setup again and a new language make a new welcome screen.
     /// The app these tests run in has shown its first screen.
     func testOnlyTheFirstScreenComesFromTheLaunchScreen() {
