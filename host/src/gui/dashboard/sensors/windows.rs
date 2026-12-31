@@ -1,0 +1,388 @@
+//! The Windows calls. Everything here only reads.
+
+use super::{hwinfo, native, rtss, Sample, Sources};
+use std::time::Instant;
+use windows::core::{w, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, FILETIME, HANDLE};
+use windows::Win32::System::Memory::{
+    MapViewOfFile, OpenFileMappingW, UnmapViewOfFile, VirtualQuery, FILE_MAP_READ,
+    MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS, MEM_COMMIT,
+};
+use windows::Win32::System::Performance::{
+    PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
+    PdhOpenQueryW, PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE_ITEM_W,
+    PDH_FMT_DOUBLE, PDH_MORE_DATA,
+};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegGetValueW, RegOpenKeyExW, RegQueryInfoKeyW, HKEY, HKEY_CURRENT_USER,
+    HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, RRF_RT_REG_SZ,
+};
+use windows::Win32::System::SystemInformation::{
+    GetSystemTimeAsFileTime, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+};
+use windows::Win32::System::Threading::GetSystemTimes;
+
+#[derive(Default)]
+pub(super) struct Sampler {
+    cpu: Option<native::CpuTimes>,
+    gpu: Option<GpuQuery>,
+    rtss: rtss::Tracker,
+}
+
+impl Sampler {
+    pub(super) fn sample(&mut self, sources: Sources, sample: &mut Sample) {
+        if sources.native {
+            self.native(sample);
+        } else {
+            // The next difference must not span the time it was off.
+            self.cpu = None;
+            self.gpu = None;
+        }
+        if sources.hwinfo {
+            read_hwinfo(sample);
+        }
+        if sources.rtss {
+            match Mapping::open(w!("RTSSSharedMemoryV2")) {
+                Some(memory) => {
+                    let read = |at, out: &mut [u8]| memory.read(at, out);
+                    self.rtss.read(&read, Instant::now(), sample);
+                }
+                None => {
+                    self.rtss = Default::default();
+                    sample.warnings.push("RTSS is not running.".into());
+                }
+            }
+        } else {
+            self.rtss = Default::default();
+        }
+    }
+
+    fn native(&mut self, sample: &mut Sample) {
+        let times = cpu_times();
+        if let (Some(before), Some(after)) = (self.cpu, times) {
+            let value = native::cpu_percent(before, after);
+            sample
+                .readings
+                .extend(value.map(|value| native::percent("cpu", "CPU", value)));
+        }
+        if times.is_none() {
+            sample.warnings.push("CPU use is unavailable.".into());
+        }
+        self.cpu = times;
+
+        match memory_percent() {
+            Some(value) => sample
+                .readings
+                .push(native::percent("memory", "Memory", value)),
+            None => sample.warnings.push("Memory use is unavailable.".into()),
+        }
+
+        let first = self.gpu.is_none();
+        self.gpu = self.gpu.take().or_else(GpuQuery::open);
+        let collected = self.gpu.as_ref().is_some_and(GpuQuery::collect);
+        if !collected {
+            // Opened again next time.
+            self.gpu = None;
+        }
+        // A rate needs two collections.
+        if !(collected && first) {
+            match self.gpu.as_ref().and_then(GpuQuery::percent) {
+                Some(value) => sample.readings.push(native::percent("gpu", "GPU", value)),
+                None => sample.warnings.push("GPU use is unavailable.".into()),
+            }
+        }
+    }
+}
+
+fn ticks(time: FILETIME) -> u64 {
+    u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)
+}
+
+fn cpu_times() -> Option<native::CpuTimes> {
+    let (mut idle, mut kernel, mut user) = Default::default();
+    unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }.ok()?;
+    Some(native::CpuTimes {
+        idle: ticks(idle),
+        kernel: ticks(kernel),
+        user: ticks(user),
+    })
+}
+
+fn memory_percent() -> Option<f64> {
+    let mut memory = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    unsafe { GlobalMemoryStatusEx(&mut memory) }.ok()?;
+    native::memory_percent(memory.ullTotalPhys, memory.ullAvailPhys)
+}
+
+/// Windows' "GPU Engine" counters, from WDDM 2.0 drivers on.
+struct GpuQuery {
+    query: isize,
+    counter: isize,
+}
+
+impl GpuQuery {
+    fn open() -> Option<Self> {
+        let mut gpu = Self {
+            query: 0,
+            counter: 0,
+        };
+        if unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut gpu.query) } != 0 {
+            gpu.query = 0;
+            return None;
+        }
+        let path = w!("\\GPU Engine(*)\\Utilization Percentage");
+        let added = unsafe { PdhAddEnglishCounterW(gpu.query, path, 0, &mut gpu.counter) };
+        (added == 0).then_some(gpu)
+    }
+
+    fn collect(&self) -> bool {
+        unsafe { PdhCollectQueryData(self.query) == 0 }
+    }
+
+    fn percent(&self) -> Option<f64> {
+        const ITEM: usize = std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+        const BYTES_MAX: usize = 8 << 20;
+        let (mut bytes, mut count) = (0u32, 0u32);
+        let status = unsafe {
+            PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, None)
+        };
+        if status != PDH_MORE_DATA || bytes as usize > BYTES_MAX {
+            return None;
+        }
+        // The names are behind the items, in the same buffer.
+        let mut items =
+            vec![PDH_FMT_COUNTERVALUE_ITEM_W::default(); (bytes as usize).div_ceil(ITEM)];
+        let status = unsafe {
+            PdhGetFormattedCounterArrayW(
+                self.counter,
+                PDH_FMT_DOUBLE,
+                &mut bytes,
+                &mut count,
+                Some(items.as_mut_ptr()),
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        let engines: Vec<(String, f64)> = items
+            .iter()
+            .take(count as usize)
+            .filter(|item| {
+                matches!(
+                    item.FmtValue.CStatus,
+                    PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA
+                )
+            })
+            .filter_map(|item| unsafe {
+                Some((
+                    item.szName.to_string().ok()?,
+                    item.FmtValue.Anonymous.doubleValue,
+                ))
+            })
+            .collect();
+        native::gpu_percent(engines.iter().map(|(name, value)| (name.as_str(), *value)))
+    }
+}
+
+impl Drop for GpuQuery {
+    fn drop(&mut self) {
+        if self.query != 0 {
+            unsafe { PdhCloseQuery(self.query) };
+        }
+    }
+}
+
+fn read_hwinfo(sample: &mut Sample) {
+    // Under HKLM when HWiNFO runs without administrator rights.
+    let newest = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+        .into_iter()
+        .filter_map(|root| Key::open(root, w!("Software\\HWiNFO64\\VSB")))
+        .filter_map(|key| Some((key.written()?, key)))
+        .max_by_key(|(written, _)| *written);
+    let Some((mut written, key)) = newest else {
+        sample
+            .warnings
+            .push("HWiNFO is not running, or reports no sensors to its gadget.".into());
+        return;
+    };
+    // HWiNFO writes value by value; keep only rows no write came between.
+    for _ in 0..3 {
+        if !hwinfo::is_fresh(written, ticks(unsafe { GetSystemTimeAsFileTime() })) {
+            sample
+                .warnings
+                .push("HWiNFO has stopped updating its sensors.".into());
+            return;
+        }
+        let rows = hwinfo::rows(|name| key.string(name));
+        match key.written() {
+            Some(after) if after == written => return hwinfo::read(&rows, sample),
+            Some(after) => written = after,
+            None => break,
+        }
+    }
+    sample
+        .warnings
+        .push("HWiNFO sensors were changing while being read.".into());
+}
+
+struct Key(HKEY);
+
+impl Key {
+    fn open(root: HKEY, path: PCWSTR) -> Option<Self> {
+        let mut key = HKEY::default();
+        let status = unsafe { RegOpenKeyExW(root, path, 0, KEY_QUERY_VALUE, &mut key) };
+        (status == ERROR_SUCCESS).then_some(Self(key))
+    }
+
+    /// When any value under the key last changed.
+    fn written(&self) -> Option<u64> {
+        let mut time = FILETIME::default();
+        let status = unsafe {
+            RegQueryInfoKeyW(
+                self.0,
+                PWSTR::null(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(&mut time),
+            )
+        };
+        (status == ERROR_SUCCESS).then(|| ticks(time))
+    }
+
+    /// `None` when it is missing, is not text or is over 255 characters.
+    fn string(&self, name: &str) -> Option<String> {
+        let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let mut text = [0u16; 256];
+        let mut bytes = std::mem::size_of_val(&text) as u32;
+        let status = unsafe {
+            RegGetValueW(
+                self.0,
+                PCWSTR::null(),
+                PCWSTR(name.as_ptr()),
+                RRF_RT_REG_SZ,
+                None,
+                Some(text.as_mut_ptr().cast()),
+                Some(&mut bytes),
+            )
+        };
+        let text = text.split(|unit| *unit == 0).next()?;
+        (status == ERROR_SUCCESS).then(|| String::from_utf16_lossy(text))
+    }
+}
+
+impl Drop for Key {
+    fn drop(&mut self) {
+        let _ = unsafe { RegCloseKey(self.0) };
+    }
+}
+
+/// Another program's shared memory, mapped read-only for one sample.
+struct Mapping {
+    handle: HANDLE,
+    view: MEMORY_MAPPED_VIEW_ADDRESS,
+    len: usize,
+}
+
+impl Mapping {
+    fn open(name: PCWSTR) -> Option<Self> {
+        unsafe {
+            let handle = OpenFileMappingW(FILE_MAP_READ.0, false, name).ok()?;
+            let view = MapViewOfFile(handle, FILE_MAP_READ, 0, 0, 0);
+            let mut mapping = Self {
+                handle,
+                view,
+                len: 0,
+            };
+            if view.Value.is_null() {
+                return None;
+            }
+            let mut info = MEMORY_BASIC_INFORMATION::default();
+            let size = std::mem::size_of_val(&info);
+            if VirtualQuery(Some(view.Value), &mut info, size) == size && info.State == MEM_COMMIT {
+                mapping.len = info.RegionSize;
+            }
+            Some(mapping)
+        }
+    }
+
+    fn read(&self, at: usize, out: &mut [u8]) -> bool {
+        if at.checked_add(out.len()).is_none_or(|end| end > self.len) {
+            return false;
+        }
+        let from = self.view.Value.cast::<u8>().cast_const();
+        for (index, byte) in out.iter_mut().enumerate() {
+            // Volatile: the other program may be writing.
+            *byte = unsafe { from.add(at + index).read_volatile() };
+        }
+        true
+    }
+}
+
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.view.Value.is_null() {
+                let _ = UnmapViewOfFile(self.view);
+            }
+            let _ = CloseHandle(self.handle);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows::Win32::System::Memory::{CreateFileMappingW, PAGE_READWRITE};
+
+    #[test]
+    fn windows_readings_are_percentages() {
+        let mut sampler = Sampler::default();
+        let mut first = Sample::default();
+        sampler.sample(Sources::default(), &mut first);
+        assert!(first.readings.iter().any(|r| r.id == "windows/memory"));
+        assert!(!first.readings.iter().any(|r| r.id == "windows/cpu"));
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let mut second = Sample::default();
+        sampler.sample(Sources::default(), &mut second);
+        assert!(second.readings.iter().any(|r| r.id == "windows/cpu"));
+        // A build machine may have no GPU counters; then it says so.
+        assert!(
+            second.readings.iter().any(|r| r.id == "windows/gpu")
+                || second.warnings.iter().any(|w| w.contains("GPU"))
+        );
+        for reading in second.readings {
+            assert!((0.0..=100.0).contains(&reading.value), "{reading:?}");
+        }
+    }
+
+    #[test]
+    fn a_mapping_is_read_within_its_bounds() {
+        let name = format!("EternalSensorsTest{}", std::process::id());
+        let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let name = PCWSTR(name.as_ptr());
+        assert!(Mapping::open(name).is_none());
+        let section = unsafe {
+            CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE, 0, 4096, name)
+        }
+        .unwrap();
+        let mapping = Mapping::open(name).unwrap();
+        let mut bytes = [1; 4];
+        assert!(mapping.read(4092, &mut bytes));
+        assert_eq!(bytes, [0; 4]);
+        assert!(!mapping.read(mapping.len - 3, &mut bytes));
+        assert!(!mapping.read(usize::MAX, &mut bytes));
+        drop(mapping);
+        let _ = unsafe { CloseHandle(section) };
+    }
+}

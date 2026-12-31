@@ -126,14 +126,14 @@ jobs:
       - name: Lint workspace
         if: matrix.lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Check EM Dev identity, storage and USB defaults
+      - name: Check EM Dev identity, storage, USB defaults and optional hardware dashboard
         if: matrix.lint
         # Compile all host unit tests with the app's assertion settings.
         # Only this crate needs the override. Keep the dependency cache.
         run: >-
-          cargo test --locked -p eternal-host --features developer
+          cargo test --locked -p eternal-host --features developer,hardware-dashboard
           --config profile.test.package.eternal-host.debug-assertions=false
-          --lib -- build_identity release_builds_ignore_the_direct_endpoint
+          --lib -- build_identity release_builds_ignore_the_direct_endpoint gui::dashboard::
 
       - name: Test workspace
         if: ${{ !cancelled() }}
@@ -219,14 +219,14 @@ jobs:
       - name: Lint workspace
         if: matrix.lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Check EM Dev identity, storage and USB defaults
+      - name: Check EM Dev identity, storage, USB defaults and optional hardware dashboard
         if: matrix.lint
         # Compile all host unit tests with the app's assertion settings.
         # Only this crate needs the override. Keep the dependency cache.
         run: >-
-          cargo test --locked -p eternal-host --features developer
+          cargo test --locked -p eternal-host --features developer,hardware-dashboard
           --config profile.test.package.eternal-host.debug-assertions=false
-          --lib -- build_identity release_builds_ignore_the_direct_endpoint
+          --lib -- build_identity release_builds_ignore_the_direct_endpoint gui::dashboard::
       - name: Test workspace
         if: ${{ !cancelled() }}
         # Goes on after a failure, so one run draws every picture that changed.

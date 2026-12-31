@@ -410,8 +410,14 @@ impl AnalyzerApp {
                 self.another_card(ui, &stage);
             }
         }
+        self.star.notice |= ui.cursor().top() > top;
+        #[cfg(feature = "hardware-dashboard")]
+        if !first {
+            if let Some(hardware) = &mut self.hardware {
+                self.star.notice |= hardware.home(ui, stage == Stage::Live && !client.on_browser());
+            }
+        }
         let cards = ui.cursor().top() - top;
-        self.star.notice |= cards > 0.0;
 
         // In a low window the desk gets smaller for the cards above it and
         // what is under it, and still smaller before "Disconnect" is cut off.

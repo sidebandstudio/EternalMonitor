@@ -1,0 +1,306 @@
+//! What the hardware window and its overlay draw. The window around it, the
+//! readings and the file they are kept in belong to the parent module.
+
+mod compact;
+mod full;
+mod options;
+#[cfg(test)]
+mod tests;
+mod tiles;
+
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::{Duration, Instant};
+
+use eframe::egui::Ui;
+use serde::{Deserialize, Serialize};
+
+use super::super::theme;
+use super::sensors::{Reading, Sample, Sources};
+
+pub(crate) const INTERVAL_MS: std::ops::RangeInclusive<u64> = 500..=5000;
+pub(crate) const OPACITY: std::ops::RangeInclusive<f32> = 0.35..=1.0;
+pub(crate) const SCALE: std::ops::RangeInclusive<f32> = 0.75..=2.0;
+
+/// The longest trend there is to choose, and so what is kept of one.
+const HISTORY: Duration = Duration::from_secs(5 * 60);
+/// Longer without a sample than any refresh rate: the PC slept, or nothing
+/// was read. The trend has a gap there.
+const GAP: Duration = Duration::from_secs(12);
+/// More than anyone looks at, and a limit for a damaged file.
+const MOST_PICKS: usize = 200;
+
+/// A reading someone chose. Its name is kept for when it is away.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Pick {
+    id: String,
+    label: String,
+    source: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Preferences {
+    pub sources: Sources,
+    pub interval_ms: u64,
+    /// Compact and always on top, instead of the window.
+    pub overlay: bool,
+    /// Clicks go through the overlay. The window ignores it.
+    pub locked: bool,
+    pub opacity: f32,
+    pub scale: f32,
+    pub graphs: bool,
+    /// How far back the trends go.
+    pub minutes: u64,
+    /// The window's readings in their order. `None` chooses for them.
+    pub window_readings: Option<Vec<Pick>>,
+    /// The same for the overlay.
+    pub overlay_readings: Option<Vec<Pick>>,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            sources: Sources::default(),
+            interval_ms: 1000,
+            overlay: false,
+            locked: false,
+            opacity: 0.9,
+            scale: 1.0,
+            graphs: true,
+            minutes: 1,
+            window_readings: None,
+            overlay_readings: None,
+        }
+    }
+}
+
+impl Preferences {
+    /// Brings what a file or a control said back into range.
+    pub(crate) fn sanitize(&mut self) {
+        let within = |value: f32, range: std::ops::RangeInclusive<f32>, otherwise: f32| {
+            if value.is_finite() {
+                value.clamp(*range.start(), *range.end())
+            } else {
+                otherwise
+            }
+        };
+        let usual = Self::default();
+        self.interval_ms = self
+            .interval_ms
+            .clamp(*INTERVAL_MS.start(), *INTERVAL_MS.end());
+        self.opacity = within(self.opacity, OPACITY, usual.opacity);
+        self.scale = within(self.scale, SCALE, usual.scale);
+        self.minutes = if self.minutes > 1 { 5 } else { 1 };
+        for picks in [&mut self.window_readings, &mut self.overlay_readings]
+            .into_iter()
+            .flatten()
+        {
+            let mut seen = HashSet::new();
+            picks.retain(|pick| !pick.id.is_empty() && seen.insert(pick.id.clone()));
+            picks.truncate(MOST_PICKS);
+        }
+    }
+
+    /// Everything as it was at first, but for what may be read and where the
+    /// person is looking at it.
+    fn reset(&mut self) {
+        *self = Self {
+            sources: self.sources,
+            overlay: self.overlay,
+            ..Self::default()
+        };
+    }
+
+    fn picks(&self, overlay: bool) -> &Option<Vec<Pick>> {
+        if overlay {
+            &self.overlay_readings
+        } else {
+            &self.window_readings
+        }
+    }
+
+    fn picks_mut(&mut self, overlay: bool) -> &mut Option<Vec<Pick>> {
+        if overlay {
+            &mut self.overlay_readings
+        } else {
+            &mut self.window_readings
+        }
+    }
+
+    fn reads(&self, source: &str) -> bool {
+        match source {
+            "Windows" => self.sources.native,
+            "HWiNFO" => self.sources.hwinfo,
+            "RTSS" => self.sources.rtss,
+            _ => true,
+        }
+    }
+
+    fn reads_nothing(&self) -> bool {
+        !(self.sources.native || self.sources.hwinfo || self.sources.rtss)
+    }
+}
+
+/// One reading as it is drawn. `value` is `None` while there is none.
+struct Tile {
+    id: String,
+    label: String,
+    unit: String,
+    source: String,
+    value: Option<f64>,
+}
+
+/// What one sensor said. NaN is where it said nothing.
+#[derive(Default)]
+struct Series {
+    unit: String,
+    points: VecDeque<(Instant, f64)>,
+}
+
+#[derive(Default)]
+pub(crate) struct View {
+    series: HashMap<String, Series>,
+    last: Option<Instant>,
+    /// Names have come that may need another font.
+    new_names: bool,
+}
+
+impl View {
+    /// Adds a sample to the trends. Call it once for each.
+    pub(crate) fn ingest(&mut self, sample: &Sample) {
+        self.ingest_at(sample, Instant::now());
+    }
+
+    fn ingest_at(&mut self, sample: &Sample, now: Instant) {
+        self.last = Some(now);
+        let mut here = HashSet::new();
+        for reading in &sample.readings {
+            if !here.insert(reading.id.as_str()) {
+                continue;
+            }
+            if !self.series.contains_key(&reading.id) {
+                self.new_names = true;
+            }
+            let series = self.series.entry(reading.id.clone()).or_default();
+            series.unit.clone_from(&reading.unit);
+            let value = if reading.value.is_finite() {
+                reading.value
+            } else {
+                f64::NAN
+            };
+            series.points.push_back((now, value));
+        }
+        self.series.retain(|id, series| {
+            let quiet = series.points.back().is_none_or(|(_, value)| value.is_nan());
+            if !here.contains(id.as_str()) && !quiet {
+                series.points.push_back((now, f64::NAN));
+            }
+            while series
+                .points
+                .front()
+                .is_some_and(|(at, _)| now.duration_since(*at) > HISTORY)
+            {
+                series.points.pop_front();
+            }
+            !series.points.is_empty()
+        });
+    }
+
+    /// Whether the numbers are still from now.
+    fn fresh(&self, now: Instant, prefs: &Preferences) -> bool {
+        let limit = Duration::from_millis(prefs.interval_ms * 3).max(Duration::from_secs(5));
+        self.last
+            .is_some_and(|last| now.duration_since(last) <= limit)
+    }
+
+    fn tiles(&self, prefs: &Preferences, sample: &Sample, overlay: bool) -> Vec<Tile> {
+        let picks = match prefs.picks(overlay) {
+            Some(picks) => Cow::Borrowed(picks),
+            None => Cow::Owned(automatic(&sample.readings, overlay)),
+        };
+        picks
+            .iter()
+            .filter(|pick| prefs.reads(&pick.source))
+            .map(|pick| {
+                let reading = sample.readings.iter().find(|r| r.id == pick.id);
+                Tile {
+                    id: pick.id.clone(),
+                    label: reading.map_or(&pick.label, |r| &r.label).clone(),
+                    unit: reading
+                        .map(|r| &r.unit)
+                        .or_else(|| self.series.get(&pick.id).map(|series| &series.unit))
+                        .cloned()
+                        .unwrap_or_default(),
+                    source: pick.source.clone(),
+                    value: reading.map(|r| r.value).filter(|value| value.is_finite()),
+                }
+            })
+            .collect()
+    }
+
+    /// Draws the window, or the overlay when `prefs` say so, over all of `ui`.
+    pub(crate) fn show(&mut self, ui: &mut Ui, prefs: &mut Preferences, sample: &Sample) {
+        if std::mem::take(&mut self.new_names) {
+            let names: Vec<&str> = sample.readings.iter().map(|r| r.label.as_str()).collect();
+            theme::draw_names(ui.ctx(), &names);
+        }
+        // A worker that hangs sends nothing that would repaint, and its last
+        // numbers must not pass for current ones.
+        ui.ctx()
+            .request_repaint_after(Duration::from_millis(prefs.interval_ms.min(1000)));
+        let now = Instant::now();
+        if prefs.overlay {
+            self.compact(ui, prefs, sample, now);
+        } else {
+            self.full(ui, prefs, sample, now);
+        }
+    }
+}
+
+fn pick(reading: &Reading) -> Pick {
+    Pick {
+        id: reading.id.clone(),
+        label: reading.label.clone(),
+        source: reading.source.to_string(),
+    }
+}
+
+/// What most people look for first, by what the sensor's name and unit say.
+fn first_looked_for(reading: &Reading) -> Option<usize> {
+    let label = reading.label.to_lowercase();
+    let (cpu, gpu) = (label.contains("cpu"), label.contains("gpu"));
+    let memory = label.contains("memory") || label.contains("ram");
+    match reading.unit.trim() {
+        "FPS" | "fps" => Some(0),
+        "%" if cpu && !memory => Some(1),
+        "%" if gpu && !memory => Some(2),
+        "°C" | "°F" if cpu => Some(3),
+        "°C" | "°F" if gpu => Some(4),
+        "%" if memory && !gpu => Some(5),
+        _ => None,
+    }
+}
+
+/// The readings until someone chooses: one of each kind people look for, then
+/// Windows' and RTSS's own, then HWiNFO's, which can be hundreds.
+fn automatic(readings: &[Reading], overlay: bool) -> Vec<Pick> {
+    let mut kinds = HashSet::new();
+    let mut ranked: Vec<_> = readings
+        .iter()
+        .enumerate()
+        .map(|(at, reading)| {
+            let kind = first_looked_for(reading).filter(|kind| kinds.insert(*kind));
+            let rank = kind.unwrap_or(if reading.source == "HWiNFO" { 11 } else { 10 });
+            (rank, at, reading)
+        })
+        .collect();
+    ranked.sort_by_key(|(rank, at, _)| (*rank, *at));
+    let mut seen = HashSet::new();
+    ranked
+        .into_iter()
+        .filter(|(_, _, reading)| seen.insert(reading.id.as_str()))
+        .take(if overlay { 6 } else { 12 })
+        .map(|(_, _, reading)| pick(reading))
+        .collect()
+}
