@@ -190,6 +190,11 @@ def measure(text, host_text=None, scheduling_gate='enforce', frozen_at=None):
     notes = []
     if last['decoded'] < 100:
         errors.append(f"only {last['decoded']:.0f} audio packets decoded; need 100")
+    # The iPad reports once a second, including when no packet arrives.
+    # If the stream stops entirely there is no later sequence to expose
+    # the loss. Even deliberate silence keeps the decoder advancing.
+    if len(samples) >= 3 and samples[-3]['decoded'] == samples[-2]['decoded'] == last['decoded']:
+        errors.append('the iPad stopped decoding audio for at least the last two seconds')
     lost = max(sample['lost'] for sample in samples)
     if any(b['lost'] < a['lost'] for a, b in zip(samples, samples[1:])):
         errors.append('audio loss counter reset during the measurement')
