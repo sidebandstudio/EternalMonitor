@@ -68,8 +68,9 @@ struct ConnectFacts {
         if waitsForCable { return .cable }
         if obstacle != nil { return .trouble }
         if lost { return .checking }
-        // A computer that shows up has the app by now.
-        if getsApp && !(welcomed && hasPCs) { return .getApp }
+        // A nearby computer may belong to someone else. Never take the
+        // download instructions away while a new user is reading them.
+        if getsApp && (settingUp || !welcomed || !hasPCs) { return .getApp }
         if !welcomed { return .welcome }
         if searchBlocked { return .blocked }
         if hasPCs { return .pcs }

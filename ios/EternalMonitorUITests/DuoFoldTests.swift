@@ -130,6 +130,25 @@ final class DuoFoldTests: UITestCase {
     }
 
     /// Folding in the middle of any connect screen keeps that screen.
+    func testTheWelcomePreviewAndLanguageStayAcrossFolds() {
+        fold(to: 0)
+        let app = launchPreview("welcome")
+        let deck = app.buttons["welcome.preview.deck"]
+        XCTAssertTrue(deck.waitForExistence(timeout: 15))
+        deck.tap()
+        for (degrees, screen) in [(0.0, Screen.outer), (180, .inner), (0, .outer)] {
+            fold(to: degrees, app: app, expecting: screen)
+            XCTAssertTrue(deck.isSelected)
+            for id in ["welcome.language", "welcome.getApp", "welcome.find"] {
+                XCTAssertTrue(app.buttons[id].isHittable, "\(id) at \(degrees)")
+            }
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "welcome-\(screen.rawValue)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+    }
+
     func testEveryConnectScreenStaysAcrossFolds() {
         for (mode, stays) in [("welcome", "welcome.find"), ("two", "connect.notHere"), ("none", "connect.type"), ("cable", "connect.cableBack"),
                               ("returning", "connect.cancel"), ("connecting-found", "connect.cancel"), ("checking", "connect.stop"),

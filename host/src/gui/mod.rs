@@ -2208,7 +2208,7 @@ impl AnalyzerApp {
                                 self.draw_brand(ui)
                             }
                             Page::Home => {
-                                // The first pages have the logo themselves.
+                                // Mac setup pages can carry their own logo.
                                 let has_logo = |welcome: &welcome::Welcome| welcome.has_logo();
                                 if !self.welcome.as_ref().is_some_and(has_logo) {
                                     self.draw_brand(ui);
@@ -2233,6 +2233,11 @@ impl AnalyzerApp {
                                             open = Some(Page::Settings);
                                         }
                                         self.help_menu(ui, snap);
+                                        if self.welcome.as_ref().is_some_and(|w| !w.is_done()) {
+                                            widgets::named_by(ui, tr("Language"), |ui| {
+                                                self.language_picker(ui, 176.0);
+                                            });
+                                        }
                                         #[cfg(windows)]
                                         if self.welcome.is_none()
                                             && widgets::tool_button(

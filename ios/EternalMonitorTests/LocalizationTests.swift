@@ -3,6 +3,16 @@ import XCTest
 @testable import EternalMonitor
 
 final class LocalizationTests: XCTestCase {
+    func testTheWelcomeArtIsBundledForBothKindsOfDevice() {
+        for pencil in [true, false] {
+            let features = WelcomeFeature.choices(pencil: pencil)
+            XCTAssertEqual(features, [.screen, .deck, pencil ? .draw : .camera])
+            for feature in features {
+                XCTAssertNotNil(UIImage(named: feature.artwork), feature.artwork)
+            }
+        }
+    }
+
     override func tearDown() {
         LanguageStore.shared.choice = nil
         super.tearDown()

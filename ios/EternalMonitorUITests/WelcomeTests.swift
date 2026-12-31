@@ -36,8 +36,8 @@ final class WelcomeTests: UITestCase {
         XCTAssertTrue(find.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(app.buttons["welcome.getApp"].isHittable)
         XCTAssertTrue(find.isHittable)
-        XCTAssertEqual(app.staticTexts["connect.title"].label, "One app here, one on your computer")
-        XCTAssertEqual(app.buttons.count, 2, "nothing else to decide")
+        XCTAssertTrue(app.staticTexts["Install EternalMonitor on your Windows PC or Mac too. It's free."].exists)
+        XCTAssertTrue(app.buttons["welcome.language"].isHittable)
         XCTAssertFalse(app.descendants(matching: .any)["connect.progress"].exists, "searching before the button")
         capture("welcome", app)
         find.tap()
@@ -51,6 +51,42 @@ final class WelcomeTests: UITestCase {
         launchCleanly(app)
         XCTAssertTrue(find.waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["welcome.getApp"].exists)
+    }
+
+    /// No tour is required. Language and previews are available before the
+    /// first permission prompt and survive a mistaken search.
+    func testChooseLanguageAndExploreBeforeFinding() {
+        let app = XCUIApplication()
+        app.launchEnvironment["EM_UI_PREVIEW"] = "none"
+        launchFresh(app)
+        let language = app.buttons["welcome.language"]
+        XCTAssertTrue(language.waitForExistence(timeout: 12), app.debugDescription)
+        let find = app.buttons["welcome.find"]
+        let first = find.frame
+        let deck = app.buttons["welcome.preview.deck"]
+        deck.tap()
+        XCTAssertTrue(deck.isSelected)
+        XCTAssertEqual(first.minY, find.frame.minY, accuracy: 1)
+        capture("deck-preview", app)
+        let third = app.buttons["welcome.preview.draw"].exists ? "draw" : "camera"
+        app.buttons["welcome.preview." + third].tap()
+        capture(third + "-preview", app)
+        XCTAssertFalse(app.descendants(matching: .any)["connect.progress"].exists)
+        language.tap()
+        capture("languages", app)
+        XCTAssertTrue(app.chooseMenuItem("Español"))
+        XCTAssertTrue(app.buttons["welcome.language"].waitForExistence(timeout: 5))
+        XCTAssertNotEqual(find.label, "Find my computer")
+        capture("spanish", app)
+        language.tap()
+        XCTAssertTrue(app.chooseMenuItem("English"))
+        find.tap()
+        XCTAssertTrue(app.buttons["connect.back"].waitForExistence(timeout: 5))
+        app.buttons["connect.back"].tap()
+        XCTAssertTrue(app.buttons["welcome.getApp"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["welcome.preview." + third].isSelected)
+        app.buttons["welcome.getApp"].tap()
+        XCTAssertTrue(app.buttons["getApp.share"].waitForExistence(timeout: 5))
     }
 
     /// Somebody without the computer's app gets its address there, can go
@@ -116,7 +152,7 @@ final class WelcomeTests: UITestCase {
     /// Whoever chose the search too early, or said no to Local Network, gets
     /// back to where the computer's app is, and from there to the search.
     func testTheSearchLeadsBackToTheStart() {
-        for mode in ["looking", "none", "searchBlocked"] {
+        for mode in ["looking", "none", "searchBlocked", "found"] {
             let app = XCUIApplication()
             app.launchEnvironment["EM_UI_PREVIEW"] = mode
             launchFresh(app)
@@ -125,6 +161,10 @@ final class WelcomeTests: UITestCase {
                 XCTAssertTrue(find.waitForExistence(timeout: 15), mode)
                 find.tap()
                 XCTAssertTrue(back.waitForExistence(timeout: 10), mode)
+                if mode == "looking" {
+                    XCTAssertTrue(app.buttons["connect.getApp"].isHittable, mode)
+                    capture(mode, app)
+                }
                 back.tap()
             }
             XCTAssertTrue(app.buttons["welcome.getApp"].waitForExistence(timeout: 5), mode)
@@ -140,6 +180,7 @@ final class WelcomeTests: UITestCase {
         XCTAssertTrue(find.waitForExistence(timeout: 15))
         find.tap()
         XCTAssertTrue(app.buttons["connect.pc"].waitForExistence(timeout: 5))
+        capture("ready", app)
     }
 
     /// Someone updating who used a computer goes straight to the computers.

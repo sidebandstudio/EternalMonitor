@@ -34,6 +34,7 @@ struct ConnectView: View {
     @State private var listingRetry: UUID?
     /// The user has no app on the computer yet.
     @State private var getsApp = false
+    @State private var previewFeature = WelcomeFeature.screen
     /// The PCs shown when "It isn't here" was tapped. A new one brings
     /// the list back.
     @State private var notMine: Set<String>?
@@ -262,13 +263,15 @@ struct ConnectView: View {
 
     @ViewBuilder private func content(_ screen: ConnectScreen) -> some View {
         switch screen {
-        case .welcome: WelcomeScreen(find: { didSeeOnboarding = true }, getApp: { getsApp = true })
+        case .welcome: WelcomeScreen(feature: $previewFeature, find: { didSeeOnboarding = true }, getApp: { getsApp = true })
         case .getApp:
             GetAppScreen(find: {
                 getsApp = false
                 didSeeOnboarding = true
             })
-        case .looking: LookingScreen(cable: connectionManager.cableIsIn ? useCable : nil)
+        case .looking:
+            LookingScreen(getApp: isSettingUp ? { getsApp = true } : nil,
+                          cable: connectionManager.cableIsIn ? useCable : nil)
         case .pcs: pcsScreen
         case .notFound:
             NotFoundScreen(notices: { cards }, getApp: { getsApp = true }, troubleshoot: { troubleshoots = true },
@@ -483,14 +486,18 @@ struct ConnectView: View {
     private func corners(_ screen: ConnectScreen) -> some View {
         HStack {
             let toTheList = screen == .none && notMine != nil && !pcs.isEmpty
-            let toTheStart = [.looking, .notFound, .none, .blocked].contains(screen) && isSettingUp
+            let toTheStart = [.looking, .pcs, .notFound, .none, .blocked].contains(screen) && isSettingUp
             if screen == .trouble || screen == .getApp || toTheList || toTheStart {
                 CornerButton(symbol: "chevron.backward", label: L("Back"), id: "connect.back") {
                     switch screen {
                     case .trouble: goHome()
                     case .getApp: getsApp = false
                     case .none where !toTheList && troubleshoots: troubleshoots = false
-                    case _ where !toTheList: didSeeOnboarding = false
+                    case _ where !toTheList:
+                        troubleshoots = false
+                        notMine = nil
+                        scanner.stopScan()
+                        didSeeOnboarding = false
                     default: notMine = nil
                     }
                 }
@@ -507,6 +514,7 @@ struct ConnectView: View {
                     .accessibilityIdentifier("connect.dev")
             }
             Spacer()
+            if screen == .getApp { WelcomeLanguageMenu() }
             if [.looking, .pcs, .notFound, .none, .blocked, .trouble].contains(screen) {
                 CornerButton(symbol: "gearshape", label: L("Settings"), id: "settings.button") {
                     connectionManager.stopCardSearch()

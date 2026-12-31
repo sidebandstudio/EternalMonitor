@@ -1039,6 +1039,19 @@ fn the_first_start_fits_in_every_language(shared: &SharedControl, results: &mut 
                 results.extend_harness(h);
             }
         };
+        assert_combo(&h, code, "Language", lang.native_name());
+        for feature in ["Deck", "Draw", "Screen"] {
+            click_any(&mut h, feature);
+            nothing_is_covered(&h, SMALLEST.x, &format!("{code}, {feature}"));
+        }
+        if code == "en" {
+            click(&mut h, Role::ComboBox, "Language");
+            click(&mut h, Role::Button, "Español");
+            assert_combo(&h, "es", "Language", "Español");
+            assert_eq!(SettingsFile::load().language.as_deref(), Some("es"));
+            click(&mut h, Role::ComboBox, "Language");
+            click(&mut h, Role::Button, "English");
+        }
         click_any(&mut h, "Get the app: Beta");
         fits(
             &mut h,

@@ -90,6 +90,7 @@ final class ConnectFactsTests: XCTestCase {
             (.notFound, { $0.settingUp = true; $0.foundNone = true }),
             (.none, { $0.settingUp = true; $0.foundNone = true; $0.troubleshoots = true }),
             (.getApp, { $0.settingUp = true; $0.foundNone = true; $0.getsApp = true }),
+            (.getApp, { $0.settingUp = true; $0.getsApp = true; $0.hasPCs = true }),
             (.pcs, { $0.settingUp = true; $0.hasPCs = true }),
             (.blocked, { $0.settingUp = true; $0.searchBlocked = true }),
             (.connecting, { $0.settingUp = true; $0.welcomed = false; $0.state = .connecting }),

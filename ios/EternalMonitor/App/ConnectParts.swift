@@ -335,18 +335,20 @@ struct PCPicture: View {
         }
     }
 
+    /// The mark on the searching monitor matches the center of the
+    /// computer's QR code. PulseRings respects Reduce Motion.
     private struct EmptyScreen: View {
+        @Environment(\.scenePhase) private var scenePhase
+
         var body: some View {
-            Canvas { context, size in
-                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(hex: 0x17171A)))
-                let step: CGFloat = 25.5
-                var x = -size.height
-                while x < size.width {
-                    var stripe = Path()
-                    stripe.move(to: CGPoint(x: x, y: size.height))
-                    stripe.addLine(to: CGPoint(x: x + size.height, y: 0))
-                    context.stroke(stripe, with: .color(Color(hex: 0x1D1D21)), lineWidth: 9)
-                    x += step
+            GeometryReader { proxy in
+                let size = min(proxy.size.width, proxy.size.height)
+                ZStack {
+                    Theme.surface
+                    if scenePhase == .active {
+                        PulseRings(size: size * 0.96)
+                    }
+                    LogoMark(size: size * 0.34)
                 }
             }
         }

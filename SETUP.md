@@ -7,6 +7,11 @@ monitor. Touch, Apple Pencil and a keyboard on the iPad control the PC.
 Setup takes about 10 minutes. You install one app on the PC and one on the
 iPad. Then you connect them over Wi-Fi or with a USB cable.
 
+Already have EternalMonitor on your iPad or iPhone? Choose your language
+at the top and tap **Get it on my computer** to share the download link.
+If you started a search, tap the back arrow to return to setup. Once
+EternalMonitor is open on both devices, tap **Find my computer**.
+
 ## What you need
 
 - A 64-bit PC with Windows 10 version 1809 or later, or Windows 11. Mirroring
@@ -97,8 +102,7 @@ on your iPad. Tap **Accept**, then **Install**.
 2. Open EternalMonitor on the iPad and tap **Find my computer**. When iPadOS asks
    whether EternalMonitor can **find and connect to devices on your local
    network**, tap **Allow**. Without this, the iPad cannot see your PC.
-   The app uses your iPad's language; to change it, open **Language** in the
-   app's settings.
+   You can change the language on the welcome screen or later in **Settings**.
 3. Tap your PC. The iPad finds it by itself. If the iPad finds nothing, tap
    **It's already open there** for what to check. If your PC isn't there, tap
    **It isn't here** for the other ways to connect:

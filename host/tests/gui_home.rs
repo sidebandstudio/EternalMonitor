@@ -4074,6 +4074,17 @@ fn the_first_start_ends_with_the_first_picture(pc: &Pc, results: &mut SnapshotRe
         "the two codes never stand together"
     );
     snapshot(&mut home, "home-first-app");
+    for (tab, title) in [
+        ("Deck", "Your shortcuts, one tap away"),
+        ("Draw", "Draw on the iPad and watch this screen."),
+        ("Screen", "Turn your iPhone or iPad into a second screen"),
+    ] {
+        home.get_by_label(tab).click();
+        home.run_steps(6);
+        assert!(shows(&home, title), "{tab}");
+        assert!(shows_image(&home, "Code for the app"));
+        assert_eq!(pc.saved().welcome, Welcome::GetApp);
+    }
     press(&mut home, "I have it already");
     assert!(shows_image(&home, "QR code"));
     assert!(!shows_image(&home, "Code for the app"));

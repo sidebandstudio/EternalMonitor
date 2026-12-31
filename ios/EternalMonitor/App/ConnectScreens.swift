@@ -3,43 +3,6 @@ import SwiftUI
 // The screens before the PC's picture, one struct each. They show what they
 // are given; `ConnectView` chooses which one is up.
 
-/// First launch: the computer needs EternalMonitor too. Where to get it, or
-/// on to the search. iPadOS asks for Local Network once the search starts, so
-/// the reason stands above its button.
-struct WelcomeScreen: View {
-    let find: () -> Void
-    let getApp: () -> Void
-    @ObservedObject private var language = LanguageStore.shared
-    @Environment(\.dynamicTypeSize) private var textSize
-
-    var body: some View {
-        // Nothing sits in the corners here, so a low iPhone screen fits it all.
-        ConnectPage(glows: true, margin: DeviceNoun.isPhone ? 24 : 54) {
-            // Very large text needs an iPhone's whole screen.
-            if !DeviceNoun.isPhone || !textSize.isAccessibilitySize { WelcomeDrawing() }
-            ConnectTitle(text: L("One app here, one on your computer")).padding(.top, 22)
-            ConnectText(text: L("EternalMonitor has to be on both. It's free for Windows and Mac."))
-            Button {
-                Haptics.play(.choice)
-                getApp()
-            } label: { Text(L("Get it on my computer")).frame(minWidth: 232) }
-                .buttonStyle(ConnectButtonStyle(kind: .primary))
-                .keyboardShortcut(.defaultAction)
-                .accessibilityIdentifier("welcome.getApp")
-                .padding(.top, 22)
-            ConnectHint(text: L("Already open there? We'll find it on your Wi-Fi. If iPadOS asks, tap Allow."))
-                .padding(.top, 20)
-            Button {
-                Haptics.play(.choice)
-                find()
-            } label: { Text(L("Find my computer")).frame(minWidth: 232) }
-                .buttonStyle(ConnectButtonStyle(kind: .secondary))
-                .accessibilityIdentifier("welcome.find")
-                .padding(.top, 12)
-        }
-    }
-}
-
 /// What to know before the button under it.
 private struct ConnectHint: View {
     let text: String
@@ -99,8 +62,9 @@ struct GetAppScreen: View {
                 ForEach(0..<3, id: \.self) { _ in Circle().fill(Theme.borderStrong).frame(width: 10, height: 10) }
                 Spacer()
             }
+            .overlay { LogoMark(size: 23) }
             .padding(.horizontal, 16)
-            .frame(height: 34)
+            .frame(height: 38)
             .accessibilityHidden(true)
             HStack(spacing: 0) {
                 Text(verbatim: Self.site)
@@ -148,39 +112,9 @@ struct GetAppScreen: View {
     }
 }
 
-/// A PC and an iPad, with the app on each.
-private struct WelcomeDrawing: View {
-    @Environment(\.lowScreen) private var low
-
-    var body: some View {
-        // There, the button below it comes first.
-        if !low { drawing }
-    }
-
-    private var drawing: some View {
-        Canvas { context, _ in
-            let grey = GraphicsContext.Shading.color(Color(hex: 0x5C5D67))
-            let line = StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round)
-            context.stroke(Path(roundedRect: CGRect(x: 22, y: 14, width: 184, height: 112), cornerRadius: 9), with: grey, style: line)
-            var stand = Path()
-            stand.move(to: CGPoint(x: 114, y: 126))
-            stand.addLine(to: CGPoint(x: 114, y: 150))
-            stand.move(to: CGPoint(x: 82, y: 151))
-            stand.addLine(to: CGPoint(x: 146, y: 151))
-            context.stroke(stand, with: grey, style: line)
-            context.stroke(Path(roundedRect: CGRect(x: 222, y: 56, width: 98, height: 74), cornerRadius: 10),
-                           with: .color(Theme.accent), style: line)
-        }
-        .overlay { LogoMark(size: 56).position(x: 114, y: 70) }
-        .overlay { LogoMark(size: 40).position(x: 271, y: 93) }
-        .frame(width: 340, height: 170)
-        .environment(\.layoutDirection, .leftToRight)
-        .accessibilityHidden(true)
-    }
-}
-
 /// Bonjour is looking: the place where the PC will show up.
 struct LookingScreen: View {
+    var getApp: (() -> Void)?
     /// A cable is in and waits for the user.
     var cable: (() -> Void)?
 
@@ -194,6 +128,12 @@ struct LookingScreen: View {
             .frame(maxWidth: 540)
             .padding(.top, 30)
             if let cable { UseCableButton(kind: .primary, action: cable).padding(.top, 20) }
+            if let getApp {
+                Button(action: getApp) { Text(L("Get it on my computer")) }
+                    .buttonStyle(ConnectButtonStyle(kind: .secondary))
+                    .accessibilityIdentifier("connect.getApp")
+                    .padding(.top, 12)
+            }
         }
     }
 }
