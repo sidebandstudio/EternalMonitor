@@ -301,9 +301,10 @@ enum Motion {
     static let fade = Animation.easeInOut(duration: 0.22)
     /// One connect screen giving way to the next.
     static let screen = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.24)
-    /// The launch screen's mark going to its place, and the page around it.
-    static let arrive = Animation.timingCurve(0.6, 0, 0.15, 1, duration: 0.6)
-    static let arriveAround = Animation.easeOut(duration: 0.35).delay(0.12)
+    /// Keep the two marks aligned while iOS fades out its launch snapshot.
+    /// Only the animation waits. Setup is already live underneath it.
+    static let arrive = Animation.timingCurve(0.42, 0, 0.2, 1, duration: 0.42).delay(0.20)
+    static let arriveAround = Animation.easeOut(duration: 0.33).delay(0.24)
     /// The panel leaving, faster than it came.
     static let leave = Animation.easeIn(duration: 0.18)
 }
