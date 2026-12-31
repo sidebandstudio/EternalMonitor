@@ -1,17 +1,19 @@
 import XCTest
+import notify
 
 /// The buttons of a made-up PC, on a screen of their own and in the panel
 /// (`EM_UI_PREVIEW=deck|deck-panel`).
 final class DeckScreenTests: UITestCase {
     private func launch(_ preview: String, _ trouble: String? = nil, dimsAfter seconds: Int? = nil,
                         named name: String? = nil, drawing: Bool = false, largeKeys: Bool = false, films: Bool = false,
-                        _ arguments: [String] = []) -> XCUIApplication {
+                        returnSignal: String? = nil, _ arguments: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO", "-controlsFound", "YES",
                                "-deck.largeKeys", largeKeys ? "YES" : "NO"] + arguments
         app.launchEnvironment = ["EM_UI_PREVIEW": preview, "EM_UI_PANEL": "deck"]
         app.launchEnvironment["EM_UI_DECK"] = trouble
+        app.launchEnvironment["EM_UI_DECK_RETURN"] = returnSignal
         app.launchEnvironment["EM_UI_CAMERA"] = films ? "1" : nil
         app.launchEnvironment["EM_UI_DIM"] = seconds.map(String.init)
         app.launchEnvironment["EM_UI_GIVEN_NAME"] = name
@@ -198,7 +200,8 @@ final class DeckScreenTests: UITestCase {
     /// Whoever types while the computer goes away keeps what they typed, and
     /// adds it once it is back.
     func testWhatIsTypedStaysWhileTheComputerIsAway() {
-        let app = launch("deck", "leaves-and-returns")
+        let signal = "com.eternal.monitor.tests.deck.\(UUID().uuidString)"
+        let app = launch("deck", "leaves-and-returns", returnSignal: signal)
         XCTAssertTrue(app.buttons["deck.5"].waitForExistence(timeout: 15))
         app.buttons["deck.change"].tap()
         app.buttons["deck.add"].firstMatch.tap()
@@ -216,10 +219,13 @@ final class DeckScreenTests: UITestCase {
         XCTAssertEqual(away.label, "No connection. Trying again by itself.")
         XCTAssertFalse(add.isEnabled)
         address.typeText("\n")
-        capture("deck-draft-while-away")
         XCTAssertTrue(address.exists, "Return keeps it too")
         XCTAssertEqual(address.value as? String, "example.org")
-        XCTAssertTrue(waitUntil(40) { add.isEnabled })
+        XCTAssertTrue(away.isHittable)
+        XCTAssertFalse(add.isEnabled)
+        capture("deck-draft-while-away")
+        XCTAssertEqual(notify_post(signal), UInt32(NOTIFY_STATUS_OK))
+        XCTAssertTrue(waitUntil { add.isEnabled })
         XCTAssertFalse(away.exists)
         XCTAssertEqual(address.value as? String, "example.org")
         add.tap()

@@ -136,6 +136,9 @@ pub const HOSTCAP_DECK: u16 = 1 << 14;
 /// The host takes [`Fingers`] and hands them to Windows as a touchscreen's.
 /// Without it, fingers work as the mouse, with [`InputEvent`]s.
 pub const MORE_TOUCH: u32 = 1 << 0;
+/// Orders each key and button across retries, ends a lost pen contact
+/// before a middle drag, and accepts that drag in a tablet session.
+pub const MORE_PENCIL_HOLD: u32 = 1 << 1;
 /// The smallest media datagram an iPad may ask for: the IPv4 minimum
 /// reassembly size, also the smallest packet size the PC's own setting takes.
 pub const MIN_MEDIA_DGRAM: u16 = 576;

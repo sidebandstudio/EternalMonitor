@@ -2,7 +2,7 @@
 //! [`MacEvent`] (`docs/decisions.md` says what CGEvent needs), and posts it.
 //!
 //! Building an event needs no permission and changes nothing, so the tests
-//! build every kind and read it back. Only [`CgPoster::post`] posts, and
+//! build every kind and read it back. Only [`CgPoster`] posts, and
 //! only while Accessibility is granted and the Mac is not locked; tests never
 //! create a `CgPoster`.
 
@@ -333,6 +333,11 @@ pub fn ask_for_accessibility() {
     unsafe { AXIsProcessTrustedWithOptions(prompt.as_concrete_TypeRef().cast()) };
 }
 
+/// The relay and the buttons have their own threads and private event
+/// sources. A shortcut may borrow a modifier the relay posted. Keep its
+/// key edges together and never take the state of a physical keyboard.
+static DEVICE_FLAGS: parking_lot::Mutex<u64> = parking_lot::Mutex::new(0);
+
 /// Posts at the HID tap from a private event source, so the host's events
 /// never inherit the state of a real keyboard attached to the Mac.
 pub struct CgPoster {
@@ -347,6 +352,45 @@ impl CgPoster {
             source: CGEventSource::new(CGEventSourceStateID::Private),
         }
     }
+
+    /// Build all the edges before posting the first. If CoreGraphics cannot
+    /// make a release, nothing has gone down.
+    pub(crate) fn post_shortcut(&self, keys: impl FnOnce(u64) -> Option<Vec<MacEvent>>) -> bool {
+        let held = DEVICE_FLAGS.lock();
+        let Some(events) = keys(*held) else {
+            return false;
+        };
+        self.post_batch(&events)
+    }
+
+    fn post_batch(&self, events: &[MacEvent]) -> bool {
+        let Some(source) = self.source.as_deref() else {
+            return false;
+        };
+        prepare_and_post(
+            events,
+            |event| build(event, source),
+            |event| CGEvent::post(CGEventTapLocation::HIDEventTap, Some(event)),
+        )
+    }
+}
+
+fn prepare_and_post(
+    events: &[MacEvent],
+    mut make: impl FnMut(&MacEvent) -> Option<Vec<CFRetained<CGEvent>>>,
+    mut post: impl FnMut(&CGEvent),
+) -> bool {
+    let mut batch = Vec::with_capacity(events.len());
+    for event in events {
+        let Some(built) = make(event) else {
+            return false;
+        };
+        batch.extend(built);
+    }
+    for event in batch {
+        post(&event);
+    }
+    true
 }
 
 impl MacInjector for CgPoster {
@@ -358,6 +402,10 @@ impl MacInjector for CgPoster {
         self.layout.get()
     }
 
+    fn post_click(&mut self, events: &[MacEvent]) -> bool {
+        self.post_batch(events)
+    }
+
     fn post(&mut self, event: &MacEvent) {
         match self
             .source
@@ -365,11 +413,21 @@ impl MacInjector for CgPoster {
             .and_then(|source| build(event, source))
         {
             Some(events) => {
+                let keyboard = matches!(
+                    event,
+                    MacEvent::Key { .. } | MacEvent::FlagsChanged { .. } | MacEvent::Text { .. }
+                )
+                .then(|| DEVICE_FLAGS.lock());
                 for built in events {
                     CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&built));
                 }
+                if let (Some(mut held), MacEvent::FlagsChanged { flags, .. }) = (keyboard, event) {
+                    *held = *flags;
+                }
             }
-            None => tracing::warn!(?event, "CoreGraphics could not build an input event"),
+            None => {
+                tracing::warn!(?event, "CoreGraphics could not build an input event");
+            }
         }
     }
 }
@@ -431,6 +489,56 @@ mod tests {
         x: 4774.5,
         y: -12.25,
     };
+
+    #[test]
+    fn a_missing_right_button_release_prevents_the_whole_click() {
+        let source = source();
+        let events = [
+            MacEvent::MouseMoved { at: AT, flags: 0 },
+            MacEvent::MouseDown {
+                button: Button::Right,
+                at: AT,
+                clicks: 1,
+                flags: 0,
+            },
+            MacEvent::MouseUp {
+                button: Button::Right,
+                at: AT,
+                clicks: 1,
+                flags: 0,
+            },
+        ];
+        for missing in 0..=events.len() {
+            let mut index = 0;
+            let mut posted = Vec::new();
+            let ok = prepare_and_post(
+                &events,
+                |event| {
+                    let skip = index == missing;
+                    index += 1;
+                    if skip {
+                        None
+                    } else {
+                        build(event, &source)
+                    }
+                },
+                |event| posted.push(CGEvent::r#type(Some(event))),
+            );
+            if missing == events.len() {
+                assert!(ok);
+                assert_eq!(
+                    posted,
+                    [
+                        CGEventType::MouseMoved,
+                        CGEventType::RightMouseDown,
+                        CGEventType::RightMouseUp
+                    ]
+                );
+            } else {
+                assert!(!ok && posted.is_empty());
+            }
+        }
+    }
 
     #[test]
     fn mouse_events_keep_type_button_location_and_clicks() {

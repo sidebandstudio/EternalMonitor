@@ -44,10 +44,11 @@ extern "C" {
     ) -> i32;
 }
 
-/// `shiftKey` and `cmdKey` of Carbon's `Events.h`, as `UCKeyTranslate` takes
+/// `shiftKey`, `cmdKey` and `optionKey` of Carbon's `Events.h`, as `UCKeyTranslate` takes
 /// them: shifted right by 8.
 const SHIFT: u32 = 0x02;
 const COMMAND: u32 = 0x01;
+const OPTION: u32 = 0x08;
 /// `kUCKeyActionDown`.
 const KEY_DOWN: u16 = 0;
 /// `kUCKeyTranslateNoDeadKeysMask`: an accent key types its accent.
@@ -110,7 +111,13 @@ impl LayoutData {
 
     /// What `kvk` types on a keyboard of `keyboard_type`.
     pub fn types(&self, kvk: u16, held: Held, keyboard_type: u32) -> Option<char> {
-        let modifiers = if held.shift { SHIFT } else { 0 } | if held.command { COMMAND } else { 0 };
+        let modifiers = [
+            (held.shift, SHIFT),
+            (held.command, COMMAND),
+            (held.option, OPTION),
+        ];
+        let modifiers = modifiers.into_iter().filter(|(held, _)| *held);
+        let modifiers = modifiers.fold(0, |all, (_, bit)| all | bit);
         let (mut dead, mut length, mut units) = (0u32, 0usize, [0u16; 4]);
         // SAFETY: the table is a `uchr` that outlives the call, and the
         // buffer holds as many units as it is said to.

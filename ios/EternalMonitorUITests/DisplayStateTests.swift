@@ -17,9 +17,11 @@ final class DisplayStateTests: UITestCase {
         XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 10))
         let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let probe = app.descendants(matching: .any)["debug.probe"].firstMatch
-        func checkPresses(_ count: Int) {
-            let expected = NSPredicate(format: "value CONTAINS %@", "tabletPresses=\(count)")
-            XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: expected, object: probe)], timeout: 5), .completed)
+        func checkPresses(_ count: Int, file: StaticString = #filePath, line: UInt = #line) {
+            let expected = NSPredicate(format: "value CONTAINS %@", "tabletPresses=\(count) ")
+            let wait = XCTNSPredicateExpectation(predicate: expected, object: probe)
+            XCTAssertEqual(XCTWaiter().wait(for: [wait], timeout: 5), .completed,
+                           "Expected \(count) presses, got \(probe.value ?? "no probe")", file: file, line: line)
         }
         /// A run that stopped halfway leaves its choices saved.
         func set(_ tile: String, to value: String) {
