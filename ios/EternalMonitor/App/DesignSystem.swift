@@ -349,11 +349,13 @@ struct PulseRings: View {
             } else {
                 TimelineView(.animation(minimumInterval: 1 / 24)) { context in
                     let now = context.date.timeIntervalSinceReferenceDate
-                    ForEach(0..<3, id: \.self) { ring in
-                        let phase = (now / 2.4 + Double(ring) / 3).truncatingRemainder(dividingBy: 1)
-                        Circle()
-                            .stroke(color.opacity(0.55 * (1 - phase)), lineWidth: 1.5)
-                            .scaleEffect(0.3 + phase * 0.7)
+                    ZStack {
+                        ForEach(0..<3, id: \.self) { ring in
+                            let phase = (now / 2.4 + Double(ring) / 3).truncatingRemainder(dividingBy: 1)
+                            Circle()
+                                .stroke(color.opacity(0.55 * (1 - phase)), lineWidth: 1.5)
+                                .scaleEffect(0.3 + phase * 0.7)
+                        }
                     }
                 }
             }
