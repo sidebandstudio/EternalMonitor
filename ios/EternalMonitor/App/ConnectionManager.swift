@@ -6,6 +6,9 @@ import QuartzCore
 import Combine
 import os
 import UIKit
+#if DEBUG
+import notify
+#endif
 
 enum ConnectionTarget {
     case udp(host: String, port: UInt16)
@@ -1020,16 +1023,32 @@ final class ConnectionManager: ObservableObject {
         }
         guard trouble == "leaves" || trouble == "leaves-and-returns" else { return }
         // A second after somebody did something.
-        Task { @MainActor in
-            while deck.used == 0 { try? await Task.sleep(for: .milliseconds(50)) }
+        Task { @MainActor [weak self] in
+            while self?.deck.used == 0 && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
             try? await Task.sleep(for: .seconds(1))
+            guard let self, !Task.isCancelled else { return }
             deck.stop()
             (state, reconnectAttempt, problem) = (.disconnected, 1, .reconnecting(attempt: 1, of: 6))
             guard trouble == "leaves-and-returns" else { return }
-            try? await Task.sleep(for: .seconds(25))
-            (state, reconnectAttempt, problem) = (.connected, 0, nil)
-            deck.previewPages(notReady: nil, connected: true, mac: mac, answers: true)
+            if let signal = ProcessInfo.processInfo.environment["EM_UI_DECK_RETURN"] {
+                // Let the test finish editing and capture the warning first.
+                // XCTest can take longer to type than the whole preview.
+                var token: Int32 = 0
+                let status = notify_register_dispatch(signal, &token, .main) { [weak self] token in
+                    notify_cancel(token)
+                    MainActor.assumeIsolated { self?.returnPreviewDeck(mac: mac) }
+                }
+                assert(status == NOTIFY_STATUS_OK, "Can't receive the test's reconnect signal")
+            } else {
+                try? await Task.sleep(for: .seconds(25))
+                if !Task.isCancelled { returnPreviewDeck(mac: mac) }
+            }
         }
+    }
+
+    private func returnPreviewDeck(mac: Bool) {
+        (state, reconnectAttempt, problem) = (.connected, 0, nil)
+        deck.previewPages(notReady: nil, connected: true, mac: mac, answers: true)
     }
 
     private func previewSwitchingDeck(to only: Bool) {
