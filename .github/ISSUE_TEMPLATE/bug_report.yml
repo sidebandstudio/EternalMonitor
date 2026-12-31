@@ -11,8 +11,11 @@ body:
     id: what-happened
     attributes:
       label: What happened?
-      description: Tell us what went wrong and what you expected to see.
-      placeholder: The iPad connects, then the screen stays black.
+      description: |
+        What did you expect? Include the exact error if you saw one.
+
+        If **Second screen** won't start on Windows, try **Mirror** on the same connection. Does the picture update? Switch back to Second screen. If the PC shows **What happened**, include the message under it.
+      placeholder: Mirror works over USB. When I switch to Second screen, the iPad goes black.
     validations:
       required: true
   - type: input
@@ -27,8 +30,8 @@ body:
     id: version
     attributes:
       label: Which version?
-      description: Stable, Beta, Dev, or "I don't know". For Dev, include the revision from each app if you have it.
-      placeholder: Stable
+      description: Include the EternalMonitor version on each device if you know it. Stable, Beta, Dev or "I don't know" is fine too. For Dev, add each revision if available.
+      placeholder: PC 0.4.0, iPad 0.3.9
     validations:
       required: true
   - type: textarea
@@ -54,8 +57,10 @@ body:
     attributes:
       label: Anything else
       description: |
-        Add device models, OS versions, screenshots or logs. Remove pairing codes, QR codes and private details before posting.
+        Device models and OS versions help. If you know when it happened, include the time and time zone.
 
-        - Log in 0.3.9: **Performance** > **Copy logs** (PC) and **Settings** > **Support** > **Diagnostics** (iPad).
-        - Log in 0.4: **Settings** > **Advanced** > **Performance** > **Copy logs** (PC) and **Settings** > **Diagnostics** (iPad or iPhone).
+        **This issue is public.** Hide pairing codes, QR codes and private details in screenshots. Keep full logs and your Support ID private. If needed, review the logs and email them or your Support ID to `hello@sideband.studio` with the issue number.
+
+        - [Find diagnostics in 0.4 or later](https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md#getting-help).
+        - In 0.3.9, open **Performance → Copy logs** on the PC or **Settings → Support → Diagnostics** on the iPad.
       placeholder: Windows 11, NVIDIA graphics, iPad Pro.

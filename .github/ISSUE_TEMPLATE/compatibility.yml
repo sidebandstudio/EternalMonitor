@@ -1,6 +1,6 @@
 # The website, the guides and the translated READMEs link to this file name.
-name: It works on my devices
-description: Share how EternalMonitor runs on your hardware.
+name: Share your setup
+description: Tell us what worked on your devices and where you had trouble.
 title: "[Setup]: "
 labels: [compatibility]
 body:
@@ -24,7 +24,12 @@ body:
     id: result
     attributes:
       label: How it went
-      description: Wi-Fi or cable, Second screen or Mirror, and how smooth it felt. If you used EM Dev, include the revision and say whether you used a simulator.
+      description: |
+        Include Wi-Fi or cable, the mode you tried and how smooth it felt. Add the EternalMonitor version on each device if known. For EM Dev, include the revision and say whether you used a simulator.
+
+        If **Second screen** won't start on Windows, does **Mirror** work on the same connection? Include the exact message under **What happened** on the PC if you see it.
+
+        This issue is public. Leave out pairing codes, QR codes, Support IDs and full logs.
       placeholder: Smooth over USB as a second screen, Apple Pencil pressure works in Clip Studio Paint.
     validations:
       required: true
