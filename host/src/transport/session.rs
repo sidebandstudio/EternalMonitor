@@ -4826,6 +4826,7 @@ mod tests {
     /// they come late.
     #[test]
     fn fingers_count_only_where_the_pc_can_be_touched() {
+        use eternal_wire::v2::control::{MORE_LINUX, MORE_PENCIL_HOLD};
         struct Touched(u32);
         impl ConfigSource for Touched {
             fn stream_config(&self) -> StreamConfig {
@@ -4849,6 +4850,13 @@ mod tests {
         let peer = addr([10, 0, 0, 5], 50000);
         for (can, asks, relayed) in [
             (MORE_TOUCH, FEATURE_WANTS_INPUT, true),
+            (
+                MORE_LINUX | MORE_TOUCH | MORE_PENCIL_HOLD,
+                FEATURE_WANTS_INPUT,
+                true,
+            ),
+            (MORE_LINUX | MORE_PENCIL_HOLD, FEATURE_WANTS_INPUT, false),
+            (MORE_LINUX, FEATURE_WANTS_INPUT, false),
             (MORE_TOUCH, 0, false),
             (0, FEATURE_WANTS_INPUT, false),
         ] {
@@ -4876,13 +4884,18 @@ mod tests {
         }
         // Only an app that knows its own settings is told, so an older one
         // gets the answer it always got.
-        for (features, told) in [
-            (FEATURE_LIVE_HOST_CAPS, 0),
-            (FEATURE_LIVE_HOST_CAPS | FEATURE_DEVICE_SETTINGS, MORE_TOUCH),
+        let follows = FEATURE_LIVE_HOST_CAPS | FEATURE_DEVICE_SETTINGS;
+        let all = MORE_LINUX | MORE_TOUCH | MORE_PENCIL_HOLD;
+        for (features, offered, told) in [
+            (FEATURE_LIVE_HOST_CAPS, all, 0),
+            (follows, MORE_TOUCH, MORE_TOUCH),
+            (follows, MORE_LINUX, MORE_LINUX),
+            (follows, MORE_PENCIL_HOLD, MORE_PENCIL_HOLD),
+            (follows, all, all),
         ] {
             let mut session = Session::new(1234);
             let hello = media_size_hello(1, features);
-            let config = Touched(MORE_TOUCH);
+            let config = Touched(offered);
             let accepted = session.handle_control(peer, 0, hello, &config, now);
             assert_eq!(parse_ack(&accepted.replies[0].1).more, told);
             let tick = session.tick(&config, true, now + Duration::from_millis(100));

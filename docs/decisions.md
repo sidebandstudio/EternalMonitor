@@ -227,6 +227,14 @@ The host tells the iPad in `more`, a second set of capability bits at the end
 of HELLO_ACK, HEARTBEAT and the v3 accept, that it takes fingers. Older apps
 skip bytes they don't know. Without the bit, the iPad stays with the mouse.
 
+The first three bits are independent. Bit 0 indicates a touchscreen. Bit 1
+means the host orders key and mouse button holds across retries and can
+hand off a Pencil stroke to a middle-button drag. Bit 2 identifies Linux.
+For example, a Linux desktop with only pen permission sends bit 2 alone.
+A change in input permission can change the first two bits during a session
+while leaving the desktop identity in place. Rust and Swift use the same
+handshake and heartbeat examples in `proto/testdata/v2_vectors.txt`.
+
 ## Versioning & release
 
 - One version, single-sourced from `host/Cargo.toml` (`env!` into the

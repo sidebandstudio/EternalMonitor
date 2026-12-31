@@ -141,11 +141,14 @@ final class PrivateConnectionTests: XCTestCase {
     }
 
     /// The PC takes `msg1`, or the one that went out last, as session `id`.
-    private func take(_ key: ClientKey, id: UInt32, msg1: [UInt8]? = nil, rights: DeviceRights = [], name: String = "PC") throws
+    private func take(_ key: ClientKey, id: UInt32, msg1: [UInt8]? = nil, rights: DeviceRights = [],
+                      name: String = "PC", more: UInt32 = 0) throws
         -> (hello: HelloPayload, sealer: Sealer, opener: Opener) {
         let msg1 = try XCTUnwrap(msg1 ?? sent().last)
         let pc = try TestResponder(msg1: msg1, kDev: key.kDev, hostId: host)
-        let (msg2, session) = pc.writeMsg2(.accept(accept(id, rights: rights, name: name)))
+        var answer = accept(id, rights: rights, name: name)
+        answer.more = more
+        let (msg2, session) = pc.writeMsg2(.accept(answer))
         let (sealer, opener) = try XCTUnwrap(session).responder(sessionId: id)
         queue.sync { connection.receive(Data(msg2)) }
         let confirm = try opener.open(XCTUnwrap(sent().last))
@@ -162,6 +165,26 @@ final class PrivateConnectionTests: XCTestCase {
         let clear = [UInt8](App.encodeControl(sessionId: 1, msgSeq: 1, message: message))
         let record = try sealer.seal(innerType: clear[3], body: Array(clear[ControlHeader.size...]))
         queue.sync { connection.receive(Data(record)) }
+    }
+
+    func testTheLinuxFlagSurvivesPrivateAcceptanceAndLiveInputChanges() throws {
+        let key = clientKey(1, 2)
+        try hold(key)
+        open()
+        let features = Hello2.featureWantsInput | Hello2.featureDeviceSettings | Hello2.featureLiveHostCaps
+        queue.sync { connection.sendFromApp(hello(features: features)) }
+        let pc = try take(key, id: 41, rights: [.screen, .controls], more: HelloAck.moreLinux)
+        XCTAssertEqual(pc.hello.featureCaps, features)
+        try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), pc.sealer)
+        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
+        XCTAssertEqual(ack.more, 4)
+        for more in [HelloAck.moreLinux | HelloAck.moreTouch | HelloAck.morePencilHold,
+                     HelloAck.moreLinux | HelloAck.morePencilHold, HelloAck.moreLinux] {
+            let pulse = Heartbeat(hostTimeUs: 1, streamConfig: ack.streamConfig, framesSent: 1,
+                                  hostCaps: HelloAck.hostCapPen, more: more)
+            try give(ControlMessage.heartbeat(pulse), pc.sealer)
+            XCTAssertEqual(try heard(), [.heartbeat(pulse)])
+        }
     }
 
     func testTheAppHearsAnAcceptedHello() throws {
