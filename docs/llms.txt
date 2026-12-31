@@ -67,7 +67,7 @@
 - [EternalMonitor or Deskreen](https://eternalmonitor.dev/deskreen-alternative.html)
 - [EternalMonitor or OpenDisplay](https://eternalmonitor.dev/opendisplay-alternative.html)
 - [Sidecar for Windows](https://eternalmonitor.dev/sidecar-for-windows.html): Apple's Sidecar needs a Mac
-- [Compatibility](https://eternalmonitor.dev/compatibility.html): tested PCs and iPads, with measurements
+- [Compatibility](https://eternalmonitor.dev/compatibility.html) covers device requirements, measured results and community reports.
 
 ## More
 
