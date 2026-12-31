@@ -2111,6 +2111,19 @@ impl Session {
         }
     }
 
+    /// A capture restart keeps an existing viewer's place while the network
+    /// comes back. Wait for contact in this run before opening a new display
+    /// or asking the desktop for access. The longer deadline on its own says
+    /// nothing about whether the viewer stayed.
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn viewer_since(&self, started: Instant) -> Option<u32> {
+        let session = self.active.as_ref()?;
+        (self.presence() == Presence::Watching { heard: true }
+            && !session.awaiting_takeover
+            && session.heard.0 >= started)
+            .then_some(session.session_id)
+    }
+
     /// How much longer than usual something took that the device sent at
     /// `client_us` of its clock.
     pub(crate) fn lateness(&mut self, client_us: u64, now: Instant) -> Option<Duration> {
@@ -3737,6 +3750,7 @@ mod tests {
             now + USB_TAKEOVER_TIMEOUT / 2,
         );
         assert!(late.report.is_none());
+        assert_eq!(session.viewer_since(now), None);
         let expired = session.tick(&TestConfig, false, now + USB_TAKEOVER_TIMEOUT);
         assert!(expired.client_lost);
         assert!(!session.is_active());
@@ -4326,6 +4340,29 @@ mod tests {
         // A client that stays silent after the restart still expires.
         let expired = session.tick(&TestConfig, false, resumed + LIVENESS_TIMEOUT);
         assert!(expired.client_lost);
+    }
+
+    #[test]
+    fn a_restart_waits_for_the_viewer_before_opening_a_new_display() {
+        let mut session = Session::new(1234);
+        let now = Instant::now();
+        let peer = addr([10, 0, 0, 5], 50000);
+        assert_eq!(session.viewer_since(now), None);
+        session.handle_control_authed(peer, hello(1, 50000), &TestConfig, now);
+        let id = session.session_id().unwrap();
+        assert_eq!(session.viewer_since(now), Some(id));
+
+        let restarted = now + Duration::from_secs(5);
+        session.transport_resumed(restarted, false);
+        assert_eq!(session.presence(), Presence::Watching { heard: true });
+        assert_eq!(session.viewer_since(restarted), None);
+        session.handle_control_authed(
+            peer,
+            ControlMessage::ReceiverReport(ReceiverReport::default()),
+            &TestConfig,
+            restarted + Duration::from_millis(10),
+        );
+        assert_eq!(session.viewer_since(restarted), Some(id));
     }
 
     #[test]
@@ -6466,6 +6503,7 @@ mod tests {
         assert_eq!(pair_ack(&actions).status, HelloStatus::Ok);
         assert!(!actions.force_idr);
         assert!(session.only_deck());
+        assert_eq!(session.viewer_since(now), None);
         // It has buttons, not the mouse.
         assert_eq!(
             session.client_info().unwrap().feature_caps & FEATURE_WANTS_INPUT,
@@ -6477,6 +6515,7 @@ mod tests {
         hello.client_nonce += 1;
         assert!(pair_send(&mut session, &config, peer, hello, now).force_idr);
         assert!(!session.only_deck());
+        assert_eq!(session.viewer_since(now), session.session_id());
     }
 
     /// It isn't told that the PC is a graphics tablet: an app that hears so

@@ -1011,6 +1011,7 @@ pub(super) fn run(
     frame_number: &mut u64,
 ) -> Result<(), Error> {
     let shared = publisher.shared;
+    let started = Instant::now();
     let stopping = || super::stopping(shared, publisher.generation);
     let wait = || {
         super::hold_heartbeats(shared);
@@ -1032,7 +1033,8 @@ pub(super) fn run(
     while !stopping() {
         let previous = retained.take();
         super::hold_heartbeats(shared);
-        let Some(id) = host.viewer(shared) else {
+        let viewer = shared.session.lock().viewer_since(started);
+        let Some(id) = viewer else {
             host.notice.store(0, Ordering::Relaxed);
             *shared.vdd_status.lock() =
                 if *shared.capture_target.lock() == CaptureTarget::VirtualExtended {
@@ -1747,6 +1749,14 @@ mod tests {
         shared.client_preferred_fps.store(60, Ordering::SeqCst);
         let publisher = Publisher::live(&shared);
         let (slot, _frames) = super::super::frame_slot();
+        // A desktop mode change can finish after the previous app has left.
+        // The restart extends its deadline even if it never answers again.
+        let size = (2360, 1240);
+        super::super::tests::connect_ipad_at(&shared, 487, size, 120);
+        shared
+            .session
+            .lock()
+            .transport_resumed(Instant::now(), false);
         std::thread::scope(|scope| {
             struct Stop<'a>(&'a SharedControl);
             impl Drop for Stop<'_> {
@@ -1759,7 +1769,14 @@ mod tests {
                 let mut number = 0;
                 run(host, &slot, publisher, &mut number).unwrap();
             });
-            let size = (2360, 1240);
+            let until = Instant::now() + Duration::from_secs(3);
+            while *shared.vdd_status.lock() == VddStatus::Inactive {
+                assert!(Instant::now() < until, "capture did not start");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(*shared.vdd_status.lock(), VddStatus::WaitingForClient);
+            assert_eq!(host.notice.load(Ordering::Relaxed), 0);
+            shared.disconnect_ipad();
             std::thread::sleep(Duration::from_millis(350));
             assert_eq!(
                 desktop_layout().unwrap(),

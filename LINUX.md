@@ -181,6 +181,8 @@ choose a preset, including 2360 × 1640 and 2360 × 1240. You can set a default
 before connecting. The host remembers changes for each connected device.
 Use the home page to turn or move a live second screen. Text size uses
 display scaling where the session supports it, or a different resolution.
+When the host restarts a stream, it waits to hear from the viewer again
+before creating a monitor or asking you to share one.
 
 | Desktop | Mirror and second screen | Pointer and touch |
 | --- | --- | --- |
