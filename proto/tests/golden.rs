@@ -887,32 +887,28 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
     ));
     // 0.4: what the PC can do beyond its host caps, after what an answer and
     // a heartbeat had before.
-    for (name, more) in [("hello_ack_caps", 0), ("hello_ack_more", 0x0102_0304)] {
-        vectors.push((
-            name,
-            encode_control(
-                0,
-                6,
-                &ControlMessage::HelloAck(HelloAck {
-                    status: HelloStatus::Ok,
-                    accepted_version: 2,
-                    client_nonce: 0xDEAD_BEEF,
-                    session_id: 0x1234_5678,
-                    heartbeat_interval_ms: 1000,
-                    report_interval_ms: 500,
-                    liveness_timeout_ms: 3000,
-                    stream_config: stream_config(),
-                    host_name: "ALI-PC".into(),
-                    auth_token: std::array::from_fn(|i| 0x90 + i as u8),
-                    host_caps: HOSTCAP_NACK | HOSTCAP_DEVICE_SETTINGS,
-                    reason: String::new(),
-                    more,
-                }),
-            ),
-        ));
-    }
-    vectors.push((
-        "heartbeat_more",
+    let answer = |more| {
+        encode_control(
+            0,
+            6,
+            &ControlMessage::HelloAck(HelloAck {
+                status: HelloStatus::Ok,
+                accepted_version: 2,
+                client_nonce: 0xDEAD_BEEF,
+                session_id: 0x1234_5678,
+                heartbeat_interval_ms: 1000,
+                report_interval_ms: 500,
+                liveness_timeout_ms: 3000,
+                stream_config: stream_config(),
+                host_name: "ALI-PC".into(),
+                auth_token: std::array::from_fn(|i| 0x90 + i as u8),
+                host_caps: HOSTCAP_NACK | HOSTCAP_DEVICE_SETTINGS,
+                reason: String::new(),
+                more,
+            }),
+        )
+    };
+    let heartbeat = |more| {
         encode_control(
             0x1234_5678,
             62,
@@ -922,10 +918,29 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 notice: NOTICE_NONE,
                 frames_sent: Some(1234),
                 host_caps: Some(HOSTCAP_KEYBOARD | HOSTCAP_DEVICE_SETTINGS),
-                more: 0x0102_0304,
+                more,
             }),
+        )
+    };
+    vectors.push(("hello_ack_caps", answer(0)));
+    for (ack, live, more) in [
+        ("hello_ack_more", "heartbeat_more", 0x0102_0304),
+        ("hello_ack_touch", "heartbeat_touch", MORE_TOUCH),
+        (
+            "hello_ack_pencil_hold",
+            "heartbeat_pencil_hold",
+            MORE_PENCIL_HOLD,
         ),
-    ));
+        ("hello_ack_linux", "heartbeat_linux", MORE_LINUX),
+        (
+            "hello_ack_all_three",
+            "heartbeat_all_three",
+            MORE_TOUCH | MORE_PENCIL_HOLD | MORE_LINUX,
+        ),
+    ] {
+        vectors.push((ack, answer(more)));
+        vectors.push((live, heartbeat(more)));
+    }
     for (name, fingers) in [
         (
             "fingers",

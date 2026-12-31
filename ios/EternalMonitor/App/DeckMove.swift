@@ -689,6 +689,10 @@ struct DeckLifted: View {
                 let origin = room.frame(in: .global).origin, look = DeckTile.Look(cell: lifted.cell, isKeys: isKeys)
                 DeckTile(model: model, mover: mover, button: page.buttons[at], editor: editor, page: page, at: at, look: look,
                          focus: nil, frames: nil, isLifted: true)
+                    // The moving copy lives in a separate overlay. Only the
+                    // button in the grid should expose actions to VoiceOver.
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityHidden(true)
                     .dynamicTypeSize(...look.largestText)
                     .environment(\.layoutDirection, direction)
                     .frame(width: lifted.size.width, height: lifted.size.height)

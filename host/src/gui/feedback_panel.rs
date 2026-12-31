@@ -60,7 +60,18 @@ fn graphics() -> &'static [String] {
     NAMES.get_or_init(crate::gpu::adapter_names)
 }
 
-fn windows() -> Option<String> {
+fn operating_system(platform: Platform) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    if platform == Platform::Linux {
+        return Some(format!(
+            "Linux {} ({})",
+            crate::diagnostics::linux_kernel(),
+            crate::diagnostics::linux_desktop()
+        ));
+    }
+    if platform != Platform::Windows {
+        return None;
+    }
     static VERSION: OnceLock<Option<String>> = OnceLock::new();
     VERSION
         .get_or_init(crate::diagnostics::windows_version)
@@ -77,7 +88,7 @@ pub(super) fn details(
     feedback::Details {
         platform,
         app_version: crate::build_identity::version(),
-        windows: windows(),
+        os: operating_system(platform),
         graphics: graphics().to_vec(),
         mode: match mode {
             ScreenMode::Mirror => "Mirror",
@@ -272,10 +283,11 @@ impl AnalyzerApp {
                         }
                         widgets::wrapped(
                             ui,
-                            platform.says(
-                                tr("To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses."),
-                                tr("To include logs, click Copy with logs and paste into your email. Logs can include this Mac's name, your user name and home folder, device names and network addresses."),
-                            ),
+                            match platform {
+                                Platform::Linux => tr("To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, your user name and home folder, device names and network addresses."),
+                                Platform::Windows => tr("To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses."),
+                                Platform::Mac => tr("To include logs, click Copy with logs and paste into your email. Logs can include this Mac's name, your user name and home folder, device names and network addresses."),
+                            },
                             faint,
                         );
                         widgets::follow_focus(ui);

@@ -30,6 +30,36 @@ final class ControlPanelTests: UITestCase {
         add(shot)
     }
 
+    func testLinuxDrawingWithoutAPenPointsToDesktopAccess() {
+        let app = launch("mirror", ["EM_UI_PC_LINUX": "1", "EM_UI_PC_DRAWING": "1", "EM_UI_PC_NO_PEN": "1"])
+        let warning = app.descendants(matching: .any)["display.penUnavailable"].firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: 10))
+        XCTAssertTrue(warning.label.contains("To draw with Apple Pencil, turn on pen input in EternalMonitor on Linux."), warning.label)
+        let falseClaim = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Apple Pencil and keyboard control"))
+        XCTAssertFalse(falseClaim.firstMatch.exists)
+        capture("linux-pen-disabled", app: app)
+        app.openControls()
+        XCTAssertTrue(warning.waitForNonExistence(timeout: 5))
+        app.closeControls()
+        XCTAssertTrue(warning.waitForExistence(timeout: 10))
+    }
+
+    func testLinuxExplainsTheMicrophoneBeforeItStarts() {
+        let app = launch("mirror", ["EM_UI_MIC": "ready", "EM_UI_PC_LINUX": "1"])
+        app.openControls()
+        let setup = app.buttons["mic.setup"]
+        XCTAssertTrue(app.swipeUp(toReveal: setup))
+        setup.tap()
+        let linux = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "PipeWire")).firstMatch
+        XCTAssertTrue(linux.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Steam Streaming Microphone")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["mic.stop"].exists)
+        capture("microphone-consent-linux", app: app)
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(linux.waitForNonExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["mic.stop"].exists)
+    }
+
     func testMicrophoneRequiresAChoiceAndStopStaysAboveSettings() {
         let app = launch("mirror", ["EM_UI_MIC": "ready"])
         let setup = app.buttons["mic.setup"], stop = app.buttons["mic.stop"]
@@ -94,8 +124,8 @@ final class ControlPanelTests: UITestCase {
 
     /// Hidden in Settings, the bar says once how to get it back. Then a tap in
     /// its place is the PC's, and a finger held there opens the panel.
-    func testAHiddenBarSaysTheWayBackAndAlwaysOpens() {
-        let app = launch("second", ["EM_UI_HANDLE_GOES": "1"], ["-hidesHandle", "YES"])
+    func testAHiddenBarSaysTheWayBackAndAlwaysOpens() throws {
+        let app = launch("second", ["EM_UI_HANDLE_GOES": "1"], ["-hidesHandle", "YES", "-uiTestProbe", "YES"])
         let place = app.controlsHandle.frame
         let ok = app.buttons["display.handleGoes.ok"]
         XCTAssertTrue(ok.waitForExistence(timeout: 10))
@@ -115,6 +145,12 @@ final class ControlPanelTests: UITestCase {
         XCTAssertTrue(disconnect.waitForExistence(timeout: 5), "a finger held there opens the panel")
         app.closeControls()
         if UIDevice.current.userInterfaceIdiom == .pad {
+            // The iOS 18 simulator can drop modifiers on the first key.
+            // First check that a plain arrow reaches the PC with the panel closed.
+            let before = try XCTUnwrap(app.inputs)
+            app.typeKey(.downArrow, modifierFlags: [])
+            XCTAssertFalse(disconnect.waitForExistence(timeout: 1), "an arrow alone belongs to the PC")
+            XCTAssertGreaterThan(try XCTUnwrap(app.inputs), before)
             app.typeKey(.downArrow, modifierFlags: [.control, .option, .command])
             XCTAssertTrue(disconnect.waitForExistence(timeout: 5), "and so does the keyboard")
         }

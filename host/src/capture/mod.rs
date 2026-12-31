@@ -1,8 +1,7 @@
 //! Capture stage: produces BGRA `RawFrame`s for the encoder.
 //!
-//! The platform backend is DXGI Desktop Duplication on Windows ([`dxgi`]) and
-//! a deterministic test pattern everywhere else ([`synthetic`], also
-//! selectable on Windows with `ETERNAL_CAPTURE=synthetic`). Everything in this
+//! The desktop comes from DXGI, ScreenCaptureKit or the Linux mirror.
+//! Tests use a deterministic pattern ([`synthetic`]). Everything in this
 //! file is portable policy: output selection, pacing, and the virtual-display
 //! reconciliation that decides *what* to capture.
 
@@ -42,6 +41,8 @@ pub use mac_screen::{
 pub use mac_screen::{
     SWITCHED_OFF as SECOND_SCREEN_SWITCHED_OFF, TRIED_AGAIN as SECOND_SCREEN_TRIED_AGAIN,
 };
+#[cfg(target_os = "linux")]
+pub mod linux;
 pub mod listing;
 pub mod pointer;
 pub mod recovery;
@@ -269,18 +270,18 @@ pub(crate) fn frame_budget_for(target_fps: u32) -> Duration {
     Duration::from_micros(1_000_000 / fps)
 }
 
-/// Spaces the capture loop's rounds. Windows always sleeps a little longer
-/// than asked, about 0.3 ms. Counted from where each sleep ended, that made
-/// 58.9 pictures a second of 60 and 115.7 of 120, and the iPad showed the
-/// missing ones as small jerks. So each round is due one budget after the
-/// one before was due, however late that sleep ended.
-#[cfg(any(windows, test))]
+/// Space capture rounds one frame budget apart, counting from the previous
+/// deadline. Waiting a full interval after the desktop copy reduced a Linux
+/// 60 fps stream to 50 fps. Counting from the end of each sleep also let
+/// Windows' 0.3 ms oversleep accumulate, dropping 60 to 58.9 and 120 to
+/// 115.7 fps. The missing pictures showed up as small jerks on the iPad.
+#[cfg(any(windows, target_os = "linux", test))]
 #[derive(Debug, Default)]
 pub(crate) struct Pace {
     due: Option<Instant>,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 impl Pace {
     /// How long to wait, `now`, at the end of a round that began at `began`.
     /// After a round that ran late by a whole budget, and after a break, the
@@ -558,22 +559,24 @@ enum AttachResult {
 
 /// Polling remains bounded even while startup heartbeats keep the watchdog alive.
 /// A cancelled generation returns before inspecting or changing display state.
+/// `poll` gives `None` once the start is cancelled, else the virtual
+/// display's output once it is identified as such. Windows can give a PC's
+/// monitor a new name as the display comes on, so a name alone never is.
 #[cfg(any(windows, test, debug_assertions))]
 fn wait_for_virtual_output(
-    before: &[String],
     timeout: Duration,
-    mut poll: impl FnMut() -> Option<Vec<OutputInfo>>,
+    mut poll: impl FnMut() -> Option<Option<OutputInfo>>,
     mut now: impl FnMut() -> Instant,
     mut wait: impl FnMut(Duration),
     mut no_monitor: impl FnMut() -> bool,
 ) -> AttachResult {
     let deadline = now() + timeout;
     loop {
-        let Some(outputs) = poll() else {
+        let Some(found) = poll() else {
             return AttachResult::Cancelled;
         };
-        if let Some(chosen) = pick_new_virtual_output(before, &outputs) {
-            return AttachResult::Attached(chosen.clone());
+        if let Some(chosen) = found {
+            return AttachResult::Attached(chosen);
         }
         if now() >= deadline {
             return AttachResult::TimedOut;
@@ -853,6 +856,18 @@ pub fn connected_vdd_modes(
     }
     let modes =
         crate::vdd_settings::modes_for_client(info.screen_px.0, info.screen_px.1, info.refresh_hz);
+    #[cfg(target_os = "linux")]
+    let modes = if shared.linux_desktop() {
+        let mut listed = modes;
+        for preset in linux::presets() {
+            if !listed.contains(&preset) {
+                listed.push(preset);
+            }
+        }
+        listed
+    } else {
+        modes
+    };
     Some((info.device_id, turned_modes(shared, modes)))
 }
 
@@ -923,9 +938,25 @@ pub(crate) fn wanted_among(
 ) -> Option<Wanted> {
     use crate::vdd_settings::{requested_mode, sizes, text_sizes, Pick};
     let with = |chosen, scale| requested_mode(modes, chosen).map(|mode| Wanted { mode, scale });
+    #[cfg(target_os = "linux")]
+    if let Some(host) = &shared.linux {
+        let default = *host.default_size.lock();
+        if default.is_some()
+            && shared
+                .vdd_resolutions
+                .lock()
+                .choices
+                .chosen(device)
+                .is_none()
+        {
+            return with(default, Scale::Leave);
+        }
+    }
     if !shared.sharp_text.is_on() {
-        let chosen = shared.vdd_resolutions.lock().size_for(device, modes);
-        return with(chosen, Scale::Leave);
+        return with(
+            shared.vdd_resolutions.lock().size_for(device, modes),
+            Scale::Leave,
+        );
     }
     let own = sizes(modes).first().copied()?;
     let pick = shared.vdd_resolutions.lock().pick(device, modes);
@@ -1115,7 +1146,9 @@ pub fn pick_text_size(shared: &SharedControl, text: TextSize) {
     if let Some(own) = modes.first() {
         shared.sharp_text.picked((own.width, own.height));
     }
-    second_screen::settle_again(shared);
+    if !shared.linux_desktop() {
+        second_screen::settle_again(shared);
+    }
 }
 
 /// What a start does with a second screen still on from before.
@@ -1190,7 +1223,9 @@ pub fn choose_vdd_resolution(shared: &SharedControl, size: (u32, u32)) {
     };
     {
         let mut memory = shared.vdd_resolutions.lock();
-        let changed = if shared.sharp_text.is_on() {
+        let changed = if shared.linux_desktop() {
+            memory.choose_panel(device, &modes, size)
+        } else if shared.sharp_text.is_on() {
             memory.choose_exact(device, &modes, size)
         } else {
             memory.choose(device, &modes, size)
@@ -1203,7 +1238,12 @@ pub fn choose_vdd_resolution(shared: &SharedControl, size: (u32, u32)) {
             );
         }
     }
-    // On a Mac the display's owner sees the choice by itself.
+    // A size that failed before may be chosen again on the same connection.
+    #[cfg(target_os = "linux")]
+    if let Some(host) = &shared.linux {
+        host.request_size();
+        return;
+    }
     #[cfg(target_os = "macos")]
     if shared.this_mac {
         return;
@@ -1304,6 +1344,9 @@ fn settle_vdd_mode(
         crate::vdd_settings::modes_to_try(mode, &modes)
     };
     use crate::arrangement::Displays as _;
+    let keep = !shared.second_screen.lock().temporary_primary;
+    let still_ours =
+        || second_screen::owned_output(shared, &listing::outputs(shared), &chosen.device_name);
     let before = crate::arrangement::Windows.read();
     let screens = before.as_ref().map_or(&[][..], |(screens, _)| screens);
     let corner = |mode: VddMode| {
@@ -1314,7 +1357,13 @@ fn settle_vdd_mode(
     let mut fallback = None;
     for &attempt in &tries {
         set = (size(attempt) == at && !only_rate)
-            || crate::vdd_device::set_display_mode(&chosen.device_name, attempt, corner(attempt));
+            || crate::vdd_device::set_display_mode(
+                &chosen.device_name,
+                attempt,
+                corner(attempt),
+                keep,
+                || still_ours().is_some(),
+            );
         if set {
             fallback = (attempt != mode).then_some(attempt);
             break;
@@ -1332,7 +1381,13 @@ fn settle_vdd_mode(
                 height,
                 ..last
             };
-            set = crate::vdd_device::set_display_mode(&chosen.device_name, size, corner(size));
+            set = crate::vdd_device::set_display_mode(
+                &chosen.device_name,
+                size,
+                corner(size),
+                keep,
+                || still_ours().is_some(),
+            );
             fallback = Some(size);
         }
     }
@@ -1342,10 +1397,7 @@ fn settle_vdd_mode(
         let mut now = chosen.clone();
         for _ in 0..30 {
             heartbeat();
-            if let Some(output) = listing::outputs(shared)
-                .into_iter()
-                .find(|output| output.device_name == chosen.device_name)
-            {
+            if let Some(output) = still_ours() {
                 now = output;
             }
             if !set || (now.width, now.height) == size {
@@ -1358,7 +1410,7 @@ fn settle_vdd_mode(
     let mut now = wait_for((target.width, target.height));
     let mut undone = false;
     if let Some(before) = before.as_ref().filter(|_| set) {
-        match crate::arrangement::keep_own(&mut crate::arrangement::Windows, before) {
+        match crate::arrangement::keep_own(&mut crate::arrangement::Windows, before, keep) {
             Ok(false) => {}
             Ok(true) => info!("Put the PC's own screens back after the second screen's change"),
             Err(error) => {
@@ -1594,11 +1646,12 @@ pub(crate) fn reconcile_virtual_display(
             }
             // Settings and codec changes restart capture without removing the
             // managed monitor, and the stream moves onto it this way once it
-            // attaches. Reuse that output rather than turning it on again.
+            // attaches. Reuse that output rather than turning it on again,
+            // only on the virtual display's own path: Windows can give its
+            // old name to a PC's monitor.
             let attached = second_screen::reusable_output(shared).and_then(|name| {
-                listing::outputs_for(publisher)
-                    .into_iter()
-                    .find(|output| !output.is_primary && output.device_name == name)
+                let outputs = listing::outputs_for(publisher);
+                second_screen::owned_output(shared, &outputs, &name)
             });
             // Gone from the desktop, the listing cleared its proof.
             if let Some(output) = attached {
@@ -2011,7 +2064,7 @@ pub fn frame_slot() -> (FrameSlot, FrameSlot) {
 
 /// `ETERNAL_CAPTURE=synthetic`: the test pattern instead of the desktop, and
 /// no virtual display. On a Mac it also keeps the input recorder.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub fn synthetic_requested() -> bool {
     std::env::var("ETERNAL_CAPTURE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("synthetic"))
 }
@@ -2060,18 +2113,16 @@ fn run_platform_loop(
     generation: u64,
     frame_number: &mut u64,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    #[cfg(target_os = "linux")]
+    if let Some(screen) = &shared.linux {
+        return linux::run(
+            screen,
+            slot,
+            Publisher::new(&shared, generation),
+            frame_number,
+        );
+    }
     synthetic::run_capture_loop(slot, shared, generation, frame_number)
-}
-
-/// Choose the freshly-attached virtual output: the first non-primary output whose device name was
-/// not present in `before` (the snapshot taken just before enabling the VDD). Returns `None` when
-/// no new output has appeared yet, so the caller keeps polling instead of grabbing a pre-existing
-/// real second monitor.
-#[cfg(any(windows, test, debug_assertions))]
-fn pick_new_virtual_output<'a>(before: &[String], now: &'a [OutputInfo]) -> Option<&'a OutputInfo> {
-    now.iter()
-        .filter(|o| !o.is_primary)
-        .find(|o| !before.contains(&o.device_name))
 }
 
 #[cfg(test)]
@@ -3200,17 +3251,11 @@ pub(crate) mod tests {
         let mut machine = crate::supervisor::Machine::new(1);
         let start = Instant::now();
         let elapsed = Cell::new(Duration::ZERO);
-        let before = vec!["primary".to_string(), "physical-secondary".to_string()];
         let result = wait_for_virtual_output(
-            &before,
             Duration::from_secs(VDD_ATTACH_TIMEOUT_DEFAULT_SECS),
             || {
                 startup_heartbeat(&shared, 1_000 + elapsed.get().as_millis() as u64);
-                let mut outputs = vec![out("primary", 0, 0), out("physical-secondary", 1920, 0)];
-                if elapsed.get() >= Duration::from_secs(25) {
-                    outputs.push(out("virtual", -1920, 0));
-                }
-                Some(outputs)
+                Some((elapsed.get() >= Duration::from_secs(25)).then(|| out("virtual", -1920, 0)))
             },
             || start + elapsed.get(),
             |duration| {
@@ -3253,9 +3298,8 @@ pub(crate) mod tests {
         let elapsed = Cell::new(Duration::ZERO);
         let timeout = Duration::from_secs(VDD_ATTACH_TIMEOUT_DEFAULT_SECS);
         let result = wait_for_virtual_output(
-            &[],
             timeout,
-            || Some(Vec::new()),
+            || Some(None),
             || start + elapsed.get(),
             |duration| elapsed.set(elapsed.get() + duration),
             || false,
@@ -3265,13 +3309,12 @@ pub(crate) mod tests {
 
         let cancelled_at = Cell::new(false);
         let result = wait_for_virtual_output(
-            &[],
             timeout,
             || {
                 if cancelled_at.get() {
                     None
                 } else {
-                    Some(Vec::new())
+                    Some(None)
                 }
             },
             || start + elapsed.get(),
@@ -3598,34 +3641,5 @@ pub(crate) mod tests {
     #[test]
     fn empty_outputs_returns_none() {
         assert!(resolve_target(&[], &CaptureTarget::PrimaryAuto).is_none());
-    }
-
-    #[test]
-    fn picks_only_a_genuinely_new_non_primary_output() {
-        // A real second monitor existed before we enabled the VDD; it must NOT be chosen.
-        let before = vec![r"\\.\DISPLAY1".to_string(), r"\\.\DISPLAY2".to_string()];
-        let now = vec![
-            out(r"\\.\DISPLAY1", 0, 0),
-            out(r"\\.\DISPLAY2", 2560, 0),
-            out(r"\\.\DISPLAY3", -1920, 0), // freshly-attached VDD
-        ];
-        let chosen = pick_new_virtual_output(&before, &now).expect("new output");
-        assert_eq!(chosen.device_name, r"\\.\DISPLAY3");
-    }
-
-    #[test]
-    fn returns_none_when_only_preexisting_second_monitor_present() {
-        // The VDD hasn't attached yet — must keep polling, never grab the existing DISPLAY2.
-        let before = vec![r"\\.\DISPLAY1".to_string(), r"\\.\DISPLAY2".to_string()];
-        let now = vec![out(r"\\.\DISPLAY1", 0, 0), out(r"\\.\DISPLAY2", 2560, 0)];
-        assert!(pick_new_virtual_output(&before, &now).is_none());
-    }
-
-    #[test]
-    fn ignores_a_new_primary_output() {
-        // Even if a new output appears, the primary (origin) one is never the virtual display.
-        let before: Vec<String> = vec![];
-        let now = vec![out(r"\\.\DISPLAY1", 0, 0)];
-        assert!(pick_new_virtual_output(&before, &now).is_none());
     }
 }

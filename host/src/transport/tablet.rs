@@ -8,7 +8,7 @@ use eternal_wire::v2::control::InputEvent;
 use tokio::sync::mpsc;
 
 use crate::capture;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 use crate::capture::OutputInfo;
 use crate::control::{CaptureTarget, SharedControl};
 use crate::input::{
@@ -79,6 +79,29 @@ fn current(shared: &SharedControl, target: &CaptureTarget) -> Option<CaptureGeom
         let outputs = capture::listing::outputs(shared);
         return map(&outputs, target, shared.vdd_output.lock().as_deref());
     }
+    #[cfg(target_os = "linux")]
+    if let Some(host) = &shared.linux {
+        if !host.input.tablet_allowed() {
+            return None;
+        }
+        if capture::linux::wayland() {
+            // No screen capture grant is needed for drawing tablet mode.
+            // On KDE and GNOME the desktop exposes logical monitor bounds.
+            let outputs = capture::listing::outputs(shared);
+            host.input.tablet_canvas(capture::linux::canvas(&outputs));
+            if !outputs.is_empty() || *target != CaptureTarget::PrimaryAuto {
+                return map(&outputs, target, None);
+            }
+            // Other compositors map the whole normalized tablet themselves.
+            return Some(CaptureGeometry {
+                left: 0,
+                top: 0,
+                width: 65536,
+                height: 65536,
+            });
+        }
+        return map(&capture::listing::outputs(shared), target, None);
+    }
     // The simulator's normal synthetic desktop, without producing frames.
     let _ = shared;
     let (width, height) = capture::synthetic::synthetic_size();
@@ -91,7 +114,7 @@ fn current(shared: &SharedControl, target: &CaptureTarget) -> Option<CaptureGeom
 }
 
 /// A missing monitor must never redirect a stroke onto another screen.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn map(
     outputs: &[OutputInfo],
     target: &CaptureTarget,

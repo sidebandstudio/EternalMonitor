@@ -22,17 +22,31 @@ enum MovedPC {
         return homeAddress(host)
     }
 
-    /// All local candidates from one unambiguous Bonjour service. Two
-    /// computers with the same name get numbered, even before resolving.
+    /// Where Bonjour found the PC named `pcName` instead of `host:port`, or
+    /// nil: not found, found at the same address, not on a home network
+    /// address, or not one PC. Another PC with the same name makes Bonjour
+    /// rename one of the two services, so any other service named for it,
+    /// resolved or not, makes it ambiguous.
+    static func newAddress(pcName: String, host: String, port: UInt16, found: [DiscoveredHost],
+                           homeAddress: (String) -> Bool = isHomeAddress) -> (host: String, port: UInt16)? {
+        newAddresses(pcName: pcName, host: host, port: port, found: found, homeAddress: homeAddress).first
+    }
+
+    /// How many of the PC's addresses a move tries, each with its proof.
+    static let candidatesTried = 3
+
+    /// As `newAddress`, with the service's other home network addresses
+    /// after it, best first: a cached lease or a VPN can answer beside the
+    /// PC's address now. Nothing says which is the PC; its proof does.
     static func newAddresses(pcName: String, host: String, port: UInt16, found: [DiscoveredHost],
                              homeAddress: (String) -> Bool = isHomeAddress) -> [(host: String, port: UInt16)] {
         let name = serviceName(pcName: pcName)
         let claims = found.filter { $0.name == name || $0.name.hasPrefix(name + " (") }
-        guard claims.count == 1, let pc = claims.first, pc.name == name else { return [] }
-        return pc.endpoints.compactMap { endpoint in
-            guard let address = endpoint.address, homeAddress(address), address != host || pc.port != port else { return nil }
-            return (address, pc.port)
-        }
+        guard claims.count == 1, let pc = claims.first, pc.name == name, let address = pc.address else { return [] }
+        var seen = Set<String>()
+        return ([address] + pc.alternatives)
+            .filter { homeAddress($0) && ($0 != host || pc.port != port) && seen.insert($0).inserted }
+            .prefix(candidatesTried).map { (host: $0, port: pc.port) }
     }
 
     /// A home network address, which the router hands out and may hand to
@@ -44,24 +58,50 @@ enum MovedPC {
             || (bytes[0] == 169 && bytes[1] == 254)
     }
 
+    /// How long `find` looks with Bonjour.
+    static let findSeconds = 4.0
+    /// How long `route(to:port:)` waits for a path.
+    static let routeSeconds = 2.0
+    /// How long `ask` takes when nobody answers.
+    static func probeSeconds(attempts: Int = 8, interval: Double = 0.25) -> Double { interval * Double(attempts) + 0.5 }
+    /// The longest a move takes: the search, then for each address tried a
+    /// path that is never ready and a question nobody answers, with a
+    /// moment for the look's own steps.
+    static let lookupSeconds = findSeconds + 0.5 + Double(candidatesTried) * (routeSeconds + probeSeconds())
+
     /// Looks for EternalMonitor PCs for up to `seconds`, stopping soon after
-    /// the service `name` has an address. The wait after it lets a second
-    /// service with the same name show up. Services still resolving count.
+    /// the service `name` has an address from a full answer. A partial one
+    /// can be a cached lease or a VPN: the look goes on for the same
+    /// service's later address, or a second service of the name, until the
+    /// full answer or `seconds`. The wait after it lets a second service with
+    /// the same name show up. Services still resolving count.
+    /// `scanner`: tests give one that resolves `name` with fakes.
     @MainActor
-    static func find(_ name: String, seconds: Double = 4) async -> [DiscoveredHost] {
-        let scanner = NetworkScanner()
+    static func find(_ name: String, seconds: Double = findSeconds, using scanner: NetworkScanner? = nil,
+                     now: () -> ContinuousClock.Instant = { .now },
+                     pause: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) async -> [DiscoveredHost] {
+        let scanner = scanner ?? NetworkScanner(resolvingOnly: name)
         scanner.retriesWhenEmpty = false
         scanner.startScan()
-        let deadline = Date().addingTimeInterval(seconds)
-        var foundAt: Date?
-        while !Task.isCancelled, Date() < deadline {
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            if foundAt == nil, scanner.hosts.contains(where: { $0.name == name && $0.address != nil }) { foundAt = Date() }
-            if let foundAt, Date().timeIntervalSince(foundAt) >= 0.75 { break }
+        defer { scanner.stopScan() }
+        let deadline = now() + .seconds(seconds)
+        var foundAt: ContinuousClock.Instant?
+        while now() < deadline {
+            do { try await pause(.milliseconds(250)) } catch { return [] }
+            guard !Task.isCancelled else { return [] }
+            guard scanner.searchProblem == nil else { return [] }
+            scanner.readPendingAddresses()
+            if scanner.hasSettledAddress(name) {
+                if let foundAt {
+                    if now() - foundAt >= .milliseconds(750) { break }
+                } else {
+                    foundAt = now()
+                }
+            } else {
+                foundAt = nil
+            }
         }
-        let claims = scanner.claims
-        scanner.stopScan()
-        return claims
+        return scanner.claims
     }
 
     /// How the iPad reaches an address: the interface it sends from, whether
@@ -96,12 +136,16 @@ enum MovedPC {
     /// that can't be told: not a direct Wi-Fi or Ethernet path, a tunnel,
     /// an unusable netmask, or `host` isn't an IPv4 address.
     static func onSubnet(_ host: String, over route: Route) -> Bool? {
+        guard route.direct, !tunnels.contains(where: route.interface.hasPrefix) else { return nil }
+        return sharesSubnet(host, address: route.address, mask: route.netmask)
+    }
+
+    static func sharesSubnet(_ host: String, address: String, mask: String) -> Bool? {
         let ipv4 = { (text: String) -> UInt32? in
             guard text.split(separator: ".").count == 4, let bytes = IPv4Address(text)?.rawValue, bytes.count == 4 else { return nil }
             return bytes.reduce(0) { $0 << 8 | UInt32($1) }
         }
-        guard route.direct, !tunnels.contains(where: route.interface.hasPrefix),
-              let address = ipv4(route.address), let mask = ipv4(route.netmask), let candidate = ipv4(host),
+        guard let address = ipv4(address), let mask = ipv4(mask), let candidate = ipv4(host),
               mask != 0, mask != .max else { return nil }
         return address & mask == candidate & mask
     }
@@ -142,7 +186,7 @@ enum MovedPC {
                 default: break
                 }
             }
-            queue.asyncAfter(deadline: .now() + 2) { finish(nil) }
+            queue.asyncAfter(deadline: .now() + routeSeconds) { finish(nil) }
             connection.start(queue: queue)
         }
         guard let path else { return nil }
@@ -175,21 +219,34 @@ enum MovedPC {
 
     /// The netmask of `address` on `interface`, from the interface list.
     private static func netmask(interface: String, address: String) -> String? {
+        ipv4Interfaces().first { $0.name == interface && $0.address == address }?.mask
+    }
+
+    struct IPv4Interface {
+        let name: String
+        let address: String
+        let mask: String
+        let active: Bool
+    }
+
+    static func ipv4Interfaces() -> [IPv4Interface] {
         var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0, let first = list else { return nil }
+        guard getifaddrs(&list) == 0, let first = list else { return [] }
         defer { freeifaddrs(first) }
-        let text = { (pointer: UnsafeMutablePointer<sockaddr>) -> String in
+        func text(_ pointer: UnsafeMutablePointer<sockaddr>) -> String? {
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            getnameinfo(pointer, socklen_t(pointer.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+            guard getnameinfo(pointer, socklen_t(pointer.pointee.sa_len), &host, socklen_t(host.count),
+                              nil, 0, NI_NUMERICHOST) == 0 else { return nil }
             return String(cString: host)
         }
-        for entry in sequence(first: first, next: { $0.pointee.ifa_next }) {
-            guard String(cString: entry.pointee.ifa_name) == interface, let addr = entry.pointee.ifa_addr,
-                  addr.pointee.sa_family == sa_family_t(AF_INET), text(addr) == address,
-                  let mask = entry.pointee.ifa_netmask else { continue }
-            return text(mask)
+        return sequence(first: first, next: { $0.pointee.ifa_next }).compactMap { entry in
+            let item = entry.pointee
+            guard let addr = item.ifa_addr, addr.pointee.sa_family == sa_family_t(AF_INET),
+                  let ip = text(addr), let rawMask = item.ifa_netmask, let mask = text(rawMask) else { return nil }
+            let flags = Int32(bitPattern: item.ifa_flags)
+            return IPv4Interface(name: String(cString: item.ifa_name), address: ip, mask: mask,
+                                 active: flags & (IFF_UP | IFF_LOOPBACK | IFF_POINTOPOINT) == IFF_UP)
         }
-        return nil
     }
 
     /// What the PC holding `token` answers to `nonce`, receiving at `port`
@@ -279,7 +336,7 @@ enum MovedPC {
                     }
                 }
                 // A link that never gets ready ends here too.
-                DispatchQueue.global().asyncAfter(deadline: .now() + interval * Double(attempts) + 0.5) { finish(.silent) }
+                DispatchQueue.global().asyncAfter(deadline: .now() + probeSeconds(attempts: attempts, interval: interval)) { finish(.silent) }
                 if Task.isCancelled || !link.start(host: host) { finish(.silent) }
             }
         } onCancel: {

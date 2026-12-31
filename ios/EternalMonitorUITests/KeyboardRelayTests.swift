@@ -7,9 +7,8 @@ final class KeyboardRelayTests: UITestCase {
     /// Hide keyboard, so the key vanished mid-tap. A check that fails after
     /// the app counted a lost signal proves nothing either way, and neither
     /// does a run the signal dropped out of, so the whole run starts again in
-    /// a fresh app: a keyboard opened again in the same app shows only its
-    /// bar on the simulator, without Hide keyboard. Any other failure fails
-    /// the test. e2e_keyboard.sh checks the PC's commands and pictures from
+    /// a fresh app. Any other failure fails the test.
+    /// e2e_keyboard.sh checks the PC's commands and pictures from
     /// the clean run, and reports the retries.
     func testKeyboardRelay() throws {
         continueAfterFailure = false
@@ -56,7 +55,7 @@ final class KeyboardRelayTests: UITestCase {
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "YES", "-playPCaudio", "NO"]
         app.launchEnvironment["EM_AUTOCONNECT"] = environment["EM_INPUT_HOST"] ?? "127.0.0.1:19875"
         app.launchEnvironment["EM_E2E_LOG"] = "1"
-        launchCleanly(app)
+        launchScreen(app)
         XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 30), "The stream did not start")
         func typeOnThePicture() {
             // The iPhone Duo's simulator passes on no hardware keys.
@@ -85,7 +84,10 @@ final class KeyboardRelayTests: UITestCase {
         let log = String(decoding: try Data(contentsOf: URL(fileURLWithPath: path)).dropFirst(before), as: UTF8.self)
         XCTAssertFalse(log.contains("Input injection"), log)
         // The picture has them again after that.
-        app.buttons["help.cancel"].tap()
+        // The sheet moves when hardware input gives way to the onscreen keyboard.
+        let cancel = app.buttons["help.cancel"]
+        XCTAssertTrue(XCUIApplication.settled(cancel))
+        cancel.tap()
         XCTAssertTrue(comment.waitForNonExistence(timeout: 5))
         typeOnThePicture()
     }
@@ -95,7 +97,7 @@ final class KeyboardRelayTests: UITestCase {
     /// the signal was lost. Adds the run's screenshots to `shots`.
     private func relayKeys(app: XCUIApplication, hostLog path: String,
                            shots: inout [(name: String, screenshot: XCUIScreenshot)]) -> Int? {
-        launchCleanly(app)
+        launchScreen(app)
         // The app is fresh, so any lost signal it counts is this run's.
         // A failed check only fails the test if the signal was not lost.
         func check(_ passed: Bool, _ message: @autoclosure () -> String, line: UInt = #line) -> Bool {
@@ -132,14 +134,35 @@ final class KeyboardRelayTests: UITestCase {
         }
         guard check(app.tapKeyboardKey(app.buttons["keyboard.key.80"], until: "Off", on: control, hostLog: path) == "Off",
                     "← did not release Ctrl: \(value(of: control))") else { return nil }
-        // An iPhone keyboard has no hide key; there the bar's Done hides it.
-        let hide = UIDevice.current.userInterfaceIdiom == .pad
-            ? app.keyboards.buttons["Hide keyboard"] : app.buttons["keyboard.done"]
-        guard check(app.touch(hide) && closes(app.keyboards.firstMatch),
-                    "Hide keyboard did not close the keyboard") else { return nil }
+        // After a hardware key iPadOS can keep just the 52-point shortcut bar.
+        // XCTest still lists the software keys, hundreds of points below the
+        // screen. Only accept that layout if Done has moved to the bottom.
+        let done = app.buttons["keyboard.done"]
+        let dismissal: XCUIElement
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let hide = app.keyboards.buttons["Hide keyboard"]
+            let window = app.windows.firstMatch.frame
+            func visible(_ key: CGRect) -> Bool {
+                !key.isEmpty && window.contains(CGPoint(x: key.midX, y: key.midY))
+            }
+            if let key = try? hide.snapshot().frame, visible(key) {
+                dismissal = hide
+                print("Keyboard dismissal: system Hide keyboard")
+            } else {
+                let button = (try? done.snapshot().frame) ?? .zero
+                guard check(visible(button) && window.maxY - button.midY < 80,
+                            "Missing Hide keyboard with the shortcut bar at \(button) in \(window)") else { return nil }
+                dismissal = done
+                print("Keyboard dismissal: hardware shortcut bar")
+            }
+        } else {
+            dismissal = done
+            print("Keyboard dismissal: phone Done")
+        }
+        guard check(app.touch(dismissal) && closes(app.keyboards.firstMatch),
+                    "The visible dismissal button did not close the keyboard") else { return nil }
         guard panelShowsItClosed(app: app, check: check) else { return nil }
         shots.append(("keyboard-dismissed", app.screenshot()))
-        let done = app.buttons["keyboard.done"]
         guard check(app.triedControl("display.keyboard", until: done),
                     "The Keyboard button did not open the keyboard again") else { return nil }
         guard check(app.touch(done) && closes(app.keyboards.firstMatch),

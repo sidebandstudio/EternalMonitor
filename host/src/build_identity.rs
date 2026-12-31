@@ -7,6 +7,22 @@ pub const NAME: &str = if DEVELOPER {
     "EternalMonitor"
 };
 
+// Keep the installed app's existing Secret Service keys and desktop
+// entry. A Dev build also has its own pairing database and OBS settings.
+#[cfg(target_os = "linux")]
+pub const SECRET_APP: &str = if DEVELOPER {
+    "com.sidebandstudio.eternalmonitor.dev"
+} else {
+    "com.sidebandstudio.eternalmonitor"
+};
+
+#[cfg(target_os = "linux")]
+pub const DESKTOP_ID: &str = if DEVELOPER {
+    "com.eternal.monitor.dev"
+} else {
+    "com.eternal.monitor"
+};
+
 #[cfg(feature = "developer")]
 pub const ICON: &[u8] = include_bytes!("../assets/dev_256.png");
 #[cfg(not(feature = "developer"))]
@@ -54,6 +70,15 @@ mod tests {
             "EternalMonitor"
         };
         assert_eq!(NAME, folder);
+        #[cfg(target_os = "linux")]
+        {
+            let suffix = if dev { ".dev" } else { "" };
+            assert_eq!(DESKTOP_ID, format!("com.eternal.monitor{suffix}"));
+            assert_eq!(
+                SECRET_APP,
+                format!("com.sidebandstudio.eternalmonitor{suffix}")
+            );
+        }
         assert_eq!(version().contains("DEV"), dev);
         assert_eq!(ICON == include_bytes!("../assets/dev_256.png"), dev);
         if let Some(path) = crate::settings::app_data_dir() {

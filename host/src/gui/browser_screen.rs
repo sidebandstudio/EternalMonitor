@@ -48,7 +48,7 @@ impl BrowserScreen {
 
 impl AnalyzerApp {
     pub(super) fn browser_wish(&mut self, session: u32, wish: Wish, info: &ClientInfo) {
-        if self.platform != Platform::Windows || info.feature_caps & FEATURE_WANTS_INPUT == 0 {
+        if self.platform == Platform::Mac || info.feature_caps & FEATURE_WANTS_INPUT == 0 {
             return;
         }
         let tablet = self.tablet_mode();
@@ -98,7 +98,7 @@ impl AnalyzerApp {
             }
         }
         if old.orientation.is_some() && self.second_screen_turns() {
-            crate::capture::second_screen::settle_again(shared);
+            self.apply_live_orientation();
         }
     }
 }

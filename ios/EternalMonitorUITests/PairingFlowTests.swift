@@ -13,7 +13,7 @@ final class PairingFlowTests: UITestCase {
                                "-privateConnection", environment["EM_PRIVATE"] == "1" ? "YES" : "NO"]
         app.launchEnvironment["EM_AUTOCONNECT"] = host
         app.launchEnvironment["EM_E2E_LOG"] = "1"
-        launchCleanly(app, withoutPairings: true)
+        launchScreen(app, withoutPairings: true)
         let digits = app.descendants(matching: .any)["pairing.code"]
         XCTAssertTrue(digits.waitForExistence(timeout: 10))
         // The sixth digit pairs.
@@ -33,7 +33,7 @@ final class PairingFlowTests: UITestCase {
         disconnect(app)
         app.terminate()
         // A new process must obtain its token from Keychain and skip the code.
-        launchCleanly(app)
+        launchScreen(app)
         XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 10))
         XCTAssertFalse(digits.exists)
         capture("pairing-token-reconnect", app: app)
@@ -42,7 +42,7 @@ final class PairingFlowTests: UITestCase {
         app.buttons["settings.done"].tap()
         disconnect(app)
         app.terminate()
-        launchCleanly(app)
+        launchScreen(app)
         XCTAssertTrue(digits.waitForExistence(timeout: 10), "Forget paired hosts must require a code again")
         app.buttons["pairing.cancel"].tap()
         app.terminate()

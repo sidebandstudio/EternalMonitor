@@ -28,3 +28,4 @@ subtle.opt-level = 3
 # Patched copies of upstream crates; vendor/README.md says why.
 [patch.crates-io]
 egui-wgpu = { path = "vendor/egui-wgpu" }
+wayland-client = { path = "vendor/wayland-client" }

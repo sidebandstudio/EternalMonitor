@@ -633,9 +633,9 @@ impl AnalyzerApp {
                 if self.device_stands(client) == Some(Stands::Between) {
                     return Begun::Waits;
                 }
-                let windows = self.platform == Platform::Windows;
+                let pc_controls = self.platform != Platform::Mac;
                 let now = self.device_says(*setting, client);
-                let now = now.filter(|_| device::may_be_set(*setting, windows));
+                let now = now.filter(|_| device::may_be_set(*setting, pc_controls));
                 match now {
                     None => Begun::Over(Outcome::NotPossibleNow),
                     Some((_, true)) => Begun::Waits,
@@ -896,18 +896,18 @@ impl AnalyzerApp {
             return answer;
         };
         answer["name_chosen_by_a_person"] = name::of_program(&known.name).into();
-        let windows = self.platform == Platform::Windows;
+        let pc_controls = self.platform != Platform::Mac;
         let session = client.session_id.filter(|_| client.info.is_some());
         let said = session.and_then(|session| self.control.shared.device_settings.said(session));
         let settings = match said.filter(|said| said.allows) {
             Some(said) => {
                 let now = said.settings.iter().map(|now| (now.kind, &*now.value));
-                device::settings(now, windows)
+                device::settings(now, pc_controls)
             }
             None => {
                 answer["as_it_was_last"] = true.into();
                 let last = known.settings.iter().map(|last| (last.kind, &*last.value));
-                device::settings(last, windows)
+                device::settings(last, pc_controls)
             }
         };
         answer["settings"] = settings.into();
@@ -980,7 +980,7 @@ impl AnalyzerApp {
         };
         let mut status = json!({
             "eternalmonitor": env!("CARGO_PKG_VERSION"),
-            "computer": if cfg!(windows) { "Windows PC" } else { "Mac" },
+            "computer": match self.platform { Platform::Windows => "Windows PC", Platform::Linux => "Linux PC", Platform::Mac => "Mac" },
             "stream": stream,
             "picture": device::picture_word(self.agents_picture()),
             "device": Value::Null,

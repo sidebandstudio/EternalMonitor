@@ -13,7 +13,9 @@ final class DeckRealPCTests: UITestCase {
         guard let host = environment["EM_DECK_HOST"] else { throw XCTSkip("It needs a PC") }
         continueAfterFailure = false
         try? FileManager.default.removeItem(at: answer)
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "NO", "-playPCaudio", "NO",
+        // The Linux host requires the same encrypted pairing the app uses outside UI tests.
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-privateConnection", "YES",
+                               "-allowUSB", "NO", "-controlPC", "NO", "-playPCaudio", "NO",
                                "-autoReconnect", "YES", "-pictureFit", "fit", "-controlsFound", "YES", "-tourWaits", "NO"]
         app.launchEnvironment["EM_AUTOCONNECT"] = host
         launchCleanly(app)

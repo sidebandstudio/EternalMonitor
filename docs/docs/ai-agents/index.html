@@ -271,7 +271,7 @@
 <li>Close your agent completely and open it again so it reads the new settings.</li>
 </ol>
 <p>Direct setup supports Claude, Claude Code, ChatGPT’s desktop app and Codex, Cursor, VS Code with GitHub Copilot, Gemini CLI, and Antigravity. For another MCP agent, pick <strong class="key">Another agent</strong>, click <strong class="key">Copy two lines</strong>, and paste them into its MCP server settings.</p>
-<p>Before changing an agent’s settings file, EternalMonitor saves a copy beside it ending in <code>.before-eternalmonitor</code>.</p>
+<p>Before changing an agent’s settings file, EternalMonitor saves a copy beside it ending in <code>.before-eternalmonitor</code>. EM Dev uses its own entry, <code>eternalmonitor-dev</code>, and saves a separate copy ending in <code>.before-eternalmonitor-dev</code>.</p>
 <p class="callout is-note"><strong>Note</strong> After an EternalMonitor update, an open agent can lose its connection. Close the agent completely and reopen it.</p>
 <h2 id="what-an-agent-can-and-cant-do"><a href="#what-an-agent-can-and-cant-do">What an agent can and can’t do</a></h2>
 <p>Each agent can be set to look and change, or only look.</p>
@@ -279,8 +279,8 @@
 <p>An agent can’t see your screen, press buttons, pair or forget devices, read pairing codes, use a camera or microphone, install updates, run <strong class="key">Fix it</strong>, or close EternalMonitor. It can’t change touch or Drawing mode, or rename or remove microphone, recording, or go-live buttons. What an agent reads goes to its maker, never to our servers.</p>
 <h2 id="undo-and-disconnect"><a href="#undo-and-disconnect">Undo and disconnect</a></h2>
 <p>Every agent change appears under <strong class="key">What they changed</strong> with <strong class="key">Undo</strong>; the ten newest show first, and up to 200 under <strong class="key">Show more</strong>. Your own changes win, so if you changed a setting after the agent did, its older change can’t overwrite yours.</p>
-<p>Click <strong class="key">Disconnect</strong> next to an agent to remove its entry and revoke its key at once. On Windows, uninstalling removes every agent connected with <strong class="key">Connect now</strong>, keeping only <strong class="key">Another agent</strong> entries you added by hand.</p>
-<p class="callout is-careful"><strong>Careful</strong> On a Mac, click <strong class="key">Disconnect</strong> for every agent before deleting EternalMonitor. If you already deleted it, remove <code>eternalmonitor</code> from the agent’s settings file, or run <code>claude mcp remove eternalmonitor --scope user</code> for Claude Code.</p>
+<p>Click <strong class="key">Disconnect</strong> next to an agent to remove its entry and revoke its key at once. The Windows and Linux uninstallers remove unchanged entries that this installation added with <strong class="key">Connect now</strong>. If you edited an entry or added one by hand, remove it yourself.</p>
+<p>On a Mac, disconnect each agent before deleting the app. If you already deleted it, remove only that build’s entry from the agent’s settings. For Claude Code, run <code>claude mcp remove eternalmonitor --scope user</code> for the regular app or <code>claude mcp remove eternalmonitor-dev --scope user</code> for EM Dev.</p>
         </div>
         <nav class="turn" aria-label="Previous and next page">
           <a class="turn-prev" rel="prev" href="../mac/"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M13.500 5.500 20 12l-6.500 6.500"/></svg><span class="visually-hidden">Previous page: </span><strong>Set up EternalMonitor on a Mac</strong></a>

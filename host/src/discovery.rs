@@ -23,6 +23,8 @@ pub(crate) const SERVICE_TYPE: &str = "_eternaldisplay._udp.local.";
 const INSTANCE_NAME: &str = "EternalMonitor";
 #[cfg(any(not(target_os = "macos"), test))]
 const RE_ADVERT_INTERVAL: Duration = Duration::from_secs(60);
+#[cfg(target_os = "linux")]
+const AFTER_HANDOFF: Duration = Duration::from_secs(6);
 /// A re-advertisement with the addresses of the last logged one is logged
 /// once in this long, with how many there were. Every minute, it was one of
 /// the most common lines in the uploads.
@@ -253,6 +255,12 @@ pub fn advertise_service(
     computer: Arc<ComputerName>,
     on_browse: impl FnMut() + Send + 'static,
 ) -> Option<ServiceDaemon> {
+    // The display fixture dials by address. Do not offer a second,
+    // temporary PC to nearby devices that know the installed host.
+    #[cfg(windows)]
+    if crate::capture::dxgi::e2e_virtual_only() {
+        return None;
+    }
     let mdns = match ServiceDaemon::new() {
         Ok(d) => d,
         Err(e) => {
@@ -262,6 +270,15 @@ pub fn advertise_service(
         }
     };
 
+    #[cfg(target_os = "linux")]
+    {
+        // NetworkScanner resolves IPv4 and the host binds an IPv4 socket.
+        // Never let an IPv6-only or loopback response win the lookup.
+        use mdns_sd::IfKind;
+        if let Err(error) = mdns.disable_interface(vec![IfKind::IPv6, IfKind::LoopbackV4]) {
+            warn!(%error, "Could not limit Linux discovery to IPv4 network interfaces");
+        }
+    }
     let (host, instance_name) = announced_names();
     let host_fqdn = format!("{host}.local.");
 
@@ -278,6 +295,12 @@ pub fn advertise_service(
         return None;
     };
 
+    #[cfg(target_os = "linux")]
+    let mut last_bind = computer.bound();
+    #[cfg(target_os = "linux")]
+    let service_info = for_bind(service_info, last_bind);
+    #[cfg(target_os = "linux")]
+    let full_name = service_info.get_fullname().to_string();
     let events = mdns.monitor().ok();
     let initial_addrs: Vec<_> = service_info.get_addresses().iter().copied().collect();
     info!(
@@ -286,7 +309,7 @@ pub fn advertise_service(
         host = %host,
         instance = %instance_name,
         addrs = ?initial_addrs,
-        "mDNS service registering — advertising on all non-loopback addresses"
+        "mDNS service registering"
     );
     if let Err(e) = mdns.register(service_info) {
         announced(Some(false));
@@ -311,9 +334,20 @@ pub fn advertise_service(
     let instance_for_thread = instance_name.clone();
     let mut log = ReAdvertLog::default();
     let mut last = Instant::now();
+    // A delayed goodbye from the previous Linux binding can evict the
+    // browse record. Send one further announcement after the handoff,
+    // while continuing to process name and network changes normally.
+    #[cfg(target_os = "linux")]
+    let mut settle_at = Some(Instant::now() + AFTER_HANDOFF);
     thread::spawn(move || loop {
-        // Coalesce the burst of removals and additions on a Wi-Fi change.
         let renamed = computer.wait_for_change(&mut names_seen, Duration::from_secs(2));
+        #[cfg(target_os = "linux")]
+        let renamed = if settle_at.is_some_and(|at| Instant::now() >= at) {
+            settle_at = None;
+            true
+        } else {
+            renamed
+        };
         if !refresh_due(&REFRESH, renamed, last.elapsed()) {
             continue;
         }
@@ -327,6 +361,19 @@ pub fn advertise_service(
         ) else {
             warn!("mDNS re-advertisement: failed to rebuild ServiceInfo");
             continue;
+        };
+        #[cfg(target_os = "linux")]
+        let info = {
+            let bound = computer.bound();
+            if bound != last_bind {
+                settle_at = Some(Instant::now() + AFTER_HANDOFF);
+                // Retire stale answers only when the binding changes.
+                *WATCH.lock() = Some(Watch::checking(Instant::now()));
+                PIPELINE_STATS.lock().mdns_active = false;
+                let _ = mdns_clone.unregister(&full_name);
+                last_bind = bound;
+            }
+            for_bind(info, bound)
         };
         let addrs: Vec<_> = info.get_addresses().iter().copied().collect();
         // Plain upsert: the service stays continuously advertised (addresses
@@ -345,6 +392,18 @@ pub fn advertise_service(
     });
 
     Some(mdns)
+}
+
+#[cfg(target_os = "linux")]
+fn for_bind(mut service: ServiceInfo, ip: std::net::Ipv4Addr) -> ServiceInfo {
+    use mdns_sd::IfKind;
+    let interface = if ip.is_unspecified() {
+        IfKind::IPv4
+    } else {
+        IfKind::Addr(ip.into())
+    };
+    service.set_interfaces(vec![interface]);
+    service
 }
 
 /// Calls `on_browse` on a thread of its own each time a device that isn't

@@ -52,6 +52,8 @@ EM Dev is the blue app with **dev** under the bars. Use it when testing a change
 It runs optimized code, keeps its own settings and pairings, and skips public update checks
 and automatic diagnostic uploads. Stable stays installed. **Quit the other desktop host first**,
 including its tray icon. Both use the same network port and Windows display driver.
+When you connect an AI agent, EM Dev registers as `eternalmonitor-dev` and keeps
+the regular app's `eternalmonitor` entry intact.
 
 From the root of your checkout, after setup, pick the side you want to test.
 
@@ -65,6 +67,19 @@ This builds into `target/developer`. Rebuild with the same command after you pul
 Settings and logs live under `%APPDATA%\EternalMonitor Dev`. Local credentials live
 under `%LOCALAPPDATA%\EternalMonitor Dev`. The build doesn't install a display driver.
 
+**Linux host**
+
+Install the [desktop dependencies](LINUX.md#build-and-install) and unlock your
+desktop keyring, then run
+
+```sh
+scripts/linux-cargo.sh run --locked -p eternal-host --profile developer --features developer -- --gui
+```
+
+This runs EM Dev from the checkout. It uses a separate login entry, keyring items
+and a settings folder under `$XDG_CONFIG_HOME/EternalMonitor Dev`, normally
+`~/.config/EternalMonitor Dev`. Screen sharing and input use your current desktop.
+
 **Mac test host**
 
 ```bash
@@ -73,7 +88,9 @@ scripts/dev-host.sh
 
 This launches a test pattern and synthetic audio. You can pair and stream without sharing
 your desktop or signing a Mac app. It uses the test suite's in-memory keyring and a fresh
-temporary folder. Pair again after each restart. Test Mac permissions, capture and input
+temporary folder. Pair again after each restart. AI agent connections are saved separately
+in the EM Dev profile so editors can find the host across launches. Disconnect those
+agents in Settings before deleting the build. Test Mac permissions, capture and input
 with the [signed Mac app](packaging/macos/README.md).
 
 **iPhone or iPad** (Mac with Xcode, XcodeGen and an iOS 17 or later simulator)

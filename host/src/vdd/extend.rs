@@ -41,18 +41,16 @@ pub(crate) fn plan(
                 code,
                 "Windows declined a separate desktop for the virtual display"
             );
-            return false;
+            return None;
         }
         // The user may already have chosen Extend or changed monitors while
         // Windows checked the modes.
         if crate::refresh_rates::read_now().as_ref() != Some(&current) || !selected() {
-            return false;
+            return None;
         }
-        let Some(latest) = display_config(QDC_ALL_PATHS) else {
-            return false;
-        };
+        let latest = display_config(QDC_ALL_PATHS)?;
         if !unchanged(&initial, &latest) || !selected() {
-            return false;
+            return None;
         }
         let code = set(SDC_APPLY);
         let matched =
@@ -62,7 +60,7 @@ pub(crate) fn plan(
             matched,
             "Checked the desktop after asking Windows for a separate second screen"
         );
-        code == 0 && matched
+        (code == 0).then_some(matched)
     }))
 }
 

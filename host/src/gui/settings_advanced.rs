@@ -76,19 +76,31 @@ impl AnalyzerApp {
                 self.frame_rate_row(ui);
                 widgets::rule(ui);
                 self.limit_row(ui);
-                if windows {
+                if self.platform != Platform::Mac {
                     widgets::rule(ui);
                     self.second_screen_size_row(ui);
                     widgets::rule(ui);
                     self.orientation_row(ui);
                 }
+                #[cfg(target_os = "linux")]
+                if self.platform == Platform::Linux && crate::capture::linux::wayland() {
+                    widgets::rule(ui);
+                    self.choose_wayland_monitor(ui);
+                }
                 section(ui, tr("Video"));
                 self.video_format_row(ui);
-                if windows {
+                if self.platform != Platform::Mac {
                     widgets::rule(ui);
                     self.encoder_rows(ui, snap);
+                }
+                if windows {
                     widgets::rule(ui);
                     self.graphics_card_row(ui);
+                }
+                #[cfg(target_os = "linux")]
+                if self.platform == Platform::Linux {
+                    widgets::rule(ui);
+                    self.linux_card_row(ui);
                 }
                 section(ui, tr("Network"));
                 self.packet_row(ui);
@@ -99,7 +111,7 @@ impl AnalyzerApp {
                 section(ui, tr("Stream"));
                 self.stream_rows(ui, snap, client);
                 section(ui, tr("This app"));
-                if windows {
+                if self.platform != Platform::Mac {
                     self.window_drawing_row(ui);
                     widgets::rule(ui);
                 }
@@ -162,7 +174,7 @@ impl AnalyzerApp {
             },
         );
         if clicked {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             {
                 self.monitor.from_home = false;
             }
@@ -222,6 +234,57 @@ impl AnalyzerApp {
     fn second_screen_size_row(&mut self, ui: &mut Ui) {
         let matching = self.settings_vdd_match;
         let menu = crate::capture::vdd_resolution_menu(&self.control.shared);
+        #[cfg(target_os = "linux")]
+        if let Some(host) = &self.control.shared.linux {
+            use crate::capture::linux;
+            let portrait = self.settings_vdd_orientation == Orientation::Portrait;
+            let turn = |(w, h)| if portrait { (h, w) } else { (w, h) };
+            let mut sizes = vec![None];
+            let (active, details) = if let Some(menu) = &menu {
+                sizes.extend(
+                    menu.sizes
+                        .iter()
+                        .copied()
+                        .filter(|&size| Some(size) != menu.odd)
+                        .skip(1)
+                        .map(Some),
+                );
+                let selected = (Some(&menu.saved) != menu.sizes.first()).then_some(menu.saved);
+                (
+                    selected,
+                    tr("A smaller size makes everything larger. Each iPad keeps its own."),
+                )
+            } else {
+                sizes.extend(linux::PRESETS.iter().copied().map(turn).map(Some));
+                let preset = *host.default_size.lock();
+                (
+                    preset.map(turn),
+                    tr("Choose a preset for new devices. Each device keeps its own size."),
+                )
+            };
+            if let Some(pick) = choice_row(
+                ui,
+                tr("Second screen size"),
+                details,
+                true,
+                active,
+                &sizes,
+                |item| match item {
+                    None => tr("Match the iPad").to_string(),
+                    Some(size) => resolution_label(size),
+                },
+            ) {
+                if let Some(menu) = &menu {
+                    if let Some(size) = pick.or_else(|| menu.sizes.first().copied()) {
+                        crate::capture::choose_vdd_resolution(&self.control.shared, size);
+                    }
+                } else {
+                    *host.default_size.lock() = pick.map(turn);
+                }
+                self.set_vdd_match(true);
+            }
+            return;
+        }
         let sizes = menu
             .as_ref()
             .filter(|_| matching)
@@ -295,6 +358,31 @@ impl AnalyzerApp {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn choose_wayland_monitor(&mut self, ui: &mut Ui) {
+        let mut choose = false;
+        let presence = self.control.shared.presence();
+        let live = matches!(presence, crate::control::Presence::Watching { .. })
+            && self.screen_mode() == super::ScreenMode::Mirror;
+        widgets::setting_row(
+            ui,
+            tr("Mirror this monitor"),
+            tr("Choose a screen in the Wayland sharing dialog when your device connects."),
+            120.,
+            |ui| {
+                ui.add_enabled_ui(live, |ui| {
+                    choose = widgets::button(ui, Tone::Secondary, None, tr("Choose…")).clicked();
+                });
+            },
+        );
+        if let Some(why) = wayland_choose_note(presence, live) {
+            widgets::row_note(ui, why, TEXT_MUTED);
+        }
+        if choose {
+            self.restart_stream();
+        }
+    }
+
     // ── Video ───────────────────────────────────────────────────────────────
 
     fn video_format_row(&mut self, ui: &mut Ui) {
@@ -351,7 +439,14 @@ impl AnalyzerApp {
                         ),
                     None => choice_label(current),
                 };
-                let options = ENCODER_CHOICES.iter().map(|(label, _)| *label);
+                let options = ENCODER_CHOICES.iter();
+                #[cfg(target_os = "linux")]
+                let options = options.filter(|(label, name)| {
+                    self.platform != Platform::Linux
+                        || *label == current
+                        || crate::gpu::linux::offered(name)
+                });
+                let options = options.map(|(label, _)| *label);
                 picked = combo(ui, title, &shown, |ui| {
                     pick(
                         ui,
@@ -383,6 +478,13 @@ impl AnalyzerApp {
         if input == EncoderInput::Auto {
             inputs.insert(1, EncoderInput::Auto);
         }
+        #[cfg(target_os = "linux")]
+        if self.platform == Platform::Linux
+            && input != EncoderInput::Bgra
+            && !crate::gpu::linux::offered("h264_nvenc")
+        {
+            inputs.retain(|mode| *mode != EncoderInput::Bgra);
+        }
         let picked = choice_row(
             ui,
             tr("Encoder input"),
@@ -404,6 +506,47 @@ impl AnalyzerApp {
         if let Some(input) = picked {
             self.set_encoder_input(input);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn linux_card_row(&mut self, ui: &mut Ui) {
+        let title = tr("Graphics card");
+        let mut options = vec![(None, tr("Automatic").to_owned())];
+        options.extend(
+            crate::gpu::linux::choices()
+                .into_iter()
+                .map(|(key, name)| (Some(key), name)),
+        );
+        let saved = &self.linux_graphics_card;
+        if options.len() == 1 && saved.is_none() {
+            let devices = crate::gpu::adapter_names();
+            let text = if devices.is_empty() {
+                tr("Linux didn't list a graphics card.").to_owned()
+            } else {
+                devices.join(", ")
+            };
+            widgets::setting_row(ui, title, &text, 0., |_| {});
+        } else {
+            if !options.iter().any(|(id, _)| id == saved) {
+                options.push((saved.clone(), tr("Unavailable").to_owned()));
+            }
+            if let Some((selection, _)) = combo_row(
+                ui, title,
+                tr("Choose a card for the window and automatic video encoding. If it isn't available, the app picks another."),
+                true,
+                |(id, _)| id == saved,
+                &options,
+                |_| true,
+                |(_, label)| label.clone(),
+            ) {
+                self.linux_graphics_card = selection;
+                self.persist_settings();
+            }
+        }
+        if self.linux_graphics_card != self.linux_graphics_at_launch && self.restart_app_row(ui) {
+            self.restart_now(crate::relaunch::Reason::GraphicsCard);
+        }
+        self.gpu_error_line(ui);
     }
 
     fn graphics_card_row(&mut self, ui: &mut Ui) {
@@ -717,6 +860,21 @@ impl AnalyzerApp {
     fn window_drawing_row(&mut self, ui: &mut Ui) {
         let fixed = self.overrides.window.env();
         let status = renderer::status().unwrap_or_default();
+        let choices = match self.platform {
+            #[cfg(target_os = "linux")]
+            Platform::Linux => [
+                WindowDrawing::Automatic,
+                WindowDrawing::Vulkan,
+                WindowDrawing::OpenGl,
+                WindowDrawing::Software,
+            ],
+            _ => [
+                WindowDrawing::Automatic,
+                WindowDrawing::Dx12,
+                WindowDrawing::Vulkan,
+                WindowDrawing::Warp,
+            ],
+        };
         let picked = choice_row(
             ui,
             tr("Window drawing"),
@@ -727,12 +885,7 @@ impl AnalyzerApp {
             ),
             fixed.is_none(),
             self.settings_window_drawing,
-            &[
-                WindowDrawing::Automatic,
-                WindowDrawing::Dx12,
-                WindowDrawing::Vulkan,
-                WindowDrawing::Warp,
-            ],
+            &choices,
             |drawing| window_drawing_label(drawing).to_string(),
         );
         if let Some(drawing) = picked {
@@ -1075,6 +1228,13 @@ pub(super) fn usb_summary(
     cabled: bool,
     cable: &cable::View,
 ) -> UsbSummary {
+    if !reachable && platform == Platform::Linux {
+        return UsbSummary {
+            text: tr("Install and start usbmuxd, then reconnect your iPad. Wi-Fi works without this service.").into(),
+            badge: "Unavailable",
+            available: false,
+        };
+    }
     if !reachable && platform == Platform::Mac {
         return UsbSummary {
             text: tr("A cable doesn't work right now. Wi-Fi still does.").into(),
@@ -1293,6 +1453,10 @@ pub(super) fn window_drawing_label(drawing: WindowDrawing) -> &'static str {
         WindowDrawing::Dx12 => "DirectX 12",
         WindowDrawing::Vulkan => "Vulkan",
         WindowDrawing::Warp => tr("Processor"),
+        #[cfg(target_os = "linux")]
+        WindowDrawing::OpenGl => "OpenGL",
+        #[cfg(target_os = "linux")]
+        WindowDrawing::Software => tr("Processor"),
     }
 }
 
@@ -1302,11 +1466,34 @@ pub(super) fn drawing_status_lines(status: &renderer::Status, saved: WindowDrawi
     if let Some(backend) = &status.backend {
         lines.push(trf("In use: {name}.", &[("name", backend)]));
     }
-    if status.chosen_failed && saved == status.choice {
-        lines.push(trf(
-            "{choice} didn't start last time, so EternalMonitor chose by itself.",
-            &[("choice", window_drawing_label(status.choice))],
-        ));
+    if (status.chosen_failed || status.unavailable) && saved == status.choice {
+        let words = &[("choice", window_drawing_label(status.choice))];
+        lines.push(if status.unavailable {
+            trf(
+                "{choice} is unavailable. EternalMonitor chose another way to draw the window.",
+                words,
+            )
+        } else {
+            trf(
+                "{choice} didn't start last time, so EternalMonitor chose by itself.",
+                words,
+            )
+        });
     }
     lines
+}
+
+/// Why Choose… for the Wayland monitor can't be used yet. A device that shows
+/// only its buttons is connected: it switches to Mirror, as one that shows
+/// another mode does.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn wayland_choose_note(
+    presence: crate::control::Presence,
+    live: bool,
+) -> Option<&'static str> {
+    match presence {
+        _ if live => None,
+        crate::control::Presence::Nobody => Some(tr("Connect your device to choose a screen.")),
+        _ => Some(tr("Switch to Mirror to choose a screen.")),
+    }
 }

@@ -35,7 +35,7 @@ final class WireProtocolGoldenTests: XCTestCase {
 
     func testGoldenFileIsBundledAndComplete() throws {
         XCTAssertEqual(
-            Self.vectors.count, 72,
+            Self.vectors.count, 80,
             "golden vector count drifted — update both test suites together"
         )
     }
@@ -715,7 +715,35 @@ final class WireProtocolGoldenTests: XCTestCase {
             default: XCTFail(longer)
             }
         }
+    }
+
+    func testTouchPencilHoldAndLinuxAreIndependentInBothMessages() throws {
         XCTAssertEqual(HelloAck.moreTouch, 1)
+        XCTAssertEqual(HelloAck.morePencilHold, 2)
+        XCTAssertEqual(HelloAck.moreLinux, 4)
+        for (suffix, touch, hold, linux) in [
+            ("touch", true, false, false),
+            ("pencil_hold", false, true, false),
+            ("linux", false, false, true),
+            ("all_three", true, true, true)
+        ] {
+            for prefix in ["hello_ack", "heartbeat"] {
+                let name = "\(prefix)_\(suffix)"
+                let data = try vector(name)
+                let (header, message) = try XCTUnwrap(Wire.parseControl(data), name)
+                let more: UInt32
+                switch (prefix, message) {
+                case ("hello_ack", .helloAck(let ack)): more = ack.more
+                case ("heartbeat", .heartbeat(let pulse)): more = pulse.more
+                default: XCTFail(name); continue
+                }
+                XCTAssertEqual(more & HelloAck.moreTouch != 0, touch, name)
+                XCTAssertEqual(more & HelloAck.morePencilHold != 0, hold, name)
+                XCTAssertEqual(more & HelloAck.moreLinux != 0, linux, name)
+                XCTAssertEqual(Wire.encodeControl(sessionId: header.sessionId, msgSeq: header.msgSeq,
+                                                  message: message), data, name)
+            }
+        }
     }
 
     func testFingerVectors() throws {

@@ -43,10 +43,13 @@ final class UDPReceiver: MediaLink {
     private let queue = DispatchQueue(label: "com.eternal.udp", qos: .userInteractive)
     private let queueKey = DispatchSpecificKey<UInt8>()
     private let backend: Backend
+    private let startConnection: (NWConnection, DispatchQueue) -> Void
 
-    init(port: UInt16, backend: Backend = .configured) {
+    init(port: UInt16, backend: Backend = .configured,
+         startConnection: @escaping (NWConnection, DispatchQueue) -> Void = { $0.start(queue: $1) }) {
         self.port = port
         self.backend = backend
+        self.startConnection = startConnection
         queue.setSpecific(key: queueKey, value: 1)
     }
 
@@ -126,7 +129,7 @@ final class UDPReceiver: MediaLink {
         }
 
         self.connection = connection
-        connection.start(queue: queue)
+        startConnection(connection, queue)
     }
 
     /// What a connection waiting for its path reports: Local Network

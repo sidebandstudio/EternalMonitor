@@ -619,7 +619,9 @@ impl AnalyzerApp {
         };
         self.headline(ui, title, &body);
         let tap = match platform {
-            Platform::Windows => trf("Tap {pc} on your iPhone or iPad.", &[("pc", &pc)]),
+            Platform::Windows | Platform::Linux => {
+                trf("Tap {pc} on your iPhone or iPad.", &[("pc", &pc)])
+            }
             Platform::Mac => trf("Tap {mac} on your iPhone or iPad.", &[("mac", &pc)]),
         };
         let icons = [Icon::Tablet, Icon::Plug];

@@ -46,12 +46,60 @@ enum Said {
     Error(String),
 }
 
-/// Names this app's channel: another copy with its own settings has another.
-pub fn place() -> Option<String> {
+/// The record and the local socket share a directory. The Mac pattern
+/// launcher discards its test pairings, but an editor starts the registered
+/// helper independently, with the user's normal Dev settings directory.
+pub fn profile() -> Option<(PathBuf, String)> {
+    let folder = crate::settings::app_data_dir()?;
+    #[cfg(all(target_os = "macos", feature = "developer", feature = "test-hooks"))]
+    let folder = match std::env::var_os("ETERNAL_DEV_AGENT_HOME") {
+        None => folder,
+        Some(base) => {
+            use std::os::unix::fs::DirBuilderExt;
+            let dir = PathBuf::from(base).join(crate::build_identity::NAME);
+            if !dir.is_absolute() {
+                return None;
+            }
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&dir)
+                .ok()?;
+            dir
+        }
+    };
+    let place = place_for(&std::env::current_exe().ok()?, &folder)?;
+    Some((folder, place))
+}
+
+pub(crate) fn place_for(program: &Path, settings: &Path) -> Option<String> {
     use crate::single_instance::{canonical, mutex_name};
-    let exe = canonical(&std::env::current_exe().ok()?);
-    let name = mutex_name(&exe, &canonical(&crate::settings::app_data_dir()?));
+    let name = mutex_name(&canonical(program), &canonical(settings));
     name.rsplit('-').next().map(str::to_owned)
+}
+
+/// An editor launched from a terminal can inherit APPDATA while one
+/// launched from Finder does not. The saved channel identifies which
+/// directory the Mac Dev host used. Pick it before sending the key.
+pub(super) fn registered_address(place: &str) -> Option<PathBuf> {
+    #[cfg(all(target_os = "macos", feature = "developer", feature = "test-hooks"))]
+    {
+        let program = std::env::current_exe().ok()?;
+        let normal = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|home| home.is_absolute())
+            .map(|home| {
+                home.join("Library/Application Support")
+                    .join(crate::build_identity::NAME)
+            });
+        normal
+            .into_iter()
+            .chain(crate::settings::app_data_dir())
+            .find(|dir| place_for(&program, dir).as_deref() == Some(place))
+            .map(|dir| address(&dir, place))
+    }
+    #[cfg(not(all(target_os = "macos", feature = "developer", feature = "test-hooks")))]
+    crate::settings::app_data_dir().map(|dir| address(&dir, place))
 }
 
 #[cfg(windows)]

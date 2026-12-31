@@ -27,7 +27,7 @@ impl AnalyzerApp {
         let copied = self.recently_copied(Copied::Logs);
         page_header(
             ui,
-            if cfg!(windows) {
+            if cfg!(any(windows, target_os = "linux")) {
                 tr("Live performance")
             } else {
                 crate::i18n::tr("Performance")
@@ -65,7 +65,7 @@ impl AnalyzerApp {
             }
         }
 
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         self.monitor_panel(ui, snap, client);
         let tablet = self.tablet_mode();
         let quality = self
@@ -77,7 +77,7 @@ impl AnalyzerApp {
         });
         ui.add_space(GAP - 10.0);
 
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         self.microphone_performance(ui);
 
         if self.tablet_mode() {

@@ -15,11 +15,16 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 var args = Array(CommandLine.arguments.dropFirst())
-let assertPattern = args.contains("--assert-pattern")
+let assertVDD = args.contains("--assert-vdd-pattern")
+let assertPattern = args.contains("--assert-pattern") || assertVDD
 let assertUI = args.contains("--assert-ui")
-let quadrants = args.contains("--quadrants")
+let quadrants = args.contains("--quadrants") || assertVDD
 let dimmed = args.contains("--dimmed")
+args.removeAll { $0 == "--assert-vdd-pattern" }
 args.removeAll { $0 == "--assert-pattern" || $0 == "--assert-ui" || $0 == "--quadrants" || $0 == "--dimmed" }
+if assertVDD && (dimmed || Array(args.dropFirst()) != ["--video", "2420x1668"]) {
+    fail("The virtual display test needs an undimmed 2420x1668 video")
+}
 guard let path = args.first,
       let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
       let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
@@ -108,6 +113,34 @@ if quadrants {
         }
     }
     metrics["quadrants_rgb"] = colors
+    if assertVDD {
+        // Match the four fields drawn by Pattern-Window.ps1, including their
+        // positions. A bright desktop with some orange is not evidence.
+        let fields = [[210, 40, 50], [35, 180, 80], [40, 70, 210], [180, 180, 180]]
+        let stripe = [255, 122, 26]
+        func matches(_ index: Int, _ rgb: [Int]) -> Bool {
+            for c in 0..<3 where abs(Int(pixels[index + c]) - rgb[c]) > 38 { return false }
+            return true
+        }
+        var sample = Array(repeating: 0, count: 4)
+        var matched = sample
+        // Omit the frame counter and thin edges where a codec can blend colours.
+        for y in Int(rect.minY + rect.height * 0.025)..<Int(rect.maxY - rect.height * 0.01) {
+            for x in Int(rect.minX + rect.width * 0.01)..<Int(rect.maxX - rect.width * 0.01) {
+                let field = (y < Int(rect.midY) ? 0 : 2) + (x < Int(rect.midX) ? 0 : 1)
+                let index = (y * width + x) * 4
+                sample[field] += 1
+                if matches(index, fields[field]) || matches(index, stripe) { matched[field] += 1 }
+            }
+        }
+        for i in fields.indices {
+            guard sample[i] > 0, matched[i] * 100 >= sample[i] * 95,
+                  zip(colors[i], fields[i]).allSatisfy({ abs($0 - $1) <= 38 }) else {
+                fail("FAIL: video does not match field \(i + 1) of the virtual display test pattern")
+            }
+        }
+        metrics["verified_field_pixels"] = matched
+    }
 }
 let data = try JSONSerialization.data(withJSONObject: metrics, options: [.sortedKeys])
 print(String(decoding: data, as: UTF8.self))

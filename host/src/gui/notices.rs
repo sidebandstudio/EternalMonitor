@@ -210,7 +210,7 @@ impl AnalyzerApp {
 
     /// An iPad whose app is from before the private connection was turned
     /// away, and its App Store may have nothing newer. A PC can let it in for
-    /// a while, with a click here. A Mac never takes one.
+    /// a while, with a click here. Mac and Linux require private connections.
     pub(super) fn older_ipad_card(&mut self, ui: &mut Ui, stage: &Stage) {
         if *stage != Stage::Waiting {
             // It is back, or another one is here.
@@ -257,6 +257,7 @@ impl AnalyzerApp {
         };
         // What letting it in means is said before the click.
         let body = match (self.platform, self.build) {
+            (Platform::Linux, _) => tr("Update the app on your iPhone or iPad to connect"),
             (Platform::Windows, Store::AppStore) => tr(
                 "You can let older apps in for 30 days, but that isn't private. The new app is.",
             ),
@@ -408,6 +409,14 @@ impl AnalyzerApp {
                     || self.settings_encoder_input
                         != crate::encoder::input::EncoderInput::default());
             let notice = match self.platform {
+                // A Linux build can lack GPU codec support even with a current
+                // driver. Never recommend the Windows driver or its version.
+                Platform::Linux if !customized => EncoderNotice {
+                    body: tr("The processor encodes it instead, so the picture may lag and the PC may run hot.").into(),
+                    offer_restart: true,
+                    offer_recommended_settings: false,
+                },
+                Platform::Linux => software_fallback_notice(true, None, false, &[]),
                 Platform::Windows => software_fallback_notice(
                     customized,
                     snap.nvidia_driver_update,
@@ -564,6 +573,14 @@ impl AnalyzerApp {
         #[cfg(target_os = "macos")]
         if self.platform == Platform::Mac {
             return mac_second_screen_notice(&self.control.shared.mac_second_screen.lock());
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(linux) = &self.control.shared.linux {
+            return linux.problem.lock().clone().map(|body| SecondScreenNotice {
+                body,
+                retry: true,
+                installer: false,
+            });
         }
         let (_, status, health, problem) = self.problems();
         let failure = crate::capture::second_screen::notice_failure(&self.control.shared);

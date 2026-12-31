@@ -61,6 +61,15 @@ pub struct AssembledFrame {
     pub payload: Vec<u8>,
 }
 
+// All missing frames in a short gap share a single repair window.
+// A reply arriving out of order must not restart it.
+#[derive(Debug, Clone, Copy)]
+struct GapProbe {
+    through: u32,
+    deadline: Instant,
+    try_pair_at: Option<Instant>,
+}
+
 #[derive(Debug)]
 struct PendingFrame {
     header: MediaHeader,
@@ -136,6 +145,7 @@ pub struct Reassembler {
     jitter: f64,
     last_arrival: Option<Instant>,
     last_repair: Option<Instant>,
+    probed_gap: Option<GapProbe>,
 }
 
 impl Default for Reassembler {
@@ -160,6 +170,7 @@ impl Default for Reassembler {
             jitter: 0.0,
             last_arrival: None,
             last_repair: None,
+            probed_gap: None,
         }
     }
 }
@@ -193,7 +204,8 @@ impl Reassembler {
 
     /// Lets a frame wait this long for its repair, or for the one before it,
     /// and asks for the missing pieces again and again meanwhile. For pictures
-    /// that may come later than a screen's, such as a camera's.
+    /// that may come later than a screen's, such as a camera's. The caller
+    /// handles losses of entire pictures with its own whole-picture request.
     pub fn wait_for_repair(&mut self, patience: Duration) {
         self.patience = Some(patience);
     }
@@ -702,21 +714,73 @@ impl Reassembler {
         }
     }
 
-    /// Delivers complete frames in order; a complete frame that skips a
-    /// sequence number waits up to half a frame period for it (see
-    /// `FrameAssembler.drainReady(at:)`).
+    /// A complete loss leaves no header. Small desktop updates often take
+    /// one or two datagrams. Ask for one first. Only if no fragment comes
+    /// back in a round trip plus 5 ms, try two. The host checks the exact
+    /// count and the original deadline still applies. Never request more
+    /// than two frames or fragments from sequence numbers alone.
+    fn wait_for_gap(&mut self, first: u32, next: u32, completed: Instant, now: Instant) -> bool {
+        // A camera has its own request for a whole picture (pieces = 0).
+        // Its partial requests must always carry the actual fragment count.
+        if let Some(patience) = self.patience {
+            return now < completed + patience;
+        }
+        let count = if let Some(mut gap) = self.probed_gap.filter(|gap| gap.through >= first) {
+            if now >= gap.deadline {
+                return false;
+            }
+            let Some(at) = gap.try_pair_at else {
+                return true;
+            };
+            if now < at || gap.deadline - now < self.rtt.max(Duration::from_millis(1)) {
+                return true;
+            }
+            gap.try_pair_at = None;
+            self.probed_gap = Some(gap);
+            2
+        } else {
+            let hold = Duration::from_micros(self.frame_period.as_micros() as u64 / 2);
+            let recent = self.last_repair.is_some_and(|at| {
+                now.checked_duration_since(at)
+                    .is_some_and(|age| age < Duration::from_secs(2))
+            });
+            if next - first > 2 || first - 1 != self.latest_completed_seq || !recent {
+                return now < completed + hold;
+            }
+            let deadline = completed + hold.max(self.repair_window());
+            if now >= deadline {
+                return false;
+            }
+            self.probed_gap = Some(GapProbe {
+                through: next - 1,
+                deadline,
+                try_pair_at: Some(now + self.rtt + Duration::from_millis(5)),
+            });
+            1
+        };
+        for missing in first..next {
+            self.counters.nacks_sent += 1;
+            self.nacks.push_back(Nack {
+                stream_epoch: self.current_epoch.unwrap_or(0),
+                frame_seq: missing,
+                frag_count: count,
+                missing: (0..count).collect(),
+            });
+        }
+        true
+    }
+
+    /// See `FrameAssembler.drainReady(at:)`.
     fn drain_ready(&mut self, now: Instant) {
-        let half_a_period = Duration::from_micros(self.frame_period.as_micros() as u64 / 2);
-        let hold = self.patience.unwrap_or(half_a_period);
         while let Some((&seq, frame)) = self.pending.first_key_value() {
             if !frame.complete() {
                 break;
             }
             let resolved = self.latest_completed_seq.max(self.retired_seq);
             if resolved > 0
-                && seq > resolved.wrapping_add(1)
+                && seq.saturating_sub(resolved) > 1
                 && !frame.header.is_keyframe
-                && now < frame.completed_at.unwrap_or(now) + hold
+                && self.wait_for_gap(resolved + 1, seq, frame.completed_at.unwrap_or(now), now)
             {
                 break;
             }
@@ -777,6 +841,7 @@ impl Reassembler {
         self.jitter = 0.0;
         self.last_arrival = None;
         self.last_repair = None;
+        self.probed_gap = None;
         self.counters = ReassemblyCounters::default();
     }
 }
@@ -1215,6 +1280,31 @@ mod tests {
             is_retransmit: true,
             ..media(seq, index, count, false)
         }
+    }
+
+    #[test]
+    fn the_camera_handles_missing_whole_pictures_even_after_a_repair() {
+        let start = Instant::now();
+        let mut r = repairing();
+        r.wait_for_repair(Duration::from_millis(80));
+        r.add_media(media(1, 0, 2, true), &[1], start);
+        r.add_media(repair(1, 1, 2), &[2], start);
+        assert_eq!(r.take_ready()[0].seq, 1);
+        r.add_media(media(3, 0, 1, false), &[3], start);
+        r.tick(start + Duration::from_millis(30));
+        assert!(r.take_ready().is_empty());
+        assert!(r.take_nacks().is_empty());
+        let later = start + Duration::from_millis(42);
+        for index in 0..4 {
+            r.add_media(repair(2, index, 4), &[2], later);
+        }
+        let delivered = r
+            .take_ready()
+            .into_iter()
+            .map(|frame| frame.seq)
+            .collect::<Vec<_>>();
+        assert_eq!(delivered, [2, 3]);
+        assert!(r.take_nacks().is_empty());
     }
 
     /// With patience a gap is not asked for at once: the piece may only be out

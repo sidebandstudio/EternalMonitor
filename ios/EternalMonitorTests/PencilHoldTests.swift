@@ -203,6 +203,17 @@ final class PencilHoldTests: XCTestCase {
         }
     }
 
+    func testASqueezeSendsControlOnLinuxAndWindowsAndCommandOnMac() {
+        does = .hold(.control)
+        let menu = menu(), view = picture(menu)
+        for (kind, usage) in [(Computer.Kind.mac, 0xe3), (.linux, 0xe0), (.windows, 0xe0)] {
+            view.keyboardKind = kind
+            menu.squeeze(.began, at: CGPoint(x: 100, y: 100))
+            menu.squeeze(.ended, at: nil)
+            XCTAssertEqual(told(), ["key\(usage)+", "key\(usage)-"], "\(kind)")
+        }
+    }
+
     func testAKeyIsHeldWhileThePencilDraws() {
         does = .hold(.control)
         let menu = menu(), view = picture(menu)

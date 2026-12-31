@@ -43,7 +43,7 @@ struct TouchRelayView: UIViewRepresentable {
         view.onToggleControls = onToggleControls
         // On a Mac, Command is Command.
         view.commandAsControl = settings.commandAsControl && !connectionManager.sessionHostIsMac
-        view.macKeys = connectionManager.sessionHostIsMac
+        view.keyboardKind = connectionManager.sessionKind ?? .windows
         view.keyboardSupported = connectionManager.sessionHasKeyboard
         view.supportsHolds = connectionManager.sessionHasPencilHold
         view.nativePenSupported = connectionManager.sessionHasPen
@@ -64,12 +64,11 @@ final class RelayTouchUIView: UIView {
     var onFingers: ((Fingers, Bool) -> Void)?
     var onKeyboardDismiss: (() -> Void)?
     var commandAsControl = true
-    /// The bar over the keyboard names a Mac's keys.
-    var macKeys = false {
+    var keyboardKind: Computer.Kind = .windows {
         didSet {
-            guard oldValue != macKeys else { return }
-            keyboardInput.macKeys = macKeys
-            keyboard.marksTypedKeys = macKeys
+            guard oldValue != keyboardKind else { return }
+            keyboardInput.keyboardKind = keyboardKind
+            keyboard.marksTypedKeys = keyboardKind == .mac
         }
     }
     var supportsHolds = false { didSet { if !supportsHolds { letGo() } } }
@@ -303,7 +302,7 @@ final class RelayTouchUIView: UIView {
 
     func updateLanguage() {
         accessibilityLabel = drawingMode ? L("Drawing mode is on, so your fingers do nothing on the picture")
-            : L("Remote control surface. Touches control the PC.", on: macKeys ? .mac : .windows)
+            : L("Remote control surface. Touches control the PC.", on: keyboardKind)
         keyboardInput.updateLanguage()
     }
 
@@ -720,7 +719,8 @@ extension RelayTouchUIView: PencilPad {
             // line so far stays.
             endContacts(pencil.isDown ? pencil.ended(nil, cancelled: false) : pencil.cancel())
         }
-        let events = held.began(hold, at: tip.flatMap { point(convert($0, from: nil)) }, isMac: macKeys)
+        let events = held.began(
+            hold, at: tip.flatMap { point(convert($0, from: nil)) }, isMac: keyboardKind == .mac)
         onEvents?(keyboard.pencil(events))
         return true
     }

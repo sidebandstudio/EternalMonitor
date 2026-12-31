@@ -9,11 +9,14 @@ The app is a server for the [Model Context Protocol](https://modelcontextprotoco
 ## Turning it on
 
 Settings → **Use with your AI agent** → **Let AI agents use EternalMonitor**, then
-**Connect now** next to an agent, on Windows and on a Mac. The page shows the agents
+**Connect now** next to an agent on Windows, macOS or Linux. The page shows the agents
 found on the computer, and the others behind **More agents**. An agent reads its
 settings when it starts, so it has to be closed completely and opened again.
 
-It adds an entry called `eternalmonitor` to the agent's own settings:
+The regular app adds `eternalmonitor` to the agent's settings. EM Dev uses
+`eternalmonitor-dev` so you can connect or disconnect either build independently.
+If you used an earlier Dev build, check which program the old `eternalmonitor`
+entry starts before removing it. The new Dev build leaves that entry alone.
 
 | Agent | Where |
 | --- | --- |
@@ -47,17 +50,26 @@ page says so and offers **Connect now** again.
 
 **Disconnect** takes the entry out, and the key in it stops working at once. The
 app's own record (`agents.json` in its data folder) holds a fingerprint of the key,
-never the key.
+never the key, and where the entry was written and how it was left there. What a later
+version of the app wrote into that record stays when an earlier one saves it.
 
 An agent can ask before it uses a tool, as its own settings say. EternalMonitor
 changes nothing about that.
 
-Uninstalling on Windows takes the entry out of every connected agent too, whether or not
-your settings stay. Only what you entered yourself with **Another agent** is yours to take
-out. **On a Mac, disconnect your agents before you delete EternalMonitor**: an agent that
+Uninstalling on Windows, or on Linux with `scripts/install-linux.py --uninstall`, takes
+the entry out of every connected agent too, whether or not your settings stay. It looks
+where the app wrote the entry, also if `CODEX_HOME` or `CLAUDE_CONFIG_DIR`, say, is
+different now, and takes out only an entry with that installation's key that starts that
+installation's program, as the app left it. It changes Claude Code's settings file itself
+and never starts the `claude` command. An entry of another copy of EternalMonitor stays,
+and so does one you changed, its arguments, its environment or anything you added to it:
+on Linux the uninstall names it for you. An agent connected with an earlier version, which
+didn't note where, is disconnected only where the agent looks by default in your home, and
+only if its entry has nothing but what EternalMonitor writes. What you entered yourself with **Another agent** is yours to take out. **On a Mac, disconnect your agents before you delete EternalMonitor**: an agent that
 is still connected would look for a program that is gone. If that happened, take the entry
 `eternalmonitor` out of its settings, or run `claude mcp remove eternalmonitor --scope
-user` for Claude Code.
+user` for Claude Code. For EM Dev, remove only `eternalmonitor-dev` or run
+`claude mcp remove eternalmonitor-dev --scope user`.
 
 After an update of EternalMonitor, an agent that was open can lose its connection,
 because the update ends the program it started, also when the update isn't installed
@@ -71,12 +83,14 @@ Before the entry comes in, the file as it was is kept beside it, with
 `.before-eternalmonitor` at the end of its name. Without that copy nothing is changed.
 The first copy is never written over. If the file is different the next time an entry comes
 in, that state is kept as `.before-eternalmonitor-2`, which a later one can replace.
+EM Dev keeps its own copies with the suffixes `.before-eternalmonitor-dev` and
+`.before-eternalmonitor-dev-2`.
 
 If the file or its folder is a link, the copy lies beside the link and never where the
 link leads, because many people keep these files in a synced or public folder. The copy
 of a linked `~/.cursor`, for example, is `~/.cursor-mcp.json.before-eternalmonitor`.
-The copies can hold keys, as the settings do. On a Mac only this user can read them, on
-Windows whoever can read the settings.
+The copies can hold keys, as the settings do. On macOS and Linux only this user
+can read them. On Windows anyone who can read the settings can read the copies.
 
 If the agent couldn't be connected, the copies are as they were before the try. After
 **Disconnect** a copy that is the same as the settings file goes away. One that

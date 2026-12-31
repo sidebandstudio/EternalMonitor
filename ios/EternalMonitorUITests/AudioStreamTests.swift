@@ -7,7 +7,7 @@ final class AudioStreamTests: UITestCase {
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "NO", "-playPCaudio", "YES"]
         app.launchEnvironment["EM_AUTOCONNECT"] = "127.0.0.1:19875"
         app.launchEnvironment["EM_E2E_LOG"] = "1"
-        launchCleanly(app)
+        launchScreen(app)
         waitForHUD(app, containing: "PC audio playing")
         let here = UIDevice.current.userInterfaceIdiom == .phone ? "On this iPhone" : "On this iPad"
         setSound(app, from: here, to: "On your PC")

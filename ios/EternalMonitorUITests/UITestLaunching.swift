@@ -86,6 +86,15 @@ extension XCTestCase {
             && missedExit.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
+    /// A previous launch can leave this simulator in buttons-only or
+    /// drawing mode. Ask for video explicitly for the stream fixtures.
+    func launchScreen(_ app: XCUIApplication, returning: Bool = false, withoutPairings: Bool = false) {
+        for key in ["-onlyDeck", "-drawingMode"] where !app.launchArguments.contains(key) {
+            app.launchArguments += [key, "NO"]
+        }
+        launchCleanly(app, returning: returning, withoutPairings: withoutPairings)
+    }
+
     /// After a successful pairing the PC replaces its code. XCTest retries
     /// run against the same PC, so ask for the latest code on each attempt.
     func pairingCode(_ environment: [String: String] = ProcessInfo.processInfo.environment) throws -> String {

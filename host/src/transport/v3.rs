@@ -345,6 +345,9 @@ pub enum Pairings {
 /// What the session table reads: the store's snapshot, with what changed in
 /// memory since it was taken.
 struct Credentials {
+    allowed_rights: u8,
+    deck_enabled: bool,
+    input_enabled: bool,
     snapshot: Arc<CredentialSnapshot>,
     accept: Accept,
     /// Records invalid in memory since step 1 of their invalidation, with
@@ -354,16 +357,43 @@ struct Credentials {
     timestamps: HashMap<Id16, u64>,
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn update_linux_access(shared: &crate::control::SharedControl) {
+    if let Some(host) = &shared.linux {
+        if let Some(runtime) = shared.v3.lock().as_mut() {
+            runtime.host.creds.linux_access(host);
+        }
+        // Authorize the next handshake with the new policy. End a live
+        // stream before it can continue using the old input grant.
+        shared.disconnect_ipad();
+    }
+}
+
 impl Credentials {
+    #[cfg(target_os = "linux")]
+    fn linux_access(&mut self, linux: &crate::capture::linux::Host) {
+        let options = linux.permissions();
+        self.allowed_rights = RIGHT_SCREEN;
+        if options.input || options.pen || options.deck {
+            self.allowed_rights |= RIGHT_CONTROLS;
+        }
+        if options.camera {
+            self.allowed_rights |= RIGHT_CAMERA;
+        }
+        self.deck_enabled = options.deck;
+        self.input_enabled = options.input || options.pen;
+    }
+
     /// What the device may do. One that was paired while there were only the
     /// first two rights has the third with them.
     fn rights(&self, dev_id: &Id16) -> u8 {
         let rights = self.snapshot.rights(dev_id);
-        if rights == RIGHT_SCREEN | RIGHT_CONTROLS {
+        let granted = if rights == RIGHT_SCREEN | RIGHT_CONTROLS {
             rights | RIGHT_CAMERA
         } else {
             rights
-        }
+        };
+        granted & self.allowed_rights
     }
 }
 
@@ -389,6 +419,9 @@ impl HostCredentials for Credentials {
         }
         accept.slot_status = HostCredentials::slot_status(self, dev_id);
         accept.rights = self.rights(dev_id);
+        if !self.deck_enabled {
+            accept.host_caps &= !HOSTCAP_DECK;
+        }
         if accept.rights & RIGHT_CONTROLS == 0 {
             accept.host_caps &= !(HOSTCAP_DECK | HOSTCAP_DEVICE_SETTINGS);
         }
@@ -532,7 +565,7 @@ pub struct V3Host {
     /// What devices said about their camera, for [`on_datagram`] to hand on.
     from_camera: Vec<(Device, u8, Vec<u8>)>,
     /// The same of their microphone, each with its record's counter.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     from_mic: Vec<(u32, u64, u8, Vec<u8>)>,
     /// QR pairing: the window and the pairing in flight.
     pairing: PairingHost<PeerId>,
@@ -633,6 +666,9 @@ impl V3Host {
         Self {
             sessions: HostSessions::new(config, rng, Duration::ZERO, wall_us),
             creds: Credentials {
+                allowed_rights: u8::MAX,
+                deck_enabled: true,
+                input_enabled: true,
                 snapshot: snapshot.unwrap_or_default(),
                 accept: Accept::default(),
                 invalid: HashMap::new(),
@@ -643,7 +679,7 @@ impl V3Host {
             companion: None,
             outbox: VecDeque::new(),
             from_camera: Vec::new(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             from_mic: Vec::new(),
             pairing: pairing(PairMethod::Qr),
             pairing_before: pairing(PairMethod::Qr),
@@ -1213,17 +1249,28 @@ impl V3Host {
                         &mut self.companion
                     };
                     if let Some(other) = served.take_if(|s| s.dev_id != dev_id) {
-                        // The same iPad under another of its records is
-                        // superseded; another iPad's session on hold gives
-                        // up the stream.
-                        let (close, end) = if self.same_slot(&other.dev_id, &dev_id) {
-                            (CloseReason::Superseded, EndReason::Superseded)
-                        } else {
-                            (CloseReason::Liveness, EndReason::Liveness)
-                        };
                         let at = self.at(now);
-                        queue.extend(self.sessions.end(at, &other.dev_id, close));
-                        actions.merge(session.end_v3(other.session_id, end, now));
+                        // The host ended it already (Disconnect, a stop)
+                        // and its reason waits for the next tick: the iPad
+                        // hears that reason, not a lost signal.
+                        let said = screen && actions.goodbye.is_none();
+                        let said = said
+                            .then(|| self.seal_waiting_goodbye(session, other, at))
+                            .flatten();
+                        if said.is_some() {
+                            actions.goodbye = said;
+                        } else {
+                            // The same iPad under another of its records is
+                            // superseded; another iPad's session on hold
+                            // gives up the stream.
+                            let (close, end) = if self.same_slot(&other.dev_id, &dev_id) {
+                                (CloseReason::Superseded, EndReason::Superseded)
+                            } else {
+                                (CloseReason::Liveness, EndReason::Liveness)
+                            };
+                            queue.extend(self.sessions.end(at, &other.dev_id, close));
+                            actions.merge(session.end_v3(other.session_id, end, now));
+                        }
                     }
                     let entry = self.creds.timestamps.entry(dev_id).or_insert(0);
                     *entry = (*entry).max(timestamp_us);
@@ -1260,8 +1307,13 @@ impl V3Host {
                             // It may have been the last one.
                             self.next_expire_check = now;
                         }
+                        #[cfg(target_os = "linux")]
+                        let offered_deck = hello.feature_caps & FEATURE_DECK != 0
+                            && self.creds.snapshot.rights(&dev_id) & RIGHT_CONTROLS != 0;
                         let hello = self.permitted(&dev_id, hello);
                         actions.merge(session.begin_v3(peer, session_id, &hello, config, now));
+                        #[cfg(target_os = "linux")]
+                        session.remember_deck_offer(session_id, offered_deck);
                         // The session it replaced in this pass is not a lost
                         // client: the stream goes on, to the new session, and
                         // `new_target` lets go of what the old one held.
@@ -1284,7 +1336,7 @@ impl V3Host {
                     body,
                 } => {
                     let from = Live { dev_id, session_id };
-                    #[cfg(windows)]
+                    #[cfg(any(windows, target_os = "linux"))]
                     if matches!(
                         inner_type,
                         eternal_wire::microphone::PCM
@@ -1434,6 +1486,12 @@ impl V3Host {
 
     /// `hello` with only what its device may do on this host.
     fn permitted(&self, dev_id: &Id16, mut hello: HelloPayload) -> HelloPayload {
+        if !self.creds.input_enabled {
+            hello.feature_caps &= !FEATURE_WANTS_INPUT;
+        }
+        if !self.creds.deck_enabled {
+            hello.feature_caps &= !FEATURE_DECK;
+        }
         if self.creds.rights(dev_id) & RIGHT_CONTROLS == 0 {
             hello.feature_caps &= !(FEATURE_WANTS_INPUT
                 | FEATURE_SCREEN_CONTROLS
@@ -1803,10 +1861,12 @@ impl V3Host {
             .goodbye
             .take()
             .and_then(|goodbye| self.seal_goodbye(at, goodbye));
-        // [`Session`] ended the stream on its own (liveness, an update, a
-        // lost link): the v3 session ends with it.
+        // A packet can arrive after Session::shut_down or disconnect, before
+        // the next tick or the departing transport takes the goodbye. Keep
+        // the session until it seals the reason and any change of mode.
+        // Only an end without a goodbye needs our liveness fallback.
         if let Some(streaming) = self.streaming {
-            if session.v3_session_id() != Some(streaming.session_id) {
+            if session.v3_session_id() != Some(streaming.session_id) && !session.goodbye_pending() {
                 self.streaming = None;
                 for output in self
                     .sessions
@@ -1836,6 +1896,15 @@ impl V3Host {
             // A v2 session's, a refused HELLO2, or a record sealed before.
             _ => Some((to, datagram)),
         }
+    }
+
+    /// Only the authenticated viewer may keep a desktop grant across two
+    /// handshakes. The device name and ID in a HELLO are client preferences.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn screen_owner(&self, session_id: u32) -> Option<Id16> {
+        self.streaming
+            .filter(|live| live.session_id == session_id)
+            .map(|live| live.dev_id)
     }
 
     /// The one place that says whether a session may carry the camera: a live
@@ -1895,9 +1964,34 @@ impl V3Host {
         })
     }
 
+    /// The goodbye [`Session`] left for `old`, the screen session a commit
+    /// replaces before any tick sealed it, sealed now with its own reason.
+    /// `None`, and nothing taken, when the goodbye waiting is another's.
+    fn seal_waiting_goodbye(
+        &mut self,
+        session: &mut Session,
+        old: Live,
+        at: Duration,
+    ) -> Option<Goodbye> {
+        let (_, session_id, _) = split_control(&session.pending_goodbye()?.bye)?;
+        if session_id != old.session_id {
+            return None;
+        }
+        let goodbye = session.take_goodbye()?;
+        let replacing = self.streaming.replace(old);
+        let sealed = self.seal_goodbye(at, goodbye);
+        self.streaming = replacing;
+        sealed
+    }
+
     /// [`Session`]'s goodbye: a v3 session's ends it in the session table.
     fn seal_goodbye(&mut self, at: Duration, goodbye: Goodbye) -> Option<Goodbye> {
-        let (_, session_id, _) = split_control(&goodbye.bye)?;
+        let Some((_, session_id, _)) = split_control(&goodbye.bye) else {
+            // Sealed already, for a session a commit replaced
+            // ([`Self::seal_waiting_goodbye`]).
+            let sealed = goodbye.bye.get(3) == Some(&eternal_wire::v3::SEALED_TYPE);
+            return sealed.then_some(goodbye);
+        };
         if session_id & SESSION_ID_FLAG == 0 {
             return Some(goodbye);
         }
@@ -2169,10 +2263,10 @@ pub fn on_datagram(
     };
     runtime.flush();
     let from_camera = std::mem::take(&mut runtime.host.from_camera);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let from_mic = std::mem::take(&mut runtime.host.from_mic);
     drop(v3);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     for (session_id, counter, kind, body) in from_mic {
         shared.microphone.hear(session_id, counter, kind, &body);
     }
@@ -2401,12 +2495,15 @@ pub fn remove_older(shared: &crate::control::SharedControl) -> Result<(), getran
 /// Whether iPads without v3 connect too; `None` with v3 off, and on a Mac,
 /// which never took them.
 pub fn takes_older(shared: &crate::control::SharedControl) -> Option<bool> {
-    let on = shared.v3.lock().is_some() && !cfg!(target_os = "macos");
+    let on = shared.v3.lock().is_some() && !cfg!(target_os = "macos") && !shared.linux_desktop();
     on.then(|| shared.session.lock().connections() == Connections::Both)
 }
 
 /// The switch for them in Settings. One that is connected stays so.
 pub fn take_older(shared: &crate::control::SharedControl, takes: bool) {
+    if shared.linux_desktop() {
+        return;
+    }
     let connections = if takes {
         Connections::Both
     } else {
@@ -2488,12 +2585,14 @@ pub fn is_from_companion(
 
 /// The goodbye an update left for a stopped stream, sealed in v3 mode.
 pub fn take_goodbye(shared: &crate::control::SharedControl, now: Instant) -> Option<Goodbye> {
-    let goodbye = shared.session.lock().take_goodbye();
+    // As in tick_with, take and seal under the same locks. No other
+    // packet can see an empty queue before the goodbye is sealed.
     let mut v3 = shared.v3.lock();
+    let mut session = shared.session.lock();
+    let goodbye = session.take_goodbye();
     let Some(runtime) = v3.as_mut() else {
         return goodbye;
     };
-    let session = shared.session.lock();
     let mut actions = Actions {
         goodbye,
         ..Actions::default()
@@ -2619,7 +2718,8 @@ fn turn_on(
             warn!("v3 pairings unavailable: this copy isn't signed to use the Keychain")
         }
     }
-    let host = V3Host::new(
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut host = V3Host::new(
         host_id,
         snapshot,
         pairings,
@@ -2627,6 +2727,10 @@ fn turn_on(
         Instant::now(),
         wall_us(),
     );
+    #[cfg(target_os = "linux")]
+    if let Some(linux) = &shared.linux {
+        host.creds.linux_access(linux);
+    }
     let older = {
         let mut pairing = shared.pairing.lock();
         pairing.turn_private();
@@ -2634,7 +2738,8 @@ fn turn_on(
         let paired = !host.creds.snapshot.is_empty();
         let paired = (paired || host.pairings == Pairings::Ready).then_some(paired);
         pairing.ipads.keys_opened(paired);
-        let older = !cfg!(target_os = "macos") && pairing.ipads.takes_older();
+        let older =
+            !cfg!(target_os = "macos") && !shared.linux_desktop() && pairing.ipads.takes_older();
         if !older {
             pairing.ask_everyone();
         }
@@ -2685,9 +2790,17 @@ fn keyring() -> eternal_credstore::keyring::MacKeychain {
     )
 }
 
+#[cfg(target_os = "linux")]
+mod linux;
+
+#[cfg(target_os = "linux")]
+fn keyring() -> linux::DesktopKeyring {
+    linux::DesktopKeyring
+}
+
 /// The `transport_v3` setting: turns v3 on, with the pairings unavailable if
 /// they can't be opened.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub fn enable(shared: &crate::control::SharedControl) {
     #[cfg(feature = "test-hooks")]
     if temporary_pairings() {
@@ -2707,14 +2820,14 @@ pub fn enable(shared: &crate::control::SharedControl) {
     enable_in(shared, &dir, keyring());
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn enable(_: &crate::control::SharedControl) {
     warn!("The v3 transport setting is on, but there is no OS keyring for it on this platform");
 }
 
 /// Whether no device was ever paired with the keys in `dir`, for certain: there
 /// are none, and nothing they were for. False if that can't be told.
-#[cfg(any(windows, target_os = "macos", test))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux", test))]
 fn never_paired(dir: &std::path::Path, keyring: &impl eternal_credstore::Keyring) -> bool {
     let nothing_kept = match std::fs::read_dir(dir) {
         // The first start makes the id before it makes the keys.
@@ -2726,7 +2839,7 @@ fn never_paired(dir: &std::path::Path, keyring: &impl eternal_credstore::Keyring
 
 /// Deletes pairings that can't be read any more, and starts with none. Every
 /// iPad pairs again.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub fn start_over(shared: &crate::control::SharedControl) -> std::io::Result<()> {
     #[cfg(feature = "test-hooks")]
     if temporary_pairings() {
@@ -2748,7 +2861,7 @@ pub fn start_over(shared: &crate::control::SharedControl) -> std::io::Result<()>
     remove(shared, None).map_err(std::io::Error::other)
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn start_over(_: &crate::control::SharedControl) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
 }

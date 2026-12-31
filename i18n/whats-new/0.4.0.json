@@ -19,7 +19,8 @@
    "kind": "new",
    "for": [
     "windows",
-    "mac"
+    "mac",
+    "linux"
    ],
    "scene": "desk",
    "try": "home",
@@ -54,7 +55,8 @@
    "id": "fix",
    "kind": "new",
    "for": [
-    "windows"
+    "windows",
+    "linux"
    ],
    "scene": "fix",
    "try": "fix",
@@ -90,7 +92,8 @@
    "kind": "new",
    "for": [
     "windows",
-    "mac"
+    "mac",
+    "linux"
    ],
    "scene": "iphone",
    "try": "connect",
@@ -126,7 +129,8 @@
    "kind": "new",
    "for": [
     "windows",
-    "mac"
+    "mac",
+    "linux"
    ],
    "scene": "buttons",
    "try": "buttons",
@@ -189,6 +193,40 @@
     "fr": "Branchez votre iPad et déverrouillez-le. Si Windows a besoin d’Apple Devices, EternalMonitor vous le dit.",
     "de": "Steck dein iPad an und entsperr es. Wenn Windows Apple Devices braucht, sagt EternalMonitor dir Bescheid.",
     "ko": "iPad를 꽂고 잠금을 해제하세요. Windows에 Apple Devices가 필요하면 EternalMonitor가 알려 줘요."
+   }
+  },
+  {
+   "id": "linux-cable",
+   "kind": "better",
+   "for": [
+    "linux"
+   ],
+   "scene": "cable",
+   "title": {
+    "en": "Connect by cable",
+    "es": "Conectar por cable",
+    "ar": "الاتصال بالكابل",
+    "zh-Hans": "通过线缆连接",
+    "hi": "केबल से कनेक्ट करें",
+    "ru": "Подключение по кабелю",
+    "ja": "ケーブルで接続",
+    "pt-BR": "Conectar por cabo",
+    "fr": "Connexion par câble",
+    "de": "Verbindung per Kabel",
+    "ko": "케이블로 연결"
+   },
+   "text": {
+    "en": "Connect your iPad by USB, unlock it and tap Trust if asked. Linux uses usbmuxd for the connection.",
+    "es": "Conecta el iPad por USB, desbloquéalo y toca Confiar si se te pide. Linux usa usbmuxd para la conexión.",
+    "ar": "وصّل iPad عبر USB وافتح قفله واضغط على «وثوق» إذا طُلب منك ذلك. يستخدم Linux خدمة usbmuxd للاتصال.",
+    "zh-Hans": "用 USB 连接 iPad 并解锁，如果出现提示，请轻点“信任”。Linux 通过 usbmuxd 连接。",
+    "hi": "iPad को USB से जोड़ें और अनलॉक करें। पूछे जाने पर भरोसा करें पर टैप करें। Linux इसके लिए usbmuxd का उपयोग करता है।",
+    "ru": "Подключите iPad по USB, разблокируйте и нажмите «Доверять», если появится запрос. Linux использует usbmuxd.",
+    "ja": "iPad を USB で接続し、ロックを解除します。確認が表示されたら「信頼」をタップします。Linux は接続に usbmuxd を使用します。",
+    "pt-BR": "Conecte o iPad por USB, desbloqueie e toque em Confiar se a opção aparecer. O Linux usa usbmuxd para se conectar.",
+    "fr": "Branchez l’iPad en USB, déverrouillez-le et touchez Se fier si nécessaire. Linux utilise usbmuxd pour la connexion.",
+    "de": "Schließe dein iPad per USB an, entsperre es und tippe ggf. auf „Vertrauen“. Linux verbindet sich über usbmuxd.",
+    "ko": "iPad를 USB로 연결하고 잠금을 해제한 다음 메시지가 표시되면 신뢰를 탭하세요. Linux는 usbmuxd로 연결해요."
    }
   },
   {
@@ -403,7 +441,8 @@
    "id": "pc-fingers",
    "kind": "new",
    "for": [
-    "windows"
+    "windows",
+    "linux"
    ],
    "title": {
     "en": "Use your fingers on the iPad as on a touchscreen",
@@ -423,7 +462,8 @@
    "id": "pc-tablet",
    "kind": "new",
    "for": [
-    "windows"
+    "windows",
+    "linux"
    ],
    "title": {
     "en": "Draw on your iPad and look at your PC",
@@ -444,7 +484,8 @@
    "kind": "new",
    "for": [
     "windows",
-    "mac"
+    "mac",
+    "linux"
    ],
    "title": {
     "en": "Your AI agent can set things up for you",
@@ -479,6 +520,26 @@
     "fr": "Votre iPad peut servir de caméra pour vos appels sous Windows 11",
     "de": "Dein iPad kann die Kamera für Anrufe auf Windows 11 sein",
     "ko": "Windows 11에서 통화할 때 iPad를 카메라로 쓸 수 있어요"
+   }
+  },
+  {
+   "id": "linux-camera",
+   "kind": "new",
+   "for": [
+    "linux"
+   ],
+   "title": {
+    "en": "Use your iPad as a camera in PipeWire apps",
+    "es": "Usa el iPad como cámara en apps de PipeWire",
+    "ar": "استخدم iPad ككاميرا في تطبيقات PipeWire",
+    "zh-Hans": "在 PipeWire 应用中将 iPad 用作摄像头",
+    "hi": "PipeWire ऐप्स में अपने iPad को कैमरे की तरह इस्तेमाल करें",
+    "ru": "Используйте iPad как камеру в приложениях с PipeWire",
+    "ja": "PipeWire 対応アプリで iPad をカメラとして使用",
+    "pt-BR": "Use o iPad como câmera em apps com PipeWire",
+    "fr": "Utilisez l’iPad comme caméra dans les apps compatibles PipeWire",
+    "de": "Nutze dein iPad als Kamera in Apps mit PipeWire",
+    "ko": "PipeWire 앱에서 iPad를 카메라로 사용"
    }
   },
   {
@@ -589,7 +650,8 @@
     "windows",
     "mac",
     "ipad",
-    "iphone"
+    "iphone",
+    "linux"
    ],
    "title": {
     "en": "Your connection is private once both sides are updated",
@@ -631,7 +693,8 @@
    "kind": "better",
    "for": [
     "windows",
-    "mac"
+    "mac",
+    "linux"
    ],
    "title": {
     "en": "Give your computer a name of its own",
@@ -652,7 +715,8 @@
    "kind": "better",
    "for": [
     "windows",
-    "mac"
+    "mac",
+    "linux"
    ],
    "title": {
     "en": "Change your iPad's settings on your computer",
@@ -672,7 +736,8 @@
    "id": "draw-where",
    "kind": "better",
    "for": [
-    "windows"
+    "windows",
+    "linux"
    ],
    "title": {
     "en": "Choose on the first page which monitor you draw on",
@@ -692,7 +757,8 @@
    "id": "restart-moved",
    "kind": "better",
    "for": [
-    "windows"
+    "windows",
+    "linux"
    ],
    "title": {
     "en": "To restart streaming, open Settings and choose Advanced",
@@ -736,7 +802,8 @@
    "for": [
     "windows",
     "ipad",
-    "iphone"
+    "iphone",
+    "linux"
    ],
    "title": {
     "en": "Smoother motion, up to 120 pictures a second",
@@ -759,7 +826,8 @@
     "windows",
     "mac",
     "ipad",
-    "iphone"
+    "iphone",
+    "linux"
    ],
    "title": {
     "en": "When you unplug the cable, the picture can go on over Wi-Fi",
@@ -842,7 +910,8 @@
    "for": [
     "windows",
     "ipad",
-    "iphone"
+    "iphone",
+    "linux"
    ],
    "title": {
     "en": "Text on the second screen is sharp at every size",

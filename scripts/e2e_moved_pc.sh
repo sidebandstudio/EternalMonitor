@@ -209,5 +209,5 @@ pathlib.Path(result).write_text(json.dumps(result_data, indent=2)+'\n')
 print(json.dumps(result_data))
 sys.exit(1 if errors else 0)
 PY
-xcrun simctl io "$UDID" screenshot "$OUT/after-move.png" >/dev/null 2>&1 || true
+"$ROOT/scripts/screenshot.sh" "$UDID" "$OUT/after-move.png" >/dev/null 2>&1 || true
 echo "PASS ($EXPECT). Evidence: $OUT"

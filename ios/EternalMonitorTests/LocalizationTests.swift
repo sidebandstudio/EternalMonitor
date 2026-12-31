@@ -229,9 +229,9 @@ final class RightToLeftMappingTests: XCTestCase {
         let relay = RelayTouchUIView()
         for language in AppLanguage.allCases {
             LanguageStore.shared.choice = language
-            for (mac, words) in [(false, L("Remote control surface. Touches control the PC.")),
-                                 (true, L("Remote control surface. Touches control the PC.", on: .mac))] {
-                relay.macKeys = mac
+            for kind in [Computer.Kind.windows, .mac, .linux] {
+                let words = L("Remote control surface. Touches control the PC.", on: kind)
+                relay.keyboardKind = kind
                 for drawing in [false, true, false] {
                     relay.drawingMode = drawing
                     relay.updateLanguage()

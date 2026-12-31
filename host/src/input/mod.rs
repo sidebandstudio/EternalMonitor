@@ -10,6 +10,8 @@
 
 use eternal_wire::v2::control::{Fingers, InputEvent};
 mod hid;
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
 pub use hid::hid_to_scancode;
 #[cfg(any(target_os = "macos", test))]
 pub mod mac;
@@ -24,6 +26,8 @@ pub use injector::{Injector, InputThread, Touch};
 mod touch;
 pub use touch::{TouchContact, TouchPhase};
 
+#[cfg(target_os = "linux")]
+mod linux_mark;
 #[cfg(windows)]
 pub mod windows_inject;
 #[cfg(windows)]
@@ -36,6 +40,8 @@ mod pen_contact;
 #[cfg(any(windows, test))]
 mod pen_device;
 mod pen_mark;
+#[cfg(target_os = "linux")]
+pub(crate) use linux_mark::paint_ring;
 mod pen_taps;
 #[cfg(any(windows, test))]
 mod probe_guard;

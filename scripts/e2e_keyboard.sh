@@ -8,7 +8,9 @@ SCENARIO="${EM_SCENARIO:-keyboard}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 STARTED=$SECONDS
 mkdir -p "$OUT"
-rm -f "$OUT/result.json"
+rm -f "$OUT/result.json" "$OUT/tests.json" "$OUT/tests.log" "$OUT/host.log" \
+    "$OUT/keyboard-relay.png" "$OUT/keyboard-dismissed.png" \
+    "$OUT/keyboard-relay-pixels.log" "$OUT/keyboard-dismissed-pixels.log"
 status=0
 EM_TEST_STAMP="$STAMP" "$ROOT/scripts/test_ios.sh" \
     -only-testing:EternalMonitorUITests/KeyboardRelayTests/testKeyboardRelay > "$OUT/ui-run.log" 2>&1 || status=$?
@@ -63,7 +65,10 @@ expected=['Unicode(72)','Unicode(105)','Unicode(33)',
     'KeyDown { scan: 29, extended: false }','KeyDown { scan: 75, extended: true }',
     'KeyUp { scan: 75, extended: true }','KeyUp { scan: 29, extended: false }']
 if commands!=expected: errors.append('Unexpected injection sequence: '+repr(commands))
+activity=(out/'tests.log').read_text(errors='replace') if (out/'tests.log').exists() else ''
+dismissals=re.findall(r'^Keyboard dismissal: (.+)$',activity,re.M)
 report=dict(scenario=sys.argv[4],status='FAIL' if errors else 'PASS',elapsed=int(sys.argv[6]),
+    dismissal=dismissals[-1] if dismissals else None,
     tests_passed=summary.get('passedTests',0),retries=retries,late_releases=late_releases,
     screenshot=str(out/'keyboard-relay.png'),commands=commands,errors=errors)
 (out/'result.json').write_text(json.dumps(report,indent=2)+'\n')

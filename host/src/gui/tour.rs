@@ -354,7 +354,9 @@ impl AnalyzerApp {
                 Platform::Windows => {
                     tr("\"Fix a problem\" looks for the cause and repairs what it can")
                 }
-                Platform::Mac => tr("With \"Send feedback\" you can tell us what went wrong"),
+                Platform::Mac | Platform::Linux => {
+                    tr("With \"Send feedback\" you can tell us what went wrong")
+                }
             },
         };
         let last = run.at + 1 == run.steps.len();

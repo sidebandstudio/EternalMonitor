@@ -147,13 +147,15 @@ impl UdpLink {
     }
 }
 
+pub(super) const UDP_CAPACITY: usize = 2048;
+
 impl Link for UdpLink {
     fn id(&self) -> LinkId {
         LinkId::Udp
     }
 
     async fn receive(&mut self) -> io::Result<Inbound> {
-        let mut buffer = [0; 2048];
+        let mut buffer = [0; UDP_CAPACITY];
         let (len, peer) = self.receive_into(&mut buffer).await?;
         Ok((peer, buffer[..len].to_vec()))
     }

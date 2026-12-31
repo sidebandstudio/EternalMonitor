@@ -30,7 +30,7 @@ fn asks(shown: &Shown) -> Option<&Program> {
     }
 }
 
-/// Which program, if Windows says that.
+/// Which program, when the camera backend can identify it.
 fn wants(shown: &Shown) -> String {
     match asks(shown).and_then(|program| program.name.as_deref()) {
         Some(program) => {
@@ -150,6 +150,24 @@ fn is_question(shown: &Shown) -> bool {
     }
 }
 
+/// A generic reminder on the desktop. The reader ID only distinguishes
+/// changes of question in memory. No reader name goes to the notification bus.
+#[cfg(target_os = "linux")]
+pub(super) fn camera_request(shown: &Shown) -> Option<(&str, &'static str)> {
+    if shown.problem.is_some() || !is_question(shown) {
+        return None;
+    }
+    let body = match &shown.status {
+        Status::NoDevice => tr("Open EternalMonitor on your iPad and choose a camera there."),
+        Status::Asking => tr("Choose a camera on your iPad. It stays off until then."),
+        Status::On { device, .. } => about_this(device, || {
+            tr("Answer on your iPad. No program sees the camera until then.")
+        }),
+        _ => return None,
+    };
+    Some((asks(shown)?.id.as_str(), body))
+}
+
 fn press(camera: &Camera, button: Button) {
     match button {
         Button::Stop => camera.stop(),
@@ -237,6 +255,10 @@ impl AnalyzerApp {
                         widgets::toggle(ui, &mut on, "Camera for video calls");
                     },
                 );
+                #[cfg(target_os = "linux")]
+                if camera.shown().problem == Some(Problem::PipeWire) {
+                    widgets::row_note(ui, tr("PipeWire could not start the camera. Check that PipeWire is running. EternalMonitor will retry."), TEXT_MUTED);
+                }
                 if on != self.settings_camera {
                     self.settings_camera = on;
                     self.persist_settings();
@@ -247,7 +269,7 @@ impl AnalyzerApp {
     }
 
     /// The device whose camera is on.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub(super) fn camera_on(&self) -> Option<String> {
         match self.control.shared.camera.get()?.shown().status {
             Status::On { device, .. } => Some(device),
@@ -281,6 +303,46 @@ impl AnalyzerApp {
 mod tests {
     use super::*;
     use eternal_wire::camera::wire::Side;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_desktop_reminder_never_names_a_reader_or_an_active_camera() {
+        let mut shown = Shown {
+            status: Status::Asking,
+            program: Some(Program {
+                id: "pw-3-8".into(),
+                name: Some("<b>My meeting title</b>".into()),
+                file: None,
+            }),
+            ..Shown::default()
+        };
+        assert_eq!(
+            camera_request(&shown),
+            Some((
+                "pw-3-8",
+                "Choose a camera on your iPad. It stays off until then."
+            ))
+        );
+        shown.status = Status::NoDevice;
+        assert_eq!(
+            camera_request(&shown).unwrap().1,
+            "Open EternalMonitor on your iPad and choose a camera there."
+        );
+        shown.problem = Some(Problem::PipeWire);
+        assert_eq!(camera_request(&shown), None);
+        shown.problem = None;
+        for status in [
+            Status::Idle,
+            Status::Off,
+            Status::On {
+                device: "Sam's iPhone".into(),
+                side: Side::Front,
+            },
+        ] {
+            shown.status = status;
+            assert_eq!(camera_request(&shown), None);
+        }
+    }
 
     #[test]
     fn a_device_without_a_name_of_its_own_is_yours() {

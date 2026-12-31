@@ -34,6 +34,10 @@ impl AnalyzerApp {
         // finished version, and the other way round.
         self.settings_beta_updates = on;
         self.settings_try_beta = on;
+        #[cfg(target_os = "linux")]
+        if self.platform == Platform::Linux {
+            self.linux_releases.change_channel(on);
+        }
         self.updates.set_beta(on);
         self.persist_settings();
     }
@@ -118,6 +122,10 @@ impl AnalyzerApp {
 
     /// What looking for one came to.
     pub(super) fn beta_says(&self) -> Option<String> {
+        #[cfg(target_os = "linux")]
+        if self.platform == Platform::Linux {
+            return self.linux_release_note();
+        }
         super::update_banner::check_description(
             self.updates.check_status(),
             self.updates.available_version().as_deref(),

@@ -1,6 +1,12 @@
 //! Keep the root window's close paths distinct, and own its Windows tray icon.
 
+#[cfg(target_os = "linux")]
+mod linux;
 pub(super) mod menu;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::raise_linux_window;
+#[cfg(target_os = "linux")]
+pub(super) use linux::Tray;
 #[cfg(windows)]
 mod popup;
 #[cfg(windows)]
@@ -9,18 +15,24 @@ pub(crate) use popup::closing::ClosingSign;
 pub(super) use popup::high_contrast;
 
 use super::sign_in::Command;
+#[cfg(any(windows, test))]
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+#[cfg(any(windows, test))]
+use std::time::Duration;
+use std::time::Instant;
 
+#[cfg(any(windows, test))]
 const ICON_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg(any(windows, test))]
 pub(super) enum IconStatus {
     Disabled,
     Available,
     Missing,
 }
 
+#[cfg(any(windows, test))]
 impl IconStatus {
     pub(super) fn should_retry(self, last_attempt: Option<Instant>, now: Instant) -> bool {
         self == Self::Missing
@@ -56,6 +68,7 @@ fn sign_in_target(
 
 /// The note where the window went: once, at the first close to the tray while
 /// it can be shown, and never to a user who has found the icon before.
+#[cfg(any(windows, test))]
 fn offer_note(
     closed_to_tray: &AtomicBool,
     icon_used: &AtomicBool,
@@ -73,8 +86,9 @@ fn offer_note(
 #[cfg(windows)]
 pub(super) use imp::Tray;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 impl super::AnalyzerApp {
+    #[cfg(windows)]
     /// The app's normal logic tick runs even when the host is minimized. Use
     /// its one copy of settings and stream state, never a second tray worker.
     pub(super) fn tray_controls(&mut self, client: &super::ClientSnapshot) {
@@ -121,7 +135,13 @@ impl super::AnalyzerApp {
         let now = if client.info.is_some() {
             let shown = client.viewer().is_some();
             if shown && mode == ScreenMode::Second && self.second_screen_problem().is_some() {
-                Now::Fallback
+                // As the home page says it.
+                let (mirrors, _) = super::home::after_second_screen_failed(self.platform);
+                if mirrors {
+                    Now::Fallback
+                } else {
+                    Now::Stopped
+                }
             } else if StreamState::of(&stats, client) == StreamState::Paused {
                 Now::Paused
             } else {

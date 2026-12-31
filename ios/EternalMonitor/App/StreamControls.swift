@@ -229,6 +229,7 @@ struct StreamControls: View {
         !model.takesInput && model.tour == nil && connection.sessionDrawingMode && !connection.sessionHasPen
             && !connection.sessionTabletMode && !connection.picturePaused && connection.screenIsSettled
             && !connection.pictureRestoring && !connection.pcRestarting
+            && connection.linuxScreenNotice == nil && !connection.macNeedsScreenRecording
     }
 
     private var showsWeakWiFi: Bool {
@@ -324,7 +325,9 @@ struct StreamControls: View {
                 FailureNotice(sentence: failure.sentence(mac: connection.screen.isMac), identifier: "display.screenFailure")
                     .transition(.opacity)
             } else if showsPenWarning {
-                FailureNotice(sentence: connection.sessionHostIsMac
+                FailureNotice(sentence: connection.sessionKind == .linux
+                    ? L("To draw with Apple Pencil, turn on pen input in EternalMonitor on Linux.")
+                    : connection.sessionHostIsMac
                     ? L("Apple Pencil can't draw on this Mac yet. Turn on Accessibility for EternalMonitor on the Mac.")
                     : L("Apple Pencil can't draw on this PC. Update EternalMonitor on the PC; Windows 10 needs version 1809 or later."),
                               identifier: "display.penUnavailable")
@@ -434,12 +437,16 @@ struct StreamControls: View {
     }
 
     private func facts(in geometry: GeometryProxy) -> ControlPanel.Facts {
-        ControlPanel.Facts(
+        // The name may come from a previous connection. Use the live
+        // session for platform-specific controls and microphone instructions.
+        var pc = connection.sessionComputer
+        pc?.kind = connection.sessionKind
+        return ControlPanel.Facts(
             screen: connection.screen,
             pcDecides: connection.state == .connected && !connection.sessionChangesScreen && !connection.sessionHostIsMac,
             isTablet: connection.sessionTabletMode,
             hasDeck: connection.sessionHasDeck,
-            pc: connection.sessionComputer,
+            pc: pc,
             link: connection.modeOnItsWay != nil ? .changing
                 : connection.state != .connected || connection.signalLost ? .lost
                 : connection.transportMode == "USB" ? .cable : .wifi(bars: connection.stats.bars),

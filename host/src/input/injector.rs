@@ -71,6 +71,9 @@ const START_WAIT: Duration = Duration::from_secs(1);
 
 /// What the injection thread drives: the input relay, or a test's fake.
 pub(crate) trait Sink {
+    /// Runs on this worker after the tablet gate has accepted a sample.
+    #[cfg(target_os = "linux")]
+    fn tablet(&mut self, _session_id: u32) {}
     fn relay(&mut self, session_id: u32, event: &InputEvent, output: CaptureGeometry, late: bool);
     /// Whether a tap of the Pencil stays where it began, from here on.
     fn clean_taps(&mut self, _on: bool) {}
@@ -478,6 +481,8 @@ impl Shared {
 #[derive(Default)]
 pub struct InputThread {
     shared: OnceLock<Arc<Shared>>,
+    #[cfg(target_os = "linux")]
+    desktop: Option<super::linux::Channel>,
 }
 
 impl std::fmt::Debug for InputThread {
@@ -611,11 +616,27 @@ impl InputThread {
         }
     }
 
-    #[cfg(any(test, feature = "test-hooks", target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    pub(crate) fn desktop(sink: super::linux::Channel) -> Self {
+        let desktop = sink.clone();
+        let mut thread = Self::with_sink(Limits::default(), move || sink);
+        thread.desktop = Some(desktop);
+        thread
+    }
+
+    #[cfg(any(test, feature = "test-hooks", target_os = "macos", target_os = "linux"))]
     fn with_sink<S: Sink>(limits: Limits, sink: impl FnOnce() -> S + Send + 'static) -> Self {
         let thread = Self::default();
         let _ = thread.shared.set(spawn(limits, sink));
         thread
+    }
+
+    /// Portal permissions arrive after HELLO, before the first tap.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn update_desktop(&self, sink: &super::linux::Channel) {
+        if let Some(shared) = self.shared.get() {
+            note_devices(shared, sink);
+        }
     }
 
     /// Input events queued so far, merged and dropped ones aside.
@@ -626,12 +647,19 @@ impl InputThread {
             .map_or(0, |shared| shared.state.lock().relays_queued)
     }
 
-    /// Whether fingers can be a touchscreen's, as of the last input.
+    /// EIS can resume or pause a touchscreen while the iPad is idle.
+    /// Refresh the heartbeat without waiting for the input worker or for
+    /// the compositor. If either is busy, use the last observation.
     pub fn touch(&self) -> Touch {
-        let touch = self
-            .shared
-            .get()
-            .map_or(0, |shared| shared.touch.load(Ordering::SeqCst));
+        let Some(shared) = self.shared.get() else {
+            return Touch::Missing;
+        };
+        #[cfg(target_os = "linux")]
+        if let Some(touch) = self.desktop.as_ref().and_then(|d| d.try_touch()) {
+            shared.touch.store(touch as u8, Ordering::SeqCst);
+            return touch;
+        }
+        let touch = shared.touch.load(Ordering::SeqCst);
         [Touch::Missing, Touch::Ready, Touch::Refused][usize::from(touch)]
     }
 
@@ -989,6 +1017,10 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                     } else {
                         let stale = waited > shared.limits.stale_after;
                         backlog.stale += u64::from(stale && !late);
+                        #[cfg(target_os = "linux")]
+                        if monitors.is_some() {
+                            sink.tablet(session_id);
+                        }
                         sink.clean_taps(clean_taps);
                         sink.mark_pen(mark_pen);
                         sink.relay(session_id, &event, output, late || stale);
@@ -1024,6 +1056,12 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                     if gone(monitors.as_deref()) {
                         sink.reset();
                     } else if waited <= shared.limits.stale_after {
+                        // A menu click can be the first input after a tablet
+                        // mapping change, before even a hover reached us.
+                        #[cfg(target_os = "linux")]
+                        if monitors.is_some() {
+                            sink.tablet(session_id);
+                        }
                         let went_out = sink.right_click(session_id, at, output);
                         // Windows can take the press and refuse the release.
                         if let Some(current) = current.as_mut() {
@@ -1820,6 +1858,11 @@ pub(crate) mod tests {
         calls: mpsc::Sender<&'static str>,
     }
     impl Sink for Clicks {
+        #[cfg(target_os = "linux")]
+        fn tablet(&mut self, session: u32) {
+            assert_eq!(session, 1);
+            let _ = self.calls.send("tablet");
+        }
         fn relay(&mut self, _: u32, _: &InputEvent, _: CaptureGeometry, _: bool) {}
         fn right_click(&mut self, _: u32, _: NormPoint, _: CaptureGeometry) -> bool {
             let _ = self.calls.send("click");
@@ -1863,6 +1906,27 @@ pub(crate) mod tests {
                 drop(next);
             }
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_menu_click_can_be_the_first_input_over_the_tablet_mapping() {
+        let mapped = Monitors(vec![(7, [1920, 0, 3840, 1080])]);
+        let on_thread = mapped.clone();
+        let (calls, called) = mpsc::channel();
+        let thread = InputThread::with_fake(move || {
+            crate::input::TEST_MONITORS.set(on_thread);
+            Clicks { takes: true, calls }
+        });
+        let injector = thread.begin_tablet();
+        let told = Told::default();
+        click(&injector, 1, Some(Arc::new(mapped)), &told);
+        assert!(thread.wait_idle(Duration::from_secs(5)));
+        assert_eq!(*told.lock(), [(1, true)]);
+        assert_eq!(called.try_iter().collect::<Vec<_>>(), ["tablet", "click"]);
+        drop(injector);
+        assert!(thread.wait_idle(Duration::from_secs(5)));
+        assert_eq!(called.try_iter().collect::<Vec<_>>(), ["reset"]);
     }
 
     /// Half a click is tried again only over the monitors it was meant for.

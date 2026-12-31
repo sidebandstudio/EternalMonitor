@@ -22,6 +22,18 @@ pub fn needs_system_font(lang: Lang) -> bool {
     )
 }
 
+/// Share the window's font order and shaping with the pre-stream permission
+/// instructions. They are also sent to older iPads with no native notice UI.
+#[cfg(target_os = "linux")]
+pub(crate) fn notice_fonts() -> (eframe::egui::epaint::text::Fonts, FontFamily) {
+    use eframe::egui::epaint::text::Fonts;
+    let definitions = super::theme::definitions(load(crate::i18n::active()), vec![]);
+    (
+        Fonts::new(Default::default(), definitions),
+        super::theme::semibold(),
+    )
+}
+
 /// The languages whose fonts draw the letters of `names` that Geist lacks:
 /// an iPad's or this PC's own name can be in any script. Han goes with the
 /// language of the window, or is drawn as Chinese.
@@ -91,6 +103,8 @@ pub fn fonts_dir() -> PathBuf {
     if cfg!(windows) {
         let windows = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
         PathBuf::from(windows).join("Fonts")
+    } else if cfg!(target_os = "linux") {
+        PathBuf::from("/usr/share/fonts")
     } else {
         PathBuf::from("/System/Library/Fonts")
     }
@@ -99,6 +113,10 @@ pub fn fonts_dir() -> PathBuf {
 /// The system face `lang` is drawn with, or `None` when no candidate file
 /// is there.
 pub fn load(lang: Lang) -> Option<FontData> {
+    #[cfg(target_os = "linux")]
+    if needs_system_font(lang) {
+        return linux_font(lang);
+    }
     let dir = fonts_dir();
     candidates(lang).iter().find_map(|(file, family)| {
         let bytes = read_once(&dir.join(file))?;
@@ -109,6 +127,42 @@ pub fn load(lang: Lang) -> Option<FontData> {
             tweak: Default::default(),
         })
     })
+}
+
+/// Resolve the user's fontconfig aliases, including collections and
+/// per-user fonts. fc-match falls back to a Latin face when a script is
+/// missing, so check a representative glyph before accepting a face.
+#[cfg(target_os = "linux")]
+fn linux_font(lang: Lang) -> Option<FontData> {
+    let (language, sample) = match lang {
+        Lang::ZhHans => ("zh-cn", "简"),
+        Lang::Ja => ("ja", "あ"),
+        Lang::Ko => ("ko", "한"),
+        Lang::Hi => ("hi", "क"),
+        Lang::Ar => ("ar", "ش"),
+        _ => return None,
+    };
+    let found = std::process::Command::new("fc-match")
+        .args([
+            "--format",
+            "%{file}\\n%{index}",
+            &format!("sans-serif:lang={language}"),
+        ])
+        .output()
+        .ok()?;
+    if !found.status.success() {
+        return None;
+    }
+    let (file, index) = std::str::from_utf8(&found.stdout).ok()?.rsplit_once('\n')?;
+    let index = index.trim().parse::<u32>().ok()? & 0xffff;
+    let bytes = read_once(Path::new(file))?;
+    missing_glyphs(bytes, index, sample)
+        .is_empty()
+        .then_some(FontData {
+            font: Cow::Borrowed(bytes),
+            index,
+            tweak: Default::default(),
+        })
 }
 
 /// A font file's bytes, read once and kept for the process. egui copies an
@@ -148,7 +202,7 @@ pub fn face_index(bytes: &[u8], family: &str) -> Option<u32> {
 
 /// The characters of `text` the face has no glyph for, apart from spaces
 /// and controls.
-#[cfg(test)]
+#[cfg(any(test, target_os = "linux"))]
 pub fn missing_glyphs(bytes: &[u8], index: u32, text: &str) -> Vec<char> {
     use skrifa::raw::FileRef;
     use skrifa::MetadataProvider;
@@ -209,7 +263,7 @@ pub fn name_family(lang: Lang) -> FontFamily {
         })
 }
 
-#[cfg(all(test, any(windows, target_os = "macos")))]
+#[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
 mod tests {
     use super::*;
 
@@ -232,16 +286,15 @@ mod tests {
     /// string file that it is asked to draw: all but the Latin, digits and
     /// punctuation Geist draws first.
     #[test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "requires fontconfig and fonts for all eleven languages"
+    )]
     fn every_language_font_draws_its_strings() {
         for lang in Lang::ALL.into_iter().filter(|l| needs_system_font(*l)) {
-            let dir = fonts_dir();
-            let (file, family) = candidates(lang)
-                .iter()
-                .find(|(file, _)| dir.join(file).exists())
-                .unwrap_or_else(|| panic!("no font file for {} in {}", lang.code(), dir.display()));
-            let bytes = std::fs::read(dir.join(file)).unwrap();
-            let index = face_index(&bytes, family)
-                .unwrap_or_else(|| panic!("{file} has no face named {family}"));
+            let face = load(lang).unwrap_or_else(|| panic!("missing font for {}", lang.code()));
+            let index = face.index;
+            let bytes = face.font.as_ref();
             let not_geist: String = missing_glyphs(GEIST, 0, &strings(lang))
                 .into_iter()
                 .collect();
@@ -250,12 +303,8 @@ mod tests {
                 "{} needs no font of its own",
                 lang.code()
             );
-            let missing = missing_glyphs(&bytes, index, &not_geist);
-            assert!(
-                missing.is_empty(),
-                "{} ({file}) lacks {missing:?}",
-                lang.code()
-            );
+            let missing = missing_glyphs(bytes, index, &not_geist);
+            assert!(missing.is_empty(), "{} lacks {missing:?}", lang.code());
             assert!(load(lang).is_some(), "{} does not load", lang.code());
         }
     }

@@ -61,7 +61,7 @@ final class USBStreamTests: UITestCase {
         // Where scripts/test_ios.sh has the PC call: 9877 may be taken by an
         // app on another simulator.
         app.launchEnvironment["EM_USB_PORT"] = "19879"
-        launchCleanly(app)
+        launchScreen(app)
         return app
     }
 

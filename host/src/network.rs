@@ -280,6 +280,10 @@ pub fn rank(adapters: &[Adapter]) -> Vec<Ranked> {
 /// route breaks ties between equally good cards. Unix doesn't report
 /// gateways here, so keep real cards ahead of unclassified bridges too.
 pub(crate) fn automatic(adapters: &[Adapter], route: Option<IpAddr>) -> Option<Ipv4Addr> {
+    #[cfg(target_os = "linux")]
+    if let Some(ip) = preferred_lan(adapters, route) {
+        return Some(ip);
+    }
     rank(adapters)
         .into_iter()
         .filter(|a| {
@@ -560,10 +564,9 @@ fn interface_kind(name: &str, flags: libc::c_int) -> Kind {
         Kind::Virtual
     } else if flags & libc::IFF_POINTOPOINT != 0 {
         Kind::Vpn
-    } else if ["en", "eth", "wl"]
-        .iter()
-        .any(|prefix| name.starts_with(prefix))
-    {
+    } else if name.starts_with("wl") {
+        Kind::Wifi
+    } else if ["en", "eth"].iter().any(|prefix| name.starts_with(prefix)) {
         Kind::Ethernet
     } else {
         Kind::Other
@@ -693,9 +696,58 @@ pub(crate) fn listed() -> Option<Vec<Adapter>> {
     adapters()
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn adapters() -> Option<Vec<Adapter>> {
     None
+}
+
+#[cfg(target_os = "linux")]
+fn linux_routes(routes: &str) -> impl Iterator<Item = &str> {
+    routes.lines().filter_map(|line| {
+        let mut fields = line.split_ascii_whitespace();
+        let name = fields.next()?;
+        let destination = fields.next()?;
+        let _gateway = fields.next()?;
+        let flags = u32::from_str_radix(fields.next()?, 16).ok()?;
+        let mask = fields.nth(3)?;
+        let usable = flags & u32::from(libc::RTF_UP | libc::RTF_REJECT) == u32::from(libc::RTF_UP);
+        (destination == "00000000" && mask == "00000000" && usable).then_some(name)
+    })
+}
+
+/// Use the same listing for adapter-specific binds, discovery, troubleshooting
+/// and the signed home addresses. There need not be a route to the internet.
+#[cfg(target_os = "linux")]
+pub fn adapters() -> Option<Vec<Adapter>> {
+    let mut adapters = interfaces()?;
+    let routes = std::fs::read_to_string("/proc/net/route").unwrap_or_default();
+    for adapter in &mut adapters {
+        let name = adapter.name.as_str();
+        let sys = std::path::Path::new("/sys/class/net").join(name);
+        adapter.gateway = linux_routes(&routes).any(|dev| dev == name);
+        if sys.join("wireless").is_dir() || sys.join("phy80211").exists() {
+            adapter.kind = Kind::Wifi;
+        } else if adapter.kind == Kind::Other {
+            if sys.join("device").exists() || sys.join("bridge").exists() && adapter.gateway {
+                adapter.kind = Kind::Ethernet;
+            } else if ["docker", "veth", "virbr", "br-"]
+                .iter()
+                .any(|p| name.starts_with(p))
+            {
+                adapter.kind = Kind::Virtual;
+            }
+        }
+    }
+    Some(adapters)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn preferred_lan(adapters: &[Adapter], route: Option<IpAddr>) -> Option<Ipv4Addr> {
+    let home = home_addresses_of(adapters);
+    match route {
+        Some(IpAddr::V4(ip)) if home.contains(&ip) && !ip.is_link_local() => Some(ip),
+        _ => home.first().copied(),
+    }
 }
 
 /// Calls `list` with a buffer of `size` bytes, growing it to the size the
@@ -1419,11 +1471,51 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_usable_default_routes_count_toward_a_lan_choice() {
+        let routes = "Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT
+wlan0 00000000 0101A8C0 0003 0 0 600 00000000 0 0 0
+eth0 00000000 00000000 0201 0 0 0 00000000 0 0 0
+down0 00000000 00000000 0002 0 0 0 00000000 0 0 0
+vpn0 00000000 00000000 0001 0 0 0 00000080 0 0 0
+lan0 0001A8C0 00000000 0001 0 0 0 00FFFFFF 0 0 0
+enp1s0 00000000 00000000 0001 0 0 23 00000000 0 0 0
+incomplete 00000000 0101A8C0 0003";
+        assert_eq!(
+            linux_routes(routes).collect::<Vec<_>>(),
+            ["wlan0", "enp1s0"]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tunnel_default_does_not_replace_the_address_an_ipad_can_use() {
+        let lan = ip([192, 168, 1, 20]);
+        let wired = ip([10, 4, 2, 1]);
+        let adapters = [
+            adapter(Kind::Virtual, true, [172, 17, 0, 1]),
+            adapter(Kind::Vpn, true, [10, 9, 0, 4]),
+            adapter(Kind::Ethernet, false, wired.octets()),
+            adapter(Kind::Wifi, true, lan.octets()),
+        ];
+        for route in [
+            None,
+            Some(ip([10, 9, 0, 4]).into()),
+            Some(ip([172, 17, 0, 1]).into()),
+        ] {
+            assert_eq!(preferred_lan(&adapters, route), Some(lan));
+        }
+        assert_eq!(preferred_lan(&adapters, Some(wired.into())), Some(wired));
+        assert_eq!(preferred_lan(&adapters[..2], None), None);
+        assert_eq!(preferred_lan(&adapters[2..3], None), Some(wired));
+    }
+
     #[cfg(unix)]
     #[test]
     fn unix_interfaces_are_told_apart_by_flags_then_name() {
         assert_eq!(interface_kind("en0", libc::IFF_UP), Kind::Ethernet);
-        assert_eq!(interface_kind("wlan0", libc::IFF_UP), Kind::Ethernet);
+        assert_eq!(interface_kind("wlan0", libc::IFF_UP), Kind::Wifi);
         assert_eq!(interface_kind("utun3", libc::IFF_POINTOPOINT), Kind::Vpn);
         assert_eq!(interface_kind("en5", libc::IFF_POINTOPOINT), Kind::Vpn);
         assert_eq!(interface_kind("lo0", libc::IFF_LOOPBACK), Kind::Virtual);

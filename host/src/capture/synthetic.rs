@@ -1,10 +1,7 @@
 //! Synthetic capture source: a deterministic moving test pattern in BGRA.
 //!
-//! This is the capture backend on non-Windows platforms (there is no DXGI),
-//! which makes the whole pipeline — encode, fragment, send — runnable on a
-//! development Mac and in CI. It is also selectable on Windows via
-//! `ETERNAL_CAPTURE=synthetic` for debugging the pipeline without touching
-//! Desktop Duplication.
+//! `ETERNAL_CAPTURE=synthetic` exercises the whole pipeline — encode,
+//! fragment, send — without capturing the desktop.
 //!
 //! Every frame carries its frame number encoded as a row of black/white
 //! squares that survives lossy H.264 encoding, so end-to-end tests can decode
@@ -20,7 +17,8 @@ use std::time::{Duration, Instant};
 
 use tracing::info;
 
-use super::pointer::{convert_shape, PointerImage, Position, SHAPE_COLOR};
+pub use super::pointer::draw_pointer;
+use super::pointer::{arrow, PointerImage, Position};
 use super::{frame_budget_for, heartbeat, keepalive_due, FrameSlot, RawFrame, IDLE_KEEPALIVE};
 use crate::control::SharedControl;
 use crate::supervisor::Publisher;
@@ -295,61 +293,6 @@ pub fn pointer_path(step: u32, width: u32, height: u32) -> (i32, i32) {
         } as i32;
     let y = (height / 2) as i32 + ((step % 40) as i32 - 20);
     (x, y)
-}
-
-/// A 12x19 white arrow with a black edge, as Windows' color pointer is.
-fn arrow() -> PointerImage {
-    let (w, h) = (12u32, 19u32);
-    let mut raw = vec![0u8; (w * h * 4) as usize];
-    for y in 0..h {
-        for x in 0..=y.min(w - 1) {
-            let edge = x == 0 || x == y.min(w - 1) || y == h - 1;
-            let v = if edge { 0 } else { 255 };
-            raw[((y * w + x) * 4) as usize..][..4].copy_from_slice(&[v, v, v, 255]);
-        }
-    }
-    convert_shape(SHAPE_COLOR, w, h, w * 4, (0, 0), &raw).expect("a valid arrow")
-}
-
-/// Draws a converted pointer image over a BGRA frame: "over" for its
-/// premultiplied pixels, then inverting where its mask says.
-pub fn draw_pointer(
-    buf: &mut [u8],
-    width: u32,
-    height: u32,
-    image: &PointerImage,
-    px: i32,
-    py: i32,
-) {
-    let (iw, ih) = (usize::from(image.width), usize::from(image.height));
-    let mask = (image.flags & eternal_wire::v2::control::POINTER_SHAPE_INVERT != 0)
-        .then(|| &image.bytes[iw * ih * 4..]);
-    for row in 0..ih {
-        let sy = py + row as i32;
-        if sy < 0 || sy >= height as i32 {
-            continue;
-        }
-        for col in 0..iw {
-            let sx = px + col as i32;
-            if sx < 0 || sx >= width as i32 {
-                continue;
-            }
-            let src = &image.bytes[(row * iw + col) * 4..][..4];
-            let at = (sy as usize * width as usize + sx as usize) * 4;
-            let dst = &mut buf[at..at + 3];
-            let keep = 255 - u32::from(src[3]);
-            for c in 0..3 {
-                dst[c] = (u32::from(src[c]) + u32::from(dst[c]) * keep / 255).min(255) as u8;
-            }
-            if mask
-                .is_some_and(|mask| mask[row * iw.div_ceil(8) + col / 8] & (0x80 >> (col % 8)) != 0)
-            {
-                for c in dst.iter_mut() {
-                    *c = !*c;
-                }
-            }
-        }
-    }
 }
 
 /// The encoder and latest-frame slot can each retain one buffer. Keep three

@@ -5,8 +5,8 @@
 #   scripts/setup.sh --yes     install without asking
 #   scripts/setup.sh --check   only look; exits 1 if something is missing
 #
-# macOS builds and tests the whole desktop part. Linux builds and tests the
-# protocol, as CI does. On Windows, run scripts\setup.ps1.
+# On Linux this installs the base toolchain. See LINUX.md for the desktop
+# and media dependencies. On Windows, run scripts\setup.ps1.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -208,5 +208,6 @@ if [ "$OS" = Darwin ]; then
 else
     echo "  cargo test -p eternal-wire --locked"
     echo "  python3 -m unittest discover -s scripts"
-    echo "The app itself builds on Windows and macOS."
+    echo "For the Linux desktop dependencies, see LINUX.md. Then run:"
+    echo "  python3 scripts/install-linux.py"
 fi

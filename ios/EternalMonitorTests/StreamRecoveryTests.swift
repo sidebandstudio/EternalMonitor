@@ -24,10 +24,10 @@ final class StreamRecoveryTests: XCTestCase {
         return units
     }
 
-    private func streaming(_ host: FakeUDPHost, hostCaps: UInt16 = 0) async throws -> ConnectionManager {
+    private func streaming(_ host: FakeUDPHost, hostCaps: UInt16 = 0, more: UInt32 = 0) async throws -> ConnectionManager {
         let manager = ConnectionManager()
         manager.connect(host: "127.0.0.1", port: host.port)
-        let accepted = await Task.detached { host.acceptSession(hostCaps: hostCaps) }.value
+        let accepted = await Task.detached { host.acceptSession(hostCaps: hostCaps, more: more) }.value
         XCTAssertTrue(accepted, "the iPad never sent HELLO2")
         let units = try twoGOPs()
         host.sendFrame(units[0], seq: 1, isKeyframe: true)
@@ -104,6 +104,30 @@ final class StreamRecoveryTests: XCTestCase {
             manager.debugState.decodedFrames == 2 && !manager.signalLost && !manager.pcLocked
         }
         XCTAssertFalse(manager.picturePaused)
+    }
+
+    func testLinuxApprovalAfterAGapWaitsForThePickerAndTheNextPicture() async throws {
+        let host = FakeUDPHost()
+        let caps = HelloAck.hostCapKeyboard
+        let manager = try await streaming(host, hostCaps: caps, more: HelloAck.moreLinux)
+        defer { manager.cancel() }
+        try await until("lost signal", seconds: 6) { manager.signalLost }
+        let deadline = ContinuousClock.now + .seconds(11)
+        while manager.state == .connected, ContinuousClock.now < deadline {
+            host.sendHeartbeat(notice: Heartbeat.noticeLinuxApproval, hostCaps: caps, more: HelloAck.moreLinux)
+            try await Task.sleep(for: .milliseconds(350))
+        }
+        XCTAssertEqual(manager.state, .connected)
+        XCTAssertEqual(manager.linuxScreenNotice, Heartbeat.noticeLinuxApproval)
+        XCTAssertTrue(manager.waitingForCapture)
+        XCTAssertFalse(manager.sessionHasControl)
+        host.sendHeartbeat(hostCaps: caps, more: HelloAck.moreLinux)
+        host.sendFrame(try twoGOPs()[4], seq: 2, isKeyframe: true)
+        try await until("approved picture", seconds: 3) {
+            manager.debugState.decodedFrames == 2 && !manager.signalLost && manager.linuxScreenNotice == nil
+        }
+        XCTAssertFalse(manager.picturePaused)
+        XCTAssertFalse(manager.waitingForCapture)
     }
 
     func testTwoShortBreaksGiveEverythingBackBothTimes() async throws {
@@ -308,13 +332,20 @@ final class StreamRecoveryTests: XCTestCase {
     func testARestartingPCIsShownOnceThePictureIsHeldAWhile() async throws {
         let host = FakeUDPHost()
         let manager = try await streaming(host)
-        let lastFrame = Date()
+        // The decoder can finish well before the main actor returns from
+        // streaming(). Measure both ends on the clock the notice uses.
+        let lastFrame = try XCTUnwrap(manager.lastFrameAt)
+        var shownAt: TimeInterval?
+        let watch = manager.$pcRestarting.first(where: { $0 }).sink { _ in
+            shownAt = ProcessInfo.processInfo.systemUptime
+        }
+        defer { watch.cancel() }
         host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
         try await Task.sleep(nanoseconds: 700_000_000)
         host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
-        XCTAssertFalse(manager.pcRestarting, "shown before the picture was held a moment")
         try await until("the PC says it is restarting") { manager.pcRestarting }
-        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(lastFrame), 1.3)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(shownAt) - lastFrame, 1.3,
+                                    "shown before the picture was held a moment")
         XCTAssertEqual(manager.state, .connected)
         // The restart is over: the first new frame clears it.
         host.sendHeartbeat(notice: Heartbeat.noticeRestarting)

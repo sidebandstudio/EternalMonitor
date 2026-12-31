@@ -21,8 +21,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
-use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use subtle::ConstantTimeEq;
 use tokio::sync::oneshot;
 use tracing::{info, warn};
@@ -100,10 +100,17 @@ pub struct Connection {
     /// It has called since it was connected, or since the last update, which
     /// ends the helper it had.
     pub seen: bool,
+    /// Where its entry was written. None when this app didn't write it, or
+    /// before a version that noted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<connect::Written>,
+    /// What a later version notes of it, kept as it was.
+    #[serde(flatten)]
+    rest: Map<String, Value>,
 }
 
 impl Connection {
-    fn has(&self, key: &str) -> bool {
+    pub(crate) fn has(&self, key: &str) -> bool {
         bool::from(self.key.as_bytes().ct_eq(fingerprint(key).as_bytes()))
     }
 }
@@ -191,36 +198,119 @@ impl What {
 pub(crate) const UPDATING: &str = "EternalMonitor is being updated and opens again by itself. If these tools don't answer after that, ask the person to close you completely and open you again.";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "Raw", into = "Raw")]
 struct Record {
     /// Of the app that wrote it.
     version: String,
     on: bool,
-    #[serde(deserialize_with = "known_agents")]
     agents: BTreeMap<Agent, Connection>,
     /// The oldest first.
-    #[serde(deserialize_with = "known_changes")]
     changes: Vec<Made>,
+    /// Changes this version can't read, of a later version say. They stay as
+    /// they were, in their place by their number.
+    unknown_changes: Vec<Value>,
+    // A later release can also extend a change we understand.
+    change_fields: BTreeMap<u64, Map<String, Value>>,
+    /// Agents this version can't read: a later version can know more. They
+    /// stay as they were, and the others stay connected.
+    unknown_agents: Map<String, Value>,
+    /// The rest of what a later version wrote.
+    rest: Map<String, Value>,
 }
 
-/// A later version can know more agents. Without them the others stay
-/// connected.
-fn known_agents<'de, D: Deserializer<'de>>(
-    from: D,
-) -> Result<BTreeMap<Agent, Connection>, D::Error> {
-    let all = BTreeMap::<String, Value>::deserialize(from)?.into_iter();
-    let known = |(agent, connection): (String, Value)| {
-        let agent = serde_json::from_value(agent.into()).ok()?;
-        Some((agent, serde_json::from_value(connection).ok()?))
-    };
-    Ok(all.filter_map(known).collect())
+/// The record as it is on the disk.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Raw {
+    version: String,
+    on: bool,
+    agents: Map<String, Value>,
+    changes: Vec<Value>,
+    #[serde(flatten)]
+    rest: Map<String, Value>,
 }
 
-fn known_changes<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Made>, D::Error> {
-    let all = Vec::<Value>::deserialize(from)?.into_iter();
-    Ok(all
-        .filter_map(|made| serde_json::from_value(made).ok())
-        .collect())
+impl From<Raw> for Record {
+    fn from(raw: Raw) -> Self {
+        let mut agents = BTreeMap::new();
+        let mut unknown_agents = Map::new();
+        for (name, connection) in raw.agents {
+            let agent = serde_json::from_value(Value::from(name.as_str()));
+            match (agent, serde_json::from_value(connection.clone())) {
+                (Ok(agent), Ok(known)) => {
+                    agents.insert(agent, known);
+                }
+                _ => {
+                    unknown_agents.insert(name, connection);
+                }
+            }
+        }
+        let mut changes = Vec::new();
+        let mut unknown_changes = Vec::new();
+        let mut change_fields = BTreeMap::new();
+        for made in raw.changes {
+            match serde_json::from_value::<Made>(made.clone()) {
+                Ok(known) => {
+                    if let (Value::Object(mut fields), Ok(Value::Object(ours))) =
+                        (made, serde_json::to_value(&known))
+                    {
+                        fields.retain(|key, _| !ours.contains_key(key));
+                        if !fields.is_empty() {
+                            change_fields.insert(known.id, fields);
+                        }
+                    }
+                    changes.push(known);
+                }
+                Err(_) => unknown_changes.push(made),
+            }
+        }
+        Self {
+            version: raw.version,
+            on: raw.on,
+            agents,
+            changes,
+            unknown_changes,
+            change_fields,
+            unknown_agents,
+            rest: raw.rest,
+        }
+    }
+}
+
+impl From<Record> for Raw {
+    fn from(record: Record) -> Self {
+        let mut agents = record.unknown_agents;
+        for (agent, connection) in record.agents {
+            let name = serde_json::to_value(agent);
+            if let (Ok(Value::String(name)), Ok(connection)) =
+                (name, serde_json::to_value(connection))
+            {
+                agents.insert(name, connection);
+            }
+        }
+        let mut changes: Vec<_> = record
+            .changes
+            .iter()
+            .filter_map(|made| {
+                let mut value = serde_json::to_value(made).ok()?;
+                if let (Some(fields), Some(extra)) =
+                    (value.as_object_mut(), record.change_fields.get(&made.id))
+                {
+                    fields.extend(extra.clone());
+                }
+                Some(value)
+            })
+            .collect();
+        changes.extend(record.unknown_changes);
+        changes.sort_by_key(number);
+        Self {
+            version: record.version,
+            on: record.on,
+            agents,
+            changes,
+            rest: record.rest,
+        }
+    }
 }
 
 pub type Answer = Result<Value, String>;
@@ -441,20 +531,71 @@ impl Agents {
             key: fingerprint(key),
             may_change,
             seen: false,
+            written: None,
+            rest: Map::new(),
         };
         state.record.agents.insert(agent, connection);
         state.save();
         info!(agent = agent.name(), "AI agent connected");
     }
 
-    /// Gives connected agents this program's new place, if it was moved.
-    pub fn mend(&self, folders: &connect::Folders, program: &std::path::Path) {
-        let (agents, place) = {
-            let state = self.0.lock();
-            (state.record.agents.clone(), state.place.clone())
+    /// `agent`'s entry with `key` was written there. Not if it was
+    /// disconnected meanwhile, or connected again.
+    pub fn wrote(&self, agent: Agent, key: &str, written: connect::Written) {
+        let mut state = self.0.lock();
+        let connection = state.record.agents.get_mut(&agent);
+        let Some(connection) = connection.filter(|connection| connection.has(key)) else {
+            return;
         };
+        connection.written = Some(written);
+        state.save();
+    }
+
+    /// Gives connected agents this program's new place, if it was moved. A Dev
+    /// build also takes over what an older one wrote under the installed app's
+    /// name ([`connect::take_over`]). And where the app did that before, and
+    /// the record of it couldn't be saved, the record notes the entry as it is
+    /// now ([`connect::reconcile`]).
+    pub fn mend(&self, folders: &connect::Folders, program: &std::path::Path) {
+        let (agents, place, settings) = {
+            let state = self.0.lock();
+            let settings = state.path.as_ref().and_then(|path| path.parent());
+            let settings = settings.map(std::path::Path::to_owned);
+            (state.record.agents.clone(), state.place.clone(), settings)
+        };
+        // The channel the app had at another program.
+        let was_at = |old: &std::path::Path| channel::place_for(old, settings.as_deref()?);
+        let installed = (program, place.as_str());
         for (agent, connection) in agents {
-            connect::mend(agent, folders, (program, &place), |key| connection.has(key));
+            let ours = |key: &str| connection.has(key);
+            let mut noted = connection.written.clone();
+            if let Some(now) =
+                connect::reconcile(agent, folders, noted.as_ref(), installed, &was_at, ours)
+            {
+                noted = Some(now);
+            }
+            if let Some(now) =
+                connect::take_over(agent, folders, noted.as_ref(), installed, &was_at, ours)
+            {
+                noted = Some(now);
+            }
+            if let Some(now) = connect::mend(agent, folders, noted.as_ref(), installed, ours) {
+                noted = Some(now);
+            }
+            if noted == connection.written {
+                continue;
+            }
+            // The uninstaller still knows it. Not if it was disconnected
+            // meanwhile, or connected again.
+            let mut state = self.0.lock();
+            let now = state.record.agents.get_mut(&agent);
+            let Some(now) = now.filter(|now| now.key == connection.key) else {
+                continue;
+            };
+            if now.written == connection.written {
+                now.written = noted;
+                state.save();
+            }
         }
     }
 
@@ -588,11 +729,29 @@ impl Agents {
     /// Notes a change, and gives its number.
     pub(crate) fn note(&self, agent: Agent, what: What) -> u64 {
         let mut state = self.0.lock();
-        let changes = &mut state.record.changes;
-        let id = changes.last().map_or(1, |last| last.id + 1);
-        if changes.len() >= KEPT {
-            changes.remove(0);
+        let record = &mut state.record;
+        let (changes, unknown) = (&mut record.changes, &mut record.unknown_changes);
+        let last = changes.last().map(|last| last.id);
+        let id = unknown
+            .iter()
+            .map(number)
+            .chain(last)
+            .max()
+            .map_or(1, |last| last + 1);
+        if changes.len() + unknown.len() >= KEPT {
+            // The oldest goes, whether this version can read it or not.
+            let numbers = unknown.iter().map(number).enumerate();
+            match numbers.min_by_key(|(_, id)| *id) {
+                Some((at, id)) if changes.first().is_none_or(|first| id < first.id) => {
+                    unknown.remove(at);
+                }
+                _ if !changes.is_empty() => {
+                    changes.remove(0);
+                }
+                _ => {}
+            }
         }
+        let changes = &mut state.record.changes;
         let at = SystemTime::now().duration_since(UNIX_EPOCH);
         changes.push(Made {
             id,
@@ -771,6 +930,11 @@ impl State {
             warn!(%error, "Could not save the record of AI agents");
         }
     }
+}
+
+/// The number of a change as it is on the disk. One without comes first.
+fn number(made: &Value) -> u64 {
+    made["id"].as_u64().unwrap_or(0)
 }
 
 fn fingerprint(key: &str) -> String {

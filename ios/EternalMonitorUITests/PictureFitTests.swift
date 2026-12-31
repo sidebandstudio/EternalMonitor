@@ -14,7 +14,7 @@ final class PictureFitTests: UITestCase {
         // what the button saved.
         app.launchArguments = arguments + ["-pictureFit", "fit"]
         app.launchEnvironment["EM_AUTOCONNECT"] = environment["EM_INPUT_HOST"] ?? "127.0.0.1:19875"
-        launchCleanly(app)
+        launchScreen(app)
         defer { app.terminate() }
 
         let shown = tile(app, "Show everything")
@@ -31,7 +31,7 @@ final class PictureFitTests: UITestCase {
 
         app.terminate()
         app.launchArguments = arguments
-        launchCleanly(app)
+        launchScreen(app)
         app.openControls()
         XCTAssertTrue(tile(app, "Fill the screen").waitForExistence(timeout: 5), "Fill was not saved")
         XCTAssertTrue(waitForPicture(filled: true), "Fill was saved but not drawn after reopening")

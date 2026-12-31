@@ -1290,6 +1290,112 @@ fn a_program_that_joins_sees_nothing_without_its_own_yes() {
     assert_eq!(camera.shown().other, None);
 }
 
+/// Two real PipeWire clients, the production approval service and an
+/// encoded camera stream. The client test never calls LinuxCamera::show.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "scripts/test-linux-media.sh provides a private PipeWire graph"]
+fn pipewire_readers_need_individual_approval_and_stop_together() {
+    use super::linux::tests::Viewer;
+
+    assert_eq!(std::env::var("ETERNAL_TEST_AUDIO").as_deref(), Ok("null"));
+    let camera = Camera::on_linux(true).unwrap();
+    let mut device = TestDevice::connect(&camera, "iPad");
+    let mut first = Viewer::service();
+    // The one-second question delay and the three-second grace after a
+    // viewer leaves can both fill the reader's queue. Keep checking every
+    // frame while waiting for the approval service to change state.
+    let mut waiting = 0;
+    device.until("the first viewer", |d| {
+        waiting += first.check_light(None).0;
+        d.wanted.height == 480 && d.wanted.wish > 0
+    });
+    assert_eq!(device.wanted.program.as_deref(), Some("Call Studio"));
+    device.shows(Status::Asking);
+    waiting += first.check_light(None).0;
+    assert!(waiting > 0, "no frames before the answer");
+    device.starts(1);
+    let deadline = Instant::now() + PATIENCE;
+    while first.check_light(Some(90)).1 == 0 {
+        assert!(Instant::now() < deadline, "approved reader got no picture");
+        device.film(90);
+    }
+
+    // The first joiner is denied and closes. The next one gets a fresh
+    // question. Neither may receive even the very first viewer's old frame.
+    for allow in [false, true] {
+        let mut other = Viewer::service();
+        let mut black = 0;
+        let deadline = Instant::now() + PATIENCE;
+        while device.wanted.other.is_none() {
+            assert!(Instant::now() < deadline, "no question for new reader");
+            device.film(90);
+            first.check_light(Some(90));
+            black += other.check_light(None).0;
+        }
+        // The same app name on a separate reader still triggers a question.
+        let joiner = device.wanted.other.as_ref().unwrap();
+        assert_eq!(joiner.program.as_deref(), Some("Call Studio"));
+        let question = joiner.question;
+        assert!(black > 0, "new reader never received a waiting frame");
+        first.check_light(Some(90));
+        for _ in 0..12 {
+            device.film(90);
+            first.check_light(None);
+            other.check_light(None);
+        }
+        device.other = Some((question, allow));
+        device.says(Doing::On);
+        if !allow {
+            device.until("the refusal", |d| {
+                d.wanted.other.as_ref().is_some_and(|o| o.is_refused)
+            });
+            for _ in 0..12 {
+                device.film(90);
+                first.check_light(None);
+                other.check_light(None);
+            }
+            drop(other);
+            device.until("the denied reader to leave", |d| {
+                first.check_light(Some(90));
+                d.wanted.other.is_none()
+            });
+            while first.check_light(Some(90)).1 == 0 {
+                assert!(Instant::now() < deadline, "first reader did not resume");
+                device.film(90);
+            }
+            continue;
+        }
+        let (mut a, mut b) = (false, false);
+        while !a || !b {
+            assert!(
+                Instant::now() < deadline,
+                "the two approvals did not take effect"
+            );
+            device.film(150);
+            a |= first.check_light(Some(150)).1 > 0;
+            b |= other.check_light(Some(150)).1 > 0;
+        }
+        camera.stop();
+        device.until("stop", |d| d.wanted.wish == 0);
+        device.shows(Status::Off);
+        for client in [&mut first, &mut other] {
+            while client.check_light(Some(150)).0 == 0 {
+                assert!(Instant::now() < deadline, "the picture stayed after Stop");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        for _ in 0..12 {
+            device.film(200);
+            first.check_light(None);
+            other.check_light(None);
+        }
+    }
+    drop(first);
+    camera.switch(false);
+    Viewer::removed();
+}
+
 /// One that only looks at the cameras during a call interrupts nobody with a
 /// question.
 #[test]

@@ -283,7 +283,7 @@ impl AnalyzerApp {
             ui.add_enabled_ui(device.live(), |ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
                 // For the graphics tablet and for Windows apps.
-                if self.platform == Platform::Windows {
+                if self.platform != Platform::Mac {
                     widgets::group(ui, tr("Drawing"), |ui| self.device_drawing(ui, &device));
                 }
                 ui.add_space(GAP);
@@ -439,7 +439,7 @@ impl AnalyzerApp {
             ),
             Stands::NotPaired => {
                 let (heading, body) = match platform {
-                    Platform::Windows => (
+                    Platform::Windows | Platform::Linux => (
                         tr("Touch and drawing are in this iPad's own Settings"),
                         trf(
                             "To change them here, turn on \"{setting}\" in Settings on this PC. Then connect the iPad again.",
@@ -553,9 +553,9 @@ impl AnalyzerApp {
         } else {
             None
         };
-        // Only a Windows PC has a touchscreen to give, and an older app
-        // doesn't have the setting.
-        let fingers = (platform == Platform::Windows && !self.tablet_mode())
+        // Older clients do not expose this setting. A desktop may offer
+        // mouse input only, even while the iPad remembers touch mode.
+        let fingers = (platform != Platform::Mac && !self.tablet_mode())
             .then(|| device.value(DEVICE_FINGERS))
             .flatten();
         let mouse = tr("Tap to click, drag to move, two fingers to scroll.");
@@ -570,6 +570,10 @@ impl AnalyzerApp {
             widgets::rule(ui);
             let text = if fingers != FINGERS_TOUCHSCREEN {
                 mouse
+            } else if platform == Platform::Linux
+                && self.control.shared.input.touch() != Touch::Ready
+            {
+                tr("Touchscreen input isn't available here. Your fingers work as a mouse.")
             } else if self.control.shared.input.touch() == Touch::Refused {
                 tr("Windows didn't allow a touchscreen, so your fingers work as a mouse.")
             } else {
@@ -652,10 +656,20 @@ impl AnalyzerApp {
         }
         widgets::rule(ui);
         let name = tr("Drawing mode");
-        let text = tr("Draw in Windows apps, with pressure and tilt.");
+        let text = if !self.pen_enabled() {
+            tr("Touch to click, drag to draw.")
+        } else if self.platform == Platform::Linux {
+            tr("Draw in Linux apps, with pressure and tilt.")
+        } else {
+            tr("Draw in Windows apps, with pressure and tilt.")
+        };
         self.device_switch(ui, device, DEVICE_DRAWING_MODE, name, text);
-        if device.is_on(DEVICE_DRAWING_MODE) {
-            let note = tr("The PC's sound is off meanwhile. In Clip Studio Paint, choose Preferences > Tablet > Tablet PC.");
+        if device.is_on(DEVICE_DRAWING_MODE) && self.pen_enabled() {
+            let note = if self.platform == Platform::Linux {
+                tr("While you draw, the PC's sound is off. Choose EternalMonitor Pencil in your drawing app.")
+            } else {
+                tr("The PC's sound is off meanwhile. In Clip Studio Paint, choose Preferences > Tablet > Tablet PC.")
+            };
             widgets::row_note(ui, note, TEXT_MUTED);
         }
     }
@@ -865,8 +879,8 @@ fn picture_text(
                 let hz = hz.to_string();
                 let count = [("count", hz.as_str())];
                 return match platform {
-                    Platform::Windows if second => trf("Your second screen shows {count} pictures a second, so your iPad can't show more.", &count),
-                    Platform::Windows => trf("Your monitor shows {count} pictures a second, so your iPad can't show more.", &count),
+                    Platform::Windows | Platform::Linux if second => trf("Your second screen shows {count} pictures a second, so your iPad can't show more.", &count),
+                    Platform::Windows | Platform::Linux => trf("Your monitor shows {count} pictures a second, so your iPad can't show more.", &count),
                     Platform::Mac => trf("Your screen shows {count} pictures a second, so your iPad can't show more.", &count),
                 };
             }

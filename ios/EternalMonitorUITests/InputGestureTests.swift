@@ -13,7 +13,7 @@ final class InputGestureTests: UITestCase {
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "YES", "-playPCaudio", "NO", "-pictureFit", "fit", "-uiTestProbe", "YES"]
         app.launchEnvironment["EM_AUTOCONNECT"] = environment["EM_INPUT_HOST"] ?? "127.0.0.1:19875"
         app.launchEnvironment["EM_E2E_LOG"] = "1"
-        launchCleanly(app)
+        launchScreen(app)
         defer { app.terminate() }
         XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 30))
         let relay = app.otherElements["display.relay"]

@@ -77,7 +77,10 @@ struct HelpSheet: View {
             top {
                 heading(L("What were you trying to do?"))
                 Spacer()
-                textButton(L("Cancel")) { dismiss() }
+                textButton(L("Cancel")) {
+                    typing = false
+                    dismiss()
+                }
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("help.cancel")
             }
@@ -177,12 +180,14 @@ struct HelpSheet: View {
     }
 
     private func textButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .font(.app(17, .semibold, relativeTo: .body))
-            .foregroundStyle(Theme.accent)
-            .buttonStyle(.plain)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+        Button(action: action) {
+            Text(title)
+                .font(.app(17, .semibold, relativeTo: .body))
+                .foregroundStyle(Theme.accent)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private struct ChoiceStyle: ButtonStyle {

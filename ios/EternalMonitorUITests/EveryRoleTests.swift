@@ -19,10 +19,10 @@ final class EveryRoleTests: UITestCase {
     /// What the PC program says of itself, see host/src/gui/test_window.rs.
     private struct PC: Decodable, Equatable {
         let clicked: Int, mode: String, running: Bool, who: String, session: UInt32?, buttons: Bool, pictures: Int
-        let extra_monitor: Bool, monitor_switches: Int, link: String?, drawing: Bool?
+        let extra_monitor: Bool, monitor_switches: Int, link: String?, drawing: Bool?, transport: String?
 
         var inShort: String {
-            "mode=\(mode) running=\(running) who=\(who) session=\(session ?? 0) buttons=\(buttons) pictures=\(pictures) extra_monitor=\(extra_monitor) switches=\(monitor_switches)"
+            "mode=\(mode) running=\(running) who=\(who) transport=\(transport ?? "none") session=\(session ?? 0) buttons=\(buttons) pictures=\(pictures) extra_monitor=\(extra_monitor) switches=\(monitor_switches)"
         }
     }
 
@@ -33,6 +33,7 @@ final class EveryRoleTests: UITestCase {
     private var folder: URL!
     private var way = ""
     private var address = ""
+    private var usbPort = "0"
 
     override func setUpWithError() throws {
         let environment = ProcessInfo.processInfo.environment
@@ -41,6 +42,7 @@ final class EveryRoleTests: UITestCase {
             throw XCTSkip("scripts/e2e_every_role.sh runs it")
         }
         (self.folder, self.way, self.address) = (URL(fileURLWithPath: folder), way, address)
+        if way == "cable" { usbPort = try XCTUnwrap(environment["EM_ROLE_USB_PORT"]) }
         self.table = try JSONDecoder().decode(Table.self, from: Data(contentsOf: URL(fileURLWithPath: table)))
         continueAfterFailure = true
     }
@@ -138,8 +140,17 @@ final class EveryRoleTests: UITestCase {
         for (side, device, computer, change) in steps {
             let row = try row(device, computer), before = Date()
             do {
+                let previous = try pc()
                 try change()
                 try check(row)
+                // Drawing mode renegotiates the session. Removing the output
+                // even for that handshake moves the user's windows off it.
+                if previous.extra_monitor && row.extra_monitor {
+                    let after = try pc()
+                    if after.monitor_switches != previous.monitor_switches {
+                        throw Trouble(words: "the second screen disappeared during the change")
+                    }
+                }
                 say("by the \(side)", row, before, nil)
             } catch let trouble as Trouble {
                 say("by the \(side)", row, before, trouble.words)
@@ -198,6 +209,7 @@ final class EveryRoleTests: UITestCase {
         func wrong(_ pc: PC) -> String? {
             if pc.mode != row.computer { return "the PC is \(pc.mode)" }
             if pc.who != wanted { return "the PC has \(pc.who), not \(wanted)" }
+            if row.connected, pc.transport != way { return "expected \(way), got \(pc.transport ?? "no link")" }
             if row.connected, pc.session == last { return "still the session from before" }
             if pc.buttons != row.buttons { return "the PC \(pc.buttons ? "has" : "hasn't") buttons for it" }
             if pc.extra_monitor != row.extra_monitor { return "the extra monitor is \(pc.extra_monitor ? "on" : "off")" }
@@ -265,21 +277,25 @@ final class EveryRoleTests: UITestCase {
     // MARK: - On the device
 
     private func launch(_ settings: [String: Bool], link: String? = nil) {
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", way == "cable" ? "YES" : "NO", "-privateConnection", "YES",
+        // A pairing link is the one Wi-Fi launch of a cable test on a
+        // desktop that cannot confirm the screen is unlocked.
+        let cable = way == "cable" && link == nil
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", cable ? "YES" : "NO", "-privateConnection", "YES",
                                "-autoReconnect", "YES", "-playPCaudio", "NO", "-pictureFit", "fit", "-controlsFound", "YES",
                                "-tourWaits", "NO"] + settings.flatMap { ["-\($0.key)", $0.value ? "YES" : "NO"] }
         app.launchEnvironment["EM_E2E_LOG"] = "1"
-        app.launchEnvironment["EM_AUTOCONNECT"] = way == "cable" ? "" : link ?? address
-        app.launchEnvironment["EM_USB_PORT"] = way == "cable" ? "9877" : "0"
+        app.launchEnvironment["EM_AUTOCONNECT"] = cable ? "" : link ?? address
+        app.launchEnvironment["EM_USB_PORT"] = cable ? usbPort : "0"
         launchCleanly(app)
     }
 
     /// With the code the PC's window would show. Over the cable the device
     /// asks the person instead.
     private func pairOnce() throws {
-        let paired = folder.appendingPathComponent("paired")
+        let pairing = ProcessInfo.processInfo.environment["EM_ROLE_PAIR_OVER_WIFI"] == "1" ? "wifi" : way
+        let paired = folder.appendingPathComponent("paired-\(pairing)")
         guard !FileManager.default.fileExists(atPath: paired.path) else { return }
-        if way == "cable" {
+        if pairing == "cable" {
             launch([:])
             try tap("connect.pair")
         } else {
@@ -290,19 +306,30 @@ final class EveryRoleTests: UITestCase {
             launch([:], link: link.replacingOccurrences(of: #"//[^/?]+"#, with: "//\(address)", options: .regularExpression))
         }
         let end = Date().addingTimeInterval(60)
-        while try pc().who == "nobody", Date() < end { Thread.sleep(forTimeInterval: 0.2) }
-        guard try pc().who == "watching" else { throw Trouble(words: "it didn't pair; \(try pc().inShort)") }
-        try Data().write(to: paired)
+        repeat {
+            let state = try pc()
+            if state.who == "watching", state.transport == pairing {
+                try Data().write(to: paired)
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        } while Date() < end
+        throw Trouble(words: "it didn't pair over \(pairing); \(try pc().inShort)")
     }
 
     /// A screen with touch on, whatever an earlier try left behind.
     private func comeToTheStart() throws {
+        // Immediately after the cable pairing relaunch, XCTest can run the
+        // whole predicate wait without querying either element. Read the
+        // controls directly, as we do for every subsequent transition.
+        let deadline = ProcessInfo.processInfo.systemUptime + 40
         let screen = app.buttons["role.screen"]
-        let either = NSPredicate { _, _ in
-            screen.exists || self.app.controlsHandle.exists || self.app.buttons["deck.screen"].exists
-        }
-        guard XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: either, object: nil)], timeout: 40) == .completed else {
-            throw Trouble(words: "it didn't connect; \(try pc().inShort)")
+        let controls = app.controlsHandle, back = app.buttons["deck.screen"]
+        while !screen.exists && !controls.exists && !back.exists {
+            guard ProcessInfo.processInfo.systemUptime < deadline else {
+                throw Trouble(words: "it didn't connect; \(try pc().inShort)")
+            }
+            Thread.sleep(forTimeInterval: 0.25)
         }
         // On a new iPhone the one-time choice covers the picture, but
         // XCTest can already find the controls behind it.
@@ -312,7 +339,7 @@ final class EveryRoleTests: UITestCase {
                 throw Trouble(words: "choosing Screen did not dismiss the first connection question")
             }
         }
-        if app.buttons["deck.screen"].exists { try showTheScreen() }
+        if back.exists { try showTheScreen() }
         try click("device", "drawing off")
         try click("device", "touch on")
         try check(row("screen", "mirror"))

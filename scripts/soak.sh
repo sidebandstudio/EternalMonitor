@@ -10,6 +10,12 @@ if [ "$#" -gt 1 ] || [[ ! "$DURATION" =~ ^[0-9]+$ ]] || [ "$DURATION" -lt 330 ];
     exit 2
 fi
 if [ "$MODE" = real ]; then
+    target="$("$ROOT/scripts/win/remote.sh" stream-target)"
+    read -r address gpu <<< "$target"
+    if [[ -z "$address" || ( "$gpu" != "amf" && "$gpu" != "nvenc" ) ]]; then
+        echo "No Windows stream target" >&2
+        exit 2
+    fi
     # Desktop screenshots and logs belong with private hardware evidence.
     DEFAULT_OUT="${EM_EVIDENCE_DIR:-/Users/aldo/Desktop/EternalMonitor-Handoff/evidence}/soak-real"
 else
@@ -48,11 +54,11 @@ if [ "$MODE" = real ]; then
     "$ROOT/scripts/win/remote.sh" idle
     "$ROOT/scripts/win/remote.sh" pattern start
     PATTERN_STARTED=1
-    "$ROOT/scripts/win/remote.sh" run-host ETERNAL_HEADLESS=1 ETERNAL_ENCODER=h264_nvenc \
+    "$ROOT/scripts/win/remote.sh" run-host ETERNAL_HEADLESS=1 ETERNAL_ENCODER="h264_$gpu" \
         ETERNAL_HEVC=0 ETERNAL_FPS=60 ETERNAL_MAX_DGRAM=1200 ETERNAL_E2E_LOG=1 \
         ETERNAL_USB_DIRECT=127.0.0.1:0
     HOST_STARTED=1
-    export EM_REMOTE_HOST=100.81.59.48 EM_PORT=19876 EM_SIZE="${EM_SIZE:-1920x1080}" EM_STOP_REMOTE_HOST=1
+    export EM_REMOTE_HOST="$address" EM_PORT=19876 EM_SIZE="${EM_SIZE:-1920x1080}" EM_STOP_REMOTE_HOST=1
 fi
 status=0
 EM_SOAK=1 EM_SCENARIO="soak-$MODE" EM_OUTPUT_DIR="$OUT" EM_SCREENSHOT="$OUT/simulator.png" \

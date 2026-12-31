@@ -143,7 +143,9 @@ impl AnalyzerApp {
     /// The window for an iPad whose cable didn't connect. It waits behind
     /// another one, and closes by itself once the cable works.
     pub(super) fn cable_window(&mut self, ctx: &egui::Context, snap: &StatsSnapshot) {
-        self.cable_window_open = snap.cable.say.in_window()
+        // The Apple Devices repair tool is specific to the Windows service.
+        self.cable_window_open = self.platform == super::Platform::Windows
+            && snap.cable.say.in_window()
             && self.feedback.is_none()
             && self.connection_check.is_none();
         if !self.cable_window_open {
@@ -247,6 +249,9 @@ impl AnalyzerApp {
 
     /// Someone opened Apple Devices, and it can't see the iPad we hold.
     pub(super) fn cable_notice(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
+        if self.platform == super::Platform::Linux {
+            return;
+        }
         let words = || match snap.cable.say {
             Say::CantSee => Some((
                 tr("Apple Devices can't see your iPad"),

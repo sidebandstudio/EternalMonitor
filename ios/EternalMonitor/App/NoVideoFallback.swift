@@ -47,7 +47,10 @@ struct NoVideoFallback: Equatable {
 
     /// The step to take at `now`, while there is no picture; nil while the
     /// PC sends nothing, or within `wait` of its sending.
-    mutating func next(at now: TimeInterval) -> Step? {
+    mutating func next(at now: TimeInterval, assembledKeyframe: Bool = false) -> Step? {
+        // Do not force a smaller packet size or change address when it is
+        // the first decoder callback that is late.
+        if assembledKeyframe { finished = true }
         guard !finished, let since = sendingSince, now - since >= wait else { return nil }
         sendingSince = nil
         framesBeforeStep = framesSent

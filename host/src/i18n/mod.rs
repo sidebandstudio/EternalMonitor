@@ -209,7 +209,27 @@ pub(crate) fn system_tag() -> Option<String> {
         .map(|tag| tag.to_string())
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+pub(crate) fn system_tag() -> Option<String> {
+    locale_tag(|key| std::env::var(key).ok())
+}
+
+#[cfg(target_os = "linux")]
+fn locale_tag(get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .filter_map(&get)
+        .find(|value| !value.is_empty());
+    if matches!(locale.as_deref(), Some("C" | "POSIX")) {
+        return None;
+    }
+    get("LANGUAGE")
+        .and_then(|v| v.split(':').find(|s| !s.is_empty()).map(str::to_owned))
+        .or(locale)
+        .and_then(|v| v.split(['.', '@']).next().map(str::to_owned))
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub(crate) fn system_tag() -> Option<String> {
     None
 }
@@ -387,7 +407,21 @@ fn about_either(lang: Lang, text: &str) -> String {
         Lang::Ko => "iPhone 또는 iPad",
         Lang::ZhHans => "iPhone 或 iPad",
     };
-    text.replace("iPad", either)
+    // English, German and Brazilian Portuguese use an -s for both
+    // names. Expand each plural separately from any singular in the line.
+    let plural = match lang {
+        Lang::En => "iPhones or iPads",
+        Lang::De => "iPhones oder iPads",
+        Lang::PtBr => "iPhones ou iPads",
+        _ => return text.replace("iPad", either),
+    };
+    if !text.contains("iPads") {
+        return text.replace("iPad", either);
+    }
+    text.split("iPads")
+        .map(|part| part.replace("iPad", either))
+        .collect::<Vec<_>>()
+        .join(plural)
 }
 
 // ── Tables ──────────────────────────────────────────────────────────────────
@@ -464,6 +498,31 @@ thread_local! {
 /// The language the window draws in.
 pub fn active() -> Lang {
     ACTIVE.with(Cell::get)
+}
+
+/// Use the current window language on the capture worker. Do not change
+/// the preference of the GUI thread or another worker.
+#[cfg(target_os = "linux")]
+pub(crate) fn with_window_language<T>(render: impl FnOnce() -> T) -> T {
+    let before = ACTIVE.with(|value| value.replace(window()));
+    let text = render();
+    ACTIVE.with(|value| value.set(before));
+    text
+}
+
+/// Text that another thread shows for the window, such as the Linux tray's
+/// menu: in `lang` and about `device`, as the window would draw it. That
+/// thread's own language and device are kept.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn as_the_window<T>(lang: Lang, device: Device, render: impl FnOnce() -> T) -> T {
+    let before = (
+        ACTIVE.with(|value| value.replace(lang)),
+        DEVICE.with(|value| value.replace(device)),
+    );
+    let text = render();
+    ACTIVE.with(|value| value.set(before.0));
+    DEVICE.with(|value| value.set(before.1));
+    text
 }
 
 /// Draws in `lang` from now on. Its fonts must already be installed.

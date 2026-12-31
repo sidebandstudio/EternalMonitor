@@ -33,7 +33,7 @@ export class Connection {
   async open(login, pass) {
     if (!window.RTCPeerConnection) return this.end('web_rtc');
     try {
-      const peer = this.peer = new RTCPeerConnection({iceServers: []});
+      const peer = this.peer = new window.RTCPeerConnection({iceServers: []});
       this.session = this.channel('session');
       this.session.onmessage = this.guard(event => this.heard(JSON.parse(event.data)));
       if (login.input) {
@@ -42,7 +42,7 @@ export class Connection {
       }
       this.tracks = {};
       const video = peer.addTransceiver('video', {direction: 'recvonly'});
-      preferH264(video);
+      if (!preferH264(video)) return this.end('unsupported');
       showAtOnce(video.receiver);
       if (login.audio) peer.addTransceiver('audio', {direction: 'recvonly'});
       peer.ontrack = this.guard(event => { this.tracks[event.track.kind] = event.track; this.showTracks(); });
@@ -184,9 +184,13 @@ const counts = stats => stats && {
 };
 
 function preferH264(transceiver) {
-  const codecs = RTCRtpReceiver.getCapabilities?.('video')?.codecs
-    .filter(codec => /^video\/(h264|rtx)$/i.test(codec.mimeType));
-  if (codecs?.length) transceiver.setCodecPreferences?.(codecs);
+  const codecs = window.RTCRtpReceiver?.getCapabilities?.('video')?.codecs;
+  // Without this API the PC still checks the offer. Some Linux browsers
+  // list RTX even when they have no H.264 decoder. An RTX-only list throws.
+  if (!codecs) return true;
+  if (!codecs.some(codec => /^video\/h264$/i.test(codec.mimeType))) return false;
+  transceiver.setCodecPreferences?.(codecs.filter(codec => /^video\/(h264|rtx)$/i.test(codec.mimeType)));
+  return true;
 }
 
 function showAtOnce(receiver) {

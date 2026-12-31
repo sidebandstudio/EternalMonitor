@@ -310,7 +310,9 @@ final class SettingsTests: UITestCase {
         let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value ==[c] %@", "It went dark"), object: comment)
         XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 30), .completed, "\(comment.value ?? "")")
         XCTAssertEqual(app.inputs, before)
-        app.buttons["help.cancel"].tap()
+        let cancel = app.buttons["help.cancel"]
+        XCTAssertTrue(XCUIApplication.settled(cancel))
+        cancel.tap()
         XCTAssertTrue(comment.waitForNonExistence(timeout: 5))
         typeOnThePicture("the picture has them again")
     }

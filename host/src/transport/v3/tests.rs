@@ -1003,12 +1003,19 @@ fn a_reconnect_supersedes_and_cuts_over_once() {
     let mut pad = Pad::new(50_000);
     connect(&mut rig, &mut pad, 0x21);
     let first = pad.live().expect("live");
+    #[cfg(target_os = "linux")]
+    assert_eq!(rig.host.screen_owner(first), Some(id(0x21)));
     advance(&mut rig, &mut pad, Duration::from_millis(100));
 
     rig.actions.clear();
     connect(&mut rig, &mut pad, 0x21);
     let second = pad.live().expect("live again");
     assert_ne!(first, second);
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(rig.host.screen_owner(first), None);
+        assert_eq!(rig.host.screen_owner(second), Some(id(0x21)));
+    }
     assert_eq!(rig.session.v3_session_id(), Some(second));
     let cutovers = rig.actions.iter().filter(|a| a.new_target.is_some());
     assert_eq!(cutovers.count(), 1, "the relay lets go once");
@@ -2671,6 +2678,8 @@ fn a_goodbye_tells_the_ipad_the_hosts_own_reason() {
     connect(&mut rig, &mut pad, 0x21);
     let at = rig.at();
     assert!(rig.session.disconnect(at));
+    // A packet from the iPad may already be on its way.
+    ping(&mut rig, &mut pad);
     let sends = rig.tick(false);
     to_pad(&mut rig, &mut pad, sends);
     assert!(pad.saw(
@@ -2678,6 +2687,68 @@ fn a_goodbye_tells_the_ipad_the_hosts_own_reason() {
         if *reason == ByeReason::HostDisconnected as u8)
     ));
     assert!(rig.host.table().live_session(&id(0x21)).is_none());
+}
+
+/// Disconnect leaves the iPad's goodbye for the next tick. Another iPad
+/// whose HELLO commits first must not turn it into a lost signal.
+#[test]
+fn a_new_ipad_admitted_before_the_tick_keeps_the_disconnects_reason() {
+    use eternal_wire::v2::control::FEATURE_SCREEN_CONTROLS;
+    let mut rig = Rig::new(&world(&[
+        (0x11, 1, None, true, 0),
+        (0x21, 2, None, true, 0),
+    ]));
+    let mut first = Pad::with_features(50_000, FEATURE_SCREEN_CONTROLS);
+    connect(&mut rig, &mut first, 0x11);
+    let old = first.live().expect("live");
+    let at = rig.at();
+    assert!(rig.session.disconnect(at));
+
+    let mut second = Pad::new(50_001);
+    second.addr = SocketAddr::from(([10, 0, 0, 6], 50_001));
+    let clock = Pad::clock(&rig);
+    let hello = ClientKey {
+        dev_id: id(0x21),
+        k_dev: key(0x21),
+    };
+    let mut to_host: VecDeque<Vec<u8>> = VecDeque::new();
+    let mut for_first = Vec::new();
+    let absorb = |pad: &mut Pad, outputs: Vec<ClientOutput>, to_host: &mut VecDeque<_>| {
+        for output in outputs {
+            match output {
+                ClientOutput::Send(datagram) => to_host.push_back(datagram),
+                other => pad.seen.push(other),
+            }
+        }
+    };
+    let outputs = second.client.connect(rig.now, hello, clock);
+    absorb(&mut second, outputs, &mut to_host);
+    while let Some(datagram) = to_host.pop_front() {
+        for (to, reply) in rig.receive(second.addr, &datagram) {
+            if to.addr == Some(first.addr) {
+                for_first.push((to, reply));
+                continue;
+            }
+            let clock = Pad::clock(&rig);
+            let outputs = second.client.handle_datagram(rig.now, &reply, clock);
+            absorb(&mut second, outputs, &mut to_host);
+        }
+    }
+    assert!(second.live().is_some(), "the second iPad streams");
+    for_first.extend(rig.tick(false));
+    to_pad(&mut rig, &mut first, for_first);
+    let closed: Vec<_> = first
+        .seen
+        .iter()
+        .filter_map(|o| match o {
+            ClientOutput::Closed { session_id, reason } if *session_id == old => Some(*reason),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        closed,
+        [ClientClose::HostBye(ByeReason::HostDisconnected as u8)]
+    );
 }
 
 /// While the PC can't serve a client, a v3 one isn't let in either.
@@ -2918,6 +2989,7 @@ async fn a_lost_packet_is_answered_while_its_frame_is_still_being_sent() {
     use eternal_wire::v2::control::{Nack, Ping, FEATURE_SUPPORTS_NACK};
     let mut link = Connected::with_features(FEATURE_SUPPORTS_NACK).await;
     let mut state = LoopState {
+        awaiting_keyframe: true,
         tablet_display: None,
         tablet_gate: Default::default(),
         retransmit_ring: Default::default(),
@@ -3125,6 +3197,15 @@ fn a_silent_v3_ipad_gives_way_to_a_v2_one_and_hears_it_sealed() {
 
 #[test]
 fn a_mode_change_reaches_the_ipad_before_its_goodbye() {
+    mode_change_goodbye(false);
+}
+
+#[test]
+fn a_ping_in_flight_cannot_replace_a_mode_change_with_a_lost_signal() {
+    mode_change_goodbye(true);
+}
+
+fn mode_change_goodbye(ping_in_flight: bool) {
     use super::super::session::StreamStop;
     let mut rig = Rig::new(&world(&[(0x21, 2, None, true, 0)]));
     let mut pad = Pad::with_features(50_000, FEATURE_SCREEN_CONTROLS);
@@ -3132,6 +3213,9 @@ fn a_mode_change_reaches_the_ipad_before_its_goodbye() {
     let at = rig.at();
     rig.session
         .shut_down(at, StreamStop::ModeChange(Some(ScreenState::default())));
+    if ping_in_flight {
+        ping(&mut rig, &mut pad);
+    }
     let sends = rig.tick(false);
     to_pad(&mut rig, &mut pad, sends);
     let heard = |f: &dyn Fn(&ClientOutput) -> bool| pad.seen.iter().position(f);
@@ -3214,6 +3298,11 @@ fn a_device_beside_the_screen_has_a_session_of_its_own() {
     let mut phone = companion(50_010);
     connect(&mut rig, &mut phone, 0xC1);
     assert!(phone.live().is_some());
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(rig.host.screen_owner(streaming), Some(id(0x21)));
+        assert_eq!(rig.host.screen_owner(phone.live().unwrap()), None);
+    }
     assert_eq!(rig.session.v3_session_id(), Some(streaming));
     ping(&mut rig, &mut phone);
     assert_eq!(phone.delivered(PacketType::Pong as u8), 1);
@@ -3568,6 +3657,26 @@ fn says(pad: &Pad, cap: u16) -> bool {
 /// Whether the host said that it has buttons for this device.
 fn has_buttons(pad: &Pad) -> bool {
     says(pad, HOSTCAP_DECK)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn desktop_access_help_requires_an_eligible_device_and_never_grants_buttons() {
+    for (device, caps, eligible) in [
+        (0x21, FEATURE_DECK, true),
+        (0x21, 0, false),
+        (0xB1, FEATURE_DECK, false),
+    ] {
+        let mut rig = Rig::new(&world(&[(device, 3, None, true, 0)]));
+        rig.host.creds.deck_enabled = false;
+        rig.host.creds.allowed_rights = RIGHT_SCREEN;
+        let mut pad = Pad::with_features(50_000, caps);
+        connect(&mut rig, &mut pad, device);
+        assert!(pad.live().is_some());
+        assert!(!has_buttons(&pad));
+        assert_eq!(rig.session.deck_session(), None);
+        assert_eq!(rig.session.can_set_up_deck(), eligible);
+    }
 }
 
 #[test]

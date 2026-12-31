@@ -5,13 +5,16 @@
 //! Asked once for each new version too, when nothing would be cut short:
 //! "Update before it closes?".
 //!
+//! On Linux, the first close to the tray says where the window goes before it
+//! hides: "Still running", with "Quit" and "OK".
+//!
 //! Neither is asked when the computer shuts down, an update installs, or the app
 //! restarts or is told to end: then it stays off, and says so at the next
 //! start.
 //!
 //! Automation names: the dialogs are "Your microphone is still off.", with
-//! "Leave it off" and "Turn it on", and "Update before it closes?", with "Just
-//! close" and "Update and close".
+//! "Leave it off" and "Turn it on", "Update before it closes?", with "Just
+//! close" and "Update and close", and "Still running", with "Quit" and "OK".
 
 use eframe::egui::{self, vec2, Color32, Frame, Id, Key, Margin, RichText, Stroke};
 
@@ -39,6 +42,9 @@ pub(super) enum QuitAsk {
 pub(super) enum About {
     Microphone,
     Update,
+    /// The first close to the Linux tray.
+    #[cfg(target_os = "linux")]
+    Tray,
 }
 
 impl QuitAsk {
@@ -65,7 +71,19 @@ impl AnalyzerApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 }
             }
+            // Closed again while it says where the window goes: as OK.
+            #[cfg(target_os = "linux")]
+            QuitAsk::Open {
+                about: About::Tray, ..
+            } if closes => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.tray_hint_answered(ctx, true);
+            }
             QuitAsk::No if closes && !told_to_end() => {
+                #[cfg(target_os = "linux")]
+                if self.close_to_tray(ctx) {
+                    return;
+                }
                 let about = if self.control.shared.deck.keeps_a_microphone_off() {
                     About::Microphone
                 } else if self.welcome.is_none() && self.updates.asks_at_close() {
@@ -121,6 +139,8 @@ impl AnalyzerApp {
                 tr("Just close"),
                 tr("Update and close"),
             ),
+            #[cfg(target_os = "linux")]
+            About::Tray => (tr("Still running"), tr("Quit"), tr("OK")),
         };
         let mut answer = None;
         egui::Modal::new(Id::new("quit-ask"))
@@ -148,8 +168,15 @@ impl AnalyzerApp {
                         .size(18.0)
                         .color(TEXT)
                 });
-                if about == About::Update {
-                    let says = tr("About half a minute. After that, EternalMonitor stays closed.");
+                let says = match about {
+                    About::Update => Some(tr(
+                        "About half a minute. After that, EternalMonitor stays closed.",
+                    )),
+                    #[cfg(target_os = "linux")]
+                    About::Tray => Some(self.tray_hint_body()),
+                    About::Microphone => None,
+                };
+                if let Some(says) = says {
                     widgets::wrapped(ui, says, |text| {
                         RichText::new(text).size(BODY).color(TEXT_MUTED)
                     });
@@ -173,7 +200,17 @@ impl AnalyzerApp {
                     }
                 });
             });
-        if ctx.input(|input| input.key_pressed(Key::Escape)) {
+        let escape = ctx.input(|input| input.key_pressed(Key::Escape));
+        // Shown now. Escape keeps it running, as the close did.
+        #[cfg(target_os = "linux")]
+        if about == About::Tray {
+            self.tray_hint_shown();
+            if let Some(keep) = answer.or(escape.then_some(true)) {
+                self.tray_hint_answered(ctx, keep);
+            }
+            return;
+        }
+        if escape {
             answer = Some(false);
         }
         match answer {

@@ -34,10 +34,14 @@ final class WhatsNewUITests: UITestCase {
         attach(app, "whats-new-text")
 
         // The fixes are one closed line that says how many there are.
-        XCTAssertTrue(app.swipeUp(toReveal: fixes))
+        // On iPadOS 27 the whole page can fit and XCTest still reports the
+        // row as unhittable. Touch its centre and verify the change below.
+        if !fixes.exists || !app.frame.contains(fixes.frame) || fixes.frame.maxY >= done.frame.minY {
+            XCTAssertTrue(app.swipeUp(toReveal: fixes))
+        }
         XCTAssertEqual(fixes.label, "2 small things")
         XCTAssertEqual(fixes.value as? String, "Closed")
-        fixes.tap()
+        XCTAssertTrue(app.touch(fixes))
         XCTAssertEqual(fixes.value as? String, "Open")
         attach(app, "whats-new-fixes")
 

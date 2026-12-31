@@ -47,8 +47,24 @@ final class KeyframeRequestTests: XCTestCase {
         XCTAssertEqual(requests.map(\.at), [1_000_000, 1_500_000])
     }
 
+    func testADeferredStallRetriesUntilOneResumeFitsTheHostWindow() async throws {
+        let first = UUID(), second = UUID()
+        let requests = try await sent([
+            (4_670_000, Event.request(.resume)), // decoder's last retry
+            (5_010_000, .stalled(first)),        // still within 500 ms
+            (5_260_000, .stalled(first)),
+            (5_760_000, .stalled(first)),        // same hold on another heartbeat
+            (6_010_000, .keyframe),
+            (11_250_000, .stalled(second)),
+            (11_750_000, .stalled(second)),
+        ])
+        XCTAssertEqual(requests.map(\.at), [4_670_000, 5_260_000, 11_250_000])
+        XCTAssertTrue(requests.allSatisfy { $0.reason == .resume })
+    }
+
     private enum Event {
         case request(KeyframeReason)
+        case stalled(UUID)
         /// The assembler completed a keyframe.
         case keyframe
     }
@@ -93,6 +109,8 @@ final class KeyframeRequestTests: XCTestCase {
             switch event {
             case .request(let reason):
                 channel.sendKeyframeRequest(streamEpoch: 1, lastCompleteSeq: 7, reason: reason)
+            case .stalled(let id):
+                channel.sendKeyframeRequest(streamEpoch: 0, lastCompleteSeq: 0, reason: .resume, afterStall: id)
             case .keyframe:
                 channel.noteKeyframeAssembled()
             }

@@ -5,6 +5,25 @@ files, and logs stay under `D:\AgentWork`. `remote.sh sync <branch>` copies
 the scripts and updates the clean PC checkout. It refuses to overwrite
 uncommitted work.
 
+For a different test PC, set both `EM_WIN_SSH` (an SSH host alias) and
+`EM_WIN_ADDRESS` (the IPv4 address that the receiving app can reach). All
+SSH commands and file transfers use the alias. Both `e2e_real.py` and
+`soak.sh --real` validate the pair before starting a host. For example,
+with a configured test alias and the corresponding LAN address, run
+
+```sh
+export EM_WIN_SSH=test-laptop EM_WIN_ADDRESS=192.0.2.8 EM_WIN_GPU=amf
+scripts/win/remote.sh stream-target
+python3 scripts/e2e_real.py --rows R-amf-h264 R-amf-h264-loss3 R-amf-burst R-reconnect
+```
+
+Replace that documentation address with the test PC's address. Use
+`EM_WIN_ROOT`, `EM_WIN_REPO` and `EM_WIN_FFMPEG_BIN` for alternate Windows
+paths. The parent of the runner root supplies the build's LLVM, cargo,
+rustup and temp directories. Use `EM_SIZE` for that desktop's pixel dimensions. The default GPU
+is `nvenc`. A row that explicitly names a GPU always exercises that GPU.
+The normal console idle check still applies.
+
 SSH and file copies allow ten seconds to connect and detect an unresponsive
 connection with three ten-second keepalive intervals. A lost SSH connection
 does not prove that its remote command stopped. Check the tracked process and
@@ -40,7 +59,9 @@ registration. This leaves the task definition and other permissions protected.
 Run `Test-InteractiveCleanup.ps1` on the reference PC to verify that a completed
 Limited task removes itself. Job output
 and exit status are in `D:\AgentWork\em-v030\jobs`. Host settings are isolated
-in `D:\AgentWork\em-v030\state`, preserving the installed app's preferences.
+in `D:\AgentWork\em-v030\state`, and the pairing database in
+`D:\AgentWork\em-v030\local-state`. Both APPDATA and LOCALAPPDATA point into
+this disposable test directory before the host starts.
 
 `remote.sh stop-host` checks the recorded PID, creation time, and executable
 path, then closes the GUI or delivers Ctrl+C from the same console session.
@@ -86,7 +107,31 @@ finds controls by AutomationId, the English name a translated control keeps,
 then by name, so it works in any window language. `vdd-state`
 reports the driver state and mode XML. The VDD row verifies both client
 disconnect and host exit while streaming, then verifies the display is
-disabled. `vdd-disable` runs the installed cleanup task when needed.
+disabled. If the host leaves the driver on, the row fails. The runner
+only asks for fallback cleanup when it can still identify the original
+physical primary. `vdd-disable` checks for a live physical primary in the
+console session again before calling the installed cleanup task.
+
+The VDD row never streams or saves the PC's own screens. It uses the
+`usb-direct,test-hooks` build with an in-memory identity, keyring and
+pairing database. It refuses `EM_INSTALLED_HOST=1` and starts no client
+until the host logs that it obeys `ETERNAL_USB_DIRECT`
+and `ETERNAL_E2E_VIRTUAL_ONLY`. With that variable, a test build captures
+only a screen whose one active monitor is the virtual display (`MTT1337`
+hardware ID, not cloned), and sends no picture until then. The host applies
+changes to refresh rates, screen positions and resolution temporarily
+without saving a Windows display profile for the test. Shipped builds
+ignore it. `display-state` lists the console's screens by monitor hardware
+ID. The row requires the physical primary and its mode to be unchanged
+while connected, and the layout to be restored afterwards. The runner
+matches each decoded session to an active capture from the tracked host,
+checks that capture returns to idle in between, and verifies a shutdown
+of the second session in both the capture and transport logs. `stop-host --live`
+fails unless it shuts down a host that is still running. `pattern stop`
+waits until the pattern process exits. The row's screenshot renders only
+the verified pattern window. Before saving it, the script checks the
+window, its screen and the pattern. `result.json` reads FAIL until every
+check and cleanup has finished.
 
 AMF rows use `ETERNAL_AMF_DIAG=1`. `diagnostic h264|hevc <row>` validates the
 first 120 captured packets using the pinned Windows FFmpeg SDK and retrieves

@@ -38,6 +38,15 @@ class AudioMeasurementTests(unittest.TestCase):
         self.assertEqual(result['audio_decoded'], 150)
         self.assertEqual(result['audio_tone1k_db'], -12)
 
+    def test_a_stream_that_stops_after_playing_tone_fails_even_without_a_sequence_gap(self):
+        played = sample(100, first=0) + sample(150, first=0)
+        quiet = sample(150, first=0, tone=-120, rms=0)
+        for host_log in (None, host(stale=100, late='150-249')):
+            with self.subTest(host_log=host_log), self.assertRaisesRegex(ValueError, 'stopped decoding'):
+                measure(played + quiet * 2, host_log, 'record')
+        # A quiet source still sends Opus frames.
+        measure(played + quiet + sample(200, first=0, tone=-120, rms=0))
+
     def test_requires_rendered_tone_and_packet_count(self):
         for log in ('', sample(50) * 2, sample(tone=-120, rms=0) * 2, sample()):
             with self.subTest(log=log), self.assertRaises(ValueError):

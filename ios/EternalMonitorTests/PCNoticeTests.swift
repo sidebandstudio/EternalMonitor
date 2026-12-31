@@ -5,6 +5,14 @@ import XCTest
 /// What a session's PC tells this iPad about itself beyond the stream.
 @MainActor
 final class PCNoticeTests: XCTestCase {
+    override func setUp() async throws {
+        for (key, value) in ["controlPC": true, "drawingMode": false, "onlyDeck": false] {
+            let saved = UserDefaults.standard.object(forKey: key)
+            addTeardownBlock { UserDefaults.standard.set(saved, forKey: key) }
+            UserDefaults.standard.set(value, forKey: key)
+        }
+    }
+
     private func until(_ description: String, seconds: Double = 10, _ condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(seconds)
         while !condition(), Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
@@ -40,13 +48,88 @@ final class PCNoticeTests: XCTestCase {
         XCTAssertNil(manager.appleDevicesUnreachable)
     }
 
+    func testLinuxAndTouchStayIndependentOfPencilHoldsAsCapabilitiesChange() async throws {
+        let manager = ConnectionManager()
+        defer { manager.cancel() }
+        let host = FakeUDPHost()
+        let pen = HelloAck.hostCapPen
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let accepted = await Task.detached { host.acceptSession(hostCaps: pen, more: HelloAck.moreLinux) }.value
+        XCTAssertTrue(accepted)
+        try await until("Linux") { manager.sessionKind == .linux }
+        XCTAssertTrue(manager.sessionHasPen)
+        XCTAssertFalse(manager.sessionHasTouchscreen)
+        XCTAssertFalse(manager.hostSupportsPencilHold)
+        XCTAssertFalse(manager.sessionHasPencilHold)
+
+        let all = HelloAck.moreTouch | HelloAck.morePencilHold | HelloAck.moreLinux
+        for (more, linux, touch) in [(HelloAck.morePencilHold, false, false),
+                                     (HelloAck.moreTouch, false, true), (all, true, true),
+                                     (HelloAck.moreLinux, true, false), (0, false, false)] {
+            host.sendHeartbeat(framesSent: 0, hostCaps: pen, more: more)
+            try await until("live flags \(more)") { manager.hostInfo?.more == more }
+            XCTAssertEqual(manager.sessionKind, linux ? .linux : .windows)
+            XCTAssertEqual(manager.sessionHasTouchscreen, touch)
+            let holds = more == HelloAck.morePencilHold || more == all
+            XCTAssertEqual(manager.hostSupportsPencilHold, holds)
+            XCTAssertEqual(manager.sessionHasPencilHold, holds)
+            XCTAssertTrue(manager.sessionHasPen)
+        }
+    }
+
+    func testLinuxWaitsForPermissionAndUsesThePortTheHostSees() async throws {
+        let manager = ConnectionManager()
+        defer { manager.cancel() }
+        let host = FakeUDPHost()
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let accepted = await Task.detached { host.acceptSession(more: HelloAck.moreLinux) }.value
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(host.lastHello?.listenPort, 0, "UDP replies must cross port translation")
+        try await until("Linux") { manager.sessionKind == .linux }
+        XCTAssertNil(manager.appleDevicesUnreachable)
+        XCTAssertFalse(manager.sessionHasControl || manager.sessionHasAudio)
+        let controls = HelloAck.hostCapKeyboard | HelloAck.hostCapAudio
+        for notice in [Heartbeat.noticeLinuxApproval, Heartbeat.noticeLinuxStopped] {
+            host.sendHeartbeat(notice: notice, framesSent: 0, hostCaps: controls, more: HelloAck.moreLinux)
+            try await until("screen request") { manager.linuxScreenNotice == notice }
+            XCTAssertFalse(manager.sessionHasControl)
+            XCTAssertFalse(manager.screenIsSettled)
+        }
+        host.sendHeartbeat(framesSent: 0, hostCaps: controls, more: HelloAck.moreLinux | HelloAck.moreTouch)
+        try await until("approved") { manager.sessionHasControl && manager.sessionHasTouchscreen }
+        XCTAssertNil(manager.linuxScreenNotice)
+        XCTAssertTrue(manager.sessionHasKeyboard && manager.sessionHasAudio)
+        XCTAssertFalse(manager.sessionHasPen)
+        host.sendHeartbeat(notice: Heartbeat.noticeLinuxStopped, framesSent: 0,
+                           hostCaps: controls, more: HelloAck.moreLinux)
+        try await until("stopped") { manager.linuxScreenNotice != nil }
+        manager.cancel()
+        XCTAssertNil(manager.linuxScreenNotice)
+    }
+
+    func testLinuxPickerCanOutliveTheFirstFrameDeadlineOnlyWhileTheHostAnswers() async throws {
+        var timing = ConnectionManager.Timing()
+        timing.connectTimeoutSeconds = 2
+        let manager = ConnectionManager(timing: timing)
+        defer { manager.cancel() }
+        let host = FakeUDPHost()
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let accepted = await Task.detached { host.acceptSession(more: HelloAck.moreLinux) }.value
+        XCTAssertTrue(accepted)
+        try await until("Linux") { manager.sessionKind == .linux }
+        for _ in 0..<6 {
+            host.sendHeartbeat(notice: Heartbeat.noticeLinuxApproval, framesSent: 0,
+                               hostCaps: 0, more: HelloAck.moreLinux)
+            try await Task.sleep(for: .milliseconds(450))
+            XCTAssertEqual(manager.linuxScreenNotice, Heartbeat.noticeLinuxApproval)
+            XCTAssertEqual(manager.state, .connecting)
+        }
+        // With no more replies the same deadline must still end this attempt.
+        try await until("no answer") { manager.state != .connecting }
+    }
+
     /// Fingers are a touchscreen's only while the PC says that it takes them.
     func testFingersGoToAPCThatTakesThem() async throws {
-        for (key, value) in ["controlPC": true, "drawingMode": false] {
-            let saved = UserDefaults.standard.object(forKey: key)
-            addTeardownBlock { UserDefaults.standard.set(saved, forKey: key) }
-            UserDefaults.standard.set(value, forKey: key)
-        }
         let manager = ConnectionManager()
         addTeardownBlock { await MainActor.run { manager.cancel() } }
         let host = FakeUDPHost()

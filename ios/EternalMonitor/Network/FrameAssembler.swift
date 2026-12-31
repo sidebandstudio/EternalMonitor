@@ -128,6 +128,12 @@ final class FrameAssembler {
     /// `maxStallAllowanceUs`.
     private var lastArrivalUs: UInt64?
     private var lastRepairUs: UInt64?
+    private struct GapProbe {
+        let through: UInt32
+        let deadline: UInt64
+        var tryPairAt: UInt64?
+    }
+    private var probedGap: GapProbe?
     private var jitter = 0.0
     /// The host stamps a per-pipeline-run `stream_epoch` into each fragment header. When it
     /// changes we know the host restarted (seq reset toward 1) and drop the old stream's state
@@ -408,6 +414,7 @@ final class FrameAssembler {
         previousTransit = nil
         lastArrivalUs = nil
         lastRepairUs = nil
+        probedGap = nil
         jitter = 0
         currentEpoch = nil
         staleEpochStreak = 0
@@ -660,17 +667,43 @@ final class FrameAssembler {
         onNeedsKeyframe?(currentEpoch ?? 0, latestCompletedSeq)
     }
 
-    /// Delivers complete frames in order. WiFi can deliver a one-datagram frame
-    /// after its successor, and decoding the successor first would leave the
-    /// earlier frame stale and the decoder without its reference. A complete
-    /// frame that skips a sequence number therefore waits up to half a frame
-    /// period for it. The host can also skip a number, so the wait stays
-    /// short, and a keyframe depends on no earlier frame.
+    /// A lost update leaves no header. Ask for one datagram first. If
+    /// nothing comes back in a round trip plus 5 ms, try a pair. The host
+    /// checks the exact count. Both missing frames share one deadline even
+    /// if replies arrive in reverse order. Never infer a larger frame or gap.
+    private func waitForGap(first: UInt32, next: UInt32, completed: UInt64, now: UInt64) -> Bool {
+        let count: UInt16
+        if let gap = probedGap, gap.through >= first {
+            guard now < gap.deadline else { return false }
+            guard let at = gap.tryPairAt, now >= at, gap.deadline - now >= max(1_000, rttUs()) else { return true }
+            probedGap?.tryPairAt = nil
+            count = 2
+        } else {
+            let recent = lastRepairUs.map { now >= $0 && now - $0 < 2_000_000 } ?? false
+            guard next - first <= 2, first - 1 == latestCompletedSeq, recent else {
+                return now < completed + framePeriodUs / 2
+            }
+            let deadline = completed + max(framePeriodUs / 2, repairWindow())
+            guard now < deadline else { return false }
+            probedGap = GapProbe(through: next - 1, deadline: deadline,
+                                 tryPairAt: now + min(rttUs(), 1_000_000) + 5_000)
+            count = 1
+        }
+        for missing in first..<next {
+            counters.withLock { $0.nacksSent += 1 }
+            onNack?(Nack(streamEpoch: currentEpoch ?? 0, frameSeq: missing,
+                         fragCount: count, missing: Array(0..<count)))
+        }
+        return true
+    }
+
+    /// Give reordered frames half a frame period or a short burst of loss
+    /// one repair window. A keyframe never needs an earlier reference.
     private func drainReady(at now: UInt64) {
         while let seq = pending.keys.min(), let frame = pending[seq], frame.isComplete {
             let resolved = max(latestCompletedSeq, retiredSeq)
-            if resolved > 0, seq > resolved &+ 1, !frame.isKeyframe,
-               now < (frame.completedAt ?? now) + framePeriodUs / 2 {
+            if resolved > 0, seq > resolved, seq - resolved > 1, !frame.isKeyframe,
+               waitForGap(first: resolved + 1, next: seq, completed: frame.completedAt ?? now, now: now) {
                 break
             }
             deliver(seq)

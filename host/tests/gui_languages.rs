@@ -15,12 +15,14 @@ use egui_kittest::kittest::{AccessKitNode, By, NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotResults};
 use eternal_host::control::{GuiControl, SharedControl};
 use eternal_host::gui::{AnalyzerApp, Platform};
-use eternal_host::pairing::Pairing;
 use eternal_host::settings::SettingsFile;
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::supervisor::StreamStatus;
-use eternal_host::transport::session::ConfigSource;
-use eternal_wire::v2::control::{ControlMessage, Hello2, StreamConfig, FEATURE_CHECKS_UPDATES};
+use eternal_wire::v2::control::Hello2;
+
+#[path = "support/gui_stream.rs"]
+mod gui_stream;
+use gui_stream::{hello, stream_to_an_ipad, Pc, TOKEN};
 
 #[path = "support/window.rs"]
 mod window;
@@ -28,9 +30,6 @@ use window::{name_of, nothing_is_covered};
 
 const LANGUAGES: [&str; 8] = ["en", "ar", "zh-Hans", "hi", "ja", "ko", "ru", "de"];
 const SMALLEST: egui::Vec2 = egui::vec2(760.0, 560.0);
-/// The pairing key. The one in the QR code is another.
-const TOKEN: [u8; 16] = [0x22; 16];
-
 fn fixture() -> (std::path::PathBuf, SharedControl) {
     let dir = std::env::temp_dir().join(format!("eternal-gui-languages-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("EternalMonitor")).unwrap();
@@ -562,89 +561,6 @@ fn a_new_install_opens_at_home_and_a_language_applies_at_once(
     assert!(h.query_by_label("Scan the code").is_none());
     h.get(id("Help").role(Role::Button));
     h.get(id("Settings").role(Role::Button));
-}
-
-struct Pc<'a>(&'a SharedControl);
-impl ConfigSource for Pc<'_> {
-    fn host_name(&self) -> String {
-        "Reference PC".into()
-    }
-    fn stream_config(&self) -> StreamConfig {
-        StreamConfig {
-            stream_epoch: 1,
-            width: 1920,
-            height: 1080,
-            fps: 60,
-            codec: 1,
-            flags: 0,
-            bitrate_bps: 15_000_000,
-        }
-    }
-    fn pairing(&self) -> Option<&parking_lot::Mutex<Pairing>> {
-        Some(&self.0.pairing)
-    }
-}
-
-fn hello(client_nonce: u32, auth_token: [u8; 16]) -> ControlMessage {
-    ControlMessage::Hello2(Hello2 {
-        proto_min: 2,
-        proto_max: 2,
-        client_nonce,
-        listen_port: 9877,
-        decoder_caps: 3,
-        feature_caps: 3 | FEATURE_CHECKS_UPDATES,
-        screen_px_w: 2420,
-        screen_px_h: 1668,
-        screen_pt_w: 1210,
-        screen_pt_h: 834,
-        refresh_hz: 120,
-        device_name: "Test iPad Pro".into(),
-        device_id: 7,
-        preferred_fps: 60,
-        auth_token,
-        pairing_code: 0,
-    })
-}
-
-/// An iPad streaming over USB, with a receiver report for the metrics.
-fn stream_to_an_ipad(shared: &SharedControl) {
-    use eternal_host::transport::link::PeerId;
-    use eternal_wire::v2::control::ReceiverReport;
-
-    {
-        let mut stats = PIPELINE_STATS.lock();
-        stats.capture_fps = 60.0;
-        stats.capture_resolution = (1920, 1080);
-        stats.usb_service_reachable = true;
-        stats.usb_devices = 1;
-        stats.usb_ipads = 1;
-        stats.usb_link_state = "Connected".into();
-    }
-    let peer = PeerId::usb(7);
-    let now = std::time::Instant::now();
-    {
-        let mut session = shared.session.lock();
-        session.handle_control(peer, 0, hello(12, TOKEN), &Pc(shared), now);
-        let session_id = session.session_id().unwrap();
-        session.handle_control(
-            peer,
-            session_id,
-            ControlMessage::ReceiverReport(ReceiverReport {
-                stream_epoch: 1,
-                frames_complete: 40,
-                frags_received: 970,
-                frags_lost: 10,
-                frags_repaired: 20,
-                decode_fps_x10: 599,
-                e2e_latency_ms_x10: 184,
-                rtt_ms_x10: 32,
-                audio_buffer_ms: 60,
-                ..Default::default()
-            }),
-            &Pc(shared),
-            now,
-        );
-    }
 }
 
 /// Every page and the display menu in German and Arabic, waiting for an iPad

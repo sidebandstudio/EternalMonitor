@@ -169,6 +169,15 @@ fn camera(app: &AnalyzerApp) -> Feed {
     };
     let shown = camera.shown();
     match shown.problem {
+        #[cfg(target_os = "linux")]
+        Some(Problem::PipeWire) => {
+            return Feed::state(
+                tr("Unavailable"),
+                tr("PipeWire could not start the camera. Check that PipeWire is running. EternalMonitor will retry."),
+                true,
+            )
+        }
+        #[cfg(windows)]
         Some(Problem::AccessOff) => {
             return Feed::state(
                 tr("Unavailable"),
@@ -229,6 +238,34 @@ fn camera(app: &AnalyzerApp) -> Feed {
         }
     }
 }
+/// The portal's instructions use the same transport as a real desktop.
+/// Do not attribute those frames or a previous desktop to an active screen.
+#[cfg(target_os = "linux")]
+fn pending_screen(notice: u8, failed: bool, first_frame: bool) -> Option<Feed> {
+    use eternal_wire::v2::control::{NOTICE_LINUX_APPROVAL, NOTICE_LINUX_STOPPED};
+    if failed || notice == NOTICE_LINUX_STOPPED {
+        Some(Feed::state(
+            tr("Screen sharing stopped"),
+            tr("Check connection"),
+            true,
+        ))
+    } else if notice == NOTICE_LINUX_APPROVAL {
+        Some(Feed::state(
+            tr("Waiting"),
+            tr("Approve the request on your Linux desktop."),
+            false,
+        ))
+    } else if !first_frame {
+        Some(Feed::state(
+            tr("Waiting for frames"),
+            tr("No picture"),
+            false,
+        ))
+    } else {
+        None
+    }
+}
+
 fn link_issue(rtt: Option<f64>, lost: Option<f64>) -> bool {
     rtt.is_some_and(|ms| ms >= 80.0) || lost.is_some_and(|p| p >= 1.0)
 }
@@ -276,6 +313,31 @@ fn line(ui: &mut Ui, name: &str, feed: &Feed) {
     });
 }
 impl AnalyzerApp {
+    fn screen_feed(&self, snap: &StatsSnapshot) -> Feed {
+        let route = (*self.control.shared.display_monitor.lock())
+            .filter(|&(generation, _, _)| crate::supervisor::generation_is_current(generation))
+            .map(|(_, second, nits)| mode(second, nits));
+        #[cfg(target_os = "linux")]
+        if let Some(host) = &self.control.shared.linux {
+            if let Some(feed) = pending_screen(
+                host.notice.load(std::sync::atomic::Ordering::Relaxed),
+                host.problem.lock().is_some(),
+                route.is_some(),
+            ) {
+                return feed;
+            }
+        }
+        let (w, h) = snap.capture_resolution;
+        if w == 0 || h == 0 {
+            return Feed::state(tr("Waiting for frames"), tr("No picture"), false);
+        }
+        Feed::live(format!(
+            "{} · {w} × {h} · {}",
+            route.unwrap_or_else(|| tr("Screen").into()),
+            friendly_codec(&snap.codec_name)
+        ))
+    }
+
     pub(super) fn monitor_panel(
         &mut self,
         ui: &mut Ui,
@@ -287,10 +349,6 @@ impl AnalyzerApp {
         let state = StreamState::of(snap, client);
         let live =
             state == StreamState::Streaming && client.viewer().is_some() && !self.tablet_mode();
-        let (w, h) = snap.capture_resolution;
-        let route = (*self.control.shared.display_monitor.lock())
-            .filter(|&(generation, _, _)| crate::supervisor::generation_is_current(generation))
-            .map(|(_, second, nits)| mode(second, nits));
         let screen = match state {
             StreamState::WaitingForPort => {
                 Feed::state(tr("Unavailable"), tr("Check connection"), true)
@@ -305,12 +363,7 @@ impl AnalyzerApp {
             }
             _ if self.tablet_mode() => Feed::state(tr("Graphics tablet"), tr("Graphics tablet sends input only. Video and audio are off."), false),
             _ if !live => Feed::state(tr("Not connected"), tr("Waiting for an iPad"), false),
-            _ if w == 0 || h == 0 => Feed::state(tr("Waiting for frames"), tr("No picture"), false),
-            _ => Feed::live(format!(
-                "{} · {w} × {h} · {}",
-                route.unwrap_or_else(|| tr("Screen").into()),
-                friendly_codec(&snap.codec_name)
-            )),
+            _ => self.screen_feed(snap),
         };
         let cam = camera(self);
         let r = client.report.as_ref().filter(|_| live);
@@ -362,7 +415,7 @@ impl AnalyzerApp {
             let metrics = [
                 (
                     tr("Frame rate"),
-                    if live {
+                    if screen.active {
                         format!("{:.1}", snap.transport_fps)
                     } else {
                         "—".into()
@@ -407,7 +460,7 @@ impl AnalyzerApp {
             run.camera_seen |= cam.active;
             if now.duration_since(run.start) >= SCAN_TIME {
                 let mut rows = Vec::new();
-                let stalled = live && snap.encode_frame_count == run.frames;
+                let stalled = screen.active && snap.encode_frame_count == run.frames;
                 let screen_text = if stalled {
                     format!(
                         "{} · {}",
@@ -514,6 +567,24 @@ impl AnalyzerApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_permission_card_or_a_stopped_screen_is_never_a_live_desktop() {
+        use eternal_wire::v2::control::{NOTICE_LINUX_APPROVAL, NOTICE_LINUX_STOPPED};
+        for first_frame in [true, false] {
+            let waiting = pending_screen(NOTICE_LINUX_APPROVAL, false, first_frame).unwrap();
+            assert!(!waiting.active && !waiting.warn);
+            assert_eq!(waiting.hint, "Approve the request on your Linux desktop.");
+            for (code, failed) in [(NOTICE_LINUX_STOPPED, false), (0, true)] {
+                let stopped = pending_screen(code, failed, first_frame).unwrap();
+                assert!(!stopped.active && stopped.warn);
+                assert_eq!(stopped.label, "Screen sharing stopped");
+            }
+        }
+        assert!(!pending_screen(0, false, false).unwrap().active);
+        assert!(pending_screen(0, false, true).is_none());
+    }
+
     fn counters(received: u32, lost: u32) -> ReceiverReport {
         ReceiverReport {
             stream_epoch: 4,

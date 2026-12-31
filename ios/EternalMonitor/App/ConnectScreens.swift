@@ -428,11 +428,16 @@ struct AddressScreen: View {
         let fields = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
         // The keyboard leaves a device on its side, a closed iPhone Duo or a small iPhone little room.
         GeometryReader { geometry in
-            let tight = geometry.size.height < 450
+            // A translated explanation can occupy half of the space above the
+            // keyboard. Keep the fields and their action together, with the
+            // directions just below on short screens. Keep both fields alive
+            // when the keyboard changes size or the device rotates.
+            let tight = geometry.size.height < 560
             let beside = tight && geometry.size.width > 560 && !textSize.isAccessibilitySize
+            let directions = ConnectText(text: L("On the computer, open Settings, then Advanced. In version 0.3, open Stream instead. Copy the address you see there."))
             ConnectPage(margin: tight ? 10 : 54) {
                 ConnectTitle(text: L("Type your computer's address"), size: tight ? 26 : 34)
-                ConnectText(text: L("On the computer, open Settings, then Advanced. In version 0.3, open Stream instead. Copy the address you see there."))
+                if !tight { directions }
                 fields {
                     field(.host, L("Computer address"), "192.168.1.20", $entry.host, .URL)
                         .onChange(of: entry.host) { old, new in
@@ -454,6 +459,7 @@ struct AddressScreen: View {
                     if !beside { connectButton }
                 }
                 .padding(.top, tight ? 8 : 20)
+                if tight { directions }
             }
         }
         .onAppear {

@@ -1,4 +1,6 @@
 import unittest
+
+import real_checks
 from real_checks import check_probe, check_stream
 
 
@@ -151,6 +153,68 @@ class AdvertisedDisplayTests(unittest.TestCase):
         for milestone in ('', 'E2E_HELLO w=2420 h=1668 refresh_hz=120'):
             with self.assertRaises(ValueError):
                 check_vdd_mode(self.state(60), milestone)
+
+
+class VddDisplayTests(unittest.TestCase):
+    PHYSICAL = dict(device=r'\\.\DISPLAY1', primary=True, x=0, y=0, width=3440, height=1440,
+                    rotation=1, refresh_hz=500, monitors=['MONITOR\\AWS3423\\{4d36e96e}\\0001'], virtual=False)
+    SECOND = dict(device=r'\\.\DISPLAY3', primary=False, x=-1920, y=0, width=1920, height=1080,
+                  rotation=1, refresh_hz=144, monitors=['MONITOR\\DEL4100\\{4d36e96e}\\0003'], virtual=False)
+    VIRTUAL = dict(device=r'\\.\DISPLAY2', primary=False, x=3440, y=0, width=2420, height=1668,
+                   rotation=1, refresh_hz=60, monitors=['MONITOR\\MTT1337\\{4d36e96e}\\0002'], virtual=True)
+
+    def state(self, *screens):
+        return dict(session=1, screens=list(screens))
+
+    def test_baseline_needs_one_physical_primary_and_no_virtual_display(self):
+        baseline = self.state(self.PHYSICAL, self.SECOND)
+        self.assertEqual(real_checks.check_display_baseline(baseline), self.PHYSICAL)
+        for bad in (self.state(self.PHYSICAL, self.VIRTUAL), self.state(dict(self.PHYSICAL, primary=False)),
+                    self.state(dict(self.PHYSICAL, monitors=self.PHYSICAL['monitors'] + self.SECOND['monitors']))):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                real_checks.check_display_baseline(bad)
+
+    def test_connected_virtual_display_is_alone_and_the_physical_primary_unchanged(self):
+        baseline = self.state(self.PHYSICAL, self.SECOND)
+        connected = self.state(self.PHYSICAL, self.SECOND, self.VIRTUAL)
+        self.assertEqual(real_checks.check_display_connected(connected, baseline, (2420, 1668, 60)), r'\\.\DISPLAY2')
+        renumbered = self.state(dict(self.PHYSICAL, device=r'\\.\DISPLAY2'), self.SECOND,
+                                dict(self.VIRTUAL, device=r'\\.\DISPLAY1'))
+        self.assertEqual(real_checks.check_display_connected(renumbered, baseline, (2420, 1668, 60)), r'\\.\DISPLAY1')
+        for bad, message in [
+            (self.state(dict(self.PHYSICAL, primary=False), self.SECOND, dict(self.VIRTUAL, primary=True)), 'primary'),
+            (self.state(dict(self.PHYSICAL, width=1920, height=1080), self.SECOND, self.VIRTUAL), 'mode changed'),
+            (self.state(self.PHYSICAL, self.SECOND, dict(self.VIRTUAL, monitors=self.VIRTUAL['monitors'] * 2,
+                                                         virtual=False)), 'not cloned'),
+            (self.state(self.PHYSICAL, self.VIRTUAL), 'physical monitor changed'),
+            (self.state(self.PHYSICAL, self.SECOND), 'one virtual display'),
+            (self.state(self.PHYSICAL, self.SECOND, dict(self.VIRTUAL, width=1920, height=1080)), '1920x1080'),
+        ]:
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                real_checks.check_display_connected(bad, baseline, (2420, 1668, 60))
+
+    def test_restored_layout_compares_hardware_identity_not_names(self):
+        baseline = self.state(self.PHYSICAL, self.SECOND)
+        real_checks.check_display_restored(self.state(dict(self.SECOND, device=r'\\.\DISPLAY9'), self.PHYSICAL), baseline)
+        for bad in (self.state(self.PHYSICAL), self.state(dict(self.PHYSICAL, x=10), self.SECOND),
+                    self.state(self.PHYSICAL, self.SECOND, self.VIRTUAL)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                real_checks.check_display_restored(bad, baseline)
+
+    def test_every_duplication_was_a_verified_virtual_display(self):
+        opened = 'E2E virtual-only capture: opening the virtual display device="\\\\\\\\.\\\\DISPLAY2"\n'
+        refused = 'E2E virtual-only capture refused a display device="\\\\\\\\.\\\\DISPLAY1"\n'
+        active = 'Desktop duplication active\n'
+        real_checks.check_virtual_capture(refused + opened + active + opened + active, r'\\.\DISPLAY2')
+        real_checks.check_virtual_capture(opened.replace('\\\\\\\\', '\\\\') + active, r'\\.\display2')
+        for log, message in [
+            (active + opened + active, 'did not verify'),
+            (opened + refused + active, 'did not verify'),
+            (refused, 'never opened'),
+            (opened + active, 'not the virtual display'),
+        ]:
+            with self.subTest(log=log), self.assertRaisesRegex(ValueError, message):
+                real_checks.check_virtual_capture(log, r'\\.\DISPLAY3' if 'not the' in message else r'\\.\DISPLAY2')
 
 
 if __name__ == '__main__':

@@ -148,14 +148,19 @@ final class PairingStore: ObservableObject {
         revision += 1
     }
 
-    /// The PC of this name is private now: its older keys count no more, and
-    /// what they were saved for goes with `pairing`. Another PC of that name
-    /// needs a name of its own.
-    func moveOver(name: String, to pairing: Data) throws {
+    /// The PC of this name is private now, and showed it has the older key
+    /// `old`: that key counts no more, and what it was saved for under this
+    /// name goes with `pairing`. Another older key of that name may be
+    /// another PC's, which nothing showed, and stays; so does every one when
+    /// this PC showed none. The name is private either way, so none of them
+    /// opens a connection without encryption under it.
+    func moveOver(name: String, from old: Data?, to pairing: Data) throws {
         let names = KnownPCs.forms(name)
-        for record in try storage.records() where Self.valid(record.token) && Self.privateHost(record.token) == nil
-            && !names.isDisjoint(with: KnownPCs.forms(Self.name(record))) {
-            try storage.save(account: record.account, token: pairing)
+        if let old, Self.valid(old), Self.privateHost(old) == nil {
+            for record in try storage.records() where record.token == old
+                && !names.isDisjoint(with: KnownPCs.forms(Self.name(record))) {
+                try storage.save(account: record.account, token: pairing)
+            }
         }
         revision += 1
     }

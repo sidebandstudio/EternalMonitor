@@ -121,8 +121,13 @@ final class ControlChannel {
 
     private let nowUs: () -> UInt64
     private var lastKeyframeRequestUs: UInt64?
+    private var resumedStall: UUID?
     /// A keyframe was assembled since the last keyframe request went out.
     private var keyframeSinceRequest = false
+    // A whole keyframe proves the path can carry video. Decoding and the
+    // main actor may both be behind the receive queue during a cold start.
+    private let receivedKeyframe = OSAllocatedUnfairLock(initialState: false)
+    var hasAssembledKeyframe: Bool { receivedKeyframe.withLock { $0 } }
 
     init(queue: DispatchQueue, nowUs: @escaping () -> UInt64 = ControlChannel.clientNowUs,
          send: @escaping (Data) -> Void) {
@@ -158,8 +163,8 @@ final class ControlChannel {
         var pairingCode: UInt32 = 0
     }
 
-    /// Begin the HELLO2 retry loop. `listenPort` is the ephemeral local port
-    /// the media stream should target.
+    /// Begin the HELLO2 retry loop. Zero requests media on the same return
+    /// path as the handshake. A separate listener can supply its own port.
     func startHandshake(listenPort: UInt16, identity: ClientIdentity) {
         queue.async { [self] in
             sessionId = 0
@@ -451,15 +456,17 @@ final class ControlChannel {
 
     /// A keyframe arrived whole: the next frame lost is a new loss.
     func noteKeyframeAssembled() {
+        receivedKeyframe.withLock { $0 = true }
         queue.async { [self] in keyframeSinceRequest = true }
     }
 
     /// `maxMediaDgram` asks the PC for media datagrams no larger, for the
     /// rest of the session; only a PC with `HelloAck.hostCapMediaSize` gets it.
     func sendKeyframeRequest(streamEpoch: UInt32, lastCompleteSeq: UInt32, reason: KeyframeReason,
-                             maxMediaDgram: UInt16 = 0) {
+                             maxMediaDgram: UInt16 = 0, afterStall: UUID? = nil) {
         queue.async { [self] in
             guard sessionId != 0 else { return }
+            if let afterStall, afterStall == resumedStall { return }
             let now = nowUs()
             // Startup comes at most every 2 s, while no frame completes. The
             // dropped frames' own requests then keep the spacing busy, and
@@ -475,6 +482,9 @@ final class ControlChannel {
             let newLoss = reason == .gapLoss && keyframeSinceRequest
                 && hostCaps & HelloAck.hostCapKeyframePerLoss != 0
             guard spaced || newLoss else { return }
+            // A decoder retry just before the five-second deadline can
+            // take this slot. Count the hold only once its resume gets out.
+            if let afterStall { resumedStall = afterStall }
             let maxMediaDgram = hostCaps & HelloAck.hostCapMediaSize != 0 ? maxMediaDgram : 0
             if spaced { lastKeyframeRequestUs = now }
             keyframeSinceRequest = false
@@ -557,6 +567,7 @@ final class ControlChannel {
             hostCaps = 0
             estimator.reset()
             lastHeartbeatAtUs.withLock { $0 = 0 }
+            receivedKeyframe.withLock { $0 = false }
             clockSnapshot.withLock { $0 = ClockSnapshot() }
         }
     }

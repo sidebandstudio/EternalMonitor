@@ -49,6 +49,13 @@ class CiChangesTest(unittest.TestCase):
 
     def test_the_rules(self):
         for path, groups in {
+            'LINUX.md': '', 'scripts/linux-cargo.sh': 'rust', 'scripts/install-linux.py': 'rust',
+            'scripts/test-linux-mirror.sh': 'rust', 'scripts/test-linux-wayland.sh': 'rust',
+            'scripts/test-linux-media.sh': 'rust', 'scripts/linux-test-dummy.conf': 'rust',
+            'scripts/test-linux-kwin.sh': 'rust', 'scripts/test-linux-tray.sh': 'rust',
+            'scripts/test-linux-power.sh': 'rust',
+            'scripts/test_linux_install.py': 'rust', 'scripts/test-linux-uninstall.sh': 'rust',
+            'scripts/linux-touch-receiver.py': 'rust',
             'host/src/main.rs': 'rust stream', 'ios/EternalMonitor/App.swift': 'ios stream',
             'ios/EternalTransportV3/Package.swift': 'rust ios stream', 'docs/index.html': '',
             'docs/latest.json': 'rust', 'README.md': '', 'installer/EternalMonitor.iss': 'rust',
@@ -61,7 +68,8 @@ class CiChangesTest(unittest.TestCase):
 
     def test_every_job_waits_for_its_group(self):
         expected = {
-            'rust-windows': 'rust', 'rust-macos': 'rust', 'browser-viewer': 'rust',
+            'rust-windows': 'rust', 'rust-macos': 'rust', 'browser-viewer': 'rust', 'linux-host': 'rust',
+            'linux-touch': 'rust',
             'ios-app': 'ios stream', 'ios-build': 'ios', 'ios-iphone': 'ios',
             'duo-app': 'ios stream', 'pc-current': 'ios stream', 'pc-older': 'ios stream',
             'ios-duo': 'ios', 'duo-pc': 'ios stream',

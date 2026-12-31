@@ -1016,6 +1016,17 @@ mod tests {
         );
     }
 
+    /// A parallel fork can briefly inherit the writer of a new fixture.
+    /// Read the script through its interpreter so Linux can start it even
+    /// while that descriptor is open. The updater still launches the app
+    /// itself, and process discovery sees the usual /bin/sh script args.
+    #[cfg(unix)]
+    fn fixture_command(script: &Path) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command.arg(script);
+        command
+    }
+
     /// A stand-in host with the single-instance rule: a second start while
     /// one runs only "shows its window" and quits. Each start that gets the
     /// lock appends its PID to `hosts`, each turned-away one to `duplicates`.
@@ -1027,12 +1038,24 @@ mod tests {
         std::fs::write(
             &path,
             format!(
-                "#!/bin/sh\nif mkdir '{d}/instance' 2>/dev/null; then\n  echo $$ >> '{d}/hosts'\n  sleep ${{1:-30}}\n  rmdir '{d}/instance'\nelse\n  echo $$ >> '{d}/duplicates'\nfi\n"
+                "#!/bin/sh\nif mkdir '{d}/instance' 2>/dev/null; then\n  echo $$ >> '{d}/hosts'\n  if [ \"$#\" = 0 ]; then exec sleep 30; fi\n  sleep \"$1\"\n  rmdir '{d}/instance'\nelse\n  echo $$ >> '{d}/duplicates'\nfi\n"
             ),
         )
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_fixture_starts_while_a_writer_is_still_open() {
+        let dir = temp("busy-script");
+        let app = instance_script(&dir);
+        let writer = std::fs::OpenOptions::new().write(true).open(&app).unwrap();
+        assert!(fixture_command(&app).arg("0").status().unwrap().success());
+        assert!(dir.join("hosts").exists());
+        drop(writer);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The old host is still closing when Setup's wait ends. Starting the app
@@ -1050,7 +1073,7 @@ mod tests {
         )
         .unwrap();
         let sha256 = sha256_hex(&mut File::open(&installer).unwrap()).unwrap();
-        let mut old = Command::new(&app).arg("2").spawn().unwrap();
+        let mut old = fixture_command(&app).arg("2").spawn().unwrap();
         let hosts = dir.join("hosts");
         let start = std::time::Instant::now();
         while !hosts.exists() && start.elapsed() < Duration::from_secs(5) {
@@ -1068,9 +1091,17 @@ mod tests {
         run_with(args.clone(), &mut out, Duration::from_millis(300));
         assert_eq!(String::from_utf8_lossy(&out).trim(), READY);
         let _ = old.wait();
-        // Give a relaunch time to run its script either way.
-        std::thread::sleep(Duration::from_millis(500));
-        let started = std::fs::read_to_string(&hosts).unwrap_or_default();
+        let start = std::time::Instant::now();
+        let started = loop {
+            let list = std::fs::read_to_string(&hosts).unwrap_or_default();
+            if list.lines().count() >= 2
+                || dir.join("duplicates").exists()
+                || start.elapsed() >= Duration::from_secs(5)
+            {
+                break list;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
         let pids: Vec<i32> = started.lines().map(|l| l.parse().unwrap()).collect();
         let running: Vec<i32> = pids
             .iter()
@@ -1184,7 +1215,7 @@ touch '{d}/setup-ran'
     fn linger_within(app: &Path, args: &[&str], dir: &Path, backstop: Duration) -> Copy {
         use std::os::unix::process::CommandExt;
         let copy = Copy(
-            Command::new(app)
+            fixture_command(app)
                 .args(args)
                 .process_group(0)
                 .spawn()
@@ -1210,6 +1241,18 @@ touch '{d}/setup-ran'
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Relaunch returns as soon as the process starts. Keep the fixture
+    /// directory until that process has actually run the script.
+    #[cfg(unix)]
+    fn wait_for_relaunch(dir: &Path, log: &str) {
+        let marker = dir.join("relaunched");
+        let start = std::time::Instant::now();
+        while !marker.exists() {
+            assert!(start.elapsed() < Duration::from_secs(60), "{log}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn setup_waits_for_a_copy_of_the_app_that_outlives_the_host() {
@@ -1225,6 +1268,7 @@ touch '{d}/setup-ran'
             !dir.join("setup-saw-copy").exists(),
             "Setup ran while a copy of the app still held it: {log}"
         );
+        wait_for_relaunch(&dir, &log);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1250,12 +1294,7 @@ touch '{d}/setup-ran'
             UpdateResult::read(&dir.join(RESULT_FILE)),
             Some(UpdateResult::Skipped(reason::OTHER_COPY.into()))
         );
-        // The user still gets the app back; the wait is only a backstop.
-        let start = std::time::Instant::now();
-        while !dir.join("relaunched").exists() && start.elapsed() < Duration::from_secs(60) {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        assert!(dir.join("relaunched").exists(), "{log}");
+        wait_for_relaunch(&dir, &log);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

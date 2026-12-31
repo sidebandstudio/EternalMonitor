@@ -210,7 +210,7 @@ final class OldPCTests: XCTestCase {
         PCVersions.record("0.3.2", name: "EternalMonitor (Gone)", address: "192.0.2.40")
         addTeardownBlock { await MainActor.run { PCVersions.forget(name: "EternalMonitor (Gone)", address: "192.0.2.40") } }
         let scanner = NetworkScanner()
-        scanner.resolveIPv4 = { _ in "192.0.2.40" }
+        scanner.resolveIPv4 = { _ in ["192.0.2.40"] }
         let beta = DiscoveredHost.resolved(name: "EternalMonitor (New)", port: 9876, addresses: [ipv6],
                                            txt: Self.recordedTXT("0.3.4-beta.20261107.1"))
         XCTAssertNil(beta.address)
@@ -232,7 +232,7 @@ final class OldPCTests: XCTestCase {
 
         // The same path keeps an old version too.
         let old = DiscoveredHost.resolved(name: "EternalMonitor (Old)", port: 9876, addresses: [ipv6], txt: Self.recordedTXT("0.3.2"))
-        scanner.resolveIPv4 = { _ in "192.0.2.41" }
+        scanner.resolveIPv4 = { _ in ["192.0.2.41"] }
         scanner.merge(old)
         scanner.lookUpIPv4(hostName: "old.local.", service: old)
         let oldDeadline = Date().addingTimeInterval(10)

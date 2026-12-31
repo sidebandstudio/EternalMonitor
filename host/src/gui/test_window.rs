@@ -22,6 +22,7 @@ use super::home::Way;
 use super::{AnalyzerApp, Platform, ScreenMode};
 use crate::capture::second_screen::fake::FakeDisplay;
 use crate::control::{GuiControl, Presence};
+use crate::transport::link::LinkId;
 
 impl ScreenMode {
     /// Every mode, one after the other. A new one doesn't compile until it is
@@ -52,13 +53,19 @@ pub fn modes() -> Vec<(&'static str, u8)> {
         .collect()
 }
 
+enum MonitorSource {
+    Fake(FakeDisplay),
+    Windows,
+    /// The connectors present before the iPad joined this private desktop.
+    Linux(Vec<String>),
+}
+
 pub struct TestWindow {
     app: AnalyzerApp,
     ctx: egui::Context,
     frame: eframe::Frame,
     dir: PathBuf,
-    /// `None` for the real one.
-    display: Option<FakeDisplay>,
+    display: MonitorSource,
     /// Whether the extra monitor is on, and how often that changed.
     monitor: (bool, usize),
     /// The device's last count of the pictures that arrived whole, and all of
@@ -77,18 +84,29 @@ impl TestWindow {
     }
 
     pub fn new(control: GuiControl, dir: PathBuf, real_display: bool) -> Self {
-        let display = (!real_display).then(|| {
+        let (platform, display) = if control.shared.linux_desktop() {
+            assert!(
+                real_display,
+                "Use a private Linux desktop and opt into real display changes"
+            );
+            let outputs = crate::capture::listing::outputs(&control.shared);
+            assert!(!outputs.is_empty(), "No initial Linux display");
+            let baseline = outputs.into_iter().map(|o| o.device_name).collect();
+            (Platform::Linux, MonitorSource::Linux(baseline))
+        } else if real_display {
+            (Platform::Windows, MonitorSource::Windows)
+        } else {
             let (after, limit) = (Duration::from_millis(500), Duration::from_secs(10));
             let display = FakeDisplay::new(Some(after), limit);
             display.install(&control.shared, &dir, SystemTime::now());
-            display
-        });
+            (Platform::Windows, MonitorSource::Fake(display))
+        };
         control.shared.screen_controls.expect_window();
         control.shared.pairing.lock().has_window();
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         Self {
-            app: AnalyzerApp::for_platform(&cc, control, Platform::Windows),
+            app: AnalyzerApp::for_platform(&cc, control, platform),
             ctx,
             frame: eframe::Frame::_new_kittest(),
             dir,
@@ -149,15 +167,33 @@ impl TestWindow {
         tracing::info!(%click, "E2E_CLICK");
     }
 
-    /// Windows' own word for the real one.
+    /// Check the desktop itself, independent of what mode the app requested.
     fn look_at_the_monitor(&mut self) {
-        let Some(display) = &self.display else {
-            let on = crate::vdd_device::query() == crate::vdd_device::DeviceState::Ready;
-            self.monitor = (on, self.monitor.1 + usize::from(on != self.monitor.0));
-            return;
+        let on = match &self.display {
+            MonitorSource::Fake(display) => {
+                let switches = display.toggles();
+                self.monitor = (switches.last().is_some_and(|(_, on)| *on), switches.len());
+                return;
+            }
+            MonitorSource::Windows => {
+                crate::vdd_device::query() == crate::vdd_device::DeviceState::Ready
+            }
+            MonitorSource::Linux(baseline) => {
+                let outputs = crate::capture::listing::outputs(&self.app.control.shared);
+                assert!(
+                    baseline
+                        .iter()
+                        .all(|name| outputs.iter().any(|o| &o.device_name == name)),
+                    "A Linux display disappeared during the role test"
+                );
+                assert!(
+                    outputs.len() <= baseline.len() + 1,
+                    "Duplicate second screen"
+                );
+                outputs.len() > baseline.len()
+            }
         };
-        let switches = display.toggles();
-        self.monitor = (switches.last().is_some_and(|(_, on)| *on), switches.len());
+        self.monitor = (on, self.monitor.1 + usize::from(on != self.monitor.0));
     }
 
     fn count_the_pictures(&mut self) {
@@ -199,6 +235,13 @@ impl TestWindow {
                 Presence::Watching { heard: false } => "silent",
             },
             "session": session.session_id(),
+            // A paired client can reconnect over Wi-Fi even in a cable test.
+            // Report the link that actually owns the session.
+            "transport": session.peer().map(|peer| match peer.link {
+                LinkId::Udp => "wifi",
+                LinkId::Usb { .. } => "cable",
+                LinkId::Browser { .. } => "browser",
+            }),
             "buttons": session.deck_session().is_some(),
             "pictures": self.pictures.1,
             "extra_monitor": self.monitor.0,

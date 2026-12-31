@@ -38,8 +38,10 @@ final class TourTests: UITestCase {
     }
 
     private func ends(_ app: XCUIApplication, saying: Bool, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(words(app).waitForNonExistence(timeout: 5), "still on", file: file, line: line)
+        // The ending is transient. Check it first so polling for the old
+        // bubble to leave does not use up the entire time it is visible.
         XCTAssertEqual(app.staticTexts["tour.ending"].waitForExistence(timeout: 1.5), saying, file: file, line: line)
+        XCTAssertTrue(words(app).waitForNonExistence(timeout: 5), "still on", file: file, line: line)
     }
 
     private func capture(_ name: String, _ app: XCUIApplication) {

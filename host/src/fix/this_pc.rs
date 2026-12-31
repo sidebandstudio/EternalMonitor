@@ -177,6 +177,17 @@ impl Pc for ThisPc {
         let block = *shared.capture_block.lock();
         let second = self.second();
         let firewall = self.firewall();
+        #[cfg(target_os = "linux")]
+        let linux = shared.linux.as_ref().map(|host| {
+            let sharing_failed = host.problem.lock().is_some();
+            let sharing = shared.capture_geometry.lock().is_some();
+            super::LinuxDesktop {
+                wayland: crate::capture::linux::wayland(),
+                sharing_failed,
+                sharing,
+                ..Default::default()
+            }
+        });
         // The stats lock last, with nothing else held.
         let stats = PIPELINE_STATS.lock();
         let ipad = connected.map(|info| Ipad {
@@ -193,6 +204,14 @@ impl Pc for ThisPc {
             decodes_hevc: info.decoder_caps & eternal_wire::v2::control::CAP_DECODE_HEVC != 0,
         });
         Facts {
+            #[cfg(target_os = "linux")]
+            linux: linux.map(|desktop| super::LinuxDesktop {
+                advertising: stats.mdns_active,
+                usb: stats.usb_service_reachable,
+                ..desktop
+            }),
+            #[cfg(not(target_os = "linux"))]
+            linux: None,
             stream: match stats.stream_status {
                 Some(StreamStatus::Running) => Stream::On,
                 Some(StreamStatus::Stopped) => Stream::Off,
@@ -281,7 +300,14 @@ impl Pc for ThisPc {
             Act::StartSecondScreen => self
                 .control
                 .request_pipeline_start(SupervisorCommand::RestartIfOn),
-            Act::TryCable => crate::transport::cable::order(Order::TryAgain),
+            Act::TryCable => {
+                #[cfg(target_os = "linux")]
+                if self.control.shared.linux.is_some() {
+                    self.control.shared.cables.connect(None);
+                    return;
+                }
+                crate::transport::cable::order(Order::TryAgain)
+            }
         }
     }
 

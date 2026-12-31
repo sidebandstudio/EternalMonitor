@@ -29,6 +29,8 @@ enum Source {
     },
     #[cfg(windows)]
     Wasapi(Box<super::wasapi::WasapiSource>),
+    #[cfg(target_os = "linux")]
+    Linux(Box<super::linux::Output>),
     #[cfg(target_os = "macos")]
     Mac(super::mac::MacSource),
     #[cfg(test)]
@@ -40,6 +42,15 @@ enum Source {
 impl Source {
     /// `this_mac`: the app on a Mac, not a test on one.
     fn open(this_mac: bool, shared: &SharedControl) -> AudioResult<Self> {
+        #[cfg(target_os = "linux")]
+        if let Some(host) = &shared.linux {
+            if !host.options.sound {
+                return Err("Desktop audio is disabled".into());
+            }
+            return Ok(Self::Linux(Box::new(super::linux::Output::open(
+                shared.clone(),
+            )?)));
+        }
         let selection = std::env::var("ETERNAL_AUDIO").ok();
         if selection
             .as_deref()
@@ -83,6 +94,8 @@ impl Source {
             Self::Synthetic { .. } => "Synthetic 1 kHz tone",
             #[cfg(windows)]
             Self::Wasapi(source) => source.name(),
+            #[cfg(target_os = "linux")]
+            Self::Linux(source) => &source.name,
             // Whatever the Mac plays: no one device.
             #[cfg(target_os = "macos")]
             Self::Mac(_) => "",
@@ -121,6 +134,8 @@ impl Source {
             }
             #[cfg(windows)]
             Self::Wasapi(source) => source.read(),
+            #[cfg(target_os = "linux")]
+            Self::Linux(source) => source.read(),
             #[cfg(target_os = "macos")]
             Self::Mac(source) => source.read(),
             #[cfg(test)]
@@ -146,7 +161,6 @@ struct CaptureSession {
     resampler: Option<Resampler>,
     encoder: OpusEncoder,
     mark_discontinuity: bool,
-    next_input_us: Option<u64>,
     started_us: Option<u64>,
     stream: u64,
 }
@@ -159,7 +173,6 @@ impl CaptureSession {
             resampler: None,
             encoder: OpusEncoder::new(MAX_OPUS_PAYLOAD)?,
             mark_discontinuity: true,
-            next_input_us: None,
             started_us: None,
             stream: 0,
         })
@@ -190,9 +203,16 @@ impl CaptureSession {
     }
 
     fn send(&mut self, block: PcmBlock, tx: &Sender<SessionPacket>) -> AudioResult<bool> {
+        // Several small gaps in a monitor queue can put the entire stream
+        // past the send deadline. Compare against the sample clock, leaving
+        // half the deadline for assembling a frame, encoding and sending it.
         let gap = self
-            .next_input_us
-            .is_some_and(|expected| block.capture_ts_us.abs_diff(expected) > 100_000);
+            .resampler
+            .as_ref()
+            .and_then(Resampler::next_input_us)
+            .is_some_and(|expected| {
+                block.capture_ts_us.abs_diff(expected) > super::SEND_DEADLINE_US / 2
+            });
         if block.discontinuity
             || gap
             || self
@@ -204,11 +224,6 @@ impl CaptureSession {
             self.encoder.reopen()?;
             self.mark_discontinuity = true;
         }
-        self.next_input_us = Some(
-            block.capture_ts_us
-                + block.samples.len() as u64 / u64::from(block.format.channels) * 1_000_000
-                    / u64::from(block.format.rate),
-        );
         if let Some(audio) = PIPELINE_STATS.lock().audio.of_stream(self.stream) {
             audio.device = self.source.name().into();
             audio.status = "Streaming".into();
@@ -665,6 +680,53 @@ mod tests {
     }
 
     #[test]
+    fn small_capture_gaps_cannot_leave_live_audio_past_the_send_deadline() {
+        let _stats = crate::audio::STATS_TEST_LOCK.lock();
+        ffmpeg_next::init().unwrap();
+        const START: u64 = 10_000_000;
+        for gaps in [false, true] {
+            let mut session = CaptureSession::new(1, Source::Scripted(Default::default())).unwrap();
+            session.started_us = Some(START);
+            let (tx, mut rx) = tokio::sync::mpsc::channel(super::super::QUEUE_CAPACITY);
+            let mut packets = 0;
+            let mut resets = 0;
+            // Delivery jitter alone must preserve the 20 ms Opus frame grid.
+            // Like a leaky monitor queue under load, the second run also loses
+            // 10 ms here and there, then delivers every block again.
+            for i in 0..160 {
+                let missing = if gaps { (i / 6).min(20) } else { 0 };
+                let capture_ts_us = START + (i + missing) * 10_000 + i % 2 * 4_000;
+                let block = PcmBlock {
+                    format: PcmFormat::STEREO_48K,
+                    samples: vec![0.1; 480 * 2],
+                    capture_ts_us,
+                    discontinuity: false,
+                };
+                assert!(session.send(block, &tx).unwrap());
+                while let Ok(queued) = rx.try_recv() {
+                    let packet = queued.packet;
+                    assert_eq!(packet.seq, packets);
+                    let age = (capture_ts_us + 10_000).saturating_sub(packet.capture_ts_us);
+                    assert!(
+                        age <= super::super::SEND_DEADLINE_US,
+                        "packet {packets} is {age} us old"
+                    );
+                    if !gaps {
+                        assert_eq!(packet.capture_ts_us, START + u64::from(packets) * FRAME_US);
+                    }
+                    packets += 1;
+                    resets += u32::from(packet.discontinuity);
+                }
+            }
+            if gaps {
+                assert!(packets >= 75 && resets > 1);
+            } else {
+                assert_eq!((packets, resets), (80, 1));
+            }
+        }
+    }
+
+    #[test]
     fn loopback_backlog_from_before_the_session_is_not_sent_stale() {
         let _stats = crate::audio::STATS_TEST_LOCK.lock();
         ffmpeg_next::init().unwrap();
@@ -713,7 +775,6 @@ mod tests {
             resampler: None,
             encoder: OpusEncoder::new(1000).unwrap(),
             mark_discontinuity: true,
-            next_input_us: None,
             started_us: None,
             stream: 0,
         };
@@ -727,7 +788,6 @@ mod tests {
                 resampler: None,
                 encoder: OpusEncoder::new(1000).unwrap(),
                 mark_discontinuity: true,
-                next_input_us: None,
                 started_us: Some(START),
                 stream: 0,
             };
@@ -1273,7 +1333,6 @@ mod tests {
                     resampler: None,
                     encoder: OpusEncoder::new(1000).unwrap(),
                     mark_discontinuity: true,
-                    next_input_us: None,
                     started_us: None,
                     stream: 0,
                 };

@@ -27,7 +27,6 @@ use std::time::{Duration, Instant};
 
 use eternal_wire::v2::control::{parse_control, ControlMessage};
 use eternal_wire::v2::{classify, Classified};
-use tokio::net::UdpSocket;
 use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
 
@@ -121,10 +120,22 @@ async fn serve(
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut network_check = tokio::time::interval(NETWORK_CHECK);
     network_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // A session kept across a restart is ended here when the computer goes
+    // down: its goodbye is sent here too, and waited for.
+    let _sends_goodbyes = shared.power.sender();
     loop {
         tokio::select! {
             biased;
             _ = &mut *stopped => return false,
+            // The computer is going down and left a goodbye: send it now,
+            // not at the next check, while the computer still waits.
+            _ = shared.power.woken() => {
+                let goodbye = super::v3::take_goodbye(shared, super::now());
+                if let Some(goodbye) = goodbye {
+                    super::say_goodbye(links, goodbye).await;
+                    shared.power.said();
+                }
+            }
             _ = network_check.tick() => {
                 // Every network listens on 0.0.0.0, so a change to or from
                 // it shows here too.
@@ -147,6 +158,7 @@ async fn serve(
                 let goodbye = super::v3::take_goodbye(shared, super::now());
                 if let Some(goodbye) = goodbye {
                     super::say_goodbye(links, goodbye).await;
+                    shared.power.said();
                 }
             }
             event = links.receive() => match event {
@@ -180,11 +192,7 @@ async fn open(listen_port: u16, shared: &SharedControl) -> (TransportLinks, Sock
         let listen_on = shared.listen_on.lock().clone();
         let ip = crate::network::listen_ip_now(&listen_on);
         let bind_addr = SocketAddr::from((ip, listen_port));
-        let socket = match super::take_stream_socket(shared, bind_addr) {
-            Some(socket) => Ok(socket),
-            None => super::bind_stream_socket(bind_addr),
-        };
-        match socket.and_then(UdpSocket::from_std) {
+        match super::open_stream_socket(shared, bind_addr) {
             Ok(socket) => {
                 if logged {
                     info!(%bind_addr, "Answering iPads while the stream is off");
@@ -244,6 +252,7 @@ async fn carry_out(
     super::hear_device(shared, actions.device_state);
     if let Some(goodbye) = actions.goodbye {
         super::say_goodbye(links, goodbye).await;
+        shared.power.said();
     }
 }
 

@@ -1,5 +1,4 @@
-//! The programs of this computer, and opening things on it. What Windows and
-//! macOS each do their own way is a [`System`].
+//! Listing and opening programs. Each desktop implements [`System`].
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};

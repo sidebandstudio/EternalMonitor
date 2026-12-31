@@ -1,5 +1,5 @@
-//! Windows putting the PC to sleep, shutting it down or signing the user
-//! out while an iPad streams, and a Mac going to sleep.
+//! Power events while an iPad streams. Windows and Linux report sleep
+//! and shutdown, Windows also reports sign-out, and macOS reports sleep.
 //!
 //! The host said goodbye only when its window closed. A PC that slept or
 //! shut down mid-stream went silent instead: the iPad showed a lost signal,
@@ -16,13 +16,16 @@
 #[cfg(any(windows, test))]
 pub(crate) mod wake;
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use tracing::{debug, info, warn};
 
 use crate::control::SharedControl;
 use crate::transport::session::{PowerDown, PowerEvent, SessionEnd};
+
+#[cfg(target_os = "linux")]
+pub mod linux;
 
 /// Longest a suspend message waits for the goodbye to leave.
 pub const SLEEP_WAIT: Duration = Duration::from_millis(500);
@@ -56,9 +59,33 @@ fn power_source_text(ac_line_status: Option<u8>) -> &'static str {
 pub struct Signal {
     wake: tokio::sync::Notify,
     said: AtomicU64,
+    /// Loops that send a goodbye when woken: the stream's transport, or the
+    /// standby responder between two of its generations.
+    senders: AtomicUsize,
+}
+
+/// A loop that sends goodbyes runs, until this is dropped.
+pub(crate) struct Sending<'a>(&'a Signal);
+
+impl Drop for Sending<'_> {
+    fn drop(&mut self) {
+        self.0.senders.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Signal {
+    /// The caller sends a goodbye whenever [`Self::woken`] resolves, and
+    /// says so with [`Self::said`], until the guard is dropped.
+    pub(crate) fn sender(&self) -> Sending<'_> {
+        self.senders.fetch_add(1, Ordering::SeqCst);
+        Sending(self)
+    }
+
+    /// Whether a loop would send a goodbye now.
+    fn sending(&self) -> bool {
+        self.senders.load(Ordering::SeqCst) > 0
+    }
+
     /// A goodbye waits: the transport sends it now, not at its next tick.
     pub(crate) fn wake(&self) {
         self.wake.notify_one();
@@ -131,9 +158,17 @@ pub const SUMMARY_WAIT: Duration = Duration::from_secs(3);
 /// Acts on `message` and returns what the window answers Windows: 1 (TRUE)
 /// for WM_POWERBROADCAST and WM_QUERYENDSESSION, 0 otherwise.
 pub fn handle(shared: &SharedControl, message: Message) -> isize {
+    handle_by(shared, message, None)
+}
+
+/// As [`handle`]. With `deadline`, a message that the computer is going
+/// down changes nothing unless it gets to the session before then: whoever
+/// told it stops waiting at `deadline`, and the computer may be asleep or
+/// back up by the time a stuck session frees.
+fn handle_by(shared: &SharedControl, message: Message, deadline: Option<Instant>) -> isize {
     match message {
         Message::Suspend => {
-            going_down(shared, PowerEvent::Sleep, SLEEP_WAIT);
+            going_down(shared, PowerEvent::Sleep, SLEEP_WAIT, deadline);
             1
         }
         Message::Resume => {
@@ -159,7 +194,7 @@ pub fn handle(shared: &SharedControl, message: Message) -> isize {
             } else {
                 PowerEvent::Shutdown
             };
-            going_down(shared, event, END_SESSION_WAIT);
+            going_down(shared, event, END_SESSION_WAIT, deadline);
             0
         }
         Message::EndSession { ending: false, .. } => {
@@ -167,7 +202,7 @@ pub fn handle(shared: &SharedControl, message: Message) -> isize {
             0
         }
         Message::SessionLogoff => {
-            going_down(shared, PowerEvent::Logoff, END_SESSION_WAIT);
+            going_down(shared, PowerEvent::Logoff, END_SESSION_WAIT, deadline);
             0
         }
         // The quit ends the stream ([`quits`]).
@@ -176,15 +211,33 @@ pub fn handle(shared: &SharedControl, message: Message) -> isize {
 }
 
 /// Ends the session for `event`, writes its summary, and waits at most
-/// `wait` for the transport to send the goodbye, if there is one.
-fn going_down(shared: &SharedControl, event: PowerEvent, wait: Duration) {
+/// `wait` for the transport to send the goodbye, if there is one. With
+/// `deadline`, only if the session can be had before it ([`handle_by`]).
+fn going_down(
+    shared: &SharedControl,
+    event: PowerEvent,
+    wait: Duration,
+    deadline: Option<Instant>,
+) {
     let started = Instant::now();
     let before = shared.power.count();
+    let session = match deadline {
+        None => Some(shared.session.lock()),
+        Some(deadline) if started < deadline => shared.session.try_lock_until(deadline),
+        Some(_) => None,
+    };
+    let Some(mut session) = session.filter(|_| deadline.is_none_or(|d| Instant::now() < d)) else {
+        warn!(
+            power = event.name(),
+            "The computer is going down, and the iPad's session was busy until it stopped waiting; left as it was"
+        );
+        return;
+    };
     let (down, told) = {
-        let mut session = shared.session.lock();
         let down = session.power_down(started, event);
         (down, session.power_goodbye_pending())
     };
+    drop(session);
     let end = match down {
         PowerDown::Repeat => {
             debug!(
@@ -218,8 +271,7 @@ fn going_down(shared: &SharedControl, event: PowerEvent, wait: Duration) {
         write,
         told,
         before,
-        started,
-        wait,
+        Waits::new(started, wait, deadline),
         event.name(),
     );
 }
@@ -247,8 +299,7 @@ fn closing_app(shared: &SharedControl) {
         Write::Disk,
         told,
         before,
-        started,
-        END_SESSION_WAIT,
+        Waits::new(started, END_SESSION_WAIT, None),
         "close_app",
     );
 }
@@ -262,21 +313,44 @@ enum Write {
     Disk,
 }
 
+/// Both waits begin when handling starts, including time spent obtaining
+/// the session lock. A logind job has a shorter, absolute deadline. Its
+/// worker has to be ready to process cancellation and the next shutdown
+/// even while the writer on its own thread is still waiting on disk.
+struct Waits {
+    started: Instant,
+    goodbye: Instant,
+    summary: Instant,
+}
+
+impl Waits {
+    fn new(started: Instant, wait: Duration, deadline: Option<Instant>) -> Self {
+        let end = |duration: Duration| {
+            let until = started + duration;
+            deadline.map_or(until, |limit| limit.min(until))
+        };
+        Self {
+            started,
+            goodbye: end(wait),
+            summary: end(SUMMARY_WAIT),
+        }
+    }
+}
+
 /// Writes `end`'s summary and waits for the goodbye the transport was told
-/// to send, each within its bound from `started`.
-#[allow(clippy::too_many_arguments)]
+/// to send, each within its bound.
 fn finish(
     shared: &SharedControl,
     end: SessionEnd,
     write: Write,
     told: bool,
     before: u64,
-    started: Instant,
-    wait: Duration,
+    waits: Waits,
     why: &'static str,
 ) {
-    // Only a running transport can send it.
-    let sending = told && shared.transport_beat.read().is_some();
+    // Only a running transport, or the standby responder between two, can
+    // send it.
+    let sending = told && shared.power.sending();
     if sending {
         shared.power.wake();
     }
@@ -298,18 +372,22 @@ fn finish(
         }
     };
     if sending {
-        while shared.power.count() == before && started.elapsed() < wait {
-            std::thread::sleep(Duration::from_millis(5));
+        while shared.power.count() == before {
+            let left = waits.goodbye.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(5)));
         }
         info!(
             power = why,
             sent = shared.power.count() != before,
-            waited_ms = started.elapsed().as_millis() as u64,
+            waited_ms = waits.started.elapsed().as_millis() as u64,
             "Goodbye before the computer goes down"
         );
     }
     if let Some(written) = written {
-        let left = SUMMARY_WAIT.saturating_sub(started.elapsed());
+        let left = waits.summary.saturating_duration_since(Instant::now());
         if written.recv_timeout(left).is_err() {
             warn!(
                 power = why,
@@ -326,6 +404,65 @@ fn back_up(shared: &SharedControl, why: &'static str) {
         crate::discovery::network_changed();
     }
     info!("{why} — iPads may connect again");
+}
+
+/// Longest the sender of a message waits for it through [`Queue::hand`]:
+/// logind's delay lock is held only this long, whatever the session does.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) const RELEASE_WAIT: Duration = SLEEP_WAIT;
+
+/// One message for [`Queue`], with when its sender stops waiting and how
+/// to tell it that it was handled.
+#[cfg(any(target_os = "linux", test))]
+type Job = (Message, Instant, std::sync::mpsc::Sender<()>);
+
+/// Acts on messages on a thread of its own, in the order they came, for a
+/// sender that waits at most [`RELEASE_WAIT`] for each. One that the
+/// computer is going down changes nothing unless it gets to the session in
+/// that time ([`handle_by`]), so a stuck session neither holds the sender
+/// nor changes anything after the sender stopped waiting.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) struct Queue {
+    jobs: std::sync::mpsc::Sender<Job>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl Queue {
+    /// `None` when its thread can't start. The thread ends once the queue
+    /// is dropped and what it holds is handled.
+    pub(crate) fn start(shared: SharedControl) -> Option<Self> {
+        let (jobs, queued) = std::sync::mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("power-messages".into())
+            .spawn(move || {
+                for (message, deadline, handled) in queued {
+                    handle_by(&shared, message, Some(deadline));
+                    let _ = handled.send(());
+                }
+            })
+            .inspect_err(|error| warn!(%error, "Could not start handling power messages"))
+            .ok()?;
+        Some(Self { jobs })
+    }
+
+    /// Hands `message` over, and returns once it was handled, or after
+    /// [`RELEASE_WAIT`].
+    pub(crate) fn hand(&self, message: Message) {
+        let deadline = Instant::now() + RELEASE_WAIT;
+        let (handled, done) = std::sync::mpsc::channel();
+        if self.jobs.send((message, deadline, handled)).is_err() {
+            return;
+        }
+        if done
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .is_err()
+        {
+            warn!(
+                ?message,
+                "Stopped waiting for a power message to be handled"
+            );
+        }
+    }
 }
 
 /// Starts listening for Windows' sleep, shutdown and sign-out messages, on a
@@ -954,6 +1091,104 @@ mod windows_impl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whether a sleep was taken in, as a later one shows.
+    fn went_down(shared: &SharedControl) -> bool {
+        let repeat = shared
+            .session
+            .lock()
+            .power_down(Instant::now(), PowerEvent::Sleep);
+        matches!(repeat, PowerDown::Repeat)
+    }
+
+    /// The session is held past the sender's wait: the sender goes on in
+    /// time, and the sleep, handled once the session frees, changes
+    /// nothing.
+    #[test]
+    fn a_stuck_session_neither_holds_the_sender_nor_changes_late() {
+        let shared = SharedControl::new(0, 1_000_000);
+        let queue = Queue::start(shared.clone()).unwrap();
+        let held = shared.session.lock();
+        let started = Instant::now();
+        queue.hand(Message::Suspend);
+        let waited = started.elapsed();
+        assert!(waited >= RELEASE_WAIT, "{waited:?}");
+        assert!(
+            waited < RELEASE_WAIT + Duration::from_millis(200),
+            "{waited:?}"
+        );
+        drop(held);
+        // In order: once this is handled, so is the sleep.
+        queue.hand(Message::QueryEndSession);
+        assert!(!went_down(&shared), "nothing changed late");
+    }
+
+    /// A session that frees inside the wait takes the sleep in, and the
+    /// sender waits only that long.
+    #[test]
+    fn a_session_that_frees_in_time_takes_the_sleep() {
+        let shared = SharedControl::new(0, 1_000_000);
+        let queue = Queue::start(shared.clone()).unwrap();
+        let (locked, held) = std::sync::mpsc::channel();
+        let holder = {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                let session = shared.session.lock();
+                locked.send(Instant::now()).unwrap();
+                std::thread::sleep(Duration::from_millis(100));
+                drop(session);
+            })
+        };
+        let locked_at = held.recv().unwrap();
+        let started = Instant::now();
+        queue.hand(Message::Suspend);
+        let waited = started.elapsed();
+        let held_for = locked_at.elapsed();
+        holder.join().unwrap();
+        assert!(held_for >= Duration::from_millis(100), "{held_for:?}");
+        assert!(waited < RELEASE_WAIT, "{waited:?}");
+        assert!(went_down(&shared));
+    }
+
+    /// A message that waited in the queue past its sender's wait finds the
+    /// session free, and still changes nothing.
+    #[test]
+    fn a_message_handled_after_its_wait_changes_nothing() {
+        let shared = SharedControl::new(0, 1_000_000);
+        handle_by(&shared, Message::Suspend, Some(Instant::now()));
+        assert!(!went_down(&shared));
+        handle_by(&shared, Message::Suspend, None);
+        assert!(went_down(&shared));
+    }
+
+    #[test]
+    fn loginds_deadline_bounds_the_worker_even_if_the_summary_is_still_writing() {
+        let start = Instant::now();
+        let deadline = start + RELEASE_WAIT;
+        let late = Waits::new(
+            start + Duration::from_millis(400),
+            END_SESSION_WAIT,
+            Some(deadline),
+        );
+        assert_eq!(late.goodbye, deadline);
+        assert_eq!(late.summary, deadline);
+        let normal = Waits::new(start, END_SESSION_WAIT, None);
+        assert_eq!(normal.goodbye, start + END_SESSION_WAIT);
+        assert_eq!(normal.summary, start + SUMMARY_WAIT);
+    }
+
+    /// Only a loop that will send it is waited for.
+    #[test]
+    fn a_goodbye_is_waited_for_while_a_sender_runs() {
+        let signal = Signal::default();
+        assert!(!signal.sending());
+        let transport = signal.sender();
+        let standby = signal.sender();
+        drop(transport);
+        assert!(signal.sending(), "the standby responder sends it");
+        drop(standby);
+        assert!(!signal.sending());
+    }
 
     #[test]
     fn power_source_text_from_windows_status() {

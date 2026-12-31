@@ -34,6 +34,21 @@ fn main() {
         .map_or(0, |since| since.as_secs());
     println!("cargo:rustc-env=ETERNAL_BUILT={built}");
     println!("cargo:rerun-if-changed=src/ffmpeg_log.c");
+    println!("cargo:rerun-if-env-changed=ETERNAL_LINUX_FFMPEG");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        // The binary must also work at login, outside cargo's environment.
+        // DT_RPATH covers the private libraries' dependencies without
+        // exporting a library path to apps launched by Deck.
+        if let Ok(dir) = std::env::var("ETERNAL_LINUX_FFMPEG") {
+            assert!(
+                dir.starts_with("ffmpeg-")
+                    && dir
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+            );
+            println!("cargo:rustc-link-arg-bin=eternal-host=-Wl,--disable-new-dtags,-rpath,$ORIGIN/../{dir}/lib");
+        }
+    }
     println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
     let mut native = cc::Build::new();
     native.file("src/ffmpeg_log.c");

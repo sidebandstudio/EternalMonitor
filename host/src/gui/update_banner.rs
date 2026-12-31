@@ -294,6 +294,16 @@ impl AnalyzerApp {
     /// A queued update starts once streaming stops; the window closes for
     /// Setup.
     pub(super) fn tick_updates(&mut self, ctx: &egui::Context, client: &ClientSnapshot) {
+        if crate::build_identity::DEVELOPER {
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if self.platform == Platform::Linux {
+            let beta = self.gets_betas();
+            self.linux_releases
+                .tick(self.settings_check_updates, beta, ctx);
+            return;
+        }
         // Capture can pause during a lock screen or a display change. The
         // update must wait for the session to end, even then.
         let streaming = client.info.is_some();
@@ -344,6 +354,13 @@ impl AnalyzerApp {
 
     /// At the bottom of the window, so that nothing moves under the mouse.
     pub(super) fn update_line(&mut self, ui: &mut Ui) {
+        #[cfg(target_os = "linux")]
+        if self.platform == Platform::Linux {
+            if self.welcome.is_none() {
+                self.linux_release_banner(ui);
+            }
+            return;
+        }
         let now = ui.input(|input| input.time);
         let line = self.update_line_now(now);
         let open = line.is_some();
@@ -656,7 +673,7 @@ impl AnalyzerApp {
             return;
         }
         let (title, body) = match self.platform {
-            Platform::Windows => (tr(IPAD_OUT_OF_DATE.0), tr(IPAD_OUT_OF_DATE.1)),
+            Platform::Windows | Platform::Linux => (tr(IPAD_OUT_OF_DATE.0), tr(IPAD_OUT_OF_DATE.1)),
             Platform::Mac => (
                 tr("The app on your iPhone or iPad is out of date"),
                 tr("Update it there, and you get everything new."),
@@ -756,12 +773,33 @@ impl AnalyzerApp {
     fn mismatch_banner(&mut self, ui: &mut Ui, side: OlderSide) {
         let mac_page = self.build.website();
         let (title, body) = match self.platform {
-            Platform::Windows => crate::updates::mismatch_text(side),
+            Platform::Windows | Platform::Linux => crate::updates::mismatch_text(side),
             Platform::Mac => mac_mismatch_text(side),
         };
         let mut update = false;
         match side {
             // The Mac app doesn't update itself yet.
+            OlderSide::Pc if self.platform == Platform::Linux => {
+                let (ok, releases) = (tr("OK"), tr("Releases"));
+                widgets::banner(
+                    ui,
+                    WARNING,
+                    Icon::Warning,
+                    title,
+                    body,
+                    widgets::buttons_width(ui, &[ok, releases]),
+                    |ui| {
+                        widgets::link(
+                            ui,
+                            releases,
+                            "https://github.com/sidebandstudio/EternalMonitor/releases",
+                        );
+                        if widgets::button(ui, Tone::Secondary, None, ok).clicked() {
+                            crate::updates::clear_mismatch();
+                        }
+                    },
+                );
+            }
             OlderSide::Pc if self.platform == Platform::Mac => {
                 let (ok, download) = (tr("OK"), tr("Download"));
                 let width = widgets::buttons_width(ui, &[ok, download]);
@@ -811,6 +849,14 @@ impl AnalyzerApp {
     /// Updates this copy, or looks for the update first. The banner on every
     /// page shows how it goes.
     pub(super) fn update_this_pc(&mut self, ctx: &egui::Context) {
+        if crate::build_identity::DEVELOPER {
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if self.platform == Platform::Linux {
+            self.linux_releases.check(self.gets_betas(), ctx);
+            return;
+        }
         if self.updates.available_version().is_some() {
             self.update_action(ctx, Action::UpdateNow);
         } else {
@@ -829,6 +875,11 @@ impl AnalyzerApp {
                         .copy_text(format!("{} {version}", crate::build_identity::NAME));
                 }
             });
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if self.platform == Platform::Linux {
+            self.linux_update_rows(ui);
             return;
         }
         if self.platform == Platform::Mac {

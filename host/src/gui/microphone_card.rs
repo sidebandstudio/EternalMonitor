@@ -17,7 +17,10 @@ use crate::i18n::tr;
 use crate::mic_output::{Meter, MicOutput, Problem};
 use crate::microphone::{Device, Status, View};
 
+#[cfg(windows)]
 const DEVICE: &str = "Steam Streaming Microphone";
+#[cfg(target_os = "linux")]
+use crate::mic_output::LINUX_DEVICE as DEVICE;
 const MUTE_KEYS: &str = "Ctrl+Shift+M";
 
 /// Whether [`MUTE_KEYS`] were pressed in the window, once for each press.
@@ -46,6 +49,7 @@ fn state(status: Status) -> &'static str {
 }
 
 /// How to repair it.
+#[cfg(windows)]
 fn advice(problem: Problem) -> &'static str {
     match problem {
         Problem::Recording => {
@@ -57,6 +61,32 @@ fn advice(problem: Problem) -> &'static str {
         Problem::Driver => {
             tr("Check PortAudio and enable both Steam Streaming Microphone devices.")
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn advice(_: Problem) -> &'static str {
+    tr("Check that PipeWire is running, then try the microphone again.")
+}
+
+fn desktop_muted() -> &'static str {
+    #[cfg(windows)]
+    return tr("Steam Streaming Microphone is muted in Windows Sound settings.");
+    #[cfg(target_os = "linux")]
+    tr("The microphone is muted in your desktop’s sound settings.")
+}
+
+fn peak_label(meter: Meter) -> &'static str {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = meter;
+        tr("Microphone peak")
+    }
+    #[cfg(windows)]
+    if meter.endpoint_db.is_some() {
+        tr("Estimated Steam peak")
+    } else {
+        tr("Unknown input gain")
     }
 }
 
@@ -75,9 +105,7 @@ fn hint(view: &View) -> Option<&'static str> {
         (Some(Status::Muted), _) if view.on_home => {
             Some(tr("Sound still arrives here. Choose Stop to end sharing."))
         }
-        (_, Some(Device::Muted)) => Some(tr(
-            "Steam Streaming Microphone is muted in Windows Sound settings.",
-        )),
+        (_, Some(Device::Muted)) => Some(desktop_muted()),
         _ => None,
     }
 }
@@ -227,11 +255,7 @@ fn reading(status: Status, meter: Option<Meter>) -> (&'static str, String, f32) 
     let Some(meter) = meter.filter(|_| status == Status::Live) else {
         return (tr("Microphone"), state(status).into(), 0.0);
     };
-    let label = if meter.endpoint_db.is_some() {
-        tr("Estimated Steam peak")
-    } else {
-        tr("Unknown input gain")
-    };
+    let label = peak_label(meter);
     let shown = if meter.peak < 0.0001 {
         "< −80 dBFS".into()
     } else {
@@ -323,17 +347,18 @@ mod tests {
             ..Meter::default()
         };
         let live = |meter| reading(Status::Live, meter);
-        assert_eq!(
-            live(Some(meter)),
-            (tr("Estimated Steam peak"), "< −80 dBFS".into(), 0.0)
-        );
+        #[cfg(windows)]
+        let label = tr("Estimated Steam peak");
+        #[cfg(target_os = "linux")]
+        let label = tr("Microphone peak");
+        assert_eq!(live(Some(meter)), (label, "< −80 dBFS".into(), 0.0));
         meter.peak = 0.5;
-        assert_eq!(
-            live(Some(meter)),
-            (tr("Estimated Steam peak"), "-6.0 dBFS".into(), 0.5)
-        );
+        assert_eq!(live(Some(meter)), (label, "-6.0 dBFS".into(), 0.5));
         meter.endpoint_db = None;
+        #[cfg(windows)]
         assert_eq!(live(Some(meter)).0, tr("Unknown input gain"));
+        #[cfg(target_os = "linux")]
+        assert_eq!(live(Some(meter)).0, label);
         assert_eq!(live(None), (tr("Microphone"), tr("On").into(), 0.0));
         for status in [
             Status::Ready,
@@ -355,13 +380,19 @@ mod tests {
             ..VIEW
         };
         assert_eq!(hint(&live), None);
-        let muted_in_windows = View {
+        let muted_on_host = View {
             device: Some(Device::Muted),
             ..live
         };
+        #[cfg(windows)]
         assert_eq!(
-            hint(&muted_in_windows),
+            hint(&muted_on_host),
             Some("Steam Streaming Microphone is muted in Windows Sound settings.")
+        );
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            hint(&muted_on_host),
+            Some("The microphone is muted in your desktop’s sound settings.")
         );
         // Muted here comes first, and only while something is shared.
         let muted_here = View {

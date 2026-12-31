@@ -6,6 +6,7 @@ import SwiftUI
 struct MicControl: View {
     @ObservedObject var mic: MicCapture
     @Binding var choice: MicCapture.Offer?
+    let linux: Bool
     let focus: Bool
     let frames: PanelFrames
     let open: () -> Void
@@ -35,7 +36,7 @@ struct MicControl: View {
                 .accessibilityIdentifier("mic.setup")
                 .panelItem(.microphone, frames)
                 .sheet(item: $choice) { offer in
-                    MicChoice(mic: mic, offer: offer, choice: $choice).belowMicrophone().appLanguage()
+                    MicChoice(mic: mic, offer: offer, choice: $choice, linux: linux).belowMicrophone().appLanguage()
                 }
                 .onChange(of: mic.phase) { _, _ in choice = nil }
                 .onChange(of: mic.offer) { _, current in
@@ -67,6 +68,7 @@ private struct MicChoice: View {
     @ObservedObject var mic: MicCapture
     let offer: MicCapture.Offer
     @Binding var choice: MicCapture.Offer?
+    let linux: Bool
     @State private var height: CGFloat = 470
 
     var body: some View {
@@ -96,7 +98,9 @@ private struct MicChoice: View {
                     .accessibilityLabel(L("Cancel"))
                     .keyboardShortcut(.cancelAction)
                 }
-                Text(L("Apps on this PC can hear you through Steam Streaming Microphone. If you share automatically, the mic starts each time you connect. Stop keeps it off until you share again or reconnect."))
+                Text(linux
+                    ? L("Apps on this PC can hear you through PipeWire. If you share automatically, the mic starts each time you connect. Stop keeps it off until you share again or reconnect.")
+                    : L("Apps on this PC can hear you through Steam Streaming Microphone. If you share automatically, the mic starts each time you connect. Stop keeps it off until you share again or reconnect."))
                     .font(.app(16, relativeTo: .body))
                     .lineSpacing(3)
                     .frame(maxWidth: .infinity, alignment: .leading)

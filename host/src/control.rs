@@ -15,6 +15,15 @@ pub struct TabletLeft {
     pub ipad: Option<u64>,
 }
 
+/// Keep an external speaker choice through a capture restart. A click in
+/// the app supersedes it, even when two clicks fall between audio polls.
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+pub(crate) struct LinuxPlayback {
+    pub speaker_session: Option<u32>,
+    pub revision: u64,
+}
+
 #[derive(Clone)]
 pub struct SharedControl {
     pub running: Arc<AtomicBool>,
@@ -42,7 +51,7 @@ pub struct SharedControl {
     /// per-frame keyframe requests (see `encoder::ignores_forced_keyframes`).
     pub force_next_idr: Arc<AtomicBool>,
     /// Capture generation, virtual screen, SDR reference white in nits (0 for BGRA).
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub(crate) display_monitor: Arc<Mutex<Option<(u64, bool, u32)>>>,
     /// Capture timestamp of the last NVENC key picture, for DXGI stills.
     #[cfg(windows)]
@@ -87,7 +96,7 @@ pub struct SharedControl {
     /// An iPad's camera for the programs on this PC, once it is started
     /// (never without the private connection).
     pub camera: Arc<std::sync::OnceLock<crate::camera::Camera>>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub(crate) microphone: Arc<crate::microphone::Receiver>,
     pub(crate) camera_sessions: Arc<crate::transport::camera::CameraSessions>,
     /// Set while Windows blocks screen capture (lock screen, UAC, a display
@@ -111,6 +120,10 @@ pub struct SharedControl {
     /// (`crate::local_network`).
     #[cfg(target_os = "macos")]
     pub local_network_refused: Arc<std::sync::atomic::AtomicBool>,
+    /// The desktop integration outlives individual streams. Each screen
+    /// grant and its input target belong to one authenticated viewer.
+    #[cfg(target_os = "linux")]
+    pub(crate) linux: Option<Arc<crate::capture::linux::Host>>,
     /// macOS: stream and control this Mac, as the app does. Without it, as
     /// in every test, there is only the test pattern and the input recorder.
     #[cfg(target_os = "macos")]
@@ -222,6 +235,8 @@ pub struct SharedControl {
     pub audio_enabled: Arc<AtomicBool>,
     /// This computer goes on playing while the device has its sound.
     pub computer_plays_too: Arc<AtomicBool>,
+    #[cfg(target_os = "linux")]
+    pub(crate) linux_playback: Arc<Mutex<LinuxPlayback>>,
     /// The session whose device said last whether it plays the sound itself,
     /// and what it said. Older apps never do.
     pub device_plays: Arc<Mutex<Option<(u32, bool)>>>,
@@ -348,7 +363,7 @@ impl SharedControl {
                 listen_port,
             ))))),
             force_next_idr: Arc::new(AtomicBool::new(false)),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             display_monitor: Arc::default(),
             #[cfg(windows)]
             desktop_key_picture: Default::default(),
@@ -367,7 +382,7 @@ impl SharedControl {
             vdd_status: Arc::new(Mutex::new(VddStatus::Inactive)),
             vdd_problem: Arc::new(Mutex::new(None)),
             camera: Arc::default(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             microphone: Arc::default(),
             camera_sessions: Arc::default(),
             capture_block: Arc::new(Mutex::new(None)),
@@ -383,6 +398,8 @@ impl SharedControl {
             local_network_refused: Default::default(),
             #[cfg(target_os = "macos")]
             this_mac: false,
+            #[cfg(target_os = "linux")]
+            linux: None,
             #[cfg(target_os = "macos")]
             input_display: Default::default(),
             #[cfg(target_os = "macos")]
@@ -425,6 +442,8 @@ impl SharedControl {
             audio_enabled: Arc::new(AtomicBool::new(true)),
             // Until the settings are read: nothing is silenced by default.
             computer_plays_too: Arc::new(AtomicBool::new(true)),
+            #[cfg(target_os = "linux")]
+            linux_playback: Default::default(),
             device_plays: Default::default(),
             audio_again: Default::default(),
             active_codec: Arc::new(AtomicU8::new(eternal_wire::v2::control::CODEC_H264)),
@@ -455,6 +474,13 @@ impl SharedControl {
         crate::power::watch_this_mac(self.clone());
     }
 
+    pub(crate) fn linux_desktop(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return self.linux.is_some();
+        #[cfg(not(target_os = "linux"))]
+        false
+    }
+
     pub fn stop(&self) {
         self.running.store(false, Ordering::SeqCst);
     }
@@ -468,6 +494,18 @@ impl SharedControl {
         match (said, session) {
             (Some((by, plays)), Some(session)) if by == session => plays,
             _ => mac,
+        }
+    }
+
+    /// A choice made explicitly in the window or on the device.
+    pub(crate) fn set_computer_plays_too(&self, too: bool) {
+        #[cfg(target_os = "linux")]
+        let mut playback = self.linux_playback.lock();
+        self.computer_plays_too.store(too, Ordering::SeqCst);
+        #[cfg(target_os = "linux")]
+        {
+            playback.speaker_session = None;
+            playback.revision = playback.revision.wrapping_add(1);
         }
     }
 
@@ -532,7 +570,14 @@ impl SharedControl {
 
     /// The mode saved in settings. A window opens after the stream has
     /// started: an iPad can have ended the tablet mode by then.
-    pub(crate) fn restore_tablet_mode(&self, saved: bool) {
+    pub fn restore_tablet_mode(&self, saved: bool) {
+        // Desktop permissions and access to uinput can change between logins.
+        #[cfg(target_os = "linux")]
+        let saved = saved
+            && self
+                .linux
+                .as_ref()
+                .is_none_or(|host| host.input.tablet_allowed());
         let noted = self.tablet_left.lock();
         if noted.is_none() {
             self.tablet_requested.store(saved, Ordering::SeqCst);

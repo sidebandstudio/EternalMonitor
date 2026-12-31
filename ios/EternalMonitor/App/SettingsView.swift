@@ -432,6 +432,16 @@ private final class SheetEnd { var y: CGFloat = 0 }
 /// what the Pencil's own gestures do.
 struct PencilSettings: View {
     let done: () -> Void
+
+    private var pencilDetail: String {
+        switch connectionManager.sessionKind {
+        case .windows:
+            return DeviceNoun.isPhone ? L("Draw in Windows apps, with tilt")
+                : L("Draw in Windows apps, with pressure and tilt")
+        default:
+            return DeviceNoun.isPhone ? L("Draw with tilt") : L("Draw with pressure and tilt")
+        }
+    }
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var connectionManager: ConnectionManager
     @ObservedObject private var language = LanguageStore.shared
@@ -447,8 +457,7 @@ struct PencilSettings: View {
         SettingsCard {
             SettingsSwitch(title: L("Drawing mode"),
                            // An iPhone takes only the USB-C Pencil, which has no pressure.
-                           detail: DeviceNoun.isPhone ? L("Draw in Windows apps, with tilt")
-                               : L("Draw in Windows apps, with pressure and tilt"),
+                           detail: pencilDetail,
                            isOn: $settings.drawingMode, id: "settings.drawingMode")
                 .onChange(of: settings.drawingMode) { _, enabled in
                     if enabled { settings.allowUSB = true }
@@ -473,7 +482,9 @@ struct PencilSettings: View {
         }
         SettingsNote(text: L("While it's on, your fingers do nothing on the picture and the PC's sound is off.",
                              on: connectionManager.sessionKind))
-        SettingsNote(text: L("In Clip Studio Paint, choose Preferences > Tablet > Tablet PC."))
+        if connectionManager.sessionKind == .windows {
+            SettingsNote(text: L("In Clip Studio Paint, choose Preferences > Tablet > Tablet PC."))
+        }
     }
 }
 

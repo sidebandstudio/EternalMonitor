@@ -248,6 +248,9 @@ final class PrivateConnection {
     /// The PC answered at an address without a pairing, or with one from
     /// before v3, and this iPad has a key for it.
     private(set) var hadKey = false
+    /// The key from before v3 that this PC showed it has: it paired with the
+    /// offer made with that key. Nil when nothing showed one.
+    private(set) var provenOldKey: Data?
     /// The app has a sealed session.
     var hasSession: Bool { sessionId != 0 }
 
@@ -791,6 +794,7 @@ final class PrivateConnection {
         }
         ring = next
         newKey = key.devId
+        if invitation?.method == .offer, invitation?.vouchesForHost == true { provenOldKey = offerKey }
         scan = nil
         onPaired?(hostName)
         act(pairing.stored(now: now, replace: replace))

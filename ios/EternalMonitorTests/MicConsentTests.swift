@@ -551,6 +551,16 @@ final class DuplexSessionTests: XCTestCase {
 
     @MainActor
     func testDisconnectDoesNotWaitForVoiceInputBeforeReplacingPlayback() async throws {
+        try await replacePlayback(holdRouteFor: .zero)
+    }
+
+    @MainActor
+    func testPlaybackResumesWhenRouteSetupOutlastsTheFirstPacket() async throws {
+        try await replacePlayback(holdRouteFor: .milliseconds(600))
+    }
+
+    @MainActor
+    private func replacePlayback(holdRouteFor delay: Duration) async throws {
         let hardware = Hardware()
         let opening = expectation(description: "Blocked in voice setup")
         let finish = DispatchSemaphore(value: 0)
@@ -565,9 +575,9 @@ final class DuplexSessionTests: XCTestCase {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "tone_1khz_20ms",
             withExtension: "opus", subdirectory: "Fixtures"))
         let opus = try Data(contentsOf: url)
-        func send(to player: AudioPlayer) {
-            player.receive(header: AudioHeader(sessionId: 7, streamEpoch: 1, audioSeq: 1,
-                captureTimestampUs: 20_000, discontinuity: true), opus: opus)
+        func send(to player: AudioPlayer, sequence: UInt32 = 1) {
+            player.receive(header: AudioHeader(sessionId: 7, streamEpoch: 1, audioSeq: sequence,
+                captureTimestampUs: UInt64(sequence) * 20_000, discontinuity: sequence == 1), opus: opus)
         }
         func waitFor(_ predicate: () -> Bool, line: UInt = #line) async throws {
             let deadline = ContinuousClock.now + .seconds(3)
@@ -585,13 +595,37 @@ final class DuplexSessionTests: XCTestCase {
         // Releasing the hardware requires this main-actor call to return.
         player.stop()
         let next = AudioPlayer(output: AudioOutput(session: hardware.session))
+        var lastSent = ContinuousClock.now
         send(to: next)
-        finish.signal()
+        do {
+            defer { finish.signal() }
+            if delay > .zero {
+                try await Task.sleep(for: delay)
+                XCTAssertFalse(next.stats.playing)
+                XCTAssertEqual(hardware.open, 0, "the route is still blocked")
+            }
+        }
         do {
             _ = try await first.value
             XCTFail("The obsolete input must not open")
         } catch is CancellationError {}
-        try await waitFor { hardware.isHeard && hardware.open == 1 && next.stats.playing }
+        // The first packet alone must reopen playback. The playing indicator
+        // also requires a packet in the last 500 ms. If route setup outlasts
+        // that interval, keep the speaker fed once it has actually opened.
+        var sequence: UInt32 = 1
+        try await waitFor {
+            guard hardware.isHeard, hardware.open == 1, next.stats.packets > 0 else { return false }
+            if next.stats.playing { return true }
+            if ContinuousClock.now - lastSent >= .milliseconds(20) {
+                sequence += 1
+                send(to: next, sequence: sequence)
+                lastSent = ContinuousClock.now
+            }
+            return false
+        }
+        if delay > .zero {
+            XCTAssertGreaterThan(next.stats.packets, 1, "the replacement must receive fresh audio")
+        }
         XCTAssertEqual(hardware.opened, [nil, nil])
         next.stop()
         try await waitFor { hardware.open == 0 && hardware.routes.last == .inactive }

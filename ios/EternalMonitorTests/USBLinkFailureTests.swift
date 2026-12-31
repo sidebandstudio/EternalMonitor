@@ -772,6 +772,22 @@ final class USBLinkFailureTests: XCTestCase {
         return (manager, cable)
     }
 
+    func testASettingsHandshakeAsksTheCableToKeepTheDesktop() async throws {
+        let (manager, first) = try await streamOverCable(timing: .init())
+        defer { first.stop(); manager.cancel() }
+        manager.reconnectToApply()
+        XCTAssertEqual(manager.state, .disconnected)
+        XCTAssertTrue(try XCTUnwrap(summaries(manager).last).contains("end=superseded"))
+
+        let replacement = try await plugIn(manager)
+        defer { replacement.stop() }
+        XCTAssertEqual(manager.state, .connecting, "Accept the PC's next dial without another tap")
+        await answer()
+        try await until("the replacement session") { manager.hostInfo != nil }
+        try sendKeyframeOverCable()
+        try await until("the picture came back") { manager.state == .connected }
+    }
+
     /// The PC dials again a second after Disconnect: that isn't answered.
     /// It shows that a cable is in, and one tap uses it.
     func testAfterDisconnectOneTapUsesTheCableThatIsIn() async throws {

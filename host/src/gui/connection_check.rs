@@ -15,8 +15,8 @@ use super::port_notice::{mac_port_notice_text, port_notice_text};
 use super::theme::*;
 use super::widgets::{self, Tone};
 use super::{
-    open_system_settings, open_windows_page, AnalyzerApp, ClientSnapshot, Platform, StatsSnapshot,
-    StreamState,
+    open_system_settings, open_windows_page, AnalyzerApp, ClientSnapshot, Copied, Platform,
+    StatsSnapshot, StreamState,
 };
 use crate::control::{SupervisorCommand, VddStatus};
 use crate::firewall;
@@ -756,6 +756,7 @@ fn no_list(platform: Platform, why: NoList, older: bool) -> InTheWay {
         title: title.into(),
         body: body.into(),
         action: match why {
+            NoList::Unreadable if platform == Platform::Linux => Action::Reopen,
             NoList::Unreadable => Action::StartOver,
             NoList::Unsigned => Action::None,
         },
@@ -765,6 +766,10 @@ fn no_list(platform: Platform, why: NoList, older: bool) -> InTheWay {
 
 pub(super) fn no_list_text(platform: Platform, why: NoList) -> (&'static str, &'static str) {
     match why {
+        NoList::Unreadable if platform == Platform::Linux => (
+            tr("This PC can't read its list of iPads"),
+            tr("Unlock your desktop keyring and check that Secret Service is running. Then reopen EternalMonitor. Your pairings stay on this PC."),
+        ),
         NoList::Unreadable => (
             platform.says(
                 tr("This PC can't read its list of iPads"),
@@ -811,6 +816,23 @@ impl AnalyzerApp {
         }
         let held = crate::startup::port::held();
         let way = match self.platform {
+            Platform::Linux => in_the_way(
+                stream,
+                snap.online(),
+                held.as_ref().and_then(|h| match h.by {
+                    crate::startup::port::HeldBy::Blocked { .. } => Some((
+                        tr("Another program is in the way").into(),
+                        tr("A firewall or security app can do this. Allow EternalMonitor in it.")
+                            .into(),
+                    )),
+                    _ => port_notice_text(h),
+                }),
+                None,
+                Cables {
+                    say: Say::Nothing,
+                    ..Cables::of(snap)
+                },
+            ),
             Platform::Windows => in_the_way(
                 stream,
                 snap.online(),
@@ -909,6 +931,10 @@ impl AnalyzerApp {
                 if button(ui, tr("Open network settings")) {
                     match self.platform {
                         Platform::Windows => open_windows_page("ms-settings:network"),
+                        Platform::Linux => {
+                            #[cfg(target_os = "linux")]
+                            super::linux::open_settings("network");
+                        }
                         Platform::Mac => {
                             open_system_settings("com.apple.Network-Settings.extension")
                         }
@@ -969,9 +995,11 @@ impl AnalyzerApp {
             None
         };
         let status = *shared.vdd_status.lock();
-        let rows = [
+        let stream = StreamState::of(snap, client);
+        let beat = shared.transport_beat.clone();
+        let mut rows = [
             network(
-                StreamState::of(snap, client),
+                stream,
                 snap.mdns_active && firewall::discovery_allowed(),
                 check.readings.address_present,
                 wifi,
@@ -991,6 +1019,42 @@ impl AnalyzerApp {
             ),
             versions(connected, updates::recent_mismatch()),
         ];
+        if self.platform == Platform::Linux {
+            rows[1] = linux_local_network(link);
+            rows[2] = if !client.on_usb() && !snap.usb_service_reachable {
+                Row::new(
+                    Icon::Plug,
+                    "USB cable",
+                    State::Waiting,
+                    tr("For a wired connection, start usbmuxd, unlock the device and tap Trust."),
+                )
+            } else {
+                cable(
+                    client.on_usb(),
+                    wifi,
+                    Cables {
+                        say: Say::Nothing,
+                        ..Cables::of(snap)
+                    },
+                )
+            };
+            let (state, detail) = match status {
+                VddStatus::Active => (State::Good, tr("The desktop has an active second screen.")),
+                VddStatus::Attaching => (
+                    State::Checking,
+                    tr("Approve the desktop sharing request if prompted."),
+                ),
+                VddStatus::Failed | VddStatus::TaskFailed => (
+                    State::Attention,
+                    tr("The second screen could not start. See the message on the home page."),
+                ),
+                _ => (
+                    State::Waiting,
+                    tr("A virtual display is only added while a device uses Second screen."),
+                ),
+            };
+            rows[3] = Row::new(Icon::Activity, "Second screen", state, detail);
+        }
         let mut done = false;
         let mut recheck = false;
         let firewall_title = firewall_title(report.as_ref());
@@ -1054,6 +1118,16 @@ impl AnalyzerApp {
                         widgets::divider(ui);
                         check.beta_row(ui, issue, &self.updates);
                     }
+                    if let Some(port) = firewall_help_port(
+                        self.platform,
+                        stream,
+                        link,
+                        &snap.listen_addr,
+                        beat.network_port(),
+                    ) {
+                        widgets::divider(ui);
+                        self.firewall_help(ui, port);
+                    }
                 });
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
@@ -1081,6 +1155,269 @@ impl AnalyzerApp {
                 check
             });
         }
+    }
+}
+
+// ── A firewall on Linux ─────────────────────────────────────────────────────
+//
+// Nothing here reads, changes or claims to know the firewall. The commands
+// are for the person to run, scoped to one device on their own network.
+
+fn linux_local_network(link: Link) -> Row {
+    let row = |state, detail| Row::new(Icon::Lock, "Local network", state, detail);
+    match link {
+        Link::Wifi => row(
+            State::Good,
+            tr("The stream is reaching your device over the network."),
+        ),
+        Link::Usb => row(
+            State::Waiting,
+            tr("Your iPad uses the cable. For Wi-Fi, use the same local network on both devices. If this PC has a firewall, it must let in the streaming port."),
+        ),
+        Link::None => row(
+            State::Waiting,
+            tr("Use the same local network on both devices. If discovery fails, try the address or QR code. Check inbound UDP for the streaming port and multicast UDP 5353 for discovery."),
+        ),
+    }
+}
+
+/// A rule for the current port can still be removed after connecting or
+/// stopping. Only offer to open it when this host is ready to receive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FirewallPort {
+    number: u16,
+    allow: bool,
+}
+
+fn firewall_help_port(
+    platform: Platform,
+    stream: StreamState,
+    link: Link,
+    listen_addr: &str,
+    bound: u16,
+) -> Option<FirewallPort> {
+    if platform != Platform::Linux {
+        return None;
+    }
+    let number = listen_addr
+        .rsplit_once(':')?
+        .1
+        .parse::<std::num::NonZeroU16>()
+        .ok()?
+        .get();
+    Some(FirewallPort {
+        number,
+        allow: number == bound
+            && link != Link::Wifi
+            && matches!(
+                stream,
+                StreamState::Ready | StreamState::Streaming | StreamState::Paused
+            ),
+    })
+}
+
+/// A UFW command the help offers to copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ufw {
+    Status,
+    Allow,
+    Undo,
+}
+
+/// A rule matches a single private IPv4 address. DHCP can reassign it.
+fn device_address(typed: &str) -> Option<std::net::Ipv4Addr> {
+    typed
+        .trim()
+        .parse::<std::net::Ipv4Addr>()
+        .ok()
+        .filter(std::net::Ipv4Addr::is_private)
+}
+
+fn ufw_command(
+    command: Ufw,
+    device: Option<std::net::Ipv4Addr>,
+    port: FirewallPort,
+) -> Option<String> {
+    let number = port.number;
+    let rule = |verb: &str| {
+        device.map(|ip| format!("sudo ufw {verb}allow in proto udp from {ip} to any port {number}"))
+    };
+    match command {
+        Ufw::Status => Some("sudo ufw status".into()),
+        Ufw::Allow if port.allow => rule(""),
+        Ufw::Allow => None,
+        Ufw::Undo => rule("delete "),
+    }
+}
+
+/// Neither field is written to settings. Keep the port used to add a rule
+/// separate from the port where the host can currently accept a connection.
+#[derive(Clone, Default)]
+struct FirewallHelp {
+    open: bool,
+    typed: String,
+    original_port: Option<String>,
+}
+
+fn removal_port(typed: &str) -> Option<FirewallPort> {
+    let value = typed.trim();
+    if !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(FirewallPort {
+        number: value.parse::<std::num::NonZeroU16>().ok()?.get(),
+        allow: false,
+    })
+}
+
+/// A check mark belongs to the exact command copied. Editing either field
+/// can change the command while the mark is still visible.
+fn firewall_help(
+    ui: &mut egui::Ui,
+    port: FirewallPort,
+    help: &mut FirewallHelp,
+    copied: impl Fn(egui::Id) -> bool,
+) -> Option<(egui::Id, String)> {
+    let port_text = port.number.to_string();
+    let about = trf(
+        "Wi-Fi streaming needs inbound UDP port {port}. EternalMonitor can't tell whether a firewall blocks it.",
+        &[("port", &port_text)],
+    );
+    if widgets::fold_row(ui, tr("Firewall on this PC"), &about, help.open).clicked() {
+        help.open = !help.open;
+    }
+    let mut copy = None;
+    widgets::fold(ui, "linux-firewall-steps", help.open, |ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        let mut command = |ui: &mut egui::Ui, which: Ufw, device, port| {
+            if let Some(text) = ufw_command(which, device, port) {
+                let id = egui::Id::new(&text);
+                let marked = copied(id);
+                if marked {
+                    ui.ctx().request_repaint_after(Duration::from_millis(400));
+                }
+                if command_row(ui, &text, marked) {
+                    copy = Some((id, text));
+                }
+            }
+        };
+        widgets::wrapped(
+            ui,
+            tr("If you use UFW, check that it is active. If UFW reports that it is inactive, it isn't blocking the stream. EternalMonitor never changes your firewall."),
+            muted,
+        );
+        command(ui, Ufw::Status, None, port);
+        ui.add_space(6.0);
+        let title = tr("Your iPad's address");
+        widgets::wrapped(ui, title, strong);
+        widgets::wrapped(
+            ui,
+            tr("On your iPad, open Settings > Wi-Fi and tap the info button next to the network. Use the IP Address shown there."),
+            muted,
+        );
+        let field = ui.add(
+            egui::TextEdit::singleline(&mut help.typed)
+                .hint_text(egui::RichText::new("192.168.1.20").color(TEXT_FAINT))
+                .margin(Margin::symmetric(10, 7))
+                .desired_width(ui.available_width().min(220.0)),
+        );
+        widgets::automation_id_as(&field, "linux-firewall-address", title);
+        let device = device_address(&help.typed);
+        if device.is_none() && !help.typed.trim().is_empty() {
+            widgets::wrapped(
+                ui,
+                tr("Enter one private IPv4 address, such as 192.168.1.20."),
+                |text| muted(text).color(WARNING),
+            );
+        }
+        if device.is_some() {
+            if port.allow {
+                widgets::wrapped(ui, tr("Allow streaming from this IP address"), muted);
+                command(ui, Ufw::Allow, device, port);
+                widgets::wrapped(ui, tr("The rule follows the IP address. Your router may give it to a different device later."), muted);
+            }
+            widgets::wrapped(ui, tr("To remove a rule you added, use the original IP address and port. Check both before running this command."), muted);
+            let title = tr("Original UDP port");
+            widgets::wrapped(ui, title, strong);
+            let original = help.original_port.get_or_insert_with(|| port_text.clone());
+            let input = ui.add(
+                egui::TextEdit::singleline(original)
+                    .margin(Margin::symmetric(10, 7))
+                    .desired_width(ui.available_width().min(120.0)),
+            );
+            widgets::automation_id_as(&input, "linux-firewall-original-port", title);
+            if let Some(previous) = removal_port(original) {
+                command(ui, Ufw::Undo, device, previous);
+            } else {
+                widgets::wrapped(ui, tr("Enter a port number from 1 to 65535."), |t| {
+                    muted(t).color(WARNING)
+                });
+            }
+        }
+        if port.allow && device.is_some() {
+            ui.add_space(6.0);
+            widgets::wrapped(
+                ui,
+                &trf(
+                    "With another firewall, allow inbound UDP port {port} from this address only. Discovery is separate and uses multicast UDP 5353. If your iPad doesn't find this PC, type this PC's address on the iPad. Don't forward any port on your router.",
+                    &[("port", &port_text)],
+                ),
+                muted,
+            );
+        }
+        ui.add_space(11.0);
+    });
+    copy
+}
+
+/// A command in a box, with its Copy button. True when it was clicked.
+fn command_row(ui: &mut egui::Ui, command: &str, copied: bool) -> bool {
+    let (icon, tip) = if copied {
+        (Icon::Check, tr("Copied"))
+    } else {
+        (Icon::Copy, tr("Copy command"))
+    };
+    let mut clicked = false;
+    Frame::new()
+        .fill(SURFACE_RAISED)
+        .stroke(Stroke::new(1.0, BORDER))
+        .corner_radius(8.0)
+        .inner_margin(Margin {
+            left: 10,
+            right: 4,
+            top: 4,
+            bottom: 4,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let room = (ui.available_width() - 30.0 - 8.0).max(60.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(room, 30.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(room);
+                        ui.add_space(6.0);
+                        ui.add(egui::Label::new(mono(command, SMALL)).wrap());
+                    },
+                );
+                ui.add_space(8.0);
+                clicked = widgets::icon_button(ui, icon, tip).clicked();
+            });
+        });
+    clicked
+}
+
+impl AnalyzerApp {
+    fn firewall_help(&mut self, ui: &mut egui::Ui, port: FirewallPort) {
+        let id = egui::Id::new("linux-firewall-help");
+        let mut help: FirewallHelp = ui.data(|data| data.get_temp(id)).unwrap_or_default();
+        let copied = |command| self.recently_copied(Copied::Ufw(command));
+        if let Some((command, text)) = firewall_help(ui, port, &mut help, copied) {
+            self.copy(ui.ctx(), Copied::Ufw(command), text);
+        }
+        ui.data_mut(|data| data.insert_temp(id, help));
     }
 }
 
@@ -1721,6 +2058,300 @@ mod tests {
         );
         assert_eq!(cable(false, true, cables(false, 1, 1)).action, FIX);
         assert_eq!(cable(true, false, cables(false, 1, 1)).state, State::Good);
+    }
+
+    #[test]
+    fn a_linux_keyring_failure_never_offers_to_erase_pairings() {
+        for older in [false, true] {
+            let issue = no_list(Platform::Linux, NoList::Unreadable, older);
+            assert_eq!(issue.action, Action::Reopen);
+            assert_eq!(issue.still_connects, older);
+            assert!(issue.body.contains("Secret Service"));
+        }
+    }
+
+    #[test]
+    fn linux_firewall_help_keeps_undo_but_only_opens_a_running_hosts_port() {
+        use StreamState::*;
+        let linux = Platform::Linux;
+        let port = |state, link, addr| firewall_help_port(linux, state, link, addr, 19876).unwrap();
+        for unbound in [0, 9876] {
+            let shown =
+                firewall_help_port(linux, Ready, Link::None, "192.168.48.10:19876", unbound)
+                    .unwrap();
+            assert!(
+                !shown.allow,
+                "running before our socket is bound must not offer an allow rule"
+            );
+        }
+        assert_eq!(port(Ready, Link::None, "192.168.48.10:9876").number, 9876);
+        for addr in ["192.168.48.10:19876", "unknown:19876"] {
+            let waiting = port(Ready, Link::None, addr);
+            let device = device_address("192.168.48.2");
+            let undo = ufw_command(Ufw::Undo, device, waiting);
+            assert!(undo.is_some());
+            assert_eq!(
+                waiting,
+                FirewallPort {
+                    number: 19876,
+                    allow: true
+                }
+            );
+            assert_eq!(port(Streaming, Link::Usb, addr), waiting);
+            for state in [
+                WaitingForPort,
+                Starting,
+                Recovering,
+                ShuttingDown,
+                Off,
+                Streaming,
+            ] {
+                let link = if state == Streaming {
+                    Link::Wifi
+                } else {
+                    Link::None
+                };
+                let shown = port(state, link, addr);
+                assert_eq!(shown.number, 19876);
+                assert!(!shown.allow);
+                assert_eq!(ufw_command(Ufw::Allow, device, shown), None);
+                assert_eq!(ufw_command(Ufw::Undo, device, shown), undo);
+            }
+        }
+        for other in [Platform::Windows, Platform::Mac] {
+            assert_eq!(
+                firewall_help_port(other, Ready, Link::None, "192.168.48.10:9876", 9876),
+                None
+            );
+        }
+        for unknown in ["", "192.168.48.10", "192.168.48.10:0", "192.168.48.10:port"] {
+            assert_eq!(
+                firewall_help_port(linux, Ready, Link::None, unknown, 9876),
+                None,
+                "{unknown:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rule_can_be_removed_after_the_listening_port_changes() {
+        let original = removal_port(" 9876 ").unwrap();
+        let ip = device_address("192.168.48.2");
+        assert_eq!(
+            ufw_command(Ufw::Undo, ip, original).as_deref(),
+            Some("sudo ufw delete allow in proto udp from 192.168.48.2 to any port 9876")
+        );
+        assert!(ufw_command(Ufw::Allow, ip, original).is_none());
+        for invalid in [
+            "",
+            "0",
+            "65536",
+            "9876/udp",
+            "9876; echo",
+            "9876\n1234",
+            "+9876",
+        ] {
+            assert_eq!(removal_port(invalid), None);
+        }
+    }
+
+    #[test]
+    fn ufw_rules_name_one_private_device_and_the_actual_port() {
+        let port = |number| FirewallPort {
+            number,
+            allow: true,
+        };
+        let device = device_address("192.168.48.2");
+        assert_eq!(
+            ufw_command(Ufw::Allow, device, port(19876)).as_deref(),
+            Some("sudo ufw allow in proto udp from 192.168.48.2 to any port 19876")
+        );
+        assert_eq!(
+            ufw_command(Ufw::Undo, device, port(19876)).as_deref(),
+            Some("sudo ufw delete allow in proto udp from 192.168.48.2 to any port 19876")
+        );
+        assert_eq!(
+            ufw_command(Ufw::Allow, device, port(9876)).as_deref(),
+            Some("sudo ufw allow in proto udp from 192.168.48.2 to any port 9876")
+        );
+        assert_eq!(
+            ufw_command(Ufw::Status, None, port(9876)).as_deref(),
+            Some("sudo ufw status")
+        );
+        // No rule for any address but one device's.
+        for which in [Ufw::Allow, Ufw::Undo] {
+            assert_eq!(ufw_command(which, None, port(9876)), None);
+        }
+        for ok in ["10.0.0.5", " 172.16.0.9 ", "172.31.255.254", "192.168.1.20"] {
+            assert!(device_address(ok).is_some(), "{ok:?}");
+        }
+        for unsafe_or_wrong in [
+            "",
+            " ",
+            "any",
+            "8.8.8.8",
+            "100.64.0.1",
+            "169.254.1.1",
+            "127.0.0.1",
+            "0.0.0.0",
+            "255.255.255.255",
+            "172.32.0.1",
+            "192.168.1.0/24",
+            "192.168.100.100/24",
+            "192.168.100.100:9876",
+            "192.168.1.2/32",
+            "192.168.1",
+            "192.168.1.256",
+            "192.168.001.2",
+            "192.168.1.2:9876",
+            "fe80::1",
+            "192.168.1.2 to any",
+            "192.168.1.2; sudo ufw disable",
+            "192.168.1.2 && sudo ufw disable",
+            "192.168.1.2\nsudo ufw disable",
+            "$(id)",
+            "`id`",
+        ] {
+            assert_eq!(device_address(unsafe_or_wrong), None, "{unsafe_or_wrong:?}");
+        }
+    }
+
+    #[test]
+    fn the_linux_local_network_row_claims_nothing_about_the_firewall() {
+        let wifi = linux_local_network(Link::Wifi);
+        assert_eq!((wifi.state, wifi.action), (State::Good, Action::None));
+        let usb = linux_local_network(Link::Usb);
+        assert_eq!(usb.state, State::Waiting);
+        assert!(usb.detail.contains("cable") && usb.detail.contains("If this PC has a firewall"));
+        let none = linux_local_network(Link::None);
+        assert_eq!(none.state, State::Waiting);
+        assert!(none.detail.contains("5353"), "{}", none.detail);
+        for row in [wifi, usb, none] {
+            assert_eq!(row.title, "Local network");
+            assert_eq!(row.issue, None);
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn firewall_help_follows_the_address_and_port_shown_now() {
+        use crate::i18n::{activate, Lang};
+        use egui_kittest::{kittest::Queryable, Harness};
+
+        activate(Lang::En);
+        let help = FirewallHelp {
+            open: true,
+            typed: "192.168.48.2".into(),
+            original_port: Some("19876".into()),
+        };
+        let mut window = Harness::builder()
+            .with_size(egui::vec2(560.0, 860.0))
+            .build_ui_state(
+                |ui, (help, last): &mut (FirewallHelp, Option<egui::Id>)| {
+                    if ui.ctx().cumulative_frame_nr() == 0 {
+                        super::super::theme::install(ui.ctx(), Lang::En);
+                        return;
+                    }
+                    let port = FirewallPort { number: 9876, allow: true };
+                    if let Some((id, text)) = firewall_help(ui, port, help, |id| *last == Some(id)) {
+                        assert_eq!(text, "sudo ufw delete allow in proto udp from 192.168.48.2 to any port 19876");
+                        *last = Some(id);
+                    }
+                },
+                (help, None),
+            );
+        window.run_steps(5);
+        window.get_by_label_contains("With another firewall");
+        window
+            .get_all_by_label("Copy command")
+            .last()
+            .unwrap()
+            .click();
+        window.run_steps(4);
+        window.get_by_label("Copied");
+        window.state_mut().0.original_port = Some("9876".into());
+        window.run_steps(3);
+        assert!(window.query_by_label("Copied").is_none());
+        window.state_mut().0.original_port = Some("19876".into());
+        window.state_mut().0.typed = "192.168.48.3".into();
+        window.run_steps(3);
+        assert!(window.query_by_label("Copied").is_none());
+        for address in ["", "192.168.100.100/24", "8.8.8.8"] {
+            window.state_mut().0.typed = address.into();
+            window.run_steps(3);
+            window.get_by_label("sudo ufw status");
+            assert!(window.query_by_label_contains("sudo ufw allow").is_none());
+            assert!(window.query_by_label_contains("sudo ufw delete").is_none());
+            assert!(window
+                .query_by_label_contains("With another firewall")
+                .is_none());
+        }
+    }
+
+    /// The help in each language, at the narrowest Check connection: closed,
+    /// and open with a typed address, a wrong one and none.
+    #[test]
+    fn the_firewall_help_fits_a_small_window_in_every_language() {
+        use crate::i18n::{self, Lang};
+        const WIDTH: f32 = 256.0;
+        let ctx = egui::Context::default();
+        for lang in Lang::ALL {
+            let shown = super::super::theme::install(&ctx, lang);
+            i18n::activate(shown);
+            for (open, typed, copied) in [
+                (true, "192.168.48.2", None),
+                (true, "192.168.48.2", Some(Ufw::Undo)),
+                (true, "8.8.8.8", None),
+                (true, "", Some(Ufw::Status)),
+                (false, "", None),
+            ] {
+                let mut help = FirewallHelp {
+                    open,
+                    typed: typed.into(),
+                    original_port: copied.map(|_| "9876".to_string()),
+                };
+                // The fonts are in from the second pass.
+                for _ in 0..2 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(300.0, 2000.0),
+                        )),
+                        ..Default::default()
+                    };
+                    let mut output = ctx.run_ui(input, |ui| {
+                        ui.set_max_width(WIDTH);
+                        let drawn = ui
+                            .scope(|ui| {
+                                ui.set_max_width(WIDTH);
+                                assert_eq!(
+                                    firewall_help(
+                                        ui,
+                                        FirewallPort {
+                                            number: 19876,
+                                            allow: copied != Some(Ufw::Undo)
+                                        },
+                                        &mut help,
+                                        |_| copied.is_some()
+                                    ),
+                                    None
+                                );
+                            })
+                            .response
+                            .rect;
+                        assert!(
+                            drawn.width() <= WIDTH + 0.5,
+                            "{} {typed:?}: {} wide",
+                            lang.code(),
+                            drawn.width()
+                        );
+                    });
+                    output.textures_delta.clear();
+                }
+                assert_eq!((help.open, help.typed.as_str()), (open, typed));
+            }
+        }
+        i18n::activate(Lang::En);
     }
 
     #[test]

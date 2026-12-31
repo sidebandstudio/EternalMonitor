@@ -7,6 +7,82 @@ import sys
 import tempfile
 import unittest
 
+from ios_test_run import make_run
+
+
+class SimulatorRunTests(unittest.TestCase):
+    def test_wifi_pairing_for_cable_needs_an_explicit_external_host(self):
+        # Stop at argument validation. No simulator or host is needed.
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "e2e_every_role.sh"
+            script.write_bytes(Path(__file__).with_name(script.name).read_bytes())
+            for args, host in [
+                (["wifi", "--pair-over-wifi"], "192.0.2.1:9876"),
+                (["cable", "--pair-over-wifi"], ""),
+                (["cable", "--pair-over-wifi", "extra"], "192.0.2.1:9876"),
+                (["cable", "--unknown"], "192.0.2.1:9876"),
+            ]:
+                with self.subTest(args=args, host=host):
+                    result = subprocess.run(["bash", str(script), *args],
+                                            env={"PATH": os.defpath, "HOME": tmp, "EM_ROLE_HOST": host},
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("external test host", result.stderr)
+
+    def test_cable_consent_uses_only_the_release_target_and_a_private_port(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "Release app" / "EternalMonitor.app"
+            app.mkdir(parents=True)
+            old = "__TESTROOT__/Debug/EternalMonitor.app"
+            template = root / "Example.xctestrun"
+            template.write_bytes(plistlib.dumps({"EternalMonitorUITests": {
+                "UITargetAppPath": old,
+                "DependentProductPaths": [old, old + "/PlugIns/Unit.xctest", "runner"],
+                "EnvironmentVariables": {"EM_USB_CONSENT_PORT": "9877"},
+            }}))
+            env = {"EM_USB_CONSENT_PORT": "29871"}
+            cable = plistlib.loads(Path(make_run(root, env, ui_app=app)).read_bytes())["EternalMonitorUITests"]
+            self.assertEqual(cable["EnvironmentVariables"], env)
+            self.assertEqual(cable["UITargetAppPath"], str(app.resolve()))
+            self.assertEqual(cable["DependentProductPaths"], [str(app.resolve()), "runner"])
+            plain = plistlib.loads(Path(make_run(root, {})).read_bytes())["EternalMonitorUITests"]
+            self.assertEqual(plain["UITargetAppPath"], old)
+            self.assertNotIn("EM_USB_CONSENT_PORT", plain["EnvironmentVariables"])
+
+    def test_parallel_runs_keep_the_shared_products_and_each_others_hosts_private(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            products = Path(tmp) / "Build Products"
+            products.mkdir()
+            template = products / "Example.xctestrun"
+            original = plistlib.dumps({
+                "EternalMonitorTests": {},
+                "EternalMonitorUITests": {"EnvironmentVariables": {
+                    "EM_PAIRING_CODE": "stale", "EM_LIFECYCLE_DIR": "/old",
+                    "EM_PAIRING_HOST_LOG": "/another/test/host.log",
+                    "EM_ROLE_HOST": "old", "EM_ROLE_USB_PORT": "19871",
+                    "EM_ROLE_PAIR_OVER_WIFI": "1", "OTHER": "kept",
+                }},
+            })
+            template.write_bytes(original)
+            deck = Path(make_run(products, {"EM_DECK_HOST": "desktop", "EM_PAIRING_CODE": "private"}))
+            # A run being written by another process must not become our template.
+            (products / ".em-incomplete.xctestrun").touch()
+            roles = Path(make_run(products, {"EM_ROLE_HOST": "other"}, screenshots=True))
+            self.assertNotEqual(deck, roles)
+            self.assertEqual(deck.parent.resolve(), products.resolve())
+            self.assertEqual(deck.stat().st_mode & 0o077, 0)
+            self.assertEqual(template.read_bytes(), original)
+            first = plistlib.loads(deck.read_bytes())["EternalMonitorUITests"]
+            self.assertEqual(first["EnvironmentVariables"], {
+                "OTHER": "kept", "EM_DECK_HOST": "desktop", "EM_PAIRING_CODE": "private",
+            })
+            second = plistlib.loads(roles.read_bytes())
+            self.assertEqual(second["EternalMonitorUITests"]["EnvironmentVariables"],
+                             {"OTHER": "kept", "EM_ROLE_HOST": "other"})
+            for target in second.values():
+                self.assertEqual(target["PreferredScreenCaptureFormat"], "screenshots")
+
 
 class SimulatorSelectionTests(unittest.TestCase):
     def select(self, **settings):
@@ -15,7 +91,7 @@ class SimulatorSelectionTests(unittest.TestCase):
             scripts = root / "scripts"
             scripts.mkdir()
             script = scripts / "test_ios.sh"
-            for name in ("test_ios.sh", "ios_simulator.py"):
+            for name in ("test_ios.sh", "ios_simulator.py", "ios_test_run.py"):
                 (scripts / name).write_bytes(Path(__file__).with_name(name).read_bytes())
             (root / "ios").mkdir()
             (root / "python3").symlink_to(sys.executable)
@@ -128,7 +204,7 @@ class SimulatorStartupTests(unittest.TestCase):
             root = Path(tmp)
             scripts = root / "scripts"
             scripts.mkdir()
-            for name in ("test_ios.sh", "ios_second_tries.py"):
+            for name in ("test_ios.sh", "ios_second_tries.py", "ios_test_run.py"):
                 (scripts / name).write_bytes(Path(__file__).with_name(name).read_bytes())
             (scripts / "ios_simulator.py").write_text('print("duo")')
             (root / "python3").symlink_to(sys.executable)
@@ -165,6 +241,8 @@ exit "$SECOND_STATUS"
                      "GITHUB_ACTIONS": str(ci).lower(), "EM_DERIVED_DATA": str(root / "derived"),
                      "FIRST": first, "SECOND": second, "FIRST_STATUS": str(first_status), "SECOND_STATUS": str(second_status)},
             )
+            self.assertTrue((root / "calls").exists(), result.stderr)
+            self.assertEqual(list(products.glob(".em-*.xctestrun")), [], "private run file left behind")
             self.calls = (root / "calls").read_text().splitlines()
             self.saved = {p.name.replace("ios-tests-session", ""): (p / "attempt").read_text().strip()
                           for p in (root / "build").glob("*.xcresult")}
@@ -200,6 +278,21 @@ exit "$SECOND_STATUS"
             with self.subTest(log=log):
                 self.assertNotEqual(self.launch(self.stall, log, second_status=status).returncode, 0)
                 self.assertEqual(len(self.calls), 2)
+
+    def test_ci_names_final_failures_separately_from_successful_retries(self):
+        log = "\n".join([
+            "Test Case '-[EternalMonitorTests.AudioTests testSwitch]' failed (2.0 seconds).",
+            "Test Case '-[EternalMonitorTests.AudioTests testSwitch]' passed (0.3 seconds).",
+            "Test Case '-[EternalMonitorTests.DeckTests testEdit]' failed (1.1 seconds).",
+            "Test Case '-[EternalMonitorTests.DeckTests testEdit]' failed (1.2 seconds).",
+            "Executed 2 tests, with 1 failure",
+        ])
+        result = self.launch(log)
+        self.assertEqual(result.returncode, 65)
+        self.assertEqual(result.stdout.count("::error title=Failed test::"), 1)
+        self.assertIn("::error title=Failed test::DeckTests.testEdit", result.stdout)
+        self.assertIn("::warning title=Passed only on the second try::AudioTests.testSwitch", result.stdout)
+        self.assertEqual(len(self.calls), 1)
 
 
 class SimulatorPinningTests(unittest.TestCase):

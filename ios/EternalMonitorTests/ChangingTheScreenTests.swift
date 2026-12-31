@@ -18,6 +18,10 @@ final class ChangingTheScreenTests: XCTestCase {
         let saved = store.connections
         let defaults = ["recentConnections", "lastHost", "lastPort", "allowUSB", "autoReconnect", "returnToLastPC", "returnByCable",
                         "pictureFit", "controlPC", "drawingMode", "autoResumeOnForeground", "onlyDeck", "playPCaudio"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+        // Start with a picture even on a simulator previously used as a
+        // drawing tablet or a Deck. Tests that switch roles do so below.
+        UserDefaults.standard.set(false, forKey: "onlyDeck")
+        UserDefaults.standard.set(false, forKey: "drawingMode")
         UserDefaults.standard.set(false, forKey: "allowUSB")
         UserDefaults.standard.set(true, forKey: "autoReconnect")
         UserDefaults.standard.set("fit", forKey: "pictureFit")
@@ -46,19 +50,22 @@ final class ChangingTheScreenTests: XCTestCase {
     }
 
     private func answer(_ manager: ConnectionManager, _ host: FakeUDPHost, caps: UInt16 = caps) async throws {
-        let accepted = await Task.detached { host.acceptSession(hostCaps: caps, authToken: Data(repeating: 0, count: 16)) }.value
-        XCTAssertTrue(accepted, "the iPad never sent HELLO2")
-        if caps & HelloAck.hostCapTablet == 0 {
-            try await until("handshake") { manager.hostInfo != nil }
-            let frame = try FakeUDPHost.keyframe(), done = OSAllocatedUnfairLock(initialState: false)
-            let picture = Task.detached { host.sendKeyframe(frame) { done.withLock { $0 } } }
-            defer { done.withLock { $0 = true } }
-            try await until("streaming") { manager.state == .connected }
-            done.withLock { $0 = true }
-            await picture.value
-            return
+        // The host starts video as soon as it accepts HELLO2. Waiting for
+        // the app's main actor to report the ACK can starve a busy decoder
+        // of its first frame for the whole connection timeout.
+        let frame = caps & HelloAck.hostCapTablet == 0 ? try FakeUDPHost.keyframe() : nil
+        let done = OSAllocatedUnfairLock(initialState: false)
+        let session = Task.detached {
+            guard host.acceptSession(hostCaps: caps, authToken: Data(repeating: 0, count: 16)) else { return false }
+            if let frame { host.sendKeyframe(frame) { done.withLock { $0 } } }
+            return true
         }
+        defer { done.withLock { $0 = true } }
+        try await until("handshake") { manager.hostInfo != nil }
         try await until("streaming") { manager.state == .connected }
+        done.withLock { $0 = true }
+        let accepted = await session.value
+        XCTAssertTrue(accepted, "the iPad never sent HELLO2")
     }
 
     /// One PC ends its session, and the user taps another one.

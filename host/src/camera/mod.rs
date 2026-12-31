@@ -1,6 +1,7 @@
 //! The camera of an iPad or iPhone, for the programs on this PC.
 //!
-//! Windows 11 only. Programs see a camera called EternalMonitor, made with
+//! On Linux the host publishes a PipeWire video source. On Windows 11,
+//! programs see a camera called EternalMonitor, made with
 //! Windows' own virtual cameras: no driver, only the small DLL in `camera/`,
 //! which Setup registers. The host hands it pictures through shared memory,
 //! and learns from it when a program wants some. Until a person said yes, the
@@ -11,6 +12,8 @@
 //! hands them over with [`Camera`] and never waits.
 
 pub mod fit;
+#[cfg(target_os = "linux")]
+mod linux;
 mod pacing;
 pub mod pc_camera;
 pub mod receiver;
@@ -41,10 +44,23 @@ use wishes::{Device, Other, Status, Wishes};
 pub const IS_OFFERED: bool = true;
 
 // One virtual camera service per host. Keep only delivery timestamps and size.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 static DELIVERY: Mutex<VecDeque<(Instant, usize)>> = Mutex::new(VecDeque::new());
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+fn note_delivery(at: Instant, size: usize) {
+    let mut frames = lock(&DELIVERY);
+    // PipeWire can ask for the same picture several times.
+    if frames.back() == Some(&(at, size)) {
+        return;
+    }
+    if frames.len() == 90 {
+        frames.pop_front();
+    }
+    frames.push_back((at, size));
+}
+
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn delivered() -> Option<(u32, u32, usize)> {
     let recent = lock(&DELIVERY);
     let size = SIZES[recent.back()?.1];
@@ -105,10 +121,10 @@ const SWITCHED_OFF: &str = "The camera is switched off on your iPad";
 const OTHER_ASKS: &str = "Answer the question on your iPad";
 const OTHER_STAYS: &str = "Close the other program to go on";
 
-/// A program, as far as Windows says which one it is.
+/// A program taking pictures, as identified by the camera backend.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
-    /// Tells it from every other: its file.
+    /// Its executable on Windows or its PipeWire reader on Linux.
     pub id: String,
     /// What it calls itself. Not for logs.
     pub name: Option<String>,
@@ -199,6 +215,11 @@ impl Camera {
             .name("camera".into())
             .spawn(move || Service::new(is_on, make, pieces, shown, only_deck).run(&inbox))?;
         Ok(camera)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn on_linux(enabled: bool) -> std::io::Result<Self> {
+        Self::start(enabled, linux::make)
     }
 
     /// The camera for the programs on this PC.
@@ -738,13 +759,7 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
                 warn!(%error, "A picture of the camera could not be drawn");
             } else {
                 #[cfg(windows)]
-                {
-                    let mut frames = lock(&DELIVERY);
-                    if frames.len() == 90 {
-                        frames.pop_front();
-                    }
-                    frames.push_back((Instant::now(), size));
-                }
+                note_delivery(Instant::now(), size);
             }
         });
     }

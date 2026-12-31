@@ -29,6 +29,7 @@ This is off until you turn it on.
 Direct setup supports Claude, Claude Code, ChatGPT's desktop app and Codex, Cursor, VS Code with GitHub Copilot, Gemini CLI, and Antigravity. For another MCP agent, pick **Another agent**, click **Copy two lines**, and paste them into its MCP server settings.
 
 Before changing an agent's settings file, EternalMonitor saves a copy beside it ending in `.before-eternalmonitor`.
+EM Dev uses its own entry, `eternalmonitor-dev`, and saves a separate copy ending in `.before-eternalmonitor-dev`.
 
 > **Note:** After an EternalMonitor update, an open agent can lose its connection. Close the agent completely and reopen it.
 
@@ -44,6 +45,6 @@ An agent can't see your screen, press buttons, pair or forget devices, read pair
 
 Every agent change appears under **What they changed** with **Undo**; the ten newest show first, and up to 200 under **Show more**. Your own changes win, so if you changed a setting after the agent did, its older change can't overwrite yours.
 
-Click **Disconnect** next to an agent to remove its entry and revoke its key at once. On Windows, uninstalling removes every agent connected with **Connect now**, keeping only **Another agent** entries you added by hand.
+Click **Disconnect** next to an agent to remove its entry and revoke its key at once. The Windows and Linux uninstallers remove unchanged entries that this installation added with **Connect now**. If you edited an entry or added one by hand, remove it yourself.
 
-> **Careful:** On a Mac, click **Disconnect** for every agent before deleting EternalMonitor. If you already deleted it, remove `eternalmonitor` from the agent's settings file, or run `claude mcp remove eternalmonitor --scope user` for Claude Code.
+On a Mac, disconnect each agent before deleting the app. If you already deleted it, remove only that build's entry from the agent's settings. For Claude Code, run `claude mcp remove eternalmonitor --scope user` for the regular app or `claude mcp remove eternalmonitor-dev --scope user` for EM Dev.

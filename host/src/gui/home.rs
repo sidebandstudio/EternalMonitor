@@ -365,6 +365,29 @@ fn mirror_text(platform: Platform, pc: (u32, u32), ipad: (u16, u16), fills: bool
     }
 }
 
+/// While the second screen didn't start, Windows and the Mac mirror the main
+/// screen, and Linux shares nothing until it is tried again: whether the
+/// device mirrors, and what the home page says about it.
+pub(super) fn after_second_screen_failed(platform: Platform) -> (bool, &'static str) {
+    match platform {
+        Platform::Linux => (false, tr("Screen sharing stopped")),
+        Platform::Windows | Platform::Mac => (true, tr("Mirroring for now")),
+    }
+}
+
+/// Under Deck on the home page: what it is, or, while desktop access keeps it
+/// from every device, where to allow it.
+pub(super) fn deck_card_body(platform: Platform, waits: bool) -> &'static str {
+    if waits {
+        tr("Turn it on in Settings first")
+    } else {
+        platform.says(
+            tr("Big buttons for your PC"),
+            tr("Big buttons for your Mac"),
+        )
+    }
+}
+
 /// How the device is used.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Way {
@@ -398,9 +421,11 @@ impl AnalyzerApp {
                 self.feedback_ask_card(ui, client);
             }
             self.camera_card(ui);
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             self.microphone_card(ui);
         }
+        #[cfg(target_os = "linux")]
+        self.linux_capture_notice(ui);
         // Without it a first start can stand still here.
         self.older_ipad_card(ui, &stage);
         if !first {
@@ -472,6 +497,7 @@ impl AnalyzerApp {
         // The device shows a sentence about it instead of this Mac's screen.
         let denied = client.permission == Some(Permission::ScreenRecording);
         let picture = only_deck
+            || self.platform == Platform::Linux && self.second_screen_problem().is_some()
             || denied
             || self.tablet_mode()
             || client
@@ -738,6 +764,7 @@ impl AnalyzerApp {
             && mode == ScreenMode::Second
             && self.second_screen_problem().is_some();
         let extended = denied.is_none() && mode == ScreenMode::Second && !failed;
+        let (mirrors, failed_status) = after_second_screen_failed(platform);
         let expected = self.expected_ipad().cloned();
         let disconnected = *stage == Stage::Waiting && self.disconnected(snap);
         let small = scale == desk::SMALL_DESK;
@@ -765,6 +792,7 @@ impl AnalyzerApp {
             Stage::Live if only_deck => Shows::Buttons,
             Stage::Live if denied.is_some() => Shows::Dark,
             Stage::Live if mode == ScreenMode::Tablet => Shows::Drawing,
+            Stage::Live if failed && !mirrors => Shows::Dark,
             Stage::Live if extended => Shows::Second {
                 zoom: crate::capture::vdd_resolution_menu(&shared)
                     .map_or(1.0, |menu| 1.0 + 0.5 * (menu.zoom() - 1.0).clamp(0.0, 1.2)),
@@ -806,14 +834,14 @@ impl AnalyzerApp {
             Default::default()
         };
         // "Fix it" can do something about it on a PC.
-        let freezing = platform == Platform::Windows && self.fix.freezes().is_some();
+        let freezing = platform != Platform::Mac && self.fix.freezes().is_some();
         let (status, status_color, status_dot) = match stage {
             Stage::Live if only_deck && client.on_usb() => {
                 (tr("Connected by cable"), ACCENT, Dot::Live)
             }
             Stage::Live if only_deck => (tr("Connected over Wi-Fi"), ACCENT, Dot::Live),
             Stage::Live if denied.is_some() => (tr("Screen Recording is off"), WARNING, Dot::Idle),
-            Stage::Live if failed => (tr("Mirroring for now"), WARNING, Dot::Idle),
+            Stage::Live if failed => (failed_status, WARNING, Dot::Idle),
             Stage::Live if monitors.gone => (tr("Monitor not connected"), WARNING, Dot::Idle),
             Stage::Live if state == StreamState::Paused => (tr("Paused"), WARNING, Dot::Idle),
             Stage::Live if freezing => (tr("Picture keeps freezing"), WARNING, Dot::Idle),
@@ -1001,7 +1029,7 @@ impl AnalyzerApp {
         }
         // A device that may not control this PC can't connect in this mode, and
         // the choice of the mode only comes with a device.
-        if platform == Platform::Windows && self.tablet_mode() && !blocked {
+        if platform != Platform::Mac && self.tablet_mode() && !blocked {
             let mut mirror = false;
             ui.add_space(8.0);
             raised_card(ui, "waits-as-tablet", |ui| {
@@ -1049,9 +1077,9 @@ impl AnalyzerApp {
                     Some(name) => (
                         tr("Ready when you are").to_string(),
                         match platform {
-                            Platform::Windows if !has_own_name(name) => tr("Open EternalMonitor on your iPad. Tap this PC there if it doesn't connect by itself.").to_string(),
+                            Platform::Windows | Platform::Linux if !has_own_name(name) => tr("Open EternalMonitor on your iPad. Tap this PC there if it doesn't connect by itself.").to_string(),
                             Platform::Mac if !has_own_name(name) => tr("Open EternalMonitor on your iPad. Tap this Mac there if it doesn't connect by itself.").to_string(),
-                            Platform::Windows => trf(
+                            Platform::Windows | Platform::Linux => trf(
                                 "Open EternalMonitor on {device}. Tap this PC there if it doesn't connect by itself.",
                                 &[("device", name)],
                             ),
@@ -1089,8 +1117,8 @@ impl AnalyzerApp {
             }
         }
         self.foot(ui, |app, ui| {
-            // It repairs Windows Firewall, the cable and the driver.
-            if platform == Platform::Windows
+            // The network checks follow the host platform, including mDNS on Linux.
+            if platform != Platform::Mac
                 && widgets::quiet_link(ui, tr("My iPad can't find this PC")).clicked()
             {
                 app.fix_a_problem(Some(Problem::Reach));
@@ -1139,7 +1167,7 @@ impl AnalyzerApp {
     }
 
     pub(super) fn windows_10(&self) -> bool {
-        if self.platform == Platform::Mac {
+        if self.platform != Platform::Windows {
             return false;
         }
         #[cfg(debug_assertions)]
@@ -1261,6 +1289,9 @@ impl AnalyzerApp {
                 (Pace::Waits, _) => tr(
                     "Your screens changed a moment ago. Your PC waits a few seconds before it changes them again.",
                 ),
+                (Pace::Slow, _) if self.platform == Platform::Linux => {
+                    tr("Check for a screen sharing request on your desktop.")
+                }
                 (Pace::Slow, _) => self.platform.says(
                     tr("Windows is taking its time. Nothing is wrong yet, this keeps trying."),
                     tr("macOS is taking its time. Nothing is wrong yet, this keeps trying."),
@@ -1342,7 +1373,7 @@ impl AnalyzerApp {
             if let Some(stops) = self
                 .fix
                 .freezes()
-                .filter(|_| self.platform == Platform::Windows)
+                .filter(|_| self.platform != Platform::Mac)
             {
                 ui.add_space(8.0);
                 let mut fix = false;
@@ -1510,6 +1541,12 @@ impl AnalyzerApp {
             tr("More room for your windows")
         };
         let full = self.control.shared.deck.fills_the_device();
+        // Linux tells no device of Deck before desktop access allows it: its
+        // card opens Settings, which says what to turn on, and is never lit.
+        #[cfg(target_os = "linux")]
+        let waits = full.is_none() && self.linux_deck_waits_for_access();
+        #[cfg(not(target_os = "linux"))]
+        let waits = false;
         let now = match full {
             Some(true) => Way::Deck,
             _ => Way::Mode(mode),
@@ -1532,14 +1569,7 @@ impl AnalyzerApp {
             tr("Graphics tablet"),
             tr("Draw here, watch your PC"),
         );
-        let deck = card(
-            Way::Deck,
-            tr("Deck"),
-            self.platform.says(
-                tr("Big buttons for your PC"),
-                tr("Big buttons for your Mac"),
-            ),
-        );
+        let deck = card(Way::Deck, tr("Deck"), deck_card_body(self.platform, waits));
         fn row<const N: usize>(ui: &mut Ui, cards: [(Way, Card<'_>); N]) -> Option<Way> {
             let ways = cards.each_ref().map(|(way, _)| *way);
             let cards = cards.map(|(_, card)| card);
@@ -1557,9 +1587,9 @@ impl AnalyzerApp {
             clicked.map(|n| ways[n])
         }
         // The Mac host has no graphics tablet mode yet.
-        let chosen = match (self.platform, full.is_some()) {
-            (Platform::Windows, true) => row(ui, [second, mirror, tablet, deck]),
-            (Platform::Windows, false) => row(ui, [second, mirror, tablet]),
+        let chosen = match (self.platform, full.is_some() || waits) {
+            (Platform::Windows | Platform::Linux, true) => row(ui, [second, mirror, tablet, deck]),
+            (Platform::Windows | Platform::Linux, false) => row(ui, [second, mirror, tablet]),
             (Platform::Mac, true) => row(ui, [second, mirror, deck]),
             (Platform::Mac, false) => row(ui, [second, mirror]),
         };
@@ -1570,6 +1600,16 @@ impl AnalyzerApp {
 
     /// One of those cards was clicked.
     pub(super) fn choose_way(&mut self, chosen: Way, running: bool) {
+        // Desktop access, in Settings, says what the choice needs.
+        #[cfg(target_os = "linux")]
+        {
+            let blocked = self.linux_blocks(chosen);
+            self.linux_blocked = blocked.then_some(chosen);
+            if blocked {
+                self.page = Page::Settings;
+                return;
+            }
+        }
         match chosen {
             Way::Mode(chosen) => {
                 self.home.explain = false;
@@ -1582,7 +1622,7 @@ impl AnalyzerApp {
     }
 
     /// The same card in the tray was clicked.
-    #[cfg(any(windows, feature = "test-hooks"))]
+    #[cfg(any(windows, target_os = "linux", feature = "test-hooks"))]
     pub fn choose_in_tray(&mut self, mode: ScreenMode) {
         let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
         self.choose_way(Way::Mode(mode), running);
@@ -1590,7 +1630,7 @@ impl AnalyzerApp {
 
     /// The card that is lit in the tray: none while the device shows only its
     /// buttons.
-    #[cfg(any(windows, feature = "test-hooks"))]
+    #[cfg(any(windows, target_os = "linux", feature = "test-hooks"))]
     pub fn chosen_in_tray(&self) -> Option<ScreenMode> {
         let buttons = self.control.shared.deck.fills_the_device() == Some(true);
         (!buttons).then(|| self.screen_mode())
@@ -1676,7 +1716,7 @@ impl AnalyzerApp {
             if mode == ScreenMode::Mirror {
                 self.fill_button(ui, info);
             }
-            if tablet && info.takes_pencil() {
+            if tablet && info.takes_pencil() && self.pen_enabled() {
                 self.pen_ring_switch(ui);
             }
             if mode != ScreenMode::Second {
@@ -1767,6 +1807,12 @@ impl AnalyzerApp {
                 foot_text(
                     ui,
                     match failed {
+                        Failed::Move if platform == Platform::Linux => {
+                            tr("The desktop couldn't move the second screen.")
+                        }
+                        Failed::Size if platform == Platform::Linux => {
+                            tr("The desktop couldn't apply that resolution.")
+                        }
                         Failed::Move => platform.says(
                             tr("Windows didn't move the screen, so it stays where it was."),
                             tr("macOS didn't move the screen, so it stays where it was."),
@@ -1777,13 +1823,18 @@ impl AnalyzerApp {
                         }
                     },
                 );
-                let link = platform.says(
-                    tr("Arrange it in Windows"),
-                    tr("Arrange it in System Settings"),
-                );
+                let link = if platform == Platform::Windows {
+                    tr("Arrange it in Windows")
+                } else {
+                    tr("Arrange it in System Settings")
+                };
                 if widgets::quiet_link(ui, link).clicked() {
                     match app.platform {
                         Platform::Windows => open_windows_page("ms-settings:display"),
+                        Platform::Linux => {
+                            #[cfg(target_os = "linux")]
+                            super::linux::open_settings("display");
+                        }
                         Platform::Mac => {
                             open_system_settings("com.apple.Displays-Settings.extension")
                         }
@@ -1835,7 +1886,7 @@ impl AnalyzerApp {
             self.answer_start_on_boot(false);
         }
         // The Mac host can't open by itself yet.
-        if later || !self.ask_start_on_boot || self.platform != Platform::Windows {
+        if later || !self.ask_start_on_boot || self.platform == Platform::Mac {
             return false;
         }
         let wait = ASK_AFTER - self.home.live_for(now);
@@ -1863,11 +1914,20 @@ impl AnalyzerApp {
                 ui,
                 buttons,
                 |ui| {
-                    widgets::wrapped(ui, tr("Open EternalMonitor when Windows starts?"), strong);
+                    let question = if self.platform == Platform::Linux {
+                        tr("Open EternalMonitor when you sign in?")
+                    } else {
+                        tr("Open EternalMonitor when Windows starts?")
+                    };
+                    widgets::wrapped(ui, question, strong);
                     if refused {
-                        let why = tr(
+                        let why = if self.platform == Platform::Linux {
+                            tr("Couldn't save the login entry. Try again here or in Settings.")
+                        } else {
+                            tr(
                             "Windows didn't allow it. You can try again now, or later in Settings.",
-                        );
+                        )
+                        };
                         widgets::wrapped(ui, why, warning);
                     } else {
                         let then =
@@ -1908,6 +1968,10 @@ impl AnalyzerApp {
         };
         let failure = crate::capture::second_screen::notice_failure(&self.control.shared);
         let explained = self.home.explain || notice.must_read(failure);
+        #[cfg(target_os = "linux")]
+        let choose_virtual = notice.body == crate::capture::linux::CHOOSE_KDE_VIRTUAL;
+        #[cfg(not(target_os = "linux"))]
+        let choose_virtual = false;
         // One that turns the PC's own screen off is only started again by
         // whoever has read that.
         let warned = matches!(failure, Some("panel_lost" | "panel_lost_before"));
@@ -1916,10 +1980,16 @@ impl AnalyzerApp {
         problem_card(
             ui,
             tr("The second screen didn't start"),
-            tr("Your iPad shows your main screen until this is fixed."),
+            if choose_virtual {
+                tr("If KDE asks which screen to share, choose New Virtual Output. Approve the sharing request.")
+            } else if self.platform == Platform::Linux {
+                tr("Your iPad shows no picture until you try again.")
+            } else {
+                tr("Your iPad shows your main screen until this is fixed.")
+            },
             |ui| {
                 // A Mac has no "Fix it".
-                if warned || self.platform == Platform::Mac && notice.retry {
+                if warned || self.platform != Platform::Windows && notice.retry {
                     retry = widgets::button(ui, Tone::Primary, None, tr("Try again")).clicked();
                 } else if notice.retry || notice.installer {
                     fix = widgets::button(ui, Tone::Primary, None, tr("Fix it")).clicked();
@@ -1935,7 +2005,12 @@ impl AnalyzerApp {
             ui.scope(|ui| {
                 ui.set_opacity(shown);
                 ui.add_space(8.0);
-                widgets::wrapped(ui, &notice.body, muted);
+                let body = if choose_virtual {
+                    tr("Your iPad shows no picture until you try again.")
+                } else {
+                    &notice.body
+                };
+                widgets::wrapped(ui, body, muted);
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 18.0;
@@ -2118,7 +2193,7 @@ pub(super) fn title(text: String) -> RichText {
 fn ways_to_connect(ui: &mut Ui, platform: Platform, name: &str) {
     let name = i18n::name_in_text(name);
     let open = match platform {
-        Platform::Windows => trf("Tap {pc} on your iPad.", &[("pc", &name)]),
+        Platform::Windows | Platform::Linux => trf("Tap {pc} on your iPad.", &[("pc", &name)]),
         Platform::Mac => trf("Tap {mac} on your iPhone or iPad.", &[("mac", &name)]),
     };
     let icons = [Icon::Scan, Icon::Tablet, Icon::Plug];

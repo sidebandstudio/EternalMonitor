@@ -84,6 +84,14 @@ impl AnalyzerApp {
         let target = match mode {
             ScreenMode::Tablet => &self.settings_tablet_display,
             ScreenMode::Mirror if self.platform == Platform::Windows => &self.mirror_display,
+            // X11 publishes its RandR connectors in the desk layout. On
+            // Wayland the user chooses in the desktop's sharing dialog.
+            #[cfg(target_os = "linux")]
+            ScreenMode::Mirror
+                if self.platform == Platform::Linux && !crate::capture::linux::wayland() =>
+            {
+                &self.mirror_display
+            }
             _ => return Monitors::default(),
         };
         let desk = &self.control.shared.desk;

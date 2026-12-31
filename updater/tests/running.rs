@@ -13,28 +13,19 @@ fn processes_running_the_app_are_found_by_file_identity() {
     let dir = std::env::temp_dir().join(format!("eternal-running-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let system = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap())
-        .join("System32")
-        .join("PING.EXE");
-    // Stands in for the installed app: a copy, so its file differs from the
-    // original that also runs below.
-    let app = dir.join("EternalMonitor-host.exe");
-    std::fs::copy(&system, &app).unwrap();
-    let pinging = |exe: &std::path::Path| {
-        Command::new(exe)
-            .args(["-n", "4", "127.0.0.1"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap()
-    };
-    let mut original = pinging(&system);
-    let mut copy = pinging(&app);
+    // Keep both images running through enumeration even on a busy PC. A
+    // fixed number of pings could finish before the process list was read.
+    let system = std::path::PathBuf::from(std::env::var("ComSpec").unwrap());
+    let app = app(&dir);
+    let mut original = start(&system, &["/d", "/q"]);
+    let mut copy = start(&app, &["/d", "/q"]);
     let found = win::processes_running(&app).unwrap();
     assert_eq!(found.len(), 1, "only the copy runs the app's file");
+    assert_eq!(win::pid(&found[0]), copy.id());
     assert!(win::wait(&found[0], Some(Duration::from_millis(100))).is_none());
     drop(found);
-    let _ = copy.wait();
+    drop(copy.stdin.take());
+    copy.wait().unwrap();
     let start = Instant::now();
     while !win::processes_running(&app).unwrap().is_empty() {
         assert!(
@@ -119,15 +110,21 @@ fn an_update_ends_agents_helpers_and_nothing_else() {
         host_pid: host.id(),
         log: dir.join("update.log"),
     };
-    let started = Instant::now();
-    let status = Command::new(env!("CARGO_BIN_EXE_eternal-updater"))
+    // Time the helper's exit directly. Running Setup can take much longer
+    // on a busy PC, even when the updater ended the helper immediately.
+    // Keep its stdin open so that only the updater makes it exit.
+    let agent = win::open_process(helper.id()).unwrap();
+    let mut update = Command::new(env!("CARGO_BIN_EXE_eternal-updater"))
         .args(args.to_args())
         .stdout(Stdio::null())
-        .status()
+        .spawn()
         .unwrap();
+    let ended = win::wait(&agent, Some(Duration::from_secs(40)));
+    let status = update.wait().unwrap();
     let log = std::fs::read_to_string(dir.join("update.log")).unwrap();
     assert!(status.success(), "{status} {log}");
-    assert!(started.elapsed() < Duration::from_secs(40), "{log}");
+    assert!(ended.is_some(), "the agent helper was still running: {log}");
+    assert!(log.contains("ended the helper of an AI agent"), "{log}");
     let result = eternal_updater::UpdateResult::read(&dir.join(eternal_updater::RESULT_FILE));
     assert!(
         matches!(result, Some(eternal_updater::UpdateResult::Setup { .. })),

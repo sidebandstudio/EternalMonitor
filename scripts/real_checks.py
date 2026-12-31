@@ -167,3 +167,150 @@ def check_vdd_mode(state, milestones):
     if state['disabled'] or actual != expected:
         raise ValueError(f'Connected VDD first mode {actual} did not match advertised {expected}')
     return expected
+
+
+# The virtual display's monitor hardware ID. A GDI name such as DISPLAY1 can
+# move to another monitor when Windows renumbers; this ID does not.
+VDD_MONITOR = 'MONITOR\\MTT1337\\'
+VIRTUAL_OPENED = 'E2E virtual-only capture: opening the virtual display'
+TEST_BUILD_MARKERS = ('E2E USB direct endpoint in use', 'E2E virtual-only capture: only the virtual display')
+
+
+def _virtual(screen):
+    return any(str(m).upper().startswith(VDD_MONITOR) for m in screen.get('monitors') or [])
+
+
+def _layout(state):
+    """Every screen by hardware ID and actual mode, independent of its GDI name."""
+    return sorted((tuple(sorted(s.get('monitors') or [])), bool(s.get('primary')),
+                   s.get('x'), s.get('y'), s.get('width'), s.get('height'),
+                   s.get('rotation'), s.get('refresh_hz'))
+                  for s in state.get('screens') or [])
+
+
+def _primary(state):
+    primary = [s for s in state.get('screens') or [] if s.get('primary')]
+    if len(primary) != 1:
+        raise ValueError(f'Expected one primary screen, found {len(primary)}')
+    return primary[0]
+
+
+def check_display_baseline(state):
+    """Before the VDD row: no virtual display, and one physical primary monitor."""
+    if any(_virtual(s) or s.get('virtual') for s in state.get('screens') or []):
+        raise ValueError('A virtual display is already active before the VDD row')
+    primary = _primary(state)
+    if len(primary.get('monitors') or []) != 1:
+        raise ValueError('The primary screen must be one physical monitor, not a clone')
+    for s in state['screens']:
+        if (len(s.get('monitors') or []) != 1 or not s['monitors'][0] or
+                not (s.get('refresh_hz') or 0) > 0 or s.get('rotation') not in (1, 2, 3, 4)):
+            raise ValueError('The display baseline must include live refresh, rotation and unique monitors')
+    return primary
+
+
+def check_display_restored(state, baseline):
+    """The PC's screens are back as they were before the row, by hardware identity."""
+    if _layout(state) != _layout(baseline):
+        raise ValueError('The display layout differs from the baseline before the VDD row')
+
+
+def check_display_connected(state, baseline, mode):
+    """The physical panel stays primary in its mode; the virtual display is shown alone."""
+    screens = state.get('screens') or []
+    virtual = [s for s in screens if _virtual(s)]
+    if len(virtual) != 1 or not virtual[0].get('virtual') or len(virtual[0].get('monitors') or []) != 1:
+        raise ValueError('Expected one virtual display shown alone, not cloned onto a physical monitor')
+    if virtual[0].get('primary'):
+        raise ValueError('The virtual display became primary; the physical panel must stay primary')
+    primary, before = _primary(state), _primary(baseline)
+    keys = ('monitors', 'x', 'y', 'width', 'height', 'rotation', 'refresh_hz')
+    if any(primary.get(k) != before.get(k) for k in keys):
+        raise ValueError('The physical primary monitor or its mode changed while the VDD was active')
+    if _layout({'screens': [s for s in screens if not _virtual(s)]}) != _layout(baseline):
+        raise ValueError('A physical monitor changed while the VDD was active')
+    width, height, hz = mode
+    size = width, height
+    if (virtual[0].get('width'), virtual[0].get('height')) != tuple(size):
+        raise ValueError(f'Virtual display is {virtual[0].get("width")}x{virtual[0].get("height")}, '
+                         f'expected {size[0]}x{size[1]}')
+    # Accept fractional NTSC rates (e.g. 59.94 Hz), never a lower mode.
+    if not abs((virtual[0].get('refresh_hz') or 0) - hz) < 0.25:
+        raise ValueError(f'Live virtual display refresh is {virtual[0].get("refresh_hz")} Hz, expected {hz} Hz')
+    return virtual[0]['device']
+
+
+def _display_name(name):
+    # The log may escape the backslashes of \\.\DISPLAYn.
+    return re.sub(r'\\+', r'\\', name).lower()
+
+
+def check_virtual_capture(log, device):
+    """Every duplication the host opened was a verified virtual display, the last one `device`."""
+    opened = None
+    duplications = 0
+    for line in clean(log).splitlines():
+        if VIRTUAL_OPENED in line:
+            match = re.search(r'\bdevice="?([^"\s]+)', line)
+            opened = match and match[1]
+        elif 'E2E virtual-only capture refused' in line:
+            opened = None
+        elif 'Desktop duplication active' in line:
+            if not opened:
+                raise ValueError('The host opened a display the virtual-only gate did not verify')
+            last, opened = opened, None
+            duplications += 1
+    if not duplications:
+        raise ValueError('The host never opened the virtual display')
+    if _display_name(last) != _display_name(device):
+        raise ValueError(f'The host captured {last}, not the virtual display {device}')
+
+
+def capture_events(log):
+    """Only markers from the gated DXGI loop. Retain their order across restarts."""
+    return re.findall(r'\bE2E_VIRTUAL_CAPTURE_(WAITING|ACTIVE|CLOSED|IDLE|SHUTDOWN) '
+                      r'(?:pid|session)=(\d+(?:-\d+)?)(?: viewer=(\d+))?\b', clean(log))
+
+
+def check_capture_waiting(log, pid, first):
+    events = capture_events(log)
+    if not events or events[-1] != ('WAITING', str(pid), ''):
+        raise ValueError('The host did not confirm it was waiting without a client')
+    if first and (any(kind != 'WAITING' for kind, _, _ in events) or 'Desktop duplication active' in log):
+        raise ValueError('The host captured before the simulator connected')
+    if not first and not any(kind == 'ACTIVE' for kind, _, _ in events):
+        raise ValueError('No capture preceded the idle disconnect')
+
+
+def check_capture_viewer(log, milestones, pid, previous=None):
+    # The app writes its first decoded frame's session id before E2E_FIRST_FRAME.
+    viewers = re.findall(r'E2E_DIAGNOSTIC category=decode message=First frame decoded successfully '
+                         r'session_id=(\d+)\b', milestones)
+    events = capture_events(log)
+    if not events or events[-1][0] != 'ACTIVE' or not viewers or viewers[-1] == '0':
+        raise ValueError('No live virtual capture for the decoded frame')
+    _, capture, viewer = events[-1]
+    if viewer != viewers[-1] or not capture.startswith(f'{pid}-'):
+        raise ValueError('The virtual capture does not belong to this simulator and host')
+    if previous:
+        old_capture, old_viewer = previous
+        if (viewer == old_viewer or int(capture.split('-')[1]) <= int(old_capture.split('-')[1])
+                or ('ACTIVE', old_capture, old_viewer) not in events):
+            raise ValueError('The simulator did not start a fresh capture on reconnect')
+        since_first = events[events.index(('ACTIVE', old_capture, old_viewer)) + 1:]
+        if ('WAITING', str(pid), '') not in since_first:
+            raise ValueError('The virtual capture never returned to idle between connections')
+    return capture, viewer
+
+
+def check_capture_shutdown(log, active):
+    capture, viewer = active
+    events = capture_events(log)
+    if events[-2:] != [('ACTIVE', capture, viewer), ('SHUTDOWN', capture, '')]:
+        raise ValueError('The measured reconnect was not active when the host stopped')
+    # Mode changes and pipeline restarts also stop DXGI and can produce
+    # end=shutdown. Require a live session under the quit handler's lock.
+    if re.findall(r'\bE2E_VIRTUAL_HOST_QUIT viewer=(\d+)\b', clean(log)) != [viewer]:
+        raise ValueError('The host quit did not end the live simulator connection')
+    if not re.search(rf'\bsession_summary v=1 role=pc session_id={viewer}\b[^\n]*\bend=shutdown\b', clean(log)):
+        raise ValueError('The host did not end the reconnected simulator session on shutdown')

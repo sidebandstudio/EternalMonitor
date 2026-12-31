@@ -13,6 +13,12 @@ use eternal_host::agents::connect;
 use eternal_host::agents::{bridge, channel, new_key, Agent, Agents};
 use serde_json::{json, Value};
 
+const SERVER_NAME: &str = if cfg!(feature = "developer") {
+    "eternalmonitor-dev"
+} else {
+    "eternalmonitor"
+};
+
 struct Helper {
     process: Child,
     input: Option<ChildStdin>,
@@ -20,9 +26,25 @@ struct Helper {
 }
 
 impl Helper {
-    fn start(place: &str, key: &str) -> Self {
-        let mut process = Command::new(std::env::current_exe().unwrap())
+    fn start(home: &Path, place: &str, key: &str) -> Self {
+        let finder = cfg!(all(
+            target_os = "macos",
+            feature = "developer",
+            feature = "test-hooks"
+        ));
+        Self::in_editor(home, place, key, (!finder).then_some(home))
+    }
+
+    fn in_editor(home: &Path, place: &str, key: &str, appdata: Option<&Path>) -> Self {
+        let mut editor = Command::new(std::env::current_exe().unwrap());
+        editor.env("HOME", home).env_remove("APPDATA");
+        if let Some(folder) = appdata {
+            editor.env("APPDATA", folder);
+        }
+        let mut process = editor
             .args([bridge::ARG, place])
+            // An editor has its own environment, outside the test launcher.
+            .env_remove("ETERNAL_DEV_AGENT_HOME")
             .env(bridge::KEY, key)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -75,7 +97,7 @@ fn the_copied_line_works_in_every_terminal(dir: &Path) {
     let expected = [
         "mcp",
         "add",
-        "eternalmonitor",
+        SERVER_NAME,
         "--scope",
         "user",
         "--env",
@@ -152,19 +174,53 @@ fn main() {
     }
     bridge::run_if_requested();
 
+    // A macOS per-user TMPDIR plus Library/Application Support can be
+    // longer than a Unix socket address. Build a short private test home.
+    #[cfg(target_os = "macos")]
+    let dir = {
+        use std::os::unix::fs::DirBuilderExt;
+        let path = Path::new("/private/tmp").join(format!("eh-{}", &new_key().unwrap()[..16]));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&path)
+            .unwrap();
+        path
+    };
+    #[cfg(not(target_os = "macos"))]
     let dir = std::env::temp_dir().join(format!("eh{}", std::process::id()));
     the_copied_line_works_in_every_terminal(&dir);
-    std::env::set_var("APPDATA", &dir);
-    let folder = eternal_host::settings::app_data_dir().unwrap();
+    std::env::remove_var("ETERNAL_DEV_AGENT_HOME");
+    #[cfg(not(all(target_os = "macos", feature = "developer", feature = "test-hooks")))]
+    let expected = {
+        std::env::set_var("APPDATA", &dir);
+        eternal_host::settings::app_data_dir().unwrap()
+    };
+    #[cfg(all(target_os = "macos", feature = "developer", feature = "test-hooks"))]
+    let expected = {
+        // Only the pattern launcher has the temporary APPDATA. An editor
+        // started from Finder knows HOME and the saved registration alone.
+        std::env::set_var("HOME", &dir);
+        let support = dir.join("Library/Application Support");
+        std::env::set_var("ETERNAL_DEV_AGENT_HOME", &support);
+        std::env::set_var("APPDATA", dir.join("session"));
+        let normal = support.join(eternal_host::build_identity::NAME);
+        assert_ne!(eternal_host::settings::app_data_dir().unwrap(), normal);
+        normal
+    };
+    let (folder, place) = channel::profile().unwrap();
+    assert_eq!(folder, expected);
     std::fs::create_dir_all(&folder).unwrap();
-    let place = channel::place().unwrap();
     let key = new_key().unwrap();
 
     // The agent can start before the app.
-    let mut helper = Helper::start(&place, &key);
+    let mut helper = Helper::start(&dir, &place, &key);
     let params = json!({"protocolVersion": "2025-06-18", "capabilities": {}});
     let said = helper.say("initialize", params);
-    assert_eq!(said["result"]["serverInfo"]["name"], "eternalmonitor");
+    assert_eq!(said["result"]["serverInfo"]["name"], SERVER_NAME);
+    assert_eq!(
+        said["result"]["serverInfo"]["title"],
+        eternal_host::build_identity::NAME
+    );
     let closed = helper.status();
     assert_eq!(closed["isError"], true, "{closed}");
 
@@ -190,7 +246,15 @@ fn main() {
     assert_eq!(open["structuredContent"]["stream"], "showing");
     assert!(agents.connection(Agent::ClaudeCode).unwrap().seen);
 
-    let mut stranger = Helper::start(&place, "another key");
+    #[cfg(all(target_os = "macos", feature = "developer", feature = "test-hooks"))]
+    for custom in [dir.join("session"), dir.join("editor")] {
+        let mut terminal = Helper::in_editor(&dir, &place, &key, Some(&custom));
+        assert_eq!(terminal.status()["structuredContent"]["stream"], "showing");
+        terminal.leave();
+        assert!(!custom.join(eternal_host::build_identity::NAME).exists());
+    }
+
+    let mut stranger = Helper::start(&dir, &place, "another key");
     let refused = stranger.status();
     assert_eq!(refused["isError"], true, "{refused}");
     stranger.leave();

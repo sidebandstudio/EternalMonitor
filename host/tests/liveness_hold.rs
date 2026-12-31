@@ -797,6 +797,7 @@ struct UsbIpad {
     session_id: Option<u32>,
     received: Vec<(Duration, Heard)>,
     pongs: usize,
+    last_video: Option<(u32, u64)>,
     /// When the host's end of the tunnel closed, if it did.
     closed: Option<Duration>,
     next_report: Duration,
@@ -822,6 +823,7 @@ impl UsbIpad {
             session_id: None,
             received: Vec::new(),
             pongs: 0,
+            last_video: None,
             closed: None,
             next_report: Duration::MAX,
             next_ping: Duration::MAX,
@@ -868,6 +870,10 @@ impl UsbIpad {
                 self.pongs += 1;
             }
             let heard = heard(&packet);
+            if let Heard::Media(id) = heard {
+                let (header, _) = MediaHeader::decode(&packet).unwrap();
+                self.last_video = Some((id, header.capture_ts_us));
+            }
             if let (None, Heard::Ack(HelloStatus::Ok, id)) = (self.session_id, heard) {
                 self.session_id = Some(id);
                 self.next_report = now + Duration::from_millis(500);
@@ -998,7 +1004,25 @@ fn a_usb_takeover_from_wifi_keeps_its_tunnel_and_session() {
             while next < end {
                 next += Duration::from_millis(50);
                 sim.run_until(next).await;
-                usb.step(sim.start.elapsed()).await;
+                let now = sim.start.elapsed();
+                usb.step(now).await;
+                // As on Wi-Fi, let the real loopback drain before advancing
+                // the paused clock. Otherwise the 32 KiB tunnel can fill in
+                // less than one real TCP delayed ACK interval, dropping a
+                // keyframe and seconds of simulated video on a healthy link.
+                // Require a fresh frame in *every* interval, by capture time.
+                let since = eternal_host::clock::instant_to_us(
+                    (sim.start + next - Duration::from_millis(50)).into_std(),
+                );
+                settle("this step's video over USB", || {
+                    usb.drain(now);
+                    usb.closed.is_some()
+                        || usb
+                            .last_video
+                            .is_some_and(|(id, us)| id == usb_id && us >= since)
+                })
+                .await;
+                assert_eq!(usb.closed, None, "the host closed the tunnel at {now:?}");
             }
 
             eprintln!(
@@ -1018,16 +1042,6 @@ fn a_usb_takeover_from_wifi_keeps_its_tunnel_and_session() {
                 byes(&wifi.received()).is_empty(),
                 "{:?}",
                 byes(&wifi.received())
-            );
-            let last_video = usb
-                .received
-                .iter()
-                .filter(|(_, heard)| *heard == Heard::Media(usb_id))
-                .map(|(at, _)| *at)
-                .max();
-            assert!(
-                last_video.is_some_and(|at| at >= end - secs(0.5)),
-                "{last_video:?}"
             );
             sim.stop().await;
             std::env::set_var("ETERNAL_USB_DIRECT", "127.0.0.1:0");

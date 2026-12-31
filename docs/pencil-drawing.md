@@ -91,6 +91,25 @@ it needs an update.
 No simulator has a Pencil. In debug builds `EM_UI_PENCIL` plays one into the same
 code (`PencilPlayer.swift`).
 
+## On Linux
+
+Open **Settings → Desktop access** and enable **Apple Pencil**. The
+host creates a virtual pen through `/dev/uinput` for pressure, tilt and
+hover. Your account needs permission to use that device. On Wayland,
+grant remote interaction when you share the screen. Check the tablet’s
+display mapping in the desktop settings if the pen lands on another
+screen.
+
+Start with the mouse on the computer’s monitor. Hover over the iPad,
+then draw near each corner. The host moves the pointer to the tip on
+the shared screen without adding a mouse click. **Show a ring where
+the Pencil is** controls the host’s indicator. Your drawing app can
+also draw its own cursor.
+
+For a tablet that controls only the pointer, enable **Touch, mouse and
+keyboard** and leave **Apple Pencil** off. On Wayland this mode still
+needs `/dev/uinput`. See [Linux setup and test steps](../LINUX.md).
+
 ## On a Mac
 
 On a Mac the Pencil is a tablet pen: pointer events that carry pressure and

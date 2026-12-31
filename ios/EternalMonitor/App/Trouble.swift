@@ -98,13 +98,14 @@ struct Trouble: Equatable {
                       waiting: waiting, action: .openSettings)
         case .noReply(usb: false) where help == .visible, .noReplyAtNewAddress:
             let step: String.LocalizationValue = switch pc?.kind {
+            case .linux: "Check the address in EternalMonitor on Linux and allow it through the firewall on your local network."
             case .windows: "Look at EternalMonitor on your PC. If it warns about the firewall, choose Fix it."
             case .mac: retry == nil ? "EternalMonitor should be open there" : "Open EternalMonitor on your PC, then try again."
             case nil: "On Windows, open EternalMonitor. If you see a firewall warning, choose Fix it."
             }
             self.init(Self.noAnswer, "Your computer is listed but didn't answer", step, waiting: waiting, action: retry,
                       pc: pc, named: { "\($0) is listed but didn't answer" })
-            if pc?.kind != .mac {
+            if pc?.kind == .windows || pc?.kind == nil {
                 stepSymbol = "shield"
                 nextStep = Phrase("In EternalMonitor on Windows, open Help and choose Check connection.")
             }

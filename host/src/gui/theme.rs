@@ -189,7 +189,10 @@ pub fn draw_names(ctx: &egui::Context, names: &[&str]) {
 
 /// Geist first, then the language's own face (Arabic letters are never in
 /// Geist, see `i18n::bidi`), then egui's bundled faces and those `names` need.
-fn definitions(language_face: Option<FontData>, names: Vec<FontData>) -> FontDefinitions {
+pub(super) fn definitions(
+    language_face: Option<FontData>,
+    names: Vec<FontData>,
+) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let faces: [(&str, &'static [u8]); 5] = [
         (

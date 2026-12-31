@@ -139,7 +139,7 @@ impl AnalyzerApp {
                 } else if let Some(problem) = self.second_screen_problem() {
                     // As Try again on the home page.
                     match self.platform {
-                        Platform::Windows => {
+                        Platform::Windows | Platform::Linux => {
                             self.asks.restarts();
                             self.restart_stream();
                         }
@@ -295,6 +295,7 @@ impl AnalyzerApp {
         let shared = &self.control.shared;
         match self.platform {
             Platform::Windows => crate::capture::second_screen::put_ipad(shared, side),
+            Platform::Linux => shared.desk.ask(side),
             Platform::Mac => {
                 #[cfg(target_os = "macos")]
                 crate::capture::put_device(shared, side);
@@ -304,8 +305,18 @@ impl AnalyzerApp {
 
     /// A tablet sends its strokes to the PC: only an iPad that may.
     fn offers_tablet(&self, info: &ClientInfo) -> bool {
+        #[cfg(target_os = "linux")]
+        if self
+            .control
+            .shared
+            .linux
+            .as_ref()
+            .is_some_and(|linux| !linux.input.tablet_allowed())
+        {
+            return false;
+        }
         let needs = FEATURE_TABLET | FEATURE_WANTS_INPUT;
-        self.platform == Platform::Windows && info.feature_caps & needs == needs
+        self.platform != Platform::Mac && info.feature_caps & needs == needs
     }
 
     /// How the second screen stands in Windows, or will once it is on.
@@ -328,7 +339,7 @@ impl AnalyzerApp {
 
     /// On a Mac it always lies on its side.
     fn screen_can_turn(&self) -> bool {
-        self.platform == Platform::Windows && self.second_screen_shapes()
+        self.platform != Platform::Mac && self.second_screen_shapes()
     }
 
     /// Whether this iPad fills its screen in Mirror. `None` until someone

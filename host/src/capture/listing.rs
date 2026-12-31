@@ -73,6 +73,10 @@ pub fn startup_display_label() -> String {
 }
 
 fn unjudged(shared: &SharedControl) -> Vec<OutputInfo> {
+    #[cfg(target_os = "linux")]
+    if shared.linux_desktop() {
+        return super::linux::outputs();
+    }
     #[cfg(any(test, debug_assertions))]
     if let Some(outputs) = super::second_screen::fake::outputs(shared, Judged(())) {
         return outputs;

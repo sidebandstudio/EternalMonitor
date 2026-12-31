@@ -8,6 +8,9 @@ use crate::transport::link::LinkId;
 use crate::transport::session::{EndReason, SessionEnd, StageFailure, StreamStop};
 use tracing::info;
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 static SYSTEM_REPORT: OnceLock<String> = OnceLock::new();
 
 pub fn system_report() -> &'static str {
@@ -20,7 +23,9 @@ pub fn system_report() -> &'static str {
         )];
         #[cfg(windows)]
         lines.extend(windows_system_report());
-        let encoders = ["h264_nvenc", "h264_amf", "h264_qsv", "hevc_nvenc", "hevc_amf", "hevc_qsv", "h264_videotoolbox", "hevc_videotoolbox", "libx264"];
+        #[cfg(target_os = "linux")]
+        lines.extend(linux::system_report());
+        let encoders = ["h264_nvenc", "h264_amf", "h264_qsv", "hevc_nvenc", "hevc_amf", "hevc_qsv", "h264_vaapi", "hevc_vaapi", "h264_videotoolbox", "hevc_videotoolbox", "libx264"];
         lines.push(format!("Compiled encoders: {}", encoders.iter().map(|name| format!("{name}={}", ffmpeg_next::encoder::find_by_name(name).is_some())).collect::<Vec<_>>().join(" ")));
         lines.join("\n")
     })
@@ -200,12 +205,55 @@ pub const STEADY_AFTER: Duration = Duration::from_secs(10);
 /// What a session summary says about this PC.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostFacts {
-    /// `win:<build>.<ubr>`, on a Mac `macos:<major>.<minor>.<patch>`.
+    /// `win:<build>.<ubr>`, `macos:<version>` or `linux:<kernel>`.
     pub os: String,
     /// The graphics card makers, `+`-joined, or `-`.
     pub gpu: String,
     /// More than one graphics card, `None` when they could not be listed.
     pub hybrid: Option<bool>,
+}
+
+// Driver and distribution suffixes can contain local names. Only include
+// the three numeric kernel components in diagnostics and optional feedback.
+#[cfg(any(target_os = "linux", test))]
+fn kernel_number(release: &str) -> String {
+    let parts: Vec<_> = release
+        .trim()
+        .split('.')
+        .take(3)
+        .map(|p| {
+            p.split(|c: char| !c.is_ascii_digit())
+                .next()
+                .unwrap_or_default()
+        })
+        .collect();
+    if parts.len() != 3 || parts.iter().any(|p| p.is_empty() || p.len() > 3) {
+        return "0.0.0".into();
+    }
+    parts.join(".")
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn linux_kernel() -> &'static str {
+    static KERNEL: OnceLock<String> = OnceLock::new();
+    KERNEL.get_or_init(|| {
+        kernel_number(&std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default())
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn linux_desktop() -> &'static str {
+    if crate::capture::linux::wayland() {
+        if crate::capture::linux::kde() {
+            "Plasma/Wayland"
+        } else {
+            "Wayland"
+        }
+    } else if std::env::var_os("DISPLAY").is_some() {
+        "X11"
+    } else {
+        "headless"
+    }
 }
 
 /// This PC's facts, read once. A Windows build or update number that can't
@@ -234,7 +282,16 @@ pub fn host_facts() -> &'static HostFacts {
                 hybrid: hybrid(&cards),
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        {
+            let cards = crate::gpu::linux::pci_cards();
+            HostFacts {
+                os: format!("linux:{}", linux_kernel()),
+                gpu: gpu_token(&cards),
+                hybrid: hybrid(&cards),
+            }
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
         HostFacts {
             #[cfg(target_os = "macos")]
             os: {
@@ -254,7 +311,7 @@ pub fn host_facts() -> &'static HostFacts {
 }
 
 /// `win:<build>.<ubr>` when both are 1-6 digits, else `win:0.0`.
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(not(any(target_os = "macos", target_os = "linux")), test))]
 fn os_token(build: &str, ubr: &str) -> String {
     let number = |text: &str| {
         let text = text.trim();
@@ -292,7 +349,7 @@ fn gpu_token(cards: &[(u32, u32)]) -> String {
 
 /// Whether `cards` hold more than one graphics card, as on a laptop with
 /// integrated and discrete graphics. Windows lists some cards twice.
-#[cfg_attr(not(windows), allow(dead_code))] // Read from Windows only.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 fn hybrid(cards: &[(u32, u32)]) -> Option<bool> {
     let distinct: std::collections::BTreeSet<_> = cards
         .iter()
@@ -464,6 +521,20 @@ pub fn stop_session(shared: &SharedControl, why: StreamStop) {
 /// (`Session::transport_resumed`).
 pub fn end_stream(shared: &SharedControl, why: StreamStop) -> Option<SessionEnd> {
     let mut session = shared.session.lock();
+    // Pipeline restarts and mode changes also stop capture. Only the quit
+    // path, under this lock, can prove which viewer it actually ended.
+    #[cfg(windows)]
+    if why == StreamStop::Quit
+        && crate::capture::dxgi::e2e_virtual_only()
+        && matches!(
+            session.presence(),
+            crate::control::Presence::Watching { heard: true }
+        )
+    {
+        if let Some(viewer) = session.session_id() {
+            info!("E2E_VIRTUAL_HOST_QUIT viewer={viewer}");
+        }
+    }
     let end = session.shut_down(std::time::Instant::now(), why);
     shared.stop();
     end
@@ -658,7 +729,7 @@ fn windows_system_report() -> Vec<String> {
 
 /// The Windows name for a registry ProductName and build number. Windows 11
 /// starts at build 22000 but kept "Windows 10" in ProductName.
-#[cfg_attr(not(windows), allow(dead_code))] // Read from Windows only.
+#[cfg(any(windows, test))]
 fn windows_name(product: &str, build: &str) -> String {
     let windows_11 = build
         .trim()
@@ -764,7 +835,7 @@ pub(crate) mod tests {
                 r" fallback=(none|attach_timeout|enable_failed|no_driver|no_frames|duplication_failed|remembered|vdd_only|panel_lost|other)",
                 r" end=(goodbye|liveness|superseded|shutdown|timeout|user|background|error)",
                 r" ttff_ms=(0|[1-9][0-9]{0,5}|-) duration_ms=(0|[1-9][0-9]{0,9})",
-                r" os=(win:[0-9]{1,6}\.[0-9]{1,6}|macos:[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|(?:ipados|ios):[0-9]{1,3}\.[0-9]{1,3}(\.[0-9]{1,3})?) hw=(pc|mac|(?:iPad|iPhone)[0-9]{1,2},[0-9]{1,2})",
+                r" os=(win:[0-9]{1,6}\.[0-9]{1,6}|(?:macos|linux):[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|(?:ipados|ios):[0-9]{1,3}\.[0-9]{1,3}(\.[0-9]{1,3})?) hw=(pc|mac|(?:iPad|iPhone)[0-9]{1,2},[0-9]{1,2})",
                 r" gpu=(-|AMD(\+Intel)?(\+NVIDIA)?(\+other)?|Intel(\+NVIDIA)?(\+other)?|NVIDIA(\+other)?|other) hybrid=(true|false|-)$",
             ))
             .unwrap()
@@ -1147,6 +1218,32 @@ pub(crate) mod tests {
             &pc(),
         );
         assert_eq!(tokens(&line)[2], "no_video");
+    }
+
+    #[test]
+    fn linux_kernel_version_excludes_local_names() {
+        assert_eq!(kernel_number("6.13.10-desktop.123-alice\n"), "6.13.10");
+        assert_eq!(kernel_number("6.12.0.12"), "6.12.0");
+        for missing in ["", "unknown", "6.2", "5.11.custom", "7.1.7890-private"] {
+            assert_eq!(kernel_number(missing), "0.0.0");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_sessions_report_linux() {
+        let line = session_summary(
+            &end(EndReason::Shutdown, None, 0),
+            false,
+            None,
+            false,
+            host_facts(),
+        );
+        assert!(
+            line.contains(" os=linux:") && line.contains(" hw=pc "),
+            "{line}"
+        );
+        assert_contract(&line);
     }
 
     #[cfg(target_os = "macos")]

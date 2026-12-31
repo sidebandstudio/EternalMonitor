@@ -95,6 +95,20 @@ pub struct SettingsFile {
     /// The tablet's Pencil has a ring around it on that monitor.
     #[serde(default = "default_true")]
     pub tablet_ring: bool,
+    /// Linux desktop permissions are a user choice, independent of a
+    /// paired device's own rights. An older settings file grants none.
+    #[cfg(target_os = "linux")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux_access: Option<crate::capture::linux::Access>,
+    /// PCI vendor, device and slot, never a user-supplied device path.
+    #[cfg(target_os = "linux")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux_graphics_card: Option<String>,
+    /// Landscape preset for devices without a saved size. Never a raw mode
+    /// line read from the settings file.
+    #[cfg(target_os = "linux")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux_default_size: Option<(u32, u32)>,
     /// Prefer H.265/HEVC when the connected client can decode it.
     /// Off by default on Windows until verified on real encoder hardware; on
     /// by default on macOS, where the direct VideoToolbox encoder needs HEVC
@@ -521,6 +535,12 @@ impl Default for SettingsFile {
             tablet_mode: false,
             tablet_display: None,
             tablet_ring: true,
+            #[cfg(target_os = "linux")]
+            linux_access: None,
+            #[cfg(target_os = "linux")]
+            linux_graphics_card: None,
+            #[cfg(target_os = "linux")]
+            linux_default_size: None,
             hevc_enabled: default_hevc_enabled(),
             stream_audio: true,
             stream_mac_audio: false,
@@ -827,15 +847,23 @@ pub(crate) fn replace_file(path: &std::path::Path, contents: &str) -> std::io::R
     Ok(())
 }
 
-/// The per-user data folder under %APPDATA% or ~/Library/Application Support.
-/// EM Dev has its own sibling folder. Used for settings, the
+/// The user’s %APPDATA%, XDG configuration or Application Support directory
+/// contains separate folders for EternalMonitor and EM Dev. Use them for settings, the
 /// session log, and AMF diagnostics so they keep working when the app is installed read-only
-/// under `Program Files`. Returns `None` only if neither `APPDATA` nor `HOME` is set.
+/// under `Program Files`. Returns `None` if no suitable user directory is available.
 pub fn app_data_dir() -> Option<PathBuf> {
     let base = std::env::var("APPDATA")
         .ok()
         .map(PathBuf::from)
         .or_else(|| {
+            #[cfg(target_os = "linux")]
+            return std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .filter(|dir| dir.is_absolute())
+                .or_else(|| {
+                    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
+                });
+            #[cfg(not(target_os = "linux"))]
             std::env::var("HOME").ok().map(|home| {
                 PathBuf::from(home)
                     .join("Library")

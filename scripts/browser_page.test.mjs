@@ -53,10 +53,14 @@ async function control(t) {
   const {Controls} = await page('input');
   const events = [];
   const connection = {send: e => events.push(e), backlog: 0};
+  const captured = new Set();
   const video = Object.assign(new EventTarget(), {
     videoWidth: 800, videoHeight: 600,
     getBoundingClientRect: () => ({width: 800, height: 600, top: 0, left: 0}),
-    setPointerCapture() {}, focus() { document.activeElement = video; },
+    setPointerCapture(id) { captured.add(id); },
+    hasPointerCapture(id) { return captured.has(id); },
+    releasePointerCapture(id) { captured.delete(id); },
+    focus() { document.activeElement = video; },
   });
   const typing = new EventTarget();
   const controls = new Controls(connection, video, typing);
@@ -91,6 +95,32 @@ test('a drag and a mouse chord let go on blur', async t => {
   pointer('move', 2, 100, 101, {...mouse, button: 2, buttons: 3});
   fire(window, 'blur');
   assert.deepEqual(events.filter(e => e[1] === 3).map(e => e[2]), [1, 2]);
+});
+
+test('ending control releases the browser capture for a mouse, pen and every finger', async t => {
+  const {pointer, controls, video} = await control(t);
+  for (const pointerType of ['mouse', 'pen']) {
+    pointer('down', 0, 100, 100, {pointerType, buttons: 1});
+    assert.equal(video.hasPointerCapture(0), true);
+    fire(window, 'blur');
+    assert.equal(video.hasPointerCapture(0), false);
+  }
+  for (const direct of [false, true]) {
+    controls.useTouchscreen(direct);
+    for (const id of [8, 9]) pointer('down', id, 100, 100);
+    assert.ok(video.hasPointerCapture(8) && video.hasPointerCapture(9));
+    if (direct) controls.stop();
+    else controls.useTouchscreen(true);
+    assert.ok(!video.hasPointerCapture(8) && !video.hasPointerCapture(9));
+  }
+});
+
+test('a pointer gone during navigation still lets the PC release the button', async t => {
+  const {events, pointer, video, controls} = await control(t);
+  pointer('down', 0, 200, 200, {pointerType: 'mouse', buttons: 1});
+  video.releasePointerCapture = () => { throw new DOMException('gone', 'NotFoundError'); };
+  controls.stop();
+  assert.deepEqual(events.map(e => e.slice(0, 3)), [[2, 0, 1], [2, 3, 1]]);
 });
 
 test('keys use physical positions and losing focus releases a shortcut exactly once', async t => {
@@ -322,6 +352,39 @@ test('a missing WebRTC connection is distinct from a missing video codec', async
   const connection = new Connection({leaving() {}, ended: reason => reasons.push(reason)});
   await connection.open({}, '');
   assert.deepEqual(reasons, ['web_rtc']);
+});
+
+test('the viewer reports missing H.264 before pairing, even when RTX is available', async t => {
+  const {Connection} = await page('connection');
+  const previous = globalThis.window;
+  t.after(() => { globalThis.window = previous; });
+  for (const [types, expected] of [
+    [['video/VP8', 'video/rtx', 'video/VP9'], 'unsupported'],
+    [['video/VP8'], 'unsupported'],
+    [[], 'unsupported'],
+    [['video/h264', 'video/rtx', 'video/VP8'], 'offered'],
+    [undefined, 'offered'],
+  ]) {
+    let preferred, closed = false;
+    globalThis.window = {
+      RTCRtpReceiver: types && {getCapabilities: () => ({codecs: types.map(mimeType => ({mimeType}))})},
+      RTCPeerConnection: class {
+        createDataChannel() { return {}; }
+        addTransceiver() {
+          return {receiver: {}, setCodecPreferences(list) { preferred = list.map(c => c.mimeType); }};
+        }
+        // End here, before any offer can go to the network.
+        createOffer() { throw Object.assign(new Error(), {code: 'offered'}); }
+        close() { closed = true; }
+      },
+    };
+    const reasons = [];
+    const connection = new Connection({leaving() {}, ended: reason => reasons.push(reason)});
+    await connection.open({}, '');
+    assert.deepEqual(reasons, [expected], String(types));
+    assert.equal(closed, true);
+    assert.deepEqual(preferred, types?.includes('video/h264') ? ['video/h264', 'video/rtx'] : undefined);
+  }
 });
 
 test('a code keeps its digits however they are written', async () => {

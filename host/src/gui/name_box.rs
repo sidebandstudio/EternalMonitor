@@ -125,10 +125,17 @@ fn contents(ui: &mut Ui, platform: Platform, title: &str, naming: &mut Naming) -
         (tr("It can't be longer than this."), TEXT_MUTED)
     } else {
         (
-            platform.says(
-                tr("Devices on your network can see this name. Windows keeps its own."),
-                tr("Devices on your network can see this name. macOS keeps its own."),
-            ),
+            match platform {
+                Platform::Windows => {
+                    tr("Devices on your network can see this name. Windows keeps its own.")
+                }
+                Platform::Mac => {
+                    tr("Devices on your network can see this name. macOS keeps its own.")
+                }
+                Platform::Linux => {
+                    tr("Devices on your network can see this name. Linux keeps its own.")
+                }
+            },
             TEXT_MUTED,
         )
     };

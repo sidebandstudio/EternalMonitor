@@ -29,7 +29,7 @@ final class RightToLeftInputTests: UITestCase {
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "YES",
                                "-playPCaudio", "NO", "-pictureFit", "fit", "-uiTestProbe", "YES"] + language
         app.launchEnvironment["EM_AUTOCONNECT"] = environment["EM_INPUT_HOST"] ?? "127.0.0.1:19875"
-        launchCleanly(app)
+        launchScreen(app)
 
         // The panel is Arabic and mirrored: Disconnect, last in it, sits at
         // its left end.

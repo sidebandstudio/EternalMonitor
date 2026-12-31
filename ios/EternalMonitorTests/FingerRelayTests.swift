@@ -279,11 +279,12 @@ final class FingerRelayTests: XCTestCase {
     /// Touch is turned off and on again during one session, on the real screen.
     func testFingersCountAgainAfterTouchWasOffAndOn() async throws {
         let defaults = UserDefaults.standard
-        let keys = ["controlPC", "drawingMode", DeviceSettings.fingersAreTouchKey]
+        let keys = ["controlPC", "drawingMode", "onlyDeck", DeviceSettings.fingersAreTouchKey]
         let saved = keys.map { defaults.object(forKey: $0) }
         addTeardownBlock { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
         defaults.set(true, forKey: "controlPC")
         defaults.set(false, forKey: "drawingMode")
+        defaults.set(false, forKey: "onlyDeck")
         let settings = AppSettings()
         settings.fingersAreTouch = true
         let manager = ConnectionManager()

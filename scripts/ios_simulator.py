@@ -7,6 +7,7 @@ an available simulator, exactly, on a runtime the app supports.
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 
@@ -41,6 +42,29 @@ def select(env):
         raise ValueError(f"simctl's list of simulators could not be read to find '{name}': {error!r}") from error
     raise ValueError(f"No available simulator '{name}' with iOS {MINIMUM_IOS} or later; "
                      'set EM_SIM_NAME or EM_SIM_UDID to select another')
+
+
+def fresh_device(template, env):
+    """Create an empty device of the same type. A clone would inherit pairings."""
+    listing = subprocess.run(['xcrun', 'simctl', 'list', '-j', 'devices', 'available'], env=env,
+                             check=True, timeout=120, capture_output=True, text=True).stdout
+    devices = json.loads(listing)['devices']
+    matches = [(runtime, device.get('deviceTypeIdentifier')) for runtime, group in devices.items()
+               for device in group if device.get('udid') == template]
+    if len(matches) != 1 or not matches[0][1]:
+        raise ValueError('Cannot identify the simulator type for an isolated Second Screen test')
+    runtime, kind = matches[0]
+    name = 'EternalMonitor VDD ' + secrets.token_hex(8)
+    udid = subprocess.run(['xcrun', 'simctl', 'create', name, kind, runtime], env=env,
+                          check=True, timeout=120, capture_output=True, text=True).stdout.strip()
+    if (not re.fullmatch('[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', udid)
+            or any(d['udid'].lower() == udid.lower() for group in devices.values() for d in group)):
+        raise ValueError('simctl did not create a fresh simulator')
+    return udid
+
+
+def delete_device(udid, env):
+    subprocess.run(['xcrun', 'simctl', 'delete', udid], check=True, timeout=120, env=env)
 
 
 if __name__ == '__main__':

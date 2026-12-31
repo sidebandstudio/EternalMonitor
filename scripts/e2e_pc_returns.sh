@@ -152,7 +152,7 @@ xcrun simctl terminate "$UDID" com.eternal.monitor 2>/dev/null || true
 LAUNCHED=$(launch_app "$LAN:$PORT")
 wait_for "no \"didn't answer\" card" "$TIMEOUT_SECS" seen "outcome=no_reply"
 sleep "$CLOSED_SECS"
-xcrun simctl io "$UDID" screenshot "$OUT/didnt-answer.png" >/dev/null 2>&1 || true
+"$ROOT/scripts/screenshot.sh" "$UDID" "$OUT/didnt-answer.png" >/dev/null 2>&1 || true
 seen E2E_FIRST_FRAME && { echo "FAIL: streamed with the PC app closed"; exit 1; }
 
 echo "==> Opening the PC app with Reconnect automatically set to $AUTO_RECONNECT"
@@ -161,7 +161,7 @@ start_host
 if [ "$AUTO_RECONNECT" = YES ]; then
     wait_for "no stream after the PC app opened" "$TIMEOUT_SECS" seen E2E_FIRST_FRAME
     sleep 2
-    xcrun simctl io "$UDID" screenshot "$OUT/streaming.png" >/dev/null 2>&1 || true
+    "$ROOT/scripts/screenshot.sh" "$UDID" "$OUT/streaming.png" >/dev/null 2>&1 || true
 else
     # Keep both processes alive for several probe intervals. A crashed
     # app or a PC that never advertised again would give a false pass.

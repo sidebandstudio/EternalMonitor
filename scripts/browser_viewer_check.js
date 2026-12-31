@@ -29,7 +29,10 @@ const sleep = ms => new Promise(done => setTimeout(done, ms));
 let fails = 0, running;
 const check = (ok, what, detail) => {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${what}${detail === undefined ? '' : ': ' + JSON.stringify(detail)}`);
-  if (!ok) fails++;
+  if (!ok) {
+    fails++;
+    process.exitCode = 1;
+  }
 };
 async function until(what, test, limit = 20000) {
   const end = Date.now() + limit;
@@ -71,6 +74,9 @@ async function startHost() {
     },
   });
   running = host;
+  // Both the goodbye check and cleanup wait for this same process. Waiting
+  // for a second exit can let Node finish before it reports a failing check.
+  const gone = new Promise(done => host.once('close', done));
   // The log keeps the pairing code out; the terminal shows it.
   let shown = '';
   host.stdout.on('data', text => { shown += text; });
@@ -82,8 +88,10 @@ async function startHost() {
     url: `http://${ADDRESS}:${page}/`,
     code: () => [...shown.replace(/\x1b\[\d*m/g, '').matchAll(/pairing_code=(\d{6})/g)].pop()[1],
     quit: async () => {
-      const gone = new Promise(done => host.once('exit', done));
-      host.kill('SIGTERM');
+      if (running === host) {
+        host.kill('SIGTERM');
+        running = undefined;
+      }
       await gone;
       fs.rmSync(dir, { recursive: true, force: true });
     },
@@ -209,7 +217,8 @@ async function run() {
       'a reload waits with control and sound off');
     await page.click('#start');
     await viewing(page);
-    check((await shown(page)).fps >= 40, 'one tap reconnects without a code');
+    const resumed = await shown(page);
+    check(resumed.fps >= 40, 'one tap reconnects without a code', resumed);
 
     // Held as the view ends, in each way it can. Playwright shows no page as
     // hidden, so that one is told.
@@ -239,12 +248,24 @@ async function run() {
       await sleep(300);
       const before = releases(), pressed = recorded().split('LeftDown').length;
       await page.mouse.move(across += 40, 300);
+      await page.evaluate(() => {
+        document.querySelector('video').addEventListener('pointerdown', event => {
+          window.testMouseId = event.pointerId;
+        }, {once: true});
+      });
       await page.mouse.down();
       await until('pressed', () => recorded().split('LeftDown').length > pressed);
+      const captured = () => page.evaluate(() =>
+        document.querySelector('video').hasPointerCapture(window.testMouseId));
+      if (!await captured()) throw new Error('the video never captured the pointer ' + how);
       const from = Date.now();
       await act();
       const let_go = await until('let go', () => releases() > before, 2500).catch(() => false);
+      // A stale capture can send a later click in another tab back here.
+      // Check before the physical release, while this document still exists.
+      const retained = !how.includes('leaving') && await captured();
       await page.mouse.up().catch(() => {});
+      if (retained) throw new Error('the video kept pointer capture ' + how);
       check(let_go, `a held button is let go ${how}`, { ms: Date.now() - from });
       if (how.includes('error')) check((await status(page)).includes('Reload this page') && !(await open(page)), 'and the form is back');
     }
@@ -258,8 +279,10 @@ async function run() {
     await second.goto(host.url);
     await until('offered to switch tabs', async () => (await second.textContent('#start')) === 'Show it here');
     check(await open(page) && !(await open(second)), 'opening another tab leaves the first alone');
+    main = second;
     await second.click('#start');
     await viewing(second);
+    main = page;
     await until('told the first tab', async () => (await status(page)).includes('another'));
     check(!(await open(page)), 'a second tab takes over, and the first says so');
     if (await second.isHidden('#disconnect')) await second.press('#toggle', 'Enter');
@@ -306,8 +329,10 @@ async function run() {
     check(true, 'quitting the host is explained');
     await shot('stopped');
     await page.click('#start');
-    await until('failed to reach it', async () => (await status(page)).includes('Could not reach'));
-    check(true, 'so is a host that is not there');
+    await until('explained the offline saved PC', async () =>
+      (await status(page)).includes('The PC is offline or this pairing has ended.'));
+    check(await page.isVisible('#forget') && await page.isHidden('#code'),
+      'a saved PC that is offline can be forgotten without entering another code');
     // The host is gone by now, which each browser puts in its own words, and
     // Playwright takes WebKit's screenshots with a style the page's policy refuses.
     const expected = [

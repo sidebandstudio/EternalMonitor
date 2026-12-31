@@ -26,8 +26,8 @@ TIMEOUT_SECS="${EM_TIMEOUT:-120}"
 CODEC="${EM_CODEC:-h264}"
 TRANSPORT="${EM_TRANSPORT:-udp}"
 AUDIO="${EM_AUDIO:-0}"
-# EM_PRIVATE=1 pairs with the host's QR code and seals the connection. Over
-# the cable alone it pairs by itself.
+# EM_PRIVATE=1 pairs with the host's QR code. The cable-only row instead
+# taps Pair on the simulator and measures a reconnect to the same PC.
 PRIVATE="${EM_PRIVATE:-0}"
 case "$TRANSPORT" in udp|usb|takeover) ;; *) echo "Invalid EM_TRANSPORT: $TRANSPORT" >&2; exit 2;; esac
 SIZE="${EM_SIZE:-640x360}"
@@ -57,6 +57,7 @@ SOAK_PID=""
 APP_PID=""
 UDID=""
 INSTALL_DIR=""
+CONSENT_RUN=""
 # CoreSimulator can stall `simctl terminate` and app-container lookups
 # indefinitely, holding the next row behind a finished measurement.
 bounded() {
@@ -129,6 +130,7 @@ cleanup() {
         cp "$APP_LOG" "$APP_LOG.snapshot" && mv "$APP_LOG.snapshot" "$APP_LOG" || status=1
     fi
     [ -n "$INSTALL_DIR" ] && rm -rf "$INSTALL_DIR"
+    [ -z "${CONSENT_RUN:-}" ] || rm -f "$CONSENT_RUN"
     if [ "$status" -ne 0 ]; then
         python3 - "$OUT/result.json" "$SCENARIO" "$((SECONDS - STARTED))" <<'PY'
 import json,pathlib,sys
@@ -161,8 +163,10 @@ fi
 
 if [ "${EM_SKIP_BUILD:-0}" != 1 ]; then
 "$ROOT/scripts/build_stream_app.sh" "platform=iOS Simulator,id=$UDID"
-echo "==> Building host"
-(cd "$ROOT" && cargo build -q --release -p eternal-host --features usb-direct,test-hooks --locked)
+if [ -z "$REMOTE_HOST" ]; then
+    echo "==> Building host"
+    (cd "$ROOT" && cargo build -q --release -p eternal-host --features usb-direct,test-hooks --locked)
+fi
 fi
 APP="$ROOT/ios/build/e2e/Build/Products/Release-iphonesimulator/EternalMonitor.app"
 [ -d "$APP" ] || { echo "FAIL: app bundle not found at $APP"; exit 1; }
@@ -170,12 +174,24 @@ APP="$ROOT/ios/build/e2e/Build/Products/Release-iphonesimulator/EternalMonitor.a
 "$ROOT/scripts/pixels.sh" --prepare
 CONNECT_HOST="${REMOTE_HOST:-127.0.0.1}"
 USB_DIRECT=""
+USB_PORT=0
+ALLOW_USB=NO
 MEASURE_LINK=udp
 AUTOCONNECT="$CONNECT_HOST:$PORT"
-case "$TRANSPORT" in
-    usb) USB_DIRECT=127.0.0.1:9877; MEASURE_LINK=usb; AUTOCONNECT="" ;;
-    takeover) USB_DIRECT=127.0.0.1:19873; MEASURE_LINK=usb ;;
-esac
+if [ "$TRANSPORT" != udp ]; then
+    # Multiple simulators share this Mac's loopback, including the default
+    # cable port. Only connect the test host to this row's own listener.
+    ports=$(python3 "$ROOT/scripts/usb_proxy.py" --fixture-ports "${EM_USB_PORT:-0}")
+    read -r USB_PORT PROXY_PORT <<< "$ports"
+    MEASURE_LINK=usb
+    ALLOW_USB=YES
+    if [ "$TRANSPORT" = usb ]; then
+        USB_DIRECT=127.0.0.1:$USB_PORT
+        AUTOCONNECT=""
+    else
+        USB_DIRECT=127.0.0.1:$PROXY_PORT
+    fi
+fi
 MEASUREMENT_ARGS=(--link "$MEASURE_LINK")
 if [ "$TRANSPORT" = takeover ]; then MEASUREMENT_ARGS+=(--max-switch-ms 1000); fi
 
@@ -197,14 +213,6 @@ else
     xcrun simctl install "$UDID" "$INSTALL_DIR/EternalMonitor.app"
 fi
 bounded 15 xcrun simctl terminate "$UDID" com.eternal.monitor 2>/dev/null || true
-
-# Read the app's identical milestone mirror directly. Streaming the complete
-# simulator log through diagnosticd can consume a CPU on small hosted runners.
-APP_DATA=$(bounded 30 xcrun simctl get_app_container "$UDID" com.eternal.monitor data)
-SIM_LOG="$APP_DATA/tmp/eternal-e2e.log"
-rm -f "$SIM_LOG" "$APP_LOG"
-touch "$SIM_LOG"
-ln "$SIM_LOG" "$APP_LOG"
 
 HEVC_FLAG=0
 [ "$CODEC" = "hevc" ] && HEVC_FLAG=1
@@ -261,11 +269,41 @@ if [ "$PRIVATE" = 1 ]; then
     fi
 fi
 
+if [ "$PRIVATE" = 1 ] && [ "$TRANSPORT" = usb ]; then
+    echo "==> Agreeing to pair on the simulator. The test PC must be unlocked."
+    if [ "${EM_PREBUILT:-0}" != 1 ]; then
+        EM_BUILD_ONLY=1 "$ROOT/scripts/test_ios.sh" -only-testing:EternalMonitorUITests
+    fi
+    PRODUCTS="${EM_DERIVED_DATA:-/tmp/eternalmonitor-ios-tests}/Build/Products"
+    CONSENT_RUN=$(PYTHONPATH="$ROOT/scripts" python3 - "$PRODUCTS" "$USB_PORT" "$APP" <<'PY'
+from ios_test_run import make_run
+import sys
+print(make_run(sys.argv[1], {"EM_USB_CONSENT_PORT": sys.argv[2]}, ui_app=sys.argv[3], screenshots=True))
+PY
+)
+    if ! bounded 240 xcodebuild test-without-building -xctestrun "$CONSENT_RUN" \
+        -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO \
+        -only-testing:EternalMonitorUITests/CableConsentTests/testPairWithNewCablePC \
+        > "$OUT/consent.log" 2>&1 || ! grep -q '^CABLE_CONSENT_OK$' "$OUT/consent.log"; then
+        echo "FAIL: simulator pairing did not complete. Check the test PC's lock state and consent.log."
+        exit 1
+    fi
+fi
+
+# Read the app's identical milestone mirror directly, after XCTest has
+# finished installing and running the consent app, if any.
+APP_DATA=$(bounded 30 xcrun simctl get_app_container "$UDID" com.eternal.monitor data)
+SIM_LOG="$APP_DATA/tmp/eternal-e2e.log"
+rm -f "$SIM_LOG" "$APP_LOG"
+touch "$SIM_LOG"
+ln "$SIM_LOG" "$APP_LOG"
+
 echo "==> Launching app: transport=$TRANSPORT, autoconnect=${AUTOCONNECT%%\?*}, private=$PRIVATE"
 LAUNCH_RESULT=$(SIMCTL_CHILD_EM_AUTOCONNECT="$AUTOCONNECT" \
+SIMCTL_CHILD_EM_USB_PORT="$USB_PORT" \
 SIMCTL_CHILD_EM_E2E_LOG=1 \
 SIMCTL_CHILD_EM_UDP_BACKEND="${EM_UDP_BACKEND:-}" \
-    bounded 60 xcrun simctl launch "$UDID" com.eternal.monitor -didSeeOnboarding YES -allowUSB YES \
+    bounded 60 xcrun simctl launch "$UDID" com.eternal.monitor -didSeeOnboarding YES -allowUSB "$ALLOW_USB" -returnToLastPC NO \
         -playPCaudio "$AUDIO" -targetFPS "${EM_TARGET_FPS:-60}" \
         "${PRIVATE_ARGS[@]}")
 APP_PID="${LAUNCH_RESULT##*: }"
@@ -286,7 +324,7 @@ if [ "$TRANSPORT" = takeover ]; then
         elapsed=$((elapsed + 1))
         [ "$elapsed" -lt "$TIMEOUT_SECS" ] || { echo "FAIL: initial WiFi stream missing"; exit 1; }
     done
-    python3 "$ROOT/scripts/usb_proxy.py" > "$OUT/usb-proxy.log" 2>&1 &
+    python3 "$ROOT/scripts/usb_proxy.py" --port "$PROXY_PORT" --target "$USB_PORT" > "$OUT/usb-proxy.log" 2>&1 &
     PROXY_PID=$!
 fi
 
@@ -371,8 +409,11 @@ if not rates or any(rate!=expected for rate in rates):
 PYBITRATE
 fi
 
-"$ROOT/scripts/screenshot.sh" "$UDID" "$SHOT"
-"$ROOT/scripts/pixels.sh" "$SHOT" --video "${VIDEO_W}x${VIDEO_H}" --assert-pattern > "$OUT/pixels.json"
+pattern=(--assert-pattern)
+if [ "$SCENARIO" = R-vdd ]; then
+    pattern+=(--assert-vdd-pattern)
+fi
+"$ROOT/scripts/screenshot.sh" "$UDID" "$SHOT" "${pattern[@]}" --video "${VIDEO_W}x${VIDEO_H}" > "$OUT/pixels.json"
 python3 "$ROOT/scripts/e2e_stats.py" "$MEASURED_LOG" --output "$OUT/result.json" \
     --scenario "$SCENARIO" --screenshot "$SHOT" --elapsed "$((SECONDS - STARTED))" \
     --min-frames "$WANT_DECODED" --duration "$MIN_SECONDS" --min-fps "$MIN_FPS" \

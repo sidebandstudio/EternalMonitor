@@ -102,7 +102,7 @@ struct ControlPanel: View, Equatable {
     private var footStays: Bool { compact && page == .tiles }
     private var screen: ScreenControls { facts.screen }
     private var mac: Bool { screen.isMac }
-    private var kind: Computer.Kind { mac ? .mac : .windows }
+    private var kind: Computer.Kind { mac ? .mac : (facts.pc?.kind == .linux ? .linux : .windows) }
     /// Second screen's own tiles stay in place while it comes.
     private var comes: Bool { screen.isChanging(.mode) }
     /// A Mac's screen can't be turned, and has no text size to set.
@@ -212,7 +212,7 @@ struct ControlPanel: View, Equatable {
                           both ? L("The sound plays on both") : L("If possible, the sound plays only on this iPad"),
                           on: both, id: "display.soundOnBoth")
             }
-            MicControl(mic: microphone, choice: $microphoneChoice, focus: focus == .microphone, frames: frames) { act(.microphone) }
+            MicControl(mic: microphone, choice: $microphoneChoice, linux: kind == .linux, focus: focus == .microphone, frames: frames) { act(.microphone) }
             if let touch = facts.touch {
                 switchRow(.touch, mac ? L("Touch controls your Mac") : L("Touch controls your PC"), touch ? L("Tap to click, drag to move") : L("Off. You can only look"),
                           on: touch, id: "display.touch")

@@ -9,7 +9,7 @@
 //! and the supervisor's thread logs one line when the mark goes stale, and
 //! one when it moves again.
 
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU16, AtomicU64, AtomicU8, Ordering::Relaxed};
 use std::time::Duration;
 
 use tracing::{info, warn};
@@ -75,9 +75,27 @@ impl Phase {
 pub struct Beat {
     at_ms: AtomicU64,
     phase: AtomicU8,
+    /// Non-loopback UDP port actually owned by the streaming transport.
+    network_port: AtomicU16,
 }
 
 impl Beat {
+    pub(super) fn listening(&self, bound: std::net::SocketAddr) {
+        self.network_port.store(
+            if bound.ip().is_loopback() {
+                0
+            } else {
+                bound.port()
+            },
+            Relaxed,
+        );
+    }
+
+    /// A supervisor can be running before its socket has been opened.
+    pub(crate) fn network_port(&self) -> u16 {
+        self.network_port.load(Relaxed)
+    }
+
     pub fn mark(&self, phase: Phase) {
         self.phase.store(phase as u8, Relaxed);
         self.at_ms
@@ -86,6 +104,7 @@ impl Beat {
 
     /// The transport loop ended.
     pub fn stop(&self) {
+        self.network_port.store(0, Relaxed);
         self.at_ms.store(0, Relaxed);
     }
 
@@ -180,6 +199,22 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn firewall_help_uses_only_the_running_network_listener() {
+        let beat = Beat::default();
+        assert_eq!(beat.network_port(), 0);
+        beat.mark(Phase::Waiting);
+        assert_eq!(beat.network_port(), 0);
+        beat.listening(([127, 0, 0, 1], 9876).into());
+        assert_eq!(beat.network_port(), 0);
+        for ip in [[0, 0, 0, 0], [192, 168, 48, 1]] {
+            beat.listening((ip, 19876).into());
+            assert_eq!(beat.network_port(), 19876);
+            beat.stop();
+            assert_eq!(beat.network_port(), 0);
+        }
+    }
 
     #[test]
     fn a_loop_that_keeps_marking_is_never_stalled() {

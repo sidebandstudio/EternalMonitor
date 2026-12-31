@@ -72,6 +72,27 @@ final class NoVideoFallbackTests: XCTestCase {
 
     // MARK: - The steps
 
+    func testTheReceiveQueueCanFinishBeforeTheFirstDecoderCallback() {
+        let queue = DispatchQueue(label: "no-video-test")
+        let channel = ControlChannel(queue: queue, send: { _ in })
+        var steps = NoVideoFallback(wait: 1.5)
+        steps.heard(framesSent: 3, at: 0)
+        XCTAssertEqual(steps.next(at: 2, assembledKeyframe: channel.hasAssembledKeyframe), .smallerPackets(1200))
+        steps.heard(framesSent: 4, at: 2)
+        // Hold the control queue to make delivery of the keyframe, the
+        // watchdog tick and the first decoded picture occur in that order.
+        queue.suspend()
+        channel.noteKeyframeAssembled()
+        let assembled = channel.hasAssembledKeyframe
+        queue.resume()
+        XCTAssertTrue(assembled)
+        XCTAssertNil(steps.next(at: 4, assembledKeyframe: assembled))
+        XCTAssertNil(steps.next(at: 10))
+        channel.stop()
+        queue.sync {}
+        XCTAssertFalse(channel.hasAssembledKeyframe)
+    }
+
     /// Each step waits for frames the PC says it sent after the last one,
     /// and none comes while the PC sends nothing.
     func testStepsWaitForVideoThePCSaysItSent() {

@@ -12,6 +12,7 @@ using System.Runtime.InteropServices;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 public class EMInputProbe : Form {
+    [DllImport("user32.dll", SetLastError=true)] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint map);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -145,6 +146,14 @@ public class EMInputProbe : Form {
 Add-Type -TypeDefinition $source.Replace('__ROOT__', $root) -ReferencedAssemblies System.Windows.Forms,System.Drawing,System.Web.Extensions
 Remove-Item (Join-Path $root 'probe.stop') -ErrorAction SilentlyContinue
 Remove-Item (Join-Path $root 'probe.arm') -ErrorAction SilentlyContinue
-[Windows.Forms.Application]::EnableVisualStyles()
-$window = New-Object EMInputProbe $Seconds,([bool]$FullScreen)
-try { [Windows.Forms.Application]::Run($window) } finally { $window.Dispose() }
+# The host injects physical pixels. A DPI-unaware PowerShell otherwise
+# reports a 2420 x 1668 desktop at 150% as a 1613 x 1112 probe.
+$oldDpi = [EMInputProbe]::SetThreadDpiAwarenessContext([IntPtr](-4))
+if ($oldDpi -eq [IntPtr]::Zero) { throw 'Cannot measure the input probe in physical pixels' }
+try {
+    [Windows.Forms.Application]::EnableVisualStyles()
+    $window = New-Object EMInputProbe $Seconds,([bool]$FullScreen)
+    try { [Windows.Forms.Application]::Run($window) } finally { $window.Dispose() }
+} finally {
+    [void][EMInputProbe]::SetThreadDpiAwarenessContext($oldDpi)
+}

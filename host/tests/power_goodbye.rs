@@ -11,15 +11,20 @@ use std::time::{Duration, Instant};
 use eternal_host::control::SharedControl;
 use eternal_host::power::{self, Message, SLEEP_WAIT, SUMMARY_WAIT};
 use eternal_host::transport;
+use eternal_host::transport::session::NotStreaming;
 use eternal_wire::v2::control::{
     encode_control, parse_control, ByeReason, ControlMessage, Hello2, HelloStatus, CAP_DECODE_H264,
-    FEATURE_POWER_BYE, FEATURE_SUPPORTS_NACK,
+    FEATURE_POWER_BYE, FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK, STANDBY_HELLO2_LEN,
 };
 use tokio::sync::mpsc;
 
 #[path = "support/free_port.rs"]
 mod free_port;
 use free_port::on_a_free_port;
+
+#[cfg(target_os = "linux")]
+#[path = "support/logind.rs"]
+mod logind;
 
 /// The tests share the environment and the session log; one at a time.
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -74,6 +79,12 @@ struct Rig {
 
 impl Rig {
     fn start(caps: u16) -> Self {
+        let mut rig = Self::listening(caps);
+        assert_eq!(rig.connect(1), Some(HelloStatus::Ok), "the iPad streams");
+        rig
+    }
+
+    fn listening(caps: u16) -> Self {
         eternal_host::clock::init();
         private_app_data();
         // Never reach a real iPad over USB.
@@ -103,16 +114,14 @@ impl Rig {
         let ipad = UdpSocket::bind("127.0.0.1:0").unwrap();
         ipad.set_read_timeout(Some(Duration::from_millis(50)))
             .unwrap();
-        let mut rig = Self {
+        Self {
             shared,
             ipad,
             host: SocketAddr::from(([127, 0, 0, 1], port)),
             caps,
             nal_tx: Some(nal_tx),
             transport: Some(transport),
-        };
-        assert_eq!(rig.connect(1), Some(HelloStatus::Ok), "the iPad streams");
-        rig
+        }
     }
 
     /// Sends HELLO2 `nonce` until an answer comes, for at most `patience`.
@@ -160,6 +169,74 @@ impl Rig {
             }
         }
         said
+    }
+
+    /// The goodbyes that arrived already, without waiting for more: those
+    /// sent before whatever just returned.
+    fn goodbyes_now(&self) -> Vec<ByeReason> {
+        self.ipad.set_nonblocking(true).unwrap();
+        let mut bytes = [0; 2048];
+        let mut said = Vec::new();
+        while let Ok(len) = self.ipad.recv(&mut bytes) {
+            if let Ok((_, ControlMessage::Bye(reason))) = parse_control(&bytes[..len]) {
+                said.push(reason);
+            }
+        }
+        self.ipad.set_nonblocking(false).unwrap();
+        said
+    }
+
+    /// Stops the transport as for an automatic restart, which keeps the
+    /// session, and answers on its port with the standby responder once
+    /// that answers.
+    fn restart(&mut self) -> transport::standby::Standby {
+        self.shared
+            .session
+            .lock()
+            .set_not_streaming(Some(NotStreaming::Restarting));
+        self.shared.stop();
+        self.transport.take().unwrap().join().unwrap();
+        let standby = transport::standby::Standby::start(self.host.port(), self.shared.clone())
+            .expect("the standby responder starts");
+        // Another device's HELLO2 hears that the PC restarts.
+        let probe = UdpSocket::bind("127.0.0.1:0").unwrap();
+        probe
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        let mut asked = encode_control(
+            0,
+            900,
+            &ControlMessage::Hello2(Hello2 {
+                proto_min: 2,
+                proto_max: 2,
+                client_nonce: 900,
+                listen_port: probe.local_addr().unwrap().port(),
+                decoder_caps: CAP_DECODE_H264,
+                feature_caps: FEATURE_STANDBY_STATUS,
+                screen_px_w: 1280,
+                screen_px_h: 720,
+                screen_pt_w: 1280,
+                screen_pt_h: 720,
+                refresh_hz: 60,
+                device_name: "Another iPad".into(),
+                device_id: 8,
+                preferred_fps: 0,
+                auth_token: [0; 16],
+                pairing_code: 0,
+            }),
+        );
+        asked.resize(asked.len().max(STANDBY_HELLO2_LEN), 0);
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut bytes = [0; 2048];
+        loop {
+            assert!(Instant::now() < until, "the standby responder answers");
+            probe.send_to(&asked, self.host).unwrap();
+            if let Ok(len) = probe.recv(&mut bytes) {
+                if let Ok((_, ControlMessage::HelloAck(_))) = parse_control(&bytes[..len]) {
+                    return standby;
+                }
+            }
+        }
     }
 
     /// Gives the host `message` as its window would, and how long that took.
@@ -212,6 +289,23 @@ fn sleep_tells_the_ipad_and_waking_lets_it_back() {
         Some(HelloStatus::Ok),
         "streams again after waking"
     );
+}
+
+/// While the stream restarts, the standby responder keeps the session: a
+/// sleep ends it there, and its goodbye has left before the message returns.
+#[test]
+fn sleep_during_a_restart_says_goodbye_before_the_message_returns() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut rig = Rig::start(FEATURE_POWER_BYE | FEATURE_SUPPORTS_NACK);
+    let standby = rig.restart();
+    assert!(rig.shared.client_connected(), "kept across the restart");
+    rig.goodbyes_now();
+    let (answer, took) = rig.tell(Message::Suspend);
+    assert_eq!(answer, 1);
+    assert!(took < SLEEP_WAIT, "{took:?}");
+    assert_eq!(rig.goodbyes_now(), [ByeReason::HostSleeping; 3]);
+    assert!(!rig.shared.client_connected());
+    standby.stop();
 }
 
 /// An iPad from before these goodbyes gets none, as before: it notices the
@@ -357,7 +451,9 @@ fn the_hidden_window_turns_windows_messages_into_goodbyes() {
     };
 
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let rig = Rig::start(FEATURE_POWER_BYE);
+    // Register the window before the iPad connects. Registration may take
+    // longer than the liveness timeout, and the test iPad sends no heartbeat.
+    let mut rig = Rig::listening(FEATURE_POWER_BYE);
     let (quit_tx, quits) = std::sync::mpsc::channel();
     power::watch(
         rig.shared.clone(),
@@ -374,6 +470,7 @@ fn the_hidden_window_turns_windows_messages_into_goodbyes() {
         );
         std::thread::sleep(Duration::from_millis(10));
     };
+    assert_eq!(rig.connect(1), Some(HelloStatus::Ok), "the iPad streams");
     let answer = unsafe {
         SendMessageW(
             hwnd,

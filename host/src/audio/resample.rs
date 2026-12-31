@@ -89,6 +89,13 @@ impl Resampler {
         self.format
     }
 
+    /// Where the next block belongs on the Opus clock, including the
+    /// samples buffered for the next frame.
+    pub(super) fn next_input_us(&self) -> Option<u64> {
+        let samples = self.emitted_samples + self.pending.len() as u64;
+        Some(self.anchor_us? + samples * 1_000_000 / u64::from(SAMPLE_RATE))
+    }
+
     pub fn push(&mut self, block: &PcmBlock) -> AudioResult<Vec<PcmFrame>> {
         let channels = usize::from(self.format.channels);
         let count = block.samples.len() / channels;

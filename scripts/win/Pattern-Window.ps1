@@ -1,4 +1,5 @@
-param([int]$Seconds = 600, [switch]$VirtualDisplay, [string]$DisplayName = '')
+param([int]$Seconds = 600, [switch]$VirtualDisplay, [string]$DisplayName = '',
+      [ValidatePattern('^([a-f0-9]{32})?$')][string]$Owner = '')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $root = Split-Path -Parent $PSScriptRoot
@@ -19,15 +20,21 @@ public class EMTestPattern : Form {
     readonly Stopwatch clock = Stopwatch.StartNew();
     readonly int seconds;
     readonly bool virtualDisplay;
-    // The virtual display is the screen that appears after the pattern starts;
-    // its size follows the connected iPad or simulator.
-    readonly System.Collections.Generic.HashSet<string> initialScreens =
-        new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    const string targetFile = @"__ROOT__\pattern.display";
+    string targetDevice;
+    protected override bool ShowWithoutActivation { get { return virtualDisplay; } }
+    long nextCheck;
     long frame = -1;
     public EMTestPattern(int seconds, bool virtualDisplay, string displayName) {
         this.seconds = seconds;
         this.virtualDisplay = virtualDisplay;
-        foreach (var screen in Screen.AllScreens) initialScreens.Add(screen.DeviceName);
+        if (virtualDisplay) {
+            // A virtual-only test must never put its pattern on the user's
+            // primary monitor while the iPad is absent or reconnecting.
+            ShowInTaskbar = false;
+            Opacity = 0;
+            File.Delete(targetFile);
+        }
         Text = "EternalMonitor test pattern";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
@@ -52,21 +59,53 @@ public class EMTestPattern : Form {
             throw new InvalidOperationException("Could not keep the test display awake");
         timer.Interval = 4;
         timer.Tick += delegate {
-            if (clock.Elapsed.TotalSeconds >= seconds || File.Exists(@"__ROOT__\pattern.stop")) { Close(); return; }
-            if (this.virtualDisplay) {
-                Rectangle target = Screen.PrimaryScreen.Bounds;
+            if (clock.Elapsed.TotalSeconds >= seconds || File.Exists(@"__ROOT__\__FLAG__")) { Close(); return; }
+            if (this.virtualDisplay && clock.ElapsedMilliseconds >= nextCheck) {
+                nextCheck = clock.ElapsedMilliseconds + 100;
+                // The one screen whose only monitor is the virtual display, by
+                // its hardware ID, never by a GDI name another monitor can take.
+                // It may be primary; the runner separately requires the
+                // physical panel to stay primary.
+                Screen target = null;
                 foreach (var screen in Screen.AllScreens) {
-                    if (!screen.Primary && !initialScreens.Contains(screen.DeviceName)) {
-                        target = screen.Bounds;
-                        break;
+                    if (EMVirtualMonitor.IsVirtual(screen.DeviceName)) {
+                        if (target != null) { target = null; break; }
+                        target = screen;
                     }
                 }
-                if (Bounds != target) Bounds = target;
+                if (target == null) { Withdraw(); return; }
+                if (Bounds != target.Bounds) { Withdraw(); Bounds = target.Bounds; }
+                // Show only once Windows places the window on that screen.
+                Screen shown = Screen.FromHandle(Handle);
+                if (shown.DeviceName != target.DeviceName || shown.Bounds != Bounds ||
+                    !EMVirtualMonitor.IsVirtual(shown.DeviceName)) { Withdraw(); return; }
+                if (targetDevice != target.DeviceName) {
+                    targetDevice = target.DeviceName;
+                    Opacity = 1;
+                    // The screenshot verifies this window and screen again.
+                    File.WriteAllText(targetFile, targetDevice + "\n" + Handle.ToInt64() + "\n" +
+                                      Process.GetCurrentProcess().Id);
+                }
             }
             long next = (long)(clock.Elapsed.TotalSeconds * 60);
             if (next != frame) { frame = next; Invalidate(); }
         };
         timer.Start();
+    }
+    void Withdraw() {
+        if (targetDevice == null && Opacity == 0) return;
+        Opacity = 0;
+        targetDevice = null;
+        File.Delete(targetFile);
+    }
+    protected override void WndProc(ref Message m) {
+        // A display change can renumber and move screens: hide at once, before
+        // the window can show on a monitor that is not the virtual display.
+        if (virtualDisplay && m.Msg == 0x007E) {
+            Withdraw();
+            nextCheck = clock.ElapsedMilliseconds + 100;
+        }
+        base.WndProc(ref m);
     }
     protected override void OnPaint(PaintEventArgs e) {
         int w = ClientSize.Width, h = ClientSize.Height;
@@ -85,18 +124,37 @@ public class EMTestPattern : Form {
     }
     protected override void OnFormClosed(FormClosedEventArgs e) {
         timer.Stop(); timer.Dispose(); timeEndPeriod(1);
+        if (virtualDisplay) File.Delete(targetFile);
         SetThreadExecutionState(0x80000000);
         base.OnFormClosed(e);
     }
 }
 '@
-Add-Type -TypeDefinition $source.Replace('__ROOT__', $root) -ReferencedAssemblies System.Windows.Forms,System.Drawing
-Remove-Item (Join-Path $root 'pattern.stop') -ErrorAction SilentlyContinue
+$source += (& (Join-Path $PSScriptRoot 'Virtual-Monitor.ps1'))
+$flag = if ($Owner) { "pattern.$Owner.stop" } else { 'pattern.stop' }
+Add-Type -TypeDefinition $source.Replace('__ROOT__', $root).Replace('__FLAG__', $flag) -ReferencedAssemblies System.Windows.Forms,System.Drawing
 # Match capture dimensions in physical pixels, including secondary screens
 # with a different scale from the primary monitor. PowerShell is system-aware.
 if ([EMTestPattern]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero) {
     throw "Could not enable per-monitor DPI awareness for the test pattern"
 }
 [Windows.Forms.Application]::EnableVisualStyles()
-$window = New-Object EMTestPattern $Seconds,([bool]$VirtualDisplay),$DisplayName
-try { [Windows.Forms.Application]::Run($window) } finally { $window.Dispose() }
+# Claim this run before touching the window or its display record. Move
+# without replacement so two delayed launches cannot both claim the slot.
+$record = Join-Path $root 'pattern.pid.json'
+$self = Get-Process -Id $PID
+$candidate = "$record.$PID"
+try {
+    @{owner=$Owner; id=$PID; start=$self.StartTime.ToUniversalTime().Ticks.ToString(); path=$self.Path} |
+        ConvertTo-Json | Set-Content $candidate
+    [IO.File]::Move($candidate, $record)
+} finally {
+    Remove-Item $candidate -ErrorAction SilentlyContinue
+}
+try {
+    if (Test-Path (Join-Path $root $flag)) { return }
+    $window = New-Object EMTestPattern $Seconds,([bool]$VirtualDisplay),$DisplayName
+    try { [Windows.Forms.Application]::Run($window) } finally { $window.Dispose() }
+} finally {
+    Remove-Item $record -ErrorAction SilentlyContinue
+}

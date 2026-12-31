@@ -189,12 +189,14 @@ pub struct Actions {
     /// The media target changed (new session or takeover): update
     /// `SharedControl::target_addr` and reset connection stats.
     pub new_target: Option<PeerId>,
-    /// The current session learned its local reply address, or its client
-    /// moved to another one.
+    /// A change of local or remote address for the same live session.
     pub(super) updated_route: Option<PeerId>,
     /// Ask the encoder for an IDR (new/superseded session, keyframe request,
     /// a client heard again after a hold).
     pub force_idr: bool,
+    /// The new destination has never received a picture. Wait for the
+    /// requested keyframe before forwarding any queued video to it.
+    pub(super) await_keyframe: bool,
     /// The client is gone (BYE or liveness expiry): stop sending media and, if
     /// the virtual display is in use, restart the pipeline so it tears down.
     pub client_lost: bool,
@@ -246,6 +248,7 @@ impl Actions {
             new_target,
             updated_route,
             force_idr,
+            await_keyframe,
             client_lost,
             release_input,
             report,
@@ -265,6 +268,7 @@ impl Actions {
         self.new_target = new_target.or(self.new_target);
         self.updated_route = updated_route.or(self.updated_route);
         self.force_idr |= force_idr;
+        self.await_keyframe |= await_keyframe;
         self.client_lost |= client_lost;
         self.release_input |= release_input;
         debug_assert!(self.report.is_none() || report.is_none());
@@ -503,10 +507,17 @@ struct ActiveSession {
     auth_token: [u8; 16],
     /// See [`crate::pairing::Grant::paired`].
     paired: bool,
+    /// Presentation only. Never used to authorize a Deck message.
+    #[cfg(target_os = "linux")]
+    offered_deck: bool,
     /// The token of this computer when it connected. With another one, it is
     /// no longer paired.
     paired_with: [u8; 16],
     peer: PeerId,
+    /// A distinct listener requested in the handshake. Once a v3 session
+    /// follows its authenticated peer, even a later interface change must
+    /// not put the old port back.
+    media_port: Option<u16>,
     /// The host address a repeat of the accepted HELLO2 arrived on, when it
     /// isn't the session's. A repeat carries no session id, so the next
     /// packet that does decides (see [`ActiveSession::learn_local_ip`]).
@@ -1039,8 +1050,14 @@ impl Session {
             ack: Vec::new(),
             auth_token: [0; 16],
             paired: false,
+            #[cfg(target_os = "linux")]
+            offered_deck: hello.feature_caps & FEATURE_DECK != 0,
             paired_with: [0; 16],
             peer: source,
+            media_port: source.addr.and_then(|addr| {
+                (hello.listen_port != 0 && hello.listen_port != addr.port())
+                    .then_some(hello.listen_port)
+            }),
             offered_ip: None,
             info: ClientInfo {
                 device_name: hello.device_name.clone(),
@@ -1120,6 +1137,7 @@ impl Session {
         {
             info!(from = %session.peer, to = %source, session_id, "Client moved to a new address");
             session.peer = source;
+            session.media_port = None;
             actions.updated_route = Some(source);
         }
         actions
@@ -1457,6 +1475,11 @@ impl Session {
     fn going_down(&self, now: Instant) -> bool {
         self.powering_down
             .is_some_and(|(_, since)| now.saturating_duration_since(since) < POWER_DOWN_HOLD)
+    }
+
+    /// The goodbye waiting for the transport, if any.
+    pub(super) fn pending_goodbye(&self) -> Option<&Goodbye> {
+        self.goodbye.as_ref()
     }
 
     /// A goodbye waits for the transport.
@@ -1886,7 +1909,7 @@ impl Session {
             _ => Actions::default(),
         };
         if !actions.client_lost {
-            actions.updated_route = updated_route;
+            actions.updated_route = actions.updated_route.or(updated_route);
         }
         actions
     }
@@ -2032,6 +2055,30 @@ impl Session {
             .map(|session| session.session_id)
     }
 
+    /// Keep the device's request separate from negotiated capabilities,
+    /// which intentionally omit Deck until Desktop access permits it.
+    #[cfg(target_os = "linux")]
+    pub(super) fn remember_deck_offer(&mut self, id: u32, offered: bool) {
+        if let Some(active) = self.active.as_mut().filter(|s| s.session_id == id && s.v3) {
+            active.offered_deck = offered;
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn can_set_up_deck(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|s| s.paired && s.offered_deck)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn deck_without_screen(&self) -> Option<u32> {
+        self.active
+            .as_ref()
+            .filter(|session| session.has_deck() && (session.info.only_deck() || session.tablet))
+            .map(|session| session.session_id)
+    }
+
     /// Whether that device may control this computer as well. One that shows
     /// nothing but its buttons never does.
     pub(crate) fn deck_controls(&self) -> bool {
@@ -2062,6 +2109,19 @@ impl Session {
                 heard: session.held_since.is_none(),
             },
         }
+    }
+
+    /// A capture restart keeps an existing viewer's place while the network
+    /// comes back. Wait for contact in this run before opening a new display
+    /// or asking the desktop for access. The longer deadline on its own says
+    /// nothing about whether the viewer stayed.
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn viewer_since(&self, started: Instant) -> Option<u32> {
+        let session = self.active.as_ref()?;
+        (self.presence() == Presence::Watching { heard: true }
+            && !session.awaiting_takeover
+            && session.heard.0 >= started)
+            .then_some(session.session_id)
     }
 
     /// How much longer than usual something took that the device sent at
@@ -2397,6 +2457,12 @@ impl Session {
         if asked != 0 && session.info.feature_caps & FEATURE_MEDIA_SIZE != 0 {
             let size = asked.clamp(MIN_MEDIA_DGRAM, eternal_wire::v2::MAX_DGRAM_SIZE as u16);
             if session.max_media_dgram.is_none_or(|current| size < current) {
+                if size == MIN_MEDIA_DGRAM && session.needs_return_port(&request) {
+                    session.media_port = None;
+                    actions.updated_route = Some(session.peer);
+                    actions.await_keyframe = true;
+                    info!("No video reached the advertised port, using the Wi-Fi return address");
+                }
                 session.max_media_dgram = Some(size);
                 session.media_size_lowered = session.media_size_lowered.saturating_add(1);
                 info!(
@@ -3377,14 +3443,28 @@ impl ActiveSession {
         Some(self.media_target())
     }
 
+    /// An older iPad could advertise its own port behind a router that
+    /// translates ports. Keep a dedicated listener unless the client asks
+    /// for its last startup fallback after trying smaller packets and has
+    /// reported no video at all. Only follow an authenticated UDP peer.
+    fn needs_return_port(&self, request: &KeyframeRequest) -> bool {
+        self.v3
+            && self.peer.link == LinkId::Udp
+            && self.media_port.is_some()
+            && self.media_size_lowered == 1
+            && request.reason == eternal_wire::v2::control::KeyframeReason::Startup
+            && request.last_complete_seq == 0
+            && self.frames_sent != 0
+            && self.last_report.is_some()
+            && !self.frames_received
+            && !self.frags_received
+    }
+
     fn media_target(&self) -> PeerId {
         // A zero advertised port leaves media on the HELLO's source port.
         let mut target = self.peer;
-        if let Some(addr) = target.addr.as_mut() {
-            let port = self.accepted_hello.listen_port;
-            if port != 0 {
-                addr.set_port(port);
-            }
+        if let (Some(addr), Some(port)) = (target.addr.as_mut(), self.media_port) {
+            addr.set_port(port);
         }
         target
     }
@@ -3670,6 +3750,7 @@ mod tests {
             now + USB_TAKEOVER_TIMEOUT / 2,
         );
         assert!(late.report.is_none());
+        assert_eq!(session.viewer_since(now), None);
         let expired = session.tick(&TestConfig, false, now + USB_TAKEOVER_TIMEOUT);
         assert!(expired.client_lost);
         assert!(!session.is_active());
@@ -4262,6 +4343,29 @@ mod tests {
     }
 
     #[test]
+    fn a_restart_waits_for_the_viewer_before_opening_a_new_display() {
+        let mut session = Session::new(1234);
+        let now = Instant::now();
+        let peer = addr([10, 0, 0, 5], 50000);
+        assert_eq!(session.viewer_since(now), None);
+        session.handle_control_authed(peer, hello(1, 50000), &TestConfig, now);
+        let id = session.session_id().unwrap();
+        assert_eq!(session.viewer_since(now), Some(id));
+
+        let restarted = now + Duration::from_secs(5);
+        session.transport_resumed(restarted, false);
+        assert_eq!(session.presence(), Presence::Watching { heard: true });
+        assert_eq!(session.viewer_since(restarted), None);
+        session.handle_control_authed(
+            peer,
+            ControlMessage::ReceiverReport(ReceiverReport::default()),
+            &TestConfig,
+            restarted + Duration::from_millis(10),
+        );
+        assert_eq!(session.viewer_since(restarted), Some(id));
+    }
+
+    #[test]
     fn reports_extend_liveness_and_are_stored() {
         let mut session = Session::new(1234);
         let now = Instant::now();
@@ -4769,6 +4873,7 @@ mod tests {
     /// they come late.
     #[test]
     fn fingers_count_only_where_the_pc_can_be_touched() {
+        use eternal_wire::v2::control::{MORE_LINUX, MORE_PENCIL_HOLD};
         struct Touched(u32);
         impl ConfigSource for Touched {
             fn stream_config(&self) -> StreamConfig {
@@ -4792,6 +4897,13 @@ mod tests {
         let peer = addr([10, 0, 0, 5], 50000);
         for (can, asks, relayed) in [
             (MORE_TOUCH, FEATURE_WANTS_INPUT, true),
+            (
+                MORE_LINUX | MORE_TOUCH | MORE_PENCIL_HOLD,
+                FEATURE_WANTS_INPUT,
+                true,
+            ),
+            (MORE_LINUX | MORE_PENCIL_HOLD, FEATURE_WANTS_INPUT, false),
+            (MORE_LINUX, FEATURE_WANTS_INPUT, false),
             (MORE_TOUCH, 0, false),
             (0, FEATURE_WANTS_INPUT, false),
         ] {
@@ -4819,13 +4931,18 @@ mod tests {
         }
         // Only an app that knows its own settings is told, so an older one
         // gets the answer it always got.
-        for (features, told) in [
-            (FEATURE_LIVE_HOST_CAPS, 0),
-            (FEATURE_LIVE_HOST_CAPS | FEATURE_DEVICE_SETTINGS, MORE_TOUCH),
+        let follows = FEATURE_LIVE_HOST_CAPS | FEATURE_DEVICE_SETTINGS;
+        let all = MORE_LINUX | MORE_TOUCH | MORE_PENCIL_HOLD;
+        for (features, offered, told) in [
+            (FEATURE_LIVE_HOST_CAPS, all, 0),
+            (follows, MORE_TOUCH, MORE_TOUCH),
+            (follows, MORE_LINUX, MORE_LINUX),
+            (follows, MORE_PENCIL_HOLD, MORE_PENCIL_HOLD),
+            (follows, all, all),
         ] {
             let mut session = Session::new(1234);
             let hello = media_size_hello(1, features);
-            let config = Touched(MORE_TOUCH);
+            let config = Touched(offered);
             let accepted = session.handle_control(peer, 0, hello, &config, now);
             assert_eq!(parse_ack(&accepted.replies[0].1).more, told);
             let tick = session.tick(&config, true, now + Duration::from_millis(100));
@@ -5194,6 +5311,75 @@ mod tests {
                 assert_eq!(heartbeat.frames_sent.is_some(), follows || sized);
             }
         }
+    }
+
+    #[test]
+    fn an_older_wifi_viewer_can_recover_when_its_router_maps_the_media_port() {
+        let now = Instant::now();
+        let peer = addr([10, 0, 0, 5], 50001);
+        let other_port = addr([10, 0, 0, 5], 50000);
+        let hello = HelloPayload {
+            listen_port: 50000,
+            feature_caps: FEATURE_MEDIA_SIZE,
+            ..Default::default()
+        };
+        let mut session = Session::new(1234);
+        let start = session.begin_v3(peer, 99, &hello, &TestConfig, now);
+        assert_eq!(start.new_target, Some(other_port));
+        assert!(session.may_send_media(99, 1400, now));
+        session.handle_control_authed(peer, report(0), &TestConfig, now);
+        let smaller = session.handle_control_authed(peer, sized_request(1200), &TestConfig, now);
+        assert!(smaller.updated_route.is_none() && !smaller.await_keyframe);
+        let later = now + Duration::from_secs(1);
+        assert!(session.may_send_media(99, 1200, later));
+        let small = sized_request(MIN_MEDIA_DGRAM);
+        let ignored = session.handle_control_authed(other_port, small.clone(), &TestConfig, later);
+        assert!(ignored.updated_route.is_none());
+        let fallback = session.handle_control_authed(peer, small.clone(), &TestConfig, later);
+        assert!(fallback.force_idr && fallback.await_keyframe);
+        assert_eq!(fallback.updated_route, Some(peer));
+        assert!(fallback.new_target.is_none());
+        assert_eq!(session.active.as_ref().unwrap().media_target(), peer);
+        let duplicate = session.handle_control_authed(peer, small, &TestConfig, later);
+        assert!(duplicate.updated_route.is_none());
+        // No sticky override in a later session on a different network.
+        let next = session.begin_v3(peer, 100, &hello, &TestConfig, later);
+        assert_eq!(next.new_target, Some(other_port));
+    }
+
+    #[test]
+    fn a_working_separate_media_listener_keeps_its_own_port() {
+        let now = Instant::now();
+        let peer = addr([10, 0, 0, 5], 50001);
+        let other_port = addr([10, 0, 0, 5], 50000);
+        let mut session = Session::new(1234);
+        for (frames, frags) in [(1, 1), (0, 1), (1, 0)] {
+            let hello = HelloPayload {
+                listen_port: 50000,
+                feature_caps: FEATURE_MEDIA_SIZE,
+                ..Default::default()
+            };
+            let start = session.begin_v3(peer, 99, &hello, &TestConfig, now);
+            assert_eq!(start.new_target, Some(other_port));
+            assert!(session.may_send_media(99, 1400, now));
+            let received = ControlMessage::ReceiverReport(ReceiverReport {
+                frames_complete: frames,
+                frags_received: frags,
+                ..Default::default()
+            });
+            session.handle_control_authed(peer, received, &TestConfig, now);
+            session.handle_control_authed(peer, report(0), &TestConfig, now);
+            for size in [1200, MIN_MEDIA_DGRAM] {
+                let step =
+                    session.handle_control_authed(peer, sized_request(size), &TestConfig, now);
+                assert!(step.updated_route.is_none());
+            }
+            assert_eq!(session.active.as_ref().unwrap().media_target(), other_port);
+        }
+        // A later authenticated migration goes to exactly the new peer.
+        let moved = addr([10, 0, 0, 6], 53000);
+        assert_eq!(session.move_v3_peer(99, moved).updated_route, Some(moved));
+        assert_eq!(session.active.as_ref().unwrap().media_target(), moved);
     }
 
     /// A smaller size restarts the picture at once, inside the keyframe
@@ -6193,6 +6379,8 @@ mod tests {
             let case = format!("{required} {peer:?} {token:?} {asks}");
             assert_eq!(ack.host_caps & HOSTCAP_DECK != 0, has, "{case}");
             assert_eq!(session.deck_session().is_some(), has, "{case}");
+            #[cfg(target_os = "linux")]
+            assert_eq!(session.can_set_up_deck(), has, "{case}");
             let said = ControlMessage::Talk(Talk::default());
             let heard = session.handle_control(peer, ack.session_id, said, &config, now);
             assert_eq!(heard.talk.is_some(), has, "{case}");
@@ -6315,6 +6503,7 @@ mod tests {
         assert_eq!(pair_ack(&actions).status, HelloStatus::Ok);
         assert!(!actions.force_idr);
         assert!(session.only_deck());
+        assert_eq!(session.viewer_since(now), None);
         // It has buttons, not the mouse.
         assert_eq!(
             session.client_info().unwrap().feature_caps & FEATURE_WANTS_INPUT,
@@ -6326,6 +6515,7 @@ mod tests {
         hello.client_nonce += 1;
         assert!(pair_send(&mut session, &config, peer, hello, now).force_idr);
         assert!(!session.only_deck());
+        assert_eq!(session.viewer_since(now), session.session_id());
     }
 
     /// It isn't told that the PC is a graphics tablet: an app that hears so

@@ -61,7 +61,9 @@ EternalMonitor is free forever. No subscription, no paid tier, no trial, no ads 
 
 ## Build from source
 
-One command sets up your build.
+For the [Linux desktop app](LINUX.md), install the display and media dependencies first. The guide covers Wi-Fi and USB pairing, second screens, Apple Pencil, Deck and camera support on Wayland and X11.
+
+Install the build tools for your platform.
 
 ```bash
 scripts/setup.sh    # Mac or Linux
@@ -74,6 +76,9 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # Windows
 **Testing a change?** [Run EM Dev](CONTRIBUTING.md#test-with-em-dev) to try an optimized build with a blue icon and separate settings. Share the revision, what you tried and what happened so someone else can repeat your test.
 
 See the [build guide](https://eternalmonitor.dev/docs/build/) for Windows, macOS, the iPad app, tests and environment variables. [ARCHITECTURE.md](ARCHITECTURE.md) explains how it works.
+
+The [Linux microphone preview](LINUX.md#share-the-ipad-microphone-experimental)
+uses PipeWire. The instructions below apply to Windows.
 
 ### Try the microphone on Windows (experimental)
 

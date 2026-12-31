@@ -12,7 +12,7 @@ pub mod browser;
 pub mod build_identity;
 pub mod camera;
 pub mod capture;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub mod clean_up;
 pub mod clock;
 pub mod computer_name;
@@ -43,14 +43,16 @@ pub mod local_network;
 pub mod local_time;
 pub mod log_repeat;
 pub mod logging;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 mod mic_output;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 mod microphone;
 pub mod network;
 pub mod pairing;
 pub mod picture;
 pub mod pipeline;
+#[cfg(target_os = "linux")]
+mod pipewire_loop;
 pub mod power;
 pub mod refresh_rates;
 pub mod relaunch;

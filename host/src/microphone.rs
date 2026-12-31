@@ -1,20 +1,20 @@
 //! iPad microphone over the same sealed v3 connection as the screen.
-//! Only the audio worker plays through PortAudio, and one short-lived thread
+//! Only the audio worker writes to the virtual device, and one short-lived thread
 //! at a time looks for its device. Never block the transport on a sound driver
 //! or let old samples spill into a new session.
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use eternal_wire::microphone as wire;
 use eternal_wire::microphone::Message;
 use parking_lot::{Condvar, Mutex};
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use crate::control::SharedControl;
 use crate::mic_output::{CheckResult, Found, Meter, OutputGate, Problem};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use crate::mic_output::{MicOutput, MAX_AGE};
 
 /// A check that takes longer counts as failed until its driver answers.
@@ -33,6 +33,8 @@ const METER_LASTS: Duration = Duration::from_millis(600);
 pub(crate) struct Receiver {
     state: Mutex<State>,
     wake: Condvar,
+    #[cfg(target_os = "linux")]
+    source: crate::mic_output::LinuxSource,
 }
 
 /// What the last look for the virtual microphone found.
@@ -53,7 +55,7 @@ struct State {
     /// The last one that could, also during a hold.
     known: Option<u32>,
     /// The session whose device said that it can send a microphone.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     capable: Option<u32>,
     endpoint: Endpoint,
     checked: Option<Instant>,
@@ -72,14 +74,14 @@ struct State {
     failed: bool,
     /// The output failed while the device was sharing, and nobody stopped it.
     cut_off: bool,
-    /// Windows itself mutes the virtual microphone.
-    windows_muted: bool,
+    /// The desktop sound settings mute the virtual microphone.
+    endpoint_muted: bool,
     last_offer: Option<Instant>,
     /// The newest PCM or STOP of a session, by its sealed record's counter.
     newest: Option<(u32, u64)>,
     last_audio: Option<Instant>,
     worker: bool,
-    /// Calls into PortAudio, including closing a previous stream, may block.
+    /// Calls into the audio driver, including closing a previous stream, may block.
     in_driver: Option<Instant>,
     /// Only the callback can confirm that the driver pulled audio.
     playback: Option<(Arc<OutputGate>, Instant)>,
@@ -250,7 +252,7 @@ impl State {
     fn found(&mut self, result: CheckResult, now: Instant) {
         self.checking = None;
         self.checked = Some(now);
-        self.windows_muted = matches!(result, Ok(Found::Muted));
+        self.endpoint_muted = matches!(result, Ok(Found::Muted));
         let endpoint = match result {
             Ok(Found::Ready | Found::Muted) => Endpoint::Ready,
             Ok(Found::Nothing) => Endpoint::NotInstalled,
@@ -306,8 +308,8 @@ impl State {
         };
         self.last_audio = Some(now);
         self.cut_off = false;
-        // An idle recheck and playback both need exclusive access to
-        // PortAudio. Keep tracking this share (including Stop), but start
+        // An idle recheck and playback share the same device. Keep
+        // tracking this share (including Stop), but start
         // the output and its watchdog only with fresh PCM after the check.
         if self.muted || self.checking.is_some() {
             return false;
@@ -325,7 +327,7 @@ impl State {
 /// Polled on the transport's liveness tick. No offer to an unsealed,
 /// buttons-only or held session, or to a device that didn't say it can send a
 /// microphone. Camera rights alone never start capture.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn follow(shared: &SharedControl) {
     let id = {
         let session = shared.session.lock();
@@ -370,7 +372,7 @@ pub(crate) enum Device {
     NotInstalled,
     Missing(Problem),
     Ready,
-    /// Windows mutes it, so programs hear nothing.
+    /// The desktop mutes it, so programs hear nothing.
     Muted,
 }
 
@@ -416,7 +418,7 @@ impl State {
                 Endpoint::NotInstalled => Some(Device::NotInstalled),
                 Endpoint::Missing(problem) => Some(Device::Missing(problem)),
                 Endpoint::Ready if self.failed => Some(Device::Missing(Problem::Driver)),
-                Endpoint::Ready if self.windows_muted => Some(Device::Muted),
+                Endpoint::Ready if self.endpoint_muted => Some(Device::Muted),
                 Endpoint::Ready => Some(Device::Ready),
             },
             checking: self.checking.is_some() && !self.check_blocked(now),
@@ -495,7 +497,7 @@ impl Receiver {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 impl Receiver {
     /// Looks for the virtual microphone, on a thread of its own.
     fn check(self: &Arc<Self>) {
@@ -503,7 +505,10 @@ impl Receiver {
         let started = std::thread::Builder::new()
             .name("ipad-microphone-check".into())
             .spawn(move || {
+                #[cfg(windows)]
                 let result = MicOutput::check();
+                #[cfg(target_os = "linux")]
+                let result = receiver.source.check();
                 receiver.state.lock().found(result, Instant::now());
             });
         if let Err(error) = started {
@@ -552,7 +557,7 @@ impl Receiver {
     }
 
     fn run(&self) {
-        let mut output = None;
+        let mut output: Option<MicOutput> = None;
         let mut epoch = 0;
         loop {
             let mut s = self.state.lock();
@@ -600,7 +605,11 @@ impl Receiver {
             drop(s);
             let result = (|| {
                 if output.is_none() {
-                    output = Some(MicOutput::open(gate)?);
+                    #[cfg(windows)]
+                    let opened = MicOutput::open(gate)?;
+                    #[cfg(target_os = "linux")]
+                    let opened = self.source.open(gate)?;
+                    output = Some(opened);
                 }
                 if self.state.lock().epoch != epoch || at.elapsed() > MAX_AGE {
                     return Ok(());
@@ -615,7 +624,7 @@ impl Receiver {
                     s.fail();
                 } else if let Some(output) = &output {
                     s.meter = Some((Instant::now(), output.meter));
-                    s.windows_muted = output.muted;
+                    s.endpoint_muted = output.muted;
                 }
             }
         }

@@ -289,6 +289,19 @@ pub(crate) fn test_stream_config(
     .stream_config()
 }
 
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn test_advertises_touch(shared: &SharedControl) -> bool {
+    SharedConfigSource {
+        shared,
+        stream_epoch: 1,
+        pen_available: false,
+        listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+    }
+    .more()
+        & eternal_wire::v2::control::MORE_TOUCH
+        != 0
+}
+
 /// Connects an iPad that decodes H.265 to `shared`'s session.
 #[cfg(test)]
 pub(crate) fn test_hevc_session(shared: &SharedControl) {
@@ -342,6 +355,10 @@ impl ConfigSource for SharedConfigSource<'_> {
     }
 
     fn locked(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if self.shared.linux_desktop() {
+            return !crate::input::linux::unlocked_for_pairing();
+        }
         crate::power::locked()
     }
 
@@ -394,6 +411,10 @@ impl ConfigSource for SharedConfigSource<'_> {
         if self.tablet_mode() {
             return eternal_wire::v2::control::NOTICE_NONE;
         }
+        #[cfg(target_os = "linux")]
+        if let Some(host) = &self.shared.linux {
+            return host.notice.load(Ordering::Relaxed);
+        }
         let block = *self.shared.capture_block.lock();
         #[cfg(target_os = "macos")]
         if block.is_none()
@@ -433,13 +454,34 @@ impl ConfigSource for SharedConfigSource<'_> {
         } else {
             0
         };
-        // Both need a window.
         let controls = if self.shared.screen_controls.available() {
             eternal_wire::v2::control::HOSTCAP_SCREEN_CONTROLS
                 | eternal_wire::v2::control::HOSTCAP_DEVICE_SETTINGS
         } else {
             0
         };
+        #[cfg(target_os = "linux")]
+        if let Some(host) = &self.shared.linux {
+            let opts = host.permissions();
+            use eternal_wire::v2::control::{HOSTCAP_AUDIO, HOSTCAP_KEYBOARD};
+            let mut caps = usb | controls;
+            if opts.pen {
+                caps |= input;
+            }
+            if !self.tablet_mode() {
+                caps |= numbering;
+                if host.separate_pointer {
+                    caps |= eternal_wire::v2::control::HOSTCAP_POINTER;
+                }
+                if opts.input {
+                    caps |= HOSTCAP_KEYBOARD;
+                }
+                if opts.sound && crate::audio::codec_available() {
+                    caps |= HOSTCAP_AUDIO;
+                }
+            }
+            return caps;
+        }
         if self.tablet_mode() {
             return input | usb | controls;
         }
@@ -469,6 +511,14 @@ impl ConfigSource for SharedConfigSource<'_> {
         use eternal_wire::v2::control::{MORE_PENCIL_HOLD, MORE_TOUCH};
         // A graphics tablet can drag with the Pencil, but has no touchscreen.
         let mut more = MORE_PENCIL_HOLD;
+        #[cfg(target_os = "linux")]
+        if let Some(host) = &self.shared.linux {
+            more |= eternal_wire::v2::control::MORE_LINUX;
+            // A pen grant alone doesn't allow key or middle-button holds.
+            if !host.permissions().input {
+                more &= !MORE_PENCIL_HOLD;
+            }
+        }
         if !self.tablet_mode() && self.shared.input.touch() == crate::input::Touch::Ready {
             more |= MORE_TOUCH;
         }
@@ -577,11 +627,7 @@ pub async fn start_sender(
         );
     }
     let bind_addr = SocketAddr::from((bind_ip, listen_port));
-    let socket = match take_stream_socket(&shared, bind_addr) {
-        Some(socket) => socket,
-        None => bind_stream_socket(bind_addr)?,
-    };
-    let socket = UdpSocket::from_std(socket)?;
+    let socket = open_stream_socket(&shared, bind_addr)?;
 
     // Never 0 — the receiver treats epoch 0 as invalid. (Wrap after 2^32 runs is
     // harmless: a fresh session id accompanies any host relaunch.)
@@ -596,7 +642,7 @@ pub async fn start_sender(
         // Lists the home network addresses before anyone asks for them.
         crate::network::home_addresses();
     }
-    info!(%local_addr, stream_epoch, "UDP transport ready — waiting for a v2 client HELLO");
+    info!(%local_addr, stream_epoch, "UDP transport ready");
     // The Address row and QR code follow every bind, so a chosen network
     // that came back shows its address. Resolved before locking: the stats
     // lock is shared with every pipeline thread.
@@ -652,7 +698,6 @@ pub async fn start_sender(
     // Frames already sitting in the encoder channel when a session starts are
     // pre-IDR leftovers; a new session must begin with a keyframe.
     let mut last_session_id: Option<u32> = None;
-    let mut awaiting_keyframe = true;
     // The frame rate last notified to a session. The VideoToolbox encoder
     // plans its rate after the HELLO_ACK went out and may lower it later, so
     // the first frame of each session and every change send one STREAM_CONFIG
@@ -671,6 +716,7 @@ pub async fn start_sender(
     let mut display_updates = tablet::observe(&shared)?;
 
     let mut state = LoopState {
+        awaiting_keyframe: true,
         tablet_display: None,
         tablet_gate: Default::default(),
         retransmit_ring: RetransmitRing::default(),
@@ -694,6 +740,10 @@ pub async fn start_sender(
     }
     let beat = std::sync::Arc::clone(&shared.transport_beat);
     let _beat_ends = BeatEnds(&beat);
+    beat.listening(local_addr);
+    // The standby responder takes this job when the stream stops.
+    let power = std::sync::Arc::clone(&shared.power);
+    let _sends_goodbyes = power.sender();
     let mut waiting = WaitingControl::default();
     let mut received = 0;
     let mut dgram_scratch = [0u8; MAX_DGRAM_SIZE];
@@ -811,7 +861,7 @@ pub async fn start_sender(
                 links.congestion.lock().settle(now());
                 call_ipads(&links, &shared).await;
                 follow_camera(&shared);
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 crate::microphone::follow(&shared);
                 // Another store may have taken its place ([`v3::start_over`]).
                 v3_jobs = shared.v3.lock().as_ref().and_then(|v3| v3.notify());
@@ -923,7 +973,7 @@ pub async fn start_sender(
                 }
                 if last_session_id != Some(session_id) {
                     last_session_id = Some(session_id);
-                    awaiting_keyframe = true;
+                    state.awaiting_keyframe = true;
                 }
                 #[cfg(target_os = "macos")]
                 {
@@ -936,7 +986,7 @@ pub async fn start_sender(
                         }
                     }
                 }
-                if awaiting_keyframe {
+                if state.awaiting_keyframe {
                     let started = shared.session.lock().client_info().map(|info| info.connected_at);
                     match first_frame_gate(nal.is_keyframe, nal.timestamp, started) {
                         FirstFrame::Send => {}
@@ -963,11 +1013,11 @@ pub async fn start_sender(
                 // wait for the keyframe its answer asks for.
                 let wire_bytes = payload.len() + frag_count_usize * (MEDIA_HEADER_SIZE + extra);
                 if !shared.session.lock().may_send_media(session_id, wire_bytes, now()) {
-                    awaiting_keyframe = true;
+                    state.awaiting_keyframe = true;
                     continue;
                 }
-                if awaiting_keyframe {
-                    awaiting_keyframe = false;
+                if state.awaiting_keyframe {
+                    state.awaiting_keyframe = false;
                     shared.session.lock().note_video_sent(session_id, now());
                 }
 
@@ -1224,6 +1274,21 @@ pub fn bind_stream_socket(bind_addr: SocketAddr) -> std::io::Result<std::net::Ud
     packet_info::configure_before_bind(&raw, bind_addr);
     raw.bind(&bind_addr.into())?;
     Ok(raw.into())
+}
+
+/// Both the stream and standby follow the selected adapter. Announce a
+/// change only after the new socket is ready to answer devices.
+fn open_stream_socket(shared: &SharedControl, bind_addr: SocketAddr) -> std::io::Result<UdpSocket> {
+    let socket = match take_stream_socket(shared, bind_addr) {
+        Some(socket) => socket,
+        None => bind_stream_socket(bind_addr)?,
+    };
+    let socket = UdpSocket::from_std(socket)?;
+    #[cfg(target_os = "linux")]
+    if let IpAddr::V4(ip) = bind_addr.ip() {
+        shared.computer.listening(ip);
+    }
+    Ok(socket)
 }
 
 /// The stream socket the last owner of the port left, if it is bound to
@@ -1584,6 +1649,7 @@ async fn repair_while_pacing(
 
 /// What the transport loop keeps that the session's decisions change.
 struct LoopState {
+    awaiting_keyframe: bool,
     tablet_display: Option<tablet::Reading>,
     tablet_gate: tablet::Gate,
     retransmit_ring: RetransmitRing,
@@ -1655,6 +1721,7 @@ async fn act(
     supervisor: &StreamSupervisor,
 ) {
     update_media_route(shared, actions.updated_route);
+    state.awaiting_keyframe |= actions.await_keyframe;
     if actions.new_target.is_some() || actions.client_lost {
         state.retransmit_ring.clear();
         state.on_the_way = OnTheWay::default();
@@ -2173,7 +2240,7 @@ async fn execute_actions(
         // The managed virtual display outlives its viewer by a grace period,
         // so a quick reconnect finds it, and a start in progress finishes.
         // `second_screen::next_step` turns it off once the grace period ends.
-        if shared.second_screen_chosen() {
+        if shared.second_screen_chosen() && !shared.linux_desktop() {
             match *shared.vdd_status.lock() {
                 VddStatus::Active => info!(
                     grace_s = second_screen::RELEASE_GRACE.as_secs(),
@@ -2236,6 +2303,25 @@ async fn execute_actions(
 #[cfg(test)]
 mod tests {
     use crate::control::CaptureTarget;
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn standby_announces_only_a_successful_change_of_address() {
+        let shared = SharedControl::new(0, 10_000_000);
+        let first = open_stream_socket(&shared, ([127, 0, 0, 2], 0).into()).unwrap();
+        let old = first.local_addr().unwrap();
+        assert_eq!(shared.computer.bound(), old.ip());
+        park_stream_socket(&shared, first);
+        let standby = open_stream_socket(&shared, old).unwrap();
+        assert_eq!(standby.local_addr().unwrap(), old);
+        let busy = std::net::UdpSocket::bind("127.0.0.3:0").unwrap();
+        let next = busy.local_addr().unwrap();
+        assert!(open_stream_socket(&shared, next).is_err());
+        assert_eq!(shared.computer.bound(), old.ip());
+        drop(busy);
+        let rebound = open_stream_socket(&shared, next).unwrap();
+        assert_eq!(shared.computer.bound(), rebound.local_addr().unwrap().ip());
+    }
 
     #[test]
     fn a_new_session_starts_with_a_keyframe_captured_after_it_began() {
@@ -2625,7 +2711,10 @@ mod tests {
     /// its turn, in order.
     #[tokio::test]
     async fn packets_from_others_leave_the_devices_their_place_while_a_frame_is_paced() {
-        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        // The entire burst is queued before the first read. Linux's default
+        // receive buffer drops the trailing NACK. Use the stream's buffer.
+        let socket =
+            UdpSocket::from_std(bind_stream_socket(([127, 0, 0, 1], 0).into()).unwrap()).unwrap();
         let host = socket.local_addr().unwrap();
         let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let other = UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -2940,6 +3029,7 @@ mod tests {
 
     pub(super) fn loop_state() -> LoopState {
         LoopState {
+            awaiting_keyframe: true,
             tablet_display: None,
             tablet_gate: Default::default(),
             on_the_way: OnTheWay::default(),
@@ -3469,15 +3559,8 @@ mod tests {
         }
     }
 
-    /// Review r2: the USB tunnel's control queue takes 64 datagrams and
-    /// refuses more while its writer is blocked. A 256x256 image is 194
-    /// chunks: they went out until the queue filled, the rest were dropped,
-    /// and the image counted as sent, so the iPad never had it whole. The
-    /// chunks now resume where the link refused them.
-    #[tokio::test]
-    async fn an_image_larger_than_the_usb_queue_arrives_whole_after_backpressure() {
-        use crate::capture::pointer::{PointerImage, Position};
-        use eternal_wire::v2::control::{parse_control, FEATURE_DRAWS_POINTER};
+    async fn pointer_link() -> (SharedControl, TransportLinks, tokio::io::DuplexStream) {
+        use eternal_wire::v2::control::FEATURE_DRAWS_POINTER;
         let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let shared = SharedControl::new(socket.local_addr().unwrap().port(), 15_000_000);
         shared.pairing.lock().required = false;
@@ -3499,24 +3582,7 @@ mod tests {
         .unwrap();
         links.adopt_for_test(std::sync::Arc::new(link));
         link::read_preamble(&mut ipad_end).await.unwrap();
-        let hello = ControlMessage::Hello2(Hello2 {
-            proto_min: 2,
-            proto_max: 2,
-            client_nonce: 1,
-            listen_port: 0,
-            decoder_caps: CAP_DECODE_H264,
-            feature_caps: FEATURE_DRAWS_POINTER,
-            screen_px_w: 1920,
-            screen_px_h: 1080,
-            screen_pt_w: 960,
-            screen_pt_h: 540,
-            refresh_hz: 60,
-            device_name: "cable test".into(),
-            device_id: 0,
-            preferred_fps: 0,
-            auth_token: [0; 16],
-            pairing_code: 0,
-        });
+        let hello = usb_hello(FEATURE_DRAWS_POINTER);
         shared
             .session
             .lock()
@@ -3525,6 +3591,84 @@ mod tests {
             shared.session.lock().pointer_session_id().is_some(),
             "a cable counts as answered"
         );
+        (shared, links, ipad_end)
+    }
+
+    /// A Mirror stream can lose its cursor before the iPad confirms the
+    /// first image. The pointer branches run ahead of video in the loop.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test]
+    async fn a_cursor_leaving_before_its_first_report_lets_video_through() {
+        use crate::capture::pointer::{PointerImage, Position};
+        use eternal_wire::v2::control::parse_control;
+
+        let (shared, links, mut ipad) = pointer_link().await;
+        let live = crate::supervisor::Publisher::live(&shared);
+        shared.pointer.set_shape(
+            live,
+            PointerImage {
+                source_type: 2,
+                flags: 0,
+                width: 1,
+                height: 1,
+                hot: (0, 0),
+                bytes: vec![255; 4],
+            },
+        );
+        shared.pointer.set_position(
+            live,
+            Position {
+                visible: true,
+                x: 12,
+                y: 34,
+                host_time_us: 0,
+            },
+        );
+        let mut sender = pointer::PointerSender::default();
+        let budget = crate::capture::frame_budget_for(shared.effective_fps());
+        send_pointer(&mut sender, &links, &shared).await;
+        let received = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let bytes = link::read_datagram(&mut ipad).await.unwrap();
+                if let Ok((_, ControlMessage::PointerState(state))) = parse_control(&bytes) {
+                    break state;
+                }
+            }
+        })
+        .await
+        .expect("the first position arrived");
+        assert_eq!(received.flags, 0);
+        assert_ne!(received.shape_id, 0);
+        assert!(sender.repeat_due(budget).is_some());
+        assert!(!shared.client_draws_pointer());
+        shared.pointer.set_withheld(live, true);
+        shared.note_pointer_report(received.shape_id);
+        sender.refresh(now());
+        send_pointer(&mut sender, &links, &shared).await;
+        let (shape, position) = pointer_latest(&shared);
+        assert!(shape.is_none());
+        assert!(!position.unwrap().visible);
+        assert_eq!(sender.next_poll(budget, position, None), None);
+
+        shared.pointer.set_withheld(live, false);
+        send_pointer(&mut sender, &links, &shared).await;
+        let (_, position) = pointer_latest(&shared);
+        assert!(position.unwrap().visible);
+        assert!(sender
+            .next_poll(budget, position, Some(received.shape_id))
+            .is_some());
+    }
+
+    /// Review r2: the USB tunnel's control queue takes 64 datagrams and
+    /// refuses more while its writer is blocked. A 256x256 image is 194
+    /// chunks: they went out until the queue filled, the rest were dropped,
+    /// and the image counted as sent, so the iPad never had it whole. The
+    /// chunks now resume where the link refused them.
+    #[tokio::test]
+    async fn an_image_larger_than_the_usb_queue_arrives_whole_after_backpressure() {
+        use crate::capture::pointer::{PointerImage, Position};
+        use eternal_wire::v2::control::parse_control;
+        let (shared, links, mut ipad_end) = pointer_link().await;
         let (side, total_bytes) = (256u16, 256usize * 256 * 4);
         let live = crate::supervisor::Publisher::live(&shared);
         let image = PointerImage {
@@ -4156,6 +4300,34 @@ mod tests {
         };
         assert_eq!(config.host_caps() & HOSTCAP_MAC, 0);
         assert_eq!(config.host_caps() & HOSTCAP_POINTER, HOSTCAP_POINTER);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pen_grant_alone_never_advertises_a_pencil_hold() {
+        use crate::capture::linux::{self, Access};
+        use eternal_wire::v2::control::{MORE_LINUX, MORE_PENCIL_HOLD};
+        let mut shared = SharedControl::new(9876, 15_000_000);
+        linux::install(&mut shared, None, &Default::default()).unwrap();
+        let host = shared.linux.as_ref().unwrap();
+        let config = SharedConfigSource {
+            shared: &shared,
+            stream_epoch: 1,
+            pen_available: true,
+            listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+        };
+        for input in [false, true, false] {
+            *host.access.lock() = Some(Access {
+                input,
+                pen: true,
+                deck: true,
+                ..Default::default()
+            });
+            assert_eq!(
+                config.more(),
+                MORE_LINUX | if input { MORE_PENCIL_HOLD } else { 0 }
+            );
+        }
     }
 
     /// Fingers reach the PC only where its screen is shown.

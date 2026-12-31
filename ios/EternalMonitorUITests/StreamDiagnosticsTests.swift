@@ -8,7 +8,7 @@ final class StreamDiagnosticsTests: UITestCase {
         app.launchArguments = ["-didSeeOnboarding", "YES", "-playPCaudio", "NO", "-pictureFit", "fit"]
         app.launchEnvironment["EM_AUTOCONNECT"] = "127.0.0.1:19875"
         app.launchEnvironment["EM_UDP_BACKEND"] = "bsd"
-        launchCleanly(app)
+        launchScreen(app)
         let repaired = app.descendants(matching: .any)["quality.repaired"].firstMatch
         let jitter = app.descendants(matching: .any)["quality.jitter"].firstMatch
         app.tapControl("display.hud", until: repaired)
