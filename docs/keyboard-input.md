@@ -25,6 +25,24 @@ Opening stream settings, backgrounding the app, hiding the keyboard or losing th
 
 The host advertises `HOSTCAP_KEYBOARD`. The iPad sends KEY, TEXT and HOVER only when that capability is present. Host scan codes follow [Microsoft's keyboard input table](https://learn.microsoft.com/windows/win32/inputdev/about-keyboard-input#scan-codes), and injection uses [KEYBDINPUT scan-code and Unicode flags](https://learn.microsoft.com/windows/win32/api/winuser/ns-winuser-keybdinput).
 
+## On Linux
+
+In **Settings → Desktop access**, allow **Touch, mouse and keyboard**.
+On Wayland, also allow remote interaction in the desktop’s screen picker.
+The keyboard bar labels the desktop key **Super**. Shortcuts use the
+computer’s keyboard layout. A symbol missing from that layout may be
+unavailable.
+
+The host checks whether it can send individual touches to the shared
+monitor. With a touchscreen, the **Fingers work as** setting lets you
+choose direct touch or mouse gestures. If the desktop supplies only a
+pointer, use mouse gestures. On X11, sending individual touches also
+requires access to `/dev/uinput`.
+
+To try a Deck shortcut, allow **Deck** and open a blank document. If you
+already have Ctrl held down, the shortcut should leave it down until you
+release it. See [Linux setup](../LINUX.md) for desktop-specific permissions.
+
 ## On a Mac
 
 The same gestures and keys control a Mac, on the second screen or on the main display when that is what the device shows. The keyboard bar says Option and Cmd, and ⌘ is sent as Command whatever **⌘ key acts as** says. An older iPad app doesn't know it is talking to a Mac: it says Alt and Win, and sends ⌘ as Control until that setting is changed to Win.
