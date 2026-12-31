@@ -458,7 +458,16 @@ impl Follow {
             if self.stop.load(Ordering::SeqCst) || !self.shared.sound_moves() {
                 return Err("Device-only playback was cancelled".into());
             }
-            self.route.as_mut().map_or(Ok(()), route::Route::activate)
+            let route = self.route.as_mut().ok_or("Audio helper exited")?;
+            if let Err(error) = route.activate() {
+                // The desktop can already see the new output while its
+                // helper is still confirming the switch. A speaker change
+                // in that interval gets the same handoff as a later one.
+                if route.exited() || !self.handoff(&sink).is_ok_and(|chosen| chosen == sink) {
+                    return Err(error);
+                }
+            }
+            Ok(())
         });
         match moved {
             Ok(()) => {
@@ -490,15 +499,8 @@ impl Follow {
                 }
                 _ => None,
             };
-            if let Some(next) = next.filter(|next| *next != self.captured) {
-                match wait_for_monitor(&next) {
-                    Ok(monitor) => {
-                        self.capture(&next, monitor);
-                    }
-                    Err(error) => {
-                        tracing::debug!(%error, output = %next, "No monitor to capture yet")
-                    }
-                }
+            if let Some(next) = next {
+                self.capture_if_changed(&next);
             }
         }
         // Dropping the route gives back what its helper left.
@@ -535,15 +537,33 @@ impl Follow {
             return;
         };
         // Nor a route given back meanwhile: its output goes away.
-        if sink == self.captured || restore::is_route_sink(&sink) {
+        if !restore::is_route_sink(&sink) {
+            self.capture_if_changed(&sink);
+        }
+    }
+
+    fn capture_if_changed(&mut self, sink: &str) {
+        if sink == self.captured {
             return;
         }
-        match wait_for_monitor(&sink) {
+        match wait_for_monitor(sink) {
             Ok(monitor) => {
-                self.capture(&sink, monitor);
+                self.capture(sink, monitor);
             }
             Err(error) => tracing::debug!(%error, output = %sink, "No monitor to capture yet"),
         }
+    }
+
+    // A hotplug can briefly publish the former speaker. Keep the device
+    // output alive until the new monitor has had a chance to open, then
+    // check what the desktop actually chose. Never set the default here.
+    fn handoff(&mut self, device: &str) -> AudioResult<String> {
+        self.follow_default();
+        let chosen = route::default_sink()?;
+        if chosen == device {
+            self.capture_if_changed(device);
+        }
+        Ok(chosen)
     }
 
     fn look(&mut self) {
@@ -554,12 +574,23 @@ impl Follow {
             return self.follow_default();
         };
         if sink != route.sink {
-            // A speaker picked by hand, or one the desktop switched to as it
-            // was plugged in, wins. Never move it back. The helper leaves
-            // the default alone once it is no longer the device's output.
+            let device = route.sink.clone();
+            let Ok(sink) = self.handoff(&device) else {
+                return;
+            };
+            if restore::is_route_sink(&sink) {
+                // Ours again or another capture handing back its route.
+                return;
+            }
             tracing::info!(output = %sink, "Another audio output was chosen; the PC plays too");
             self.remember_speaker();
-            return self.leave();
+            self.route = None;
+            return self.follow_default();
+        }
+        // A previous handoff could not read the final choice, or the
+        // device monitor was still starting when it was chosen again.
+        if self.captured != sink {
+            return self.capture_if_changed(&sink);
         }
         let elsewhere = route::pactl(&["-f", "json", "list", "sinks"]).and_then(|sinks| {
             let inputs = route::pactl(&["-f", "json", "list", "sink-inputs"])?;
@@ -649,6 +680,43 @@ mod tests {
         shared.computer_plays_too.store(false, Ordering::SeqCst);
         assert!(shared.sound_moves());
         shared
+    }
+
+    #[test]
+    #[ignore = "scripts/test-linux-media.sh provides a private sound server and host"]
+    fn a_return_to_the_device_during_a_speaker_change_keeps_the_route() {
+        use route::tests::*;
+        on_test_speaker();
+        let shared = device_only();
+        let mut output = Output::open(shared.clone()).unwrap();
+        read_until(&mut output, "the sound moves to the device", routed);
+        let device = output.name.clone();
+
+        // The desktop can change its mind while the audio thread is opening
+        // the speaker's monitor. Stop at that request so neither a fast
+        // monitor nor a slow desktop can miss the handoff.
+        set_default(SPEAKER);
+        let change = output
+            .changes
+            .as_ref()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(8))
+            .unwrap();
+        assert_eq!(change.sink, SPEAKER);
+        let speaker = Capture::start(change.monitor.clone()).unwrap();
+        set_default(&device);
+        output.next = Some((speaker, change));
+        read_until(&mut output, "the first monitor opens", |o| {
+            o.name == SPEAKER
+        });
+        read_until(&mut output, "the original route stays active", |o| {
+            o.name == device && routed(o)
+        });
+        assert_eq!(shared.linux_playback.lock().speaker_session, None);
+        drop(output);
+        plays_on(SPEAKER);
+        assert!(!loaded(&device));
+        assert!(notes().is_empty());
     }
 
     #[test]

@@ -103,7 +103,7 @@ impl VirtualSink {
     }
 
     fn activate(&mut self) -> AudioResult<()> {
-        restore::make_default(&self.server, &self.notes, &mut self.note)
+        restore::make_default(&self.server, &self.notes, &mut self.note, Pulse::connect)
     }
 }
 

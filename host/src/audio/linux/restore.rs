@@ -271,10 +271,11 @@ fn still_former(note: &Note, current: &str) -> AudioResult<()> {
 /// outlives the helper can undo it. The default is read again once the note
 /// is on the disk, right before the switch, so an output picked meanwhile
 /// stays.
-pub(super) fn make_default(
+pub(super) fn make_default<S: Server>(
     server: &impl Server,
     notes: &Notes,
     note: &mut Note,
+    connect: impl FnOnce() -> AudioResult<S>,
 ) -> AudioResult<()> {
     still_former(
         note,
@@ -298,9 +299,25 @@ pub(super) fn make_default(
         }
         still_former(note, &active)?;
         if Instant::now() >= until {
-            return Err("The audio server accepted the switch but kept the former output".into());
+            break;
         }
         std::thread::sleep(Duration::from_millis(40));
+    }
+    // PipeWire-Pulse 1.0 can keep reporting the former speaker on the
+    // connection that made the switch. Check what a new client actually
+    // gets before undoing a working route. Never write on this connection.
+    check_published_default(&connect()?, note)
+}
+
+fn check_published_default(fresh: &impl Server, note: &Note) -> AudioResult<()> {
+    if fresh.name()? != note.server {
+        return Err("The audio server changed during setup".into());
+    }
+    match fresh.default_sink()?.as_deref() {
+        Some(sink) if sink == note.sink => Ok(()),
+        Some(sink) if sink != note.original => Err("The audio output changed during setup".into()),
+        Some(_) => Err("The audio server accepted the switch but kept the former output".into()),
+        None => Err("No default audio output".into()),
     }
 }
 
@@ -820,10 +837,41 @@ mod tests {
         let notes = Notes::at(dir.clone());
         let server = Fake::with("speaker", &["speaker"], &[(31, OURS)]);
         let mut moved = note(OURS, false);
-        make_default(&server, &notes, &mut moved).unwrap();
+        make_default(&server, &notes, &mut moved, || Ok(&server)).unwrap();
         assert_eq!(*server.log.borrow(), [format!("default {OURS}")]);
         assert!(notes.all()[0].moved, "noted before the switch");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_stale_connection_can_check_the_switch_without_repeating_it() {
+        let dir = tempdir();
+        let notes = Notes::at(dir.clone());
+        let server = Fake::with("speaker", &["speaker"], &[(31, OURS)]);
+        // The original connection still reports the former speaker even
+        // though clients opening a new stream already get the device.
+        *server.pick_after.borrow_mut() = Some(("set_default", "speaker".into()));
+        let fresh = Fake::with(OURS, &["speaker"], &[(31, OURS)]);
+        let mut moved = note(OURS, false);
+        make_default(&server, &notes, &mut moved, || Ok(&fresh)).unwrap();
+        assert_eq!(*server.log.borrow(), [format!("default {OURS}")]);
+        assert!(fresh.log.borrow().is_empty());
+        assert!(notes.all()[0].moved);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_the_expected_server_and_device_can_confirm_a_switch() {
+        let mut moved = note(OURS, true);
+        let fresh = Fake::with(OURS, &["speaker", "headphones"], &[(31, OURS)]);
+        for output in [Some("speaker"), Some("headphones"), None] {
+            *fresh.default.borrow_mut() = output.map(str::to_owned);
+            assert!(check_published_default(&fresh, &moved).is_err());
+        }
+        *fresh.default.borrow_mut() = Some(OURS.to_owned());
+        moved.server = "/run/user/2/pulse/native".into();
+        assert!(check_published_default(&fresh, &moved).is_err());
+        assert!(fresh.log.borrow().is_empty());
     }
 
     #[test]
@@ -833,7 +881,7 @@ mod tests {
         let server = Fake::with("speaker", &["speaker", "headphones"], &[(31, OURS)]);
         *server.pick_after.borrow_mut() = Some(("set_default", "headphones".into()));
         let mut moved = note(OURS, false);
-        let error = make_default(&server, &notes, &mut moved).unwrap_err();
+        let error = make_default(&server, &notes, &mut moved, || Ok(&server)).unwrap_err();
         assert_eq!(error.to_string(), "The audio output changed during setup");
         assert_eq!(give_back_stale(&notes, || Ok(&server)), 0);
         assert_eq!(
@@ -852,7 +900,7 @@ mod tests {
         // Picked after the first look, while the note goes to the disk.
         *server.pick_after.borrow_mut() = Some(("default_sink", "headphones".into()));
         let mut moved = note(OURS, false);
-        assert!(make_default(&server, &notes, &mut moved).is_err());
+        assert!(make_default(&server, &notes, &mut moved, || Ok(&server)).is_err());
         assert!(server.log.borrow().is_empty(), "never switched");
         assert_eq!(server.chosen().as_deref(), Some("headphones"));
         // What the note says is undone without touching the choice.

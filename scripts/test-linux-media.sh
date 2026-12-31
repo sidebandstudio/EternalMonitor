@@ -95,6 +95,7 @@ dbus-run-session -- bash -euc '
         a_switch_that_fails_leaves_the_output_until_the_host_lets_go \
         a_helper_that_dies_before_the_switch_leaves_the_speaker_alone \
         no_output_is_guessed_when_the_speaker_left \
+        a_return_to_the_device_during_a_speaker_change_keeps_the_route \
         a_speaker_picked_by_hand_or_plugged_in_stays \
         a_new_speaker_survives_an_immediate_capture_restart \
         the_pc_plays_again_when_the_helper_dies_and_the_choice_stays \
