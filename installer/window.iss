@@ -479,15 +479,16 @@ begin
   end;
 end;
 
-{ How wide a text is on the page: all of it, or two lines of about the same length. }
-function WidthFor(const Text: String; const Size: Integer): Integer;
+{ Give short text the full width. For longer text, LinePercent allows two
+  balanced lines with extra room for an unbroken publisher name. }
+function WidthFor(const Text: String; const Size, LinePercent: Integer): Integer;
 var
   Whole: Integer;
 begin
   Result := Page.Width - Px(100);
   Whole := TextWidth(Text, Size);
-  if (Whole > Result) and ((Whole * 6) div 10 < Result) then
-    Result := (Whole * 6) div 10;
+  if (Whole > Result) and ((Whole * LinePercent) div 100 < Result) then
+    Result := (Whole * LinePercent) div 100;
 end;
 
 { In the text's own direction. The window keeps the one Setup started with, and
@@ -804,7 +805,7 @@ begin
   Heading.AdjustHeight;
 
   SetFont(Line.Font, 18, False, Shade(MutedColor, clWindowText));
-  Y := WidthFor(Text, 18);
+  Y := WidthFor(Text, 18, 60);
   Say(Line, Text, Y - 4);
   Line.SetBounds(Middle - Y div 2, Heading.Top + Heading.Height + Px(6), Y, Px(24));
   Line.AdjustHeight;
@@ -1167,8 +1168,10 @@ begin
     exit;
   if Before = 0 then begin
     Text := T('DriverAdvice');
+    { Keep the name together so it can be compared with Windows' question. }
+    StringChangeEx(Text, 'SignPath Foundation', 'SignPath' + #$00A0 + 'Foundation', True);
     SetFont(Advice.Font, 20, False, Shade(CanvasColor, clWindowText));
-    W := WidthFor(Text, 20);
+    W := WidthFor(Text, 20, 70);
     Say(Advice, Text, W - 4);
     Advice.SetBounds((Page.Width - W) div 2, 0, W, Px(28));
     Advice.AdjustHeight;
