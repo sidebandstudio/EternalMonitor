@@ -170,11 +170,27 @@ Setup installs the driver package itself (`installer/scripts/vdd-driver-repair.p
 Up to 0.3.8 it ran the vendor's 25.05.03 setup, and 26.12.3 has none. Windows
 [asks about each package](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/signature-categories-and-driver-installation)
 from a publisher the user hasn't chosen to always trust, so running the old
-setup and then adding the new package would ask twice. On a PC with the old
-driver, Setup adds the new package once the display is off and puts the device on
-it. The device must start and show a monitor. Otherwise it goes back to the old
-package, which stays in Windows' driver store. A driver another app installed is
-never changed.
+setup and then adding the new package would ask twice.
+
+A working installation keeps its current driver. Setup considers switching
+an older driver only after the host records at least two qualifying failures
+since the last working picture. A missing monitor alone on Windows 10 does
+not count. The PC must have one disabled device that EternalMonitor installed.
+Setup skips the switch after a built-in panel disappeared or when several
+graphics cards share a PC with an active built-in panel. See `Get-KeepReason`
+for the checks when Windows cannot identify the hardware.
+
+The new driver must start and show a monitor. If that fails, Setup tries to
+restore the earlier package from the Windows driver store. After a failed
+rollback or a pending restart, Setup tries to turn the virtual display off
+again. Installing an older version of the app is a separate operation and
+can leave the newer driver in place.
+
+Repairing a PC with no working device is a different case. Setup uses our
+previous package if Windows still has it and can use the bundled one if it
+is gone. When another app owns the driver, Setup leaves it alone. If that
+driver is unavailable, an in-app update can still finish. When run manually,
+Setup asks the user to repair the app that installed the driver.
 
 Setup writes each change to `driver\setup-record.json` before it makes it: the
 unfinished step, the device and packages it added, and a package that was refused

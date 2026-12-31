@@ -26,17 +26,26 @@ HOW SETUP USES IT
 The vendor has no setup program for this release, so Setup installs the package
 itself (installer\scripts\vdd-driver-repair.ps1):
  - On a PC without the driver it adds the package and one device.
- - EternalMonitor up to 0.3.8 ran the vendor's 25.05.03 setup. Setup moves that
-   device to this package and starts it once. If Windows doesn't take the
-   package, or the device doesn't start or shows no monitor, the 25.05.03
-   driver is put back.
- - A driver another app installed is never changed.
- - Uninstalling an install up to 0.3.8 removes its device, the 25.05.03
-   package, the vendor's files by name, its shortcuts and its entry in Windows'
-   list of apps itself.
-Windows asks the user to approve the publisher (SignPath Foundation) for each
-package it doesn't have yet. Running the vendor's old setup first would ask
-twice, so Setup never does.
+ - A working 25.05.03 driver normally stays in place. To try an upgrade,
+   Setup needs one disabled device that EternalMonitor installed and at least
+   two recorded driver failures since the last working picture. It skips PCs
+   that lost their built-in panel, and PCs with several graphics cards and an
+   active built-in panel. Get-KeepReason lists the checks.
+ - After a switch, the device must start and expose a monitor. Otherwise
+   Setup tries to restore the old package from the Windows driver store. If
+   recovery fails, Setup asks for a restart and tries to turn the display off.
+ - Repair follows a separate path when no device works. For our own install,
+   Setup prefers the old package if Windows still has it. If it is gone,
+   Setup can use the bundled package.
+ - Setup leaves another app's driver alone. If that driver is unavailable,
+   an in-app update can still finish. When run by hand, Setup asks the user
+   to repair the app that installed the driver.
+ - For an installation that used the vendor's setup, Uninstall removes its
+   device, the 25.05.03 package, the vendor's files by name, its shortcuts
+   and its entry in the Windows list of apps.
+Windows may ask the user to approve SignPath Foundation when the package is
+new to that PC. Setup skips the vendor's installer so it only needs to add one
+package. After a refusal, run Setup by hand to try again.
 
 LICENSE / ATTRIBUTION
 ---------------------
