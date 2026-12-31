@@ -81,7 +81,7 @@ final class ConnectionProblemTests: XCTestCase {
         XCTAssertEqual(unnamed.timeouts, 0)
     }
 
-    func testAPCThatAnsweredInTheSeriesKeepsTheNoPictureMessage() {
+    func testAPCThatIsSilentAfterNoPictureDidNotReply() {
         var streak = NoPictureStreak()
         let address = "192.168.1.1:9876"
         // Nothing answered yet: the usual messages.
@@ -91,16 +91,17 @@ final class ConnectionProblemTests: XCTestCase {
         XCTAssertEqual(streak.shown(.noReply(usb: false), at: address), .noReply(usb: false),
             "a PC that answered but hasn't failed yet")
         streak.endedWithoutPicture()
-        // Silent while EternalMonitor restarts on the PC that answered.
-        XCTAssertEqual(streak.shown(.noReply(usb: false), at: address), .noPicture)
-        XCTAssertEqual(streak.shown(.routerAddress, at: address), .noPicture)
+        // Silent now: it didn't reply, and what answered is no router.
+        XCTAssertEqual(streak.shown(.noReply(usb: false), at: address), .noReply(usb: false))
+        XCTAssertEqual(streak.shown(.routerAddress, at: address), .noReply(usb: false))
+        XCTAssertEqual(streak.shown(.noPicture, at: address), .noPicture)
         // Try again keeps it: the PC still answered before.
         streak.restartCount()
-        XCTAssertEqual(streak.shown(.noReply(usb: false), at: address), .noPicture)
+        XCTAssertEqual(streak.shown(.routerAddress, at: address), .noReply(usb: false))
         // Something the user must fix still shows as itself.
         XCTAssertEqual(streak.shown(.receiverNotReady, at: address), .receiverNotReady)
         // Another address never answered.
-        XCTAssertEqual(streak.shown(.noReply(usb: false), at: "192.168.1.30:9876"), .noReply(usb: false))
+        XCTAssertEqual(streak.shown(.routerAddress, at: "10.0.0.1:9876"), .routerAddress)
         // The cable doesn't say which PC is on it, so a silent one keeps its own advice.
         XCTAssertEqual(streak.shown(.noReply(usb: true), at: nil), .noReply(usb: true))
         streak.answered(by: "Desk PC", pairingToken: desk, at: nil)
@@ -108,10 +109,10 @@ final class ConnectionProblemTests: XCTestCase {
         XCTAssertEqual(streak.shown(.noReply(usb: true), at: nil), .noReply(usb: true))
         // The same PC answering over the cable keeps where it answered over Wi-Fi.
         XCTAssertEqual(streak.address, address)
-        XCTAssertEqual(streak.shown(.noReply(usb: false), at: address), .noPicture)
+        XCTAssertEqual(streak.shown(.routerAddress, at: address), .noReply(usb: false))
         // Another PC answering ends the series.
         streak.answered(by: "Desk PC", pairingToken: studio, at: address)
-        XCTAssertEqual(streak.shown(.noReply(usb: false), at: address), .noReply(usb: false))
+        XCTAssertEqual(streak.shown(.routerAddress, at: address), .routerAddress)
     }
 
     func testAPairingCodeTypedAsTheAddressIsCaughtBeforeConnecting() {

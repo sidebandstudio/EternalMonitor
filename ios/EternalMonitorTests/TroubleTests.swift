@@ -278,6 +278,18 @@ final class TroubleTests: XCTestCase {
         }
     }
 
+    /// Video that got lost on the network isn't the computer's to fix.
+    func testAPictureLostOnTheWaySuggestsAnotherWay() {
+        for again in [false, true] {
+            let lost = Trouble(.noPicture, help: .videoLost, pc: Computer(name: "Studio", kind: .windows), again: again)
+            XCTAssertEqual(lost.shownTitle, "Studio answered, but no picture came")
+            XCTAssertTrue(lost.detail.english.contains("Use a cable"), lost.detail.english)
+            XCTAssertFalse(lost.detail.english.contains("EternalMonitor"), lost.detail.english)
+            XCTAssertEqual(lost.action, .retry)
+            XCTAssertTrue(lost.offersCable)
+        }
+    }
+
     /// The PC leaves the cable alone after Disconnect, so Try again on this
     /// iPad alone doesn't bring it back.
     func testDisconnectOnThePCOverTheCableSaysHowToCarryOn() {

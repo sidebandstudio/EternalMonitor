@@ -703,9 +703,9 @@ final class USBLinkFailureTests: XCTestCase {
     }
 
     /// The PC answered over Wi-Fi without a picture, then over the cable.
-    /// Silent at its Wi-Fi address afterwards, it is most likely restarting
-    /// EternalMonitor: the cable doesn't erase where it answered.
-    func testAnAnswerOverTheCableKeepsThePCsWiFiAddress() async throws {
+    /// Silent at its Wi-Fi address afterwards, it didn't reply there,
+    /// whatever it said before.
+    func testAPCThatAnsweredOverTheCableCanBeSilentOverWiFi() async throws {
         let previousUSB = UserDefaults.standard.object(forKey: "allowUSB")
         defer { UserDefaults.standard.set(previousUSB, forKey: "allowUSB") }
         UserDefaults.standard.set(false, forKey: "allowUSB")
@@ -727,7 +727,7 @@ final class USBLinkFailureTests: XCTestCase {
 
         manager.connect(host: "127.0.0.1", port: wifi.port)  // nothing answers now
         try await until("the silent Wi-Fi attempt times out") { manager.state == .disconnected }
-        XCTAssertEqual(manager.problem, .noPicture, "the PC answered at this address before")
+        XCTAssertEqual(manager.problem, .noReply(usb: false))
     }
 
     // MARK: Answers from the PC during the fallback. Busy and a restart pass;
@@ -872,6 +872,23 @@ final class USBLinkFailureTests: XCTestCase {
         cables.append(try await plugIn(manager))
         XCTAssertEqual(manager.state, .disconnected)
         XCTAssertTrue(manager.cableIsIn)
+    }
+
+    /// Stop on the PC, with its Wi-Fi address saved: the cable closing after
+    /// the goodbye neither replaces what the PC said nor starts Wi-Fi.
+    func testAStopOverTheCableIsNotTakenForAFailedCable() async throws {
+        let wifi = FakeUDPHost()
+        enableWiFiFallback(to: wifi)
+        let (manager, link) = try await streamOverCable(timing: answering)
+        defer { link.stop(); manager.cancel() }
+        try sayGoodbye(.userDisconnect)
+        unplug()
+        try await waitUntilDisconnected(manager)
+        XCTAssertEqual(manager.problem, .pcEndedSession)
+        XCTAssertEqual(manager.transportMode, "USB", "the card says how to carry on over the cable")
+        let attempts = await Task.detached { wifi.helloAttempts(within: 1.5) }.value
+        XCTAssertEqual(attempts, 0)
+        XCTAssertEqual(manager.problem, .pcEndedSession)
     }
 
     private func sayGoodbye(_ reason: ByeReason) throws { try say(.bye(reason), session: 41) }

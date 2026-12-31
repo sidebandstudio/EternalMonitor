@@ -23617,6 +23617,77 @@
         }
       }
     },
+    "The picture got lost on the way to this iPad. Use a cable, or try another Wi-Fi network." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ضاعت الصورة في طريقها إلى هذا الـ iPad. استخدم كابلًا أو جرّب شبكة Wi-Fi أخرى."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Bild ging auf dem Weg zu diesem iPad verloren. Nimm ein Kabel oder versuch es mit einem anderen WLAN."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The picture got lost on the way to this iPad. Use a cable, or try another Wi-Fi network."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La imagen se perdió de camino a este iPad. Usa un cable o prueba con otra red Wi-Fi."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L'image s'est perdue en route vers cet iPad. Utilisez un câble ou essayez un autre réseau Wi-Fi."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "तस्वीर इस iPad तक पहुँचते-पहुँचते रास्ते में खो गई। केबल इस्तेमाल करें या कोई दूसरा Wi-Fi नेटवर्क आज़माएँ।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "映像がこの iPad に届く途中で失われました。ケーブルを使うか、別の Wi-Fi ネットワークをお試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면이 이 iPad로 오는 도중에 손실되었습니다. 케이블을 사용하거나 다른 Wi-Fi 네트워크를 사용해 보세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A imagem se perdeu no caminho até este iPad. Use um cabo ou tente outra rede Wi-Fi."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Изображение потерялось по пути к этому iPad. Используйте кабель или попробуйте другую сеть Wi-Fi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面在传到这台 iPad 的途中丢失了。请使用线缆连接，或换一个 Wi-Fi 网络。"
+          }
+        }
+      }
+    },
     "Close EternalMonitor on your PC and open it again. Then try again." : {
       "extractionState" : "manual",
       "localizations" : {

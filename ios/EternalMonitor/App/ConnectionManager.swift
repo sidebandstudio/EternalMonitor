@@ -4417,7 +4417,8 @@ final class ConnectionManager: ObservableObject {
     func preview(_ state: ConnectionState = .disconnected, pc: String? = "STUDIO-PC", seen: Bool = false, answered: Bool = false,
                  slow: Bool = false, returning: Bool = false, lost: LostPC? = nil, problem: ConnectionProblem? = nil,
                  wake: WakeState? = nil, deckOnly: Bool = false, watching: Bool = false, cable: Bool = false, cableIsIn: Bool = false, cableWait: CableWait? = nil,
-                 noPictures: Int = 0, signalLost: Bool = false, holding: Bool = false, isPrivate: Bool = false) {
+                 noPictures: Int = 0, signalLost: Bool = false, holding: Bool = false, isPrivate: Bool = false,
+                 help: ConnectionHelp? = nil) {
         attemptPrivatePCs = isPrivate ? [Id16(Array(repeating: 1, count: 16))!] : []
         self.signalLost = signalLost
         holdsPicture = holding
@@ -4434,6 +4435,7 @@ final class ConnectionManager: ObservableObject {
         self.state = state
         if problem == .noNetwork || problem == .couldNotConnect { debugState.host = "192.0.2.20" }
         self.problem = problem
+        if let help { connectionHelp = help }
         if deckOnly { sessionWantsOnlyDeck = true }
         wakeState = wake
         firstContact = pc == nil && problem == .noReply(usb: false)
@@ -4507,6 +4509,12 @@ final class ConnectionManager: ObservableObject {
                     isUSB: isUSB, host: debug.host), at: isUSB ? nil : "\(debug.host):\(debug.port)")
                 self.problem = problem == .noReply(usb: false) && self.attemptMove != nil
                     ? .noReplyAtNewAddress(debug.host) : problem
+                // Only this session's video counts as a datagram. When none
+                // arrives, a step says that the PC did send some.
+                if problem == .noPicture, handshakeDone, !isUSB, debug.assembledFrames == 0,
+                   debug.datagramsReceived > 0 || self.mediaSizeFromStep {
+                    self.connectionHelp = .videoLost
+                }
                 if self.showsNoReplyOverWiFi {
                     self.explainTimeout(debug)
                 }
