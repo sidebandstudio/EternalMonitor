@@ -7,6 +7,7 @@ case "${1:-}" in
     '') export EM_WAYLAND_TEST=wayland_moves_resizes_closes_and_reopens ;;
     --pencil) export EM_WAYLAND_TEST=pencil_reaches_the_shared_wayland_monitor_without_keyboard_access ;;
     --refresh) export EM_WAYLAND_TEST=gnome_changes_only_the_rate_of_the_second_screen ;;
+    --cancel) export EM_WAYLAND_TEST=leaving_the_picker_closes_it_and_the_next_viewer_can_share ;;
     --touch|--touch-fallback)
         # A native GTK3 window on the granted virtual monitor receives the
         # fingers and Deck shortcuts. It runs only in the session below.
@@ -18,7 +19,7 @@ case "${1:-}" in
         else
             export EM_WAYLAND_TEST=a_grant_without_a_touchscreen_keeps_the_pointer_and_shortcuts
         fi ;;
-    *) echo "Usage: $0 [--pencil | --refresh | --touch | --touch-fallback]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--pencil | --refresh | --cancel | --touch | --touch-fallback]" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -112,6 +113,7 @@ gdbus wait --session --timeout 45 org.freedesktop.portal.Desktop
 python3 - "$backend" "$EM_WAYLAND_TEST" <<'PY' &
 import pyatspi as at
 from gi.repository import GLib
+from pathlib import Path
 import sys
 import time
 
@@ -122,9 +124,12 @@ def children(node):
             yield from children(child)
 
 keyboard_pending = sys.argv[2] == "wayland_moves_resizes_closes_and_reopens"
+cancel = sys.argv[2] == "leaving_the_picker_closes_it_and_the_next_viewer_can_share"
+visible = Path.home() / "picker-visible"
+closed = Path.home() / "picker-closed"
 
 def approve():
-    global keyboard_pending
+    global keyboard_pending, cancel
     for app in at.Registry.getDesktop(0):
         if app is None or app.name != "xdg-desktop-portal-gnome" or app.get_process_id() != int(sys.argv[1]):
             continue
@@ -154,6 +159,14 @@ def approve():
             return
         # A new dialog can appear before the list of monitors does.
         if ("toggle button", "Virtual Monitor") not in items:
+            if cancel and visible.exists() and ("push button", "Share") not in items:
+                closed.touch()
+                cancel = False
+            return
+        if cancel:
+            # Leave the first prompt unanswered until the host withdraws it.
+            if ("push button", "Share") in items and not visible.exists():
+                visible.touch()
             return
         for name, role, state in [
             ("Allow Remote Interaction", "check box", at.STATE_CHECKED),
@@ -177,4 +190,5 @@ PY
 scripts/linux-cargo.sh test --locked -p eternal-host --lib -- --ignored \
     --exact "capture::linux::${EM_WAYLAND_MODULE}::$EM_WAYLAND_TEST" --nocapture | tee "$HOME/result"
 grep -q '^test result: ok. 1 passed;' "$HOME/result"
+[[ "$(owner org.freedesktop.impl.portal.desktop.gnome)" == "u $backend" ]]
 TEST

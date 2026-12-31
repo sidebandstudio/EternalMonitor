@@ -365,6 +365,9 @@ Use disposable test sessions for desktop integration tests. The
   `--refresh` to change only the second screen's refresh rate, 60 to
   120 Hz and back. The test checks the active rate in Mutter, including
   during a temporary slowdown, and verifies teardown after disconnect.
+  Use `--cancel` to disconnect with the sharing dialog open. The dialog
+  must close, and the next viewer must be able to share a new monitor
+  using the same portal service.
   With GTK 3 and its Python bindings, `--touch` checks the coordinates of
   two independent fingers, cancellation, release on detach and Deck
   keyboard shortcuts at a native Wayland window on that monitor. It also

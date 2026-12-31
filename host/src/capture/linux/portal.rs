@@ -2,10 +2,11 @@
 //! keeps pointer coordinates and permission tied to that same PipeWire node.
 use super::{Error, Options};
 use ashpd::desktop::{
-    remote_desktop::{DeviceType, RemoteDesktop},
-    screencast::{CursorMode, Screencast, SourceType, Stream},
-    PersistMode, Session,
+    remote_desktop::{DeviceType, RemoteDesktop, SelectedDevices},
+    screencast::{CursorMode, Screencast, SourceType, Stream, Streams},
+    PersistMode, Response, Session, SessionPortal,
 };
+use ashpd::zbus::{self, zvariant};
 use futures_util::StreamExt;
 use std::{
     os::fd::OwnedFd,
@@ -73,10 +74,50 @@ pub(crate) fn runtime() -> Result<&'static tokio::runtime::Runtime, Error> {
 
 #[derive(Default)]
 struct Grants {
+    picker: Option<zbus::Proxy<'static>>,
     screen: Option<Session<'static, Screencast<'static>>>,
     pending: Option<Session<'static, RemoteDesktop<'static>>>,
     controls: Option<Arc<Remote>>,
     closed: Vec<tokio::task::JoinHandle<()>>,
+}
+
+/// Keep the request handle while the picker is open. ashpd's start()
+/// returns that handle only after the user has already answered.
+async fn start<T: serde::de::DeserializeOwned + zvariant::Type>(
+    api: &zbus::Proxy<'_>,
+    session: &Session<'_, impl SessionPortal>,
+    picker: &mut Option<zbus::Proxy<'static>>,
+) -> Result<T, Error> {
+    let bus = api.connection();
+    let sender = bus
+        .unique_name()
+        .ok_or("The portal has no bus name")?
+        .trim_start_matches(':')
+        .replace('.', "_");
+    let token = format!("em_{:016x}", getrandom::u64()?);
+    let path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
+    let request = zbus::Proxy::new(
+        bus,
+        "org.freedesktop.portal.Desktop",
+        path,
+        "org.freedesktop.portal.Request",
+    )
+    .await?;
+    // Subscribe before Start so even an immediate response is observed.
+    let mut replies = request.receive_signal("Response").await?;
+    let options =
+        std::collections::HashMap::from([("handle_token", zvariant::Value::from(token.as_str()))]);
+    *picker = Some(request.clone());
+    let handle: zvariant::OwnedObjectPath = api.call("Start", &(session, "", options)).await?;
+    if handle.as_str() != request.path().as_str() {
+        return Err("The desktop returned a different picker handle".into());
+    }
+    let reply = replies.next().await.ok_or(ashpd::Error::NoResponse)?;
+    picker.take();
+    match reply.body().deserialize::<Response<T>>()? {
+        Response::Ok(grant) => Ok(grant),
+        Response::Err(error) => Err(error.into()),
+    }
 }
 
 async fn wait_for<T>(
@@ -84,13 +125,18 @@ async fn wait_for<T>(
     current: impl Fn() -> bool,
 ) -> Result<T, Error> {
     tokio::pin!(request);
-    let mut poll = tokio::time::interval(Duration::from_millis(50));
-    loop {
+    while current() {
         tokio::select! {
-            result=&mut request=>return result,
-            _=poll.tick()=>if !current(){return Err("Viewer left during display selection".into());}
+            result = &mut request => {
+                if current() {
+                    return result;
+                }
+                break;
+            }
+            _ = tokio::time::sleep(Duration::from_millis(50)) => {}
         }
     }
+    Err("Viewer left during display selection".into())
 }
 
 fn one(streams: &[Stream], kind: SourceType) -> Result<&Stream, Error> {
@@ -111,6 +157,10 @@ impl Grants {
             watch.abort();
         }
         let within = Duration::from_secs(1);
+        if let Some(request) = self.picker.take() {
+            // Withdraw the unanswered dialog before retiring its session.
+            let _ = tokio::time::timeout(within, request.call::<_, _, ()>("Close", &())).await;
+        }
         if let Some(r) = self.controls.take() {
             // Retire the stream's EIS devices while their logical monitor
             // still exists. The input channel only holds a weak reference.
@@ -176,7 +226,7 @@ impl Grants {
                 )
                 .await?
                 .response()?;
-            let selection = portal.start(session, None).await?.response()?;
+            let selection: Streams = start(&portal, session, &mut self.picker).await?;
             let chosen = if separate {
                 let [selected] = selection.streams() else {
                     return Err(super::CHOOSE_KDE_VIRTUAL.into());
@@ -230,7 +280,7 @@ impl Grants {
                     .await?
                     .response()?;
             }
-            let granted = api.start(session, None).await?.response()?;
+            let granted: SelectedDevices = start(&api, session, &mut self.picker).await?;
             if !granted.devices().contains(needed) {
                 return Err("The desktop did not grant the requested input permissions".into());
             }
@@ -323,7 +373,7 @@ impl Grants {
         )
         .await?
         .response()?;
-        let granted = api.start(session, None).await?.response()?;
+        let granted: SelectedDevices = start(&api, session, &mut self.picker).await?;
         if !granted.devices().contains(DeviceType::Keyboard) {
             return Err("No keyboard permission".into());
         }
@@ -456,6 +506,25 @@ impl Drop for Portal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_viewer_must_still_be_there_when_the_picker_answers() {
+        let bus = runtime().unwrap();
+        let live = std::cell::Cell::new(false);
+        let before = async {
+            live.set(true);
+            Ok(())
+        };
+        assert!(bus.block_on(wait_for(before, || live.get())).is_err());
+        assert!(!live.get(), "The picker was opened after disconnect");
+        live.set(true);
+        let during = async {
+            live.set(false);
+            Ok(())
+        };
+        assert!(bus.block_on(wait_for(during, || live.get())).is_err());
+        assert!(!live.get(), "The viewer left as the picker answered");
+    }
 
     #[test]
     fn the_bus_survives_a_cancelled_picker() {

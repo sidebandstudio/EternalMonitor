@@ -130,6 +130,7 @@ jobs:
       - name: Exercise the Wayland portals on a private GNOME Shell
         run: |
           scripts/test-linux-wayland.sh
+          scripts/test-linux-wayland.sh --cancel
           scripts/test-linux-wayland.sh --refresh
           # Mutter 46 grants touchscreen access but lacks EIS touch devices.
           scripts/test-linux-wayland.sh --touch-fallback
@@ -175,6 +176,7 @@ jobs:
       - name: Reopen and resize a GNOME second screen and change its refresh rate
         run: |
           scripts/test-linux-wayland.sh
+          scripts/test-linux-wayland.sh --cancel
           scripts/test-linux-wayland.sh --refresh
 
   rust-windows:

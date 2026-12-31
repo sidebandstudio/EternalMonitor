@@ -1727,6 +1727,46 @@ mod tests {
     }
 
     /// Exercise the running capture loop, including its one permitted reopen.
+    #[test]
+    #[ignore = "scripts/test-linux-wayland.sh --cancel starts a private compositor and portal"]
+    fn leaving_the_picker_closes_it_and_the_next_viewer_can_share() {
+        assert_eq!(
+            std::env::var("ETERNAL_TEST_DESKTOP").as_deref(),
+            Ok("gnome-headless")
+        );
+        assert!(mutter());
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+        let visible = home.join("picker-visible");
+        let closed = home.join("picker-closed");
+        assert!(!visible.exists() && !closed.exists());
+        let options = Options {
+            input: true,
+            extend: Some("2360x1240".parse().unwrap()),
+            ..Default::default()
+        };
+        let mut shared = SharedControl::new(0, 5_000_000);
+        install(&mut shared, Some(options.clone()), &Default::default()).unwrap();
+        let host = shared.linux.as_ref().unwrap();
+        let original = desktop_layout().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let cancelled = Portal::choose(&options, || !visible.exists() && Instant::now() < deadline);
+        assert!(visible.exists(), "The first picker never appeared");
+        assert!(cancelled.is_err(), "Sharing started for a departed viewer");
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !closed.exists() {
+            assert!(Instant::now() < deadline, "The first picker stayed open");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(desktop_layout().unwrap(), original);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let display =
+            Mirror::open(host, &options, None, None, || Instant::now() < deadline).unwrap();
+        let area = display.geometry().unwrap();
+        assert_eq!((area.width, area.height), (2360, 1240));
+        drop(display);
+        wait_for_original(&original);
+    }
+
     /// A PipeWire rate by itself is not evidence of the monitor's mode.
     #[test]
     #[ignore = "scripts/test-linux-wayland.sh --refresh starts a private compositor and portal"]
