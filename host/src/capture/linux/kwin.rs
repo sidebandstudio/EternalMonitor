@@ -110,6 +110,16 @@ impl Crossing {
         let remote = portal
             .controls()
             .ok_or("Allow pointer input to ease cursor crossing")?;
+        Self::subscribe(portal, SCRIPT, |bus, stream| {
+            tokio::spawn(listen(bus, stream, remote, target.clone(), input.clone()))
+        })
+    }
+
+    fn subscribe(
+        portal: &Portal,
+        script: &str,
+        receive: impl FnOnce(Connection, MessageStream) -> tokio::task::JoinHandle<()>,
+    ) -> Result<Self, Error> {
         let runtime = portal.runtime.handle().clone();
         let dir = std::env::var_os("XDG_RUNTIME_DIR").ok_or("Missing desktop runtime folder")?;
         let name = format!(
@@ -150,7 +160,7 @@ impl Crossing {
                 .mode(0o600)
                 .open(&path)?;
             let source = SourceFile(path);
-            let script = SCRIPT
+            let script = script
                 .replace("DESTINATION", destination)
                 .replace("SCRIPT_NAME", &name);
             file.write_all(script.as_bytes())?;
@@ -192,13 +202,7 @@ impl Crossing {
                 unload(&bus, &name).await;
                 return Err(error);
             }
-            let reader = tokio::spawn(listen(
-                bus.clone(),
-                stream,
-                remote,
-                target.clone(),
-                input.clone(),
-            ));
+            let reader = receive(bus.clone(), stream);
             Ok(Self {
                 runtime,
                 bus,
@@ -206,5 +210,67 @@ impl Crossing {
                 reader,
             })
         })
+    }
+}
+
+// KWin can hide the mouse sprite in PipeWire while the tablet is in
+// proximity. In the disposable pen test, ask KWin where the cursor actually
+// landed, independently of the host's own marker and cursor visibility.
+#[cfg(test)]
+pub(super) struct TestCursor {
+    _watch: Crossing,
+    points: std::sync::mpsc::Receiver<(i32, i32)>,
+}
+
+#[cfg(test)]
+impl TestCursor {
+    pub fn watch(portal: &Portal) -> Result<Self, Error> {
+        assert_eq!(
+            std::env::var("ETERNAL_TEST_DESKTOP").as_deref(),
+            Ok("kde-vm")
+        );
+        let script = r#"
+            function report() {
+                const p = workspace.cursorPos;
+                callDBus("DESTINATION", "/org/eternalmonitor/Edge", "org.eternalmonitor.Edge",
+                         "Arrived", JSON.stringify([p.x, p.y]));
+            }
+            workspace.cursorPosChanged.connect(report);
+            report();
+        "#;
+        let (tx, points) = std::sync::mpsc::channel();
+        let watch = Crossing::subscribe(portal, script, |bus, mut stream| {
+            tokio::spawn(async move {
+                while let Some(Ok(message)) = stream.next().await {
+                    let _ = bus.reply(&message.header(), &()).await;
+                    let Ok(json) = message.body().deserialize::<String>() else {
+                        continue;
+                    };
+                    if let Ok(point) = serde_json::from_str(&json) {
+                        let _ = tx.send(point);
+                    }
+                }
+            })
+        })?;
+        Ok(Self {
+            _watch: watch,
+            points,
+        })
+    }
+
+    pub fn expect(&self, (x, y): (i32, i32)) {
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        let mut last = None;
+        while let Ok((a, b)) = self
+            .points
+            .recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
+        {
+            last = Some((a, b));
+            if (x, y) == (a, b) {
+                eprintln!("KWin pointer {a},{b}, requested {x},{y}");
+                return;
+            }
+        }
+        panic!("KWin pointer is at {last:?}, expected {x},{y}");
     }
 }

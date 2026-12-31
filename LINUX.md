@@ -389,6 +389,12 @@ Use disposable test sessions for desktop integration tests. The
   `ETERNAL_TEST_DESKTOP=kde-vm scripts/linux-cargo.sh test --locked -p eternal-host --lib plasma_changes_only_the_rate_of_the_second_screen -- --ignored --nocapture`.
   Grant access to **New Virtual Output**. The test checks that only this
   output changes from 60 to 120 Hz and back at 2360 × 1240, then closes.
+  To check pen placement on Plasma, use a disposable VM with a single
+  1024 × 768 monitor and access to `/dev/uinput`. Run
+  `ETERNAL_TEST_DESKTOP=kde-vm scripts/linux-cargo.sh test --locked -p eternal-host --lib pencil_reaches_the_shared_wayland_monitor_without_keyboard_access -- --ignored --nocapture`.
+  Choose **New Virtual Output** and allow pointer control. The test checks
+  both bottom corners and the center of a taller 1920 × 1080 screen. It
+  reads KWin’s cursor position even when the tablet hides the mouse.
 - `scripts/test-linux-media.sh` uses a separate PipeWire graph. Run it in
   a test VM without physical audio devices to check audio, volume, mute,
   silence on the original speaker, audio recovery after a helper crash

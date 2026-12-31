@@ -95,10 +95,39 @@ impl Viewport {
     }
 }
 
-fn interior(value: i32, length: u32) -> i32 {
-    let end = length.saturating_sub(1) as i32;
-    let margin = (end / 2).min(128);
-    value.clamp(margin, end - margin)
+/// KWin's edge barrier can stop even an absolute motion on the old screen
+/// if its path would cross a gap. Approach from inside a shared edge, in
+/// logical desktop coordinates. Only the following real motion aims at the tip.
+fn entry(screen: &Region, regions: &[Region], (x, y): (f32, f32)) -> (f32, f32) {
+    fn interior(value: f32, start: u32, end: u32) -> Option<f32> {
+        let last = end.checked_sub(1)?;
+        let margin = (last.checked_sub(start)? / 2).min(128);
+        Some(value.clamp((start + margin) as f32, (last - margin) as f32))
+    }
+
+    let (left, top) = (screen.x, screen.y);
+    let right = left.saturating_add(screen.width);
+    let bottom = top.saturating_add(screen.height);
+    let inside = (
+        interior(x, left, right).unwrap_or(x),
+        interior(y, top, bottom).unwrap_or(y),
+    );
+    let distance = |(a, b): (f32, f32)| (a - x).abs() + (b - y).abs();
+    regions
+        .iter()
+        .filter_map(|other| {
+            let r = other.x.saturating_add(other.width);
+            let b = other.y.saturating_add(other.height);
+            if r == left || other.x == right {
+                Some((inside.0, interior(y, top.max(other.y), bottom.min(b))?))
+            } else if b == top || other.y == bottom {
+                Some((interior(x, left.max(other.x), right.min(r))?, inside.1))
+            } else {
+                None
+            }
+        })
+        .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
+        .unwrap_or(inside)
 }
 
 fn coordinate(value: i32, pixels: u32, origin: u32, logical: u32) -> f32 {
@@ -302,13 +331,16 @@ impl Eis {
     /// coordinate. A held pen or mouse must never get this extra motion.
     pub(super) fn enter(&self, x: i32, y: i32) -> Result<()> {
         if self.legacy_edges {
-            let p = self.viewport.lock().pixels;
-            self.send(Action::Motion(interior(x, p.0), interior(y, p.1)), false)?;
+            self.dispatch(Action::Motion(x, y), false, true)?;
         }
         Ok(())
     }
 
     pub(super) fn send(&self, action: Action, shift_held: bool) -> Result<()> {
+        self.dispatch(action, shift_held, false)
+    }
+
+    fn dispatch(&self, action: Action, shift_held: bool, entering: bool) -> Result<()> {
         let active = self.devices.lock();
         let viewport = self.viewport.lock();
         let cap = match action {
@@ -329,10 +361,15 @@ impl Eis {
         let d = &target.device;
         let point = |x, y| -> Result<_> {
             let region = viewport.region(d).ok_or("Missing virtual display")?;
-            Ok((
+            let point = (
                 coordinate(x, viewport.pixels.0, region.x, region.width),
                 coordinate(y, viewport.pixels.1, region.y, region.height),
-            ))
+            );
+            Ok(if entering {
+                entry(region, d.regions(), point)
+            } else {
+                point
+            })
         };
         match action {
             Action::Motion(x, y) => {
@@ -410,11 +447,44 @@ impl Drop for Eis {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn screen(x: u32, y: u32, width: u32, height: u32) -> Region {
+        Region {
+            x,
+            y,
+            width,
+            height,
+            scale: 1.,
+            mapping_id: None,
+        }
+    }
+
     #[test]
     fn first_motion_can_enter_even_at_the_corner_of_a_plasma_screen() {
-        assert_eq!((interior(0, 1920), interior(1079, 1080)), (128, 951));
-        assert_eq!(interior(1439, 1920), 1439);
-        assert_eq!(interior(0, 120), 59);
+        let ipad = screen(1024, 0, 1920, 1080);
+        let primary = screen(0, 0, 1024, 768);
+        let tip = (1024., 1079.);
+        assert_eq!(entry(&ipad, &[], tip), (1152., 951.));
+        assert_eq!(entry(&ipad, &[primary], tip), (1152., 639.));
+        assert_eq!(entry(&ipad, &[], (1439., 500.)), (1439., 500.));
+        assert_eq!(entry(&screen(0, 0, 120, 1), &[], (0., 0.)), (59., 0.));
+    }
+
+    #[test]
+    fn entry_uses_the_nearest_shared_edge_and_ignores_gaps_and_diagonal_screens() {
+        let ipad = screen(0, 0, 1920, 1080);
+        let bottom_neighbours = [screen(0, 1080, 500, 800), screen(800, 1080, 640, 800)];
+        let tip = (1919., 1079.);
+        assert_eq!(entry(&ipad, &bottom_neighbours, tip), (1311., 951.));
+        let neighbours = [screen(1920, 1080, 640, 480), screen(0, 1081, 500, 600)];
+        assert_eq!(entry(&ipad, &neighbours, tip), (1791., 951.));
+        let right = screen(1920, 510, 800, 600);
+        assert_eq!(entry(&ipad, &[right], (0., 0.)), (128., 638.));
+        let below = screen(250, 600, 1800, 900);
+        assert_eq!(
+            entry(&below, &[screen(0, 0, 900, 600)], (2049., 600.)),
+            (771., 728.)
+        );
     }
 
     #[test]

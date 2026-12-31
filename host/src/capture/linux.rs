@@ -2319,6 +2319,11 @@ mod tests {
         display.retarget(&input, area);
         assert_eq!(desktop_layout().unwrap().0.len(), 2);
         assert!(!input.right_click(5, crate::input::neutral::NormPoint { x: 4, y: 8 }, area));
+        let cursor = plasma.then(|| {
+            let panel = display.wayland_display.as_ref().unwrap();
+            let screen = panel.layout.screen(&panel.name).unwrap();
+            (kwin::TestCursor::watch(portal).unwrap(), screen)
+        });
         // Hover, put the tip down, then drag. Check both the ring and
         // the compositor's cursor. A tablet event can move just one.
         for (event_id, phase, x, y) in [
@@ -2336,8 +2341,13 @@ mod tests {
             input.relay(5, &event, area, false);
             let (mx, my, _) = input.marker().unwrap();
             assert_eq!((mx, my), (x, y));
-            wait_for_cursor(&display, area, &event);
+            if let Some((watch, screen)) = &cursor {
+                watch.expect(crate::input::norm_to_output_pixel(x, y, *screen));
+            } else {
+                wait_for_cursor(&display, area, &event);
+            }
         }
+        drop(cursor);
         input.detach();
         assert!(input.marker().is_none());
         drop(display);
