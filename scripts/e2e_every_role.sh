@@ -2,6 +2,7 @@
 # The real app in the simulator with the real PC program, in every role of a
 # device with every mode of the PC: proto/testdata/every_role.json.
 #   scripts/e2e_every_role.sh wifi|cable
+#   scripts/e2e_every_role.sh cable --pair-over-wifi   (external host only)
 # Set EM_ROLE_HOST and EM_ROLE_DIR together to use a running test host
 # and its private control directory instead (see LINUX.md).
 # By default the program runs without a window and shares a made-up picture. The table
@@ -11,6 +12,14 @@
 # test_ios.sh.
 set -euo pipefail
 WAY="${1:?wifi or cable}"
+PAIR_WIFI=0
+if (( $# > 1 )); then
+    if [[ $# != 2 || $WAY != cable || $2 != --pair-over-wifi || -z ${EM_ROLE_HOST:-} ]]; then
+        echo "Use --pair-over-wifi only with cable and an external test host." >&2
+        exit 2
+    fi
+    PAIR_WIFI=1
+fi
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -99,12 +108,14 @@ if [ ! -f "$EM_ROLE_DIR/now.json" ]; then
     exit 1
 fi
 
-RUNFILE=$(PYTHONPATH="$ROOT/scripts" python3 - "$DERIVED/Build/Products" "$EM_ROLE_DIR" "$ROOT/proto/testdata/every_role.json" "$WAY" "$EM_ROLE_HOST" <<'PY'
+RUNFILE=$(PYTHONPATH="$ROOT/scripts" python3 - "$DERIVED/Build/Products" "$EM_ROLE_DIR" "$ROOT/proto/testdata/every_role.json" "$WAY" "$EM_ROLE_HOST" "$PAIR_WIFI" <<'PY'
 import os,sys
 from ios_test_run import make_run
 env=dict(EM_ROLE_DIR=sys.argv[2], EM_ROLE_TABLE=sys.argv[3], EM_ROLE_WAY=sys.argv[4], EM_ROLE_HOST=sys.argv[5])
 if env["EM_ROLE_WAY"] == "cable":
     env["EM_ROLE_USB_PORT"] = os.environ["EM_ROLE_USB_PORT"]
+    if sys.argv[6] == "1":
+        env["EM_ROLE_PAIR_OVER_WIFI"] = "1"
 print(make_run(sys.argv[1], env, screenshots=os.environ.get("GITHUB_ACTIONS") == "true"))
 PY
 )
@@ -124,7 +135,7 @@ rm -f "$OUT"/pictures/*.mp4
 APP_DATA=$(xcrun simctl get_app_container "$UDID" com.eternal.monitor data 2>/dev/null) || APP_DATA=""
 [ -z "$APP_DATA" ] || cp "$APP_DATA/tmp/eternal-e2e.log" "$OUT/app.log" 2>/dev/null || true
 [ "$status" = 0 ] || { tail -40 "$OUT/tests.log"; exit "$status"; }
-# Each row twice over: afresh, and by either side while connected.
+# Each row afresh and from both sides while connected.
 python3 - "$OUT/tests.log" "$ROOT/proto/testdata/every_role.json" "$WAY" <<'PY'
 import json,re,sys
 met=set(re.findall(r'^ROLE ok +(\w+) (\w+) with (\w+), (fresh|by the device|by the computer),',open(sys.argv[1],errors='replace').read(),re.M))

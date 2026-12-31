@@ -22,6 +22,7 @@ use super::home::Way;
 use super::{AnalyzerApp, Platform, ScreenMode};
 use crate::capture::second_screen::fake::FakeDisplay;
 use crate::control::{GuiControl, Presence};
+use crate::transport::link::LinkId;
 
 impl ScreenMode {
     /// Every mode, one after the other. A new one doesn't compile until it is
@@ -234,6 +235,13 @@ impl TestWindow {
                 Presence::Watching { heard: false } => "silent",
             },
             "session": session.session_id(),
+            // A paired client can reconnect over Wi-Fi even in a cable test.
+            // Report the link that actually owns the session.
+            "transport": session.peer().map(|peer| match peer.link {
+                LinkId::Udp => "wifi",
+                LinkId::Usb { .. } => "cable",
+                LinkId::Browser { .. } => "browser",
+            }),
             "buttons": session.deck_session().is_some(),
             "pictures": self.pictures.1,
             "extra_monitor": self.monitor.0,

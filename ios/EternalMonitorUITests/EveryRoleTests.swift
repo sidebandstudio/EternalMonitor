@@ -19,10 +19,10 @@ final class EveryRoleTests: UITestCase {
     /// What the PC program says of itself, see host/src/gui/test_window.rs.
     private struct PC: Decodable, Equatable {
         let clicked: Int, mode: String, running: Bool, who: String, session: UInt32?, buttons: Bool, pictures: Int
-        let extra_monitor: Bool, monitor_switches: Int, link: String?, drawing: Bool?
+        let extra_monitor: Bool, monitor_switches: Int, link: String?, drawing: Bool?, transport: String?
 
         var inShort: String {
-            "mode=\(mode) running=\(running) who=\(who) session=\(session ?? 0) buttons=\(buttons) pictures=\(pictures) extra_monitor=\(extra_monitor) switches=\(monitor_switches)"
+            "mode=\(mode) running=\(running) who=\(who) transport=\(transport ?? "none") session=\(session ?? 0) buttons=\(buttons) pictures=\(pictures) extra_monitor=\(extra_monitor) switches=\(monitor_switches)"
         }
     }
 
@@ -168,6 +168,7 @@ final class EveryRoleTests: UITestCase {
         func wrong(_ pc: PC) -> String? {
             if pc.mode != row.computer { return "the PC is \(pc.mode)" }
             if pc.who != wanted { return "the PC has \(pc.who), not \(wanted)" }
+            if row.connected, pc.transport != way { return "expected \(way), got \(pc.transport ?? "no link")" }
             if row.connected, pc.session == last { return "still the session from before" }
             if pc.buttons != row.buttons { return "the PC \(pc.buttons ? "has" : "hasn't") buttons for it" }
             if pc.extra_monitor != row.extra_monitor { return "the extra monitor is \(pc.extra_monitor ? "on" : "off")" }
@@ -235,21 +236,25 @@ final class EveryRoleTests: UITestCase {
     // MARK: - On the device
 
     private func launch(_ settings: [String: Bool], link: String? = nil) {
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", way == "cable" ? "YES" : "NO", "-privateConnection", "YES",
+        // A pairing link is the one Wi-Fi launch of a cable test on a
+        // desktop that cannot confirm the screen is unlocked.
+        let cable = way == "cable" && link == nil
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", cable ? "YES" : "NO", "-privateConnection", "YES",
                                "-autoReconnect", "YES", "-playPCaudio", "NO", "-pictureFit", "fit", "-controlsFound", "YES",
                                "-tourWaits", "NO"] + settings.flatMap { ["-\($0.key)", $0.value ? "YES" : "NO"] }
         app.launchEnvironment["EM_E2E_LOG"] = "1"
-        app.launchEnvironment["EM_AUTOCONNECT"] = way == "cable" ? "" : link ?? address
-        app.launchEnvironment["EM_USB_PORT"] = usbPort
+        app.launchEnvironment["EM_AUTOCONNECT"] = cable ? "" : link ?? address
+        app.launchEnvironment["EM_USB_PORT"] = cable ? usbPort : "0"
         launchCleanly(app)
     }
 
     /// With the code the PC's window would show. Over the cable the device
     /// asks the person instead.
     private func pairOnce() throws {
-        let paired = folder.appendingPathComponent("paired")
+        let pairing = ProcessInfo.processInfo.environment["EM_ROLE_PAIR_OVER_WIFI"] == "1" ? "wifi" : way
+        let paired = folder.appendingPathComponent("paired-\(pairing)")
         guard !FileManager.default.fileExists(atPath: paired.path) else { return }
-        if way == "cable" {
+        if pairing == "cable" {
             launch([:])
             try tap("connect.pair")
         } else {
@@ -260,9 +265,15 @@ final class EveryRoleTests: UITestCase {
             launch([:], link: link.replacingOccurrences(of: #"//[^/?]+"#, with: "//\(address)", options: .regularExpression))
         }
         let end = Date().addingTimeInterval(60)
-        while try pc().who == "nobody", Date() < end { Thread.sleep(forTimeInterval: 0.2) }
-        guard try pc().who == "watching" else { throw Trouble(words: "it didn't pair; \(try pc().inShort)") }
-        try Data().write(to: paired)
+        repeat {
+            let state = try pc()
+            if state.who == "watching", state.transport == pairing {
+                try Data().write(to: paired)
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        } while Date() < end
+        throw Trouble(words: "it didn't pair over \(pairing); \(try pc().inShort)")
     }
 
     /// A screen with touch on, whatever an earlier try left behind.

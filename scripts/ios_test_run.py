@@ -17,7 +17,8 @@ def make_run(products, environment, *, screenshots=False, ui_app=None):
     for key in ("EM_PAIRING_CODE", "EM_PAIRING_HOST_LOG", "EM_PAIRING_HOST", "EM_PRIVATE", "EM_DECK_HOST",
                 "EM_INPUT_HOST_LOG", "EM_INPUT_HOST", "EM_LIFECYCLE_DIR",
                 "EM_INPUT_WIDTH", "EM_INPUT_HEIGHT", "EM_ROLE_DIR", "EM_ROLE_TABLE",
-                "EM_ROLE_WAY", "EM_ROLE_HOST", "EM_ROLE_USB_PORT", "EM_USB_CONSENT_PORT"):
+                "EM_ROLE_WAY", "EM_ROLE_HOST", "EM_ROLE_USB_PORT", "EM_ROLE_PAIR_OVER_WIFI",
+                "EM_USB_CONSENT_PORT"):
         env.pop(key, None)
     env.update(environment)
     if ui_app is not None:

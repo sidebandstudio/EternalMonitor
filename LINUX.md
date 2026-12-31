@@ -380,9 +380,11 @@ Use disposable test sessions for desktop integration tests. The
 
 ### Test all iPad roles against the Linux desktop
 
-Use a disposable Xorg session with a spare output, a working input device
-and a blank desktop. Enable touch, Pencil and Deck in the app in that
-session, then quit it. Use a fresh test profile for each run. The following
+Use a disposable GNOME Wayland session or an Xorg session with a spare
+output. Start with a blank desktop and a working input device. Enable touch,
+Pencil and Deck in the app in that session, then quit it. On GNOME, grant
+remote interaction and select the physical or virtual monitor as requested.
+Use a fresh test profile for each run. The following
 build accepts test clicks and writes a pairing link into a private directory.
 Keep that directory and the host logs private.
 
@@ -402,13 +404,21 @@ back, preserving atomic replacements. Run `scripts/e2e_every_role.sh wifi`.
 For a simulated cable, forward a Linux loopback port to the simulator's
 TCP port 19871 (or `EM_ROLE_USB_PORT`), set `ETERNAL_USB_DIRECT` to the Linux loopback address and port
 before starting a fresh host, and run `scripts/e2e_every_role.sh cable`.
+If GNOME runs without a lock screen service, it cannot confirm that the
+session is unlocked for new USB pairings. In that case, run
+`scripts/e2e_every_role.sh cable --pair-over-wifi` with the same private
+relay and both transports available. The simulator pairs over Wi-Fi, then
+launches again with the cable listener on. The app may briefly reconnect
+over Wi-Fi while the cable handshake completes.
 Delete the private directories after stopping the test host.
 
 The test reads the actual output list on Linux. It expects the original
 monitors to stay connected and at most one extra output to appear. It
-checks the received frame count and the output state on connection and
-after changes from both ends. Without the two `EM_ROLE_` variables the
-script runs its usual local test with a simulated display driver.
+checks the active transport, received frame count and output state on
+connection and after changes from both ends. Each connected role must
+reach the requested transport and stay on it for five seconds. Without
+the two `EM_ROLE_` variables the script runs its usual local test with a
+simulated display driver.
 
 ## Test on hardware
 

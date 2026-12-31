@@ -11,6 +11,24 @@ from ios_test_run import make_run
 
 
 class SimulatorRunTests(unittest.TestCase):
+    def test_wifi_pairing_for_cable_needs_an_explicit_external_host(self):
+        # Stop at argument validation. No simulator or host is needed.
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "e2e_every_role.sh"
+            script.write_bytes(Path(__file__).with_name(script.name).read_bytes())
+            for args, host in [
+                (["wifi", "--pair-over-wifi"], "192.0.2.1:9876"),
+                (["cable", "--pair-over-wifi"], ""),
+                (["cable", "--pair-over-wifi", "extra"], "192.0.2.1:9876"),
+                (["cable", "--unknown"], "192.0.2.1:9876"),
+            ]:
+                with self.subTest(args=args, host=host):
+                    result = subprocess.run(["bash", str(script), *args],
+                                            env={"PATH": os.defpath, "HOME": tmp, "EM_ROLE_HOST": host},
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("external test host", result.stderr)
+
     def test_cable_consent_uses_only_the_release_target_and_a_private_port(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -42,7 +60,8 @@ class SimulatorRunTests(unittest.TestCase):
                 "EternalMonitorUITests": {"EnvironmentVariables": {
                     "EM_PAIRING_CODE": "stale", "EM_LIFECYCLE_DIR": "/old",
                     "EM_PAIRING_HOST_LOG": "/another/test/host.log",
-                    "EM_ROLE_HOST": "old", "EM_ROLE_USB_PORT": "19871", "OTHER": "kept",
+                    "EM_ROLE_HOST": "old", "EM_ROLE_USB_PORT": "19871",
+                    "EM_ROLE_PAIR_OVER_WIFI": "1", "OTHER": "kept",
                 }},
             })
             template.write_bytes(original)
