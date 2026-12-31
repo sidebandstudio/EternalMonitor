@@ -189,6 +189,18 @@ final class LocalizationTests: XCTestCase {
         }
     }
 
+    /// The first frame shows the screen that stays: the launch screen's mark
+    /// goes to the welcome screen, and a known computer needs none.
+    func testTheFirstFrameIsAlreadyTheRightScreen() {
+        XCTAssertFalse(FirstRun.startsWelcomed(didSee: false, saved: [:], hasPairings: false))
+        // A search that led nowhere starts there again.
+        XCTAssertFalse(FirstRun.startsWelcomed(didSee: true, saved: ["didSeeOnboarding": true], hasPairings: false))
+        XCTAssertTrue(FirstRun.startsWelcomed(didSee: false, saved: [:], hasPairings: true))
+        XCTAssertTrue(FirstRun.startsWelcomed(didSee: false, saved: ["lastHost": "192.0.2.20"], hasPairings: false))
+        // A launch argument.
+        XCTAssertTrue(FirstRun.startsWelcomed(didSee: true, saved: [:], hasPairings: false))
+    }
+
     /// Only a fresh install gets the short tour. What the app saves by itself at
     /// launch doesn't count; anything a person's use saved does, a single
     /// changed setting included.

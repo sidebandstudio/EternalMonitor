@@ -36,6 +36,10 @@
     <dict>
         <key>UIColorName</key>
         <string>LaunchBackground</string>
+        <key>UIImageName</key>
+        <string>LogoImage</string>
+        <key>UIImageRespectsSafeAreaInsets</key>
+        <false/>
     </dict>
     <key>UIRequiredDeviceCapabilities</key>
     <array>

@@ -23,6 +23,8 @@ struct ConnectView: View {
     /// The welcome screen was passed. A launch before the first computer was
     /// reached starts there again.
     @AppStorage("didSeeOnboarding") private var didSeeOnboarding = false
+    /// `startSetupIfNew` ran. The first frame comes before it.
+    @State private var knowsWhoStarts = false
     /// No computer was reached before this launch.
     @State private var startedNew = false
     /// The app is open on the computer, the user says, and still isn't found.
@@ -210,6 +212,7 @@ struct ConnectView: View {
     /// Whoever reached a computer goes straight to it. Anyone else starts with
     /// where to get its app, also after a search that led nowhere or an update.
     private func startSetupIfNew() {
+        defer { knowsWhoStarts = true }
         let saved = FirstRun.saved
         if FirstRun.hasReachedComputer(saved: saved, hasPairings: pairings.hasPairings) {
             if !didSeeOnboarding { didSeeOnboarding = true }
@@ -250,7 +253,8 @@ struct ConnectView: View {
         var facts = ConnectFacts(connectionManager)
         facts.typesAddress = typesAddress
         facts.getsApp = getsApp
-        facts.welcomed = didSeeOnboarding
+        facts.welcomed = knowsWhoStarts ? didSeeOnboarding
+            : FirstRun.startsWelcomed(didSee: didSeeOnboarding, saved: FirstRun.saved, hasPairings: pairings.hasPairings)
         facts.settingUp = isSettingUp
         // "It isn't here" asks for the other ways to connect.
         facts.troubleshoots = troubleshoots || notMine != nil
@@ -667,6 +671,13 @@ enum FirstRun {
         let recents = (saved["recentConnections"] as? Data).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [Any] } ?? []
         return hasPairings || !recents.isEmpty || saved["hasReachedComputer"] as? Bool == true
             || (saved["lastHost"] as? String)?.isEmpty == false
+    }
+
+    /// Whether the first frame is already past the welcome screen, so that no
+    /// other screen shows before the right one. `didSee` that isn't saved is a
+    /// launch argument, and stays.
+    static func startsWelcomed(didSee: Bool, saved: [String: Any], hasPairings: Bool) -> Bool {
+        hasReachedComputer(saved: saved, hasPairings: hasPairings) || (didSee && saved["didSeeOnboarding"] == nil)
     }
 
     /// A fresh install: no PC paired and none of `upgradeKeys` saved. Only

@@ -37,6 +37,45 @@ enum WelcomeFeature: String {
     }
 }
 
+/// The mark in the middle of the launch screen (`UILaunchScreen` in
+/// Info.plist), which goes from there to its place on the welcome screen.
+enum LaunchMark {
+    /// The first screen of this launch came. Nothing later starts from the
+    /// launch screen again: not Back, a new language or Run setup again.
+    @MainActor static var isOver = false
+    static let image = "LogoImage"
+    static let size: CGFloat = 96
+
+    /// How much larger than in `frame` the mark is and how far from it, on
+    /// its way from the middle of `window` (0) to its place (1).
+    static func place(in frame: CGRect, window: CGRect, progress: CGFloat) -> (scale: CGFloat, offset: CGSize) {
+        guard frame.width > 0 else { return (1, .zero) }
+        let left = 1 - progress
+        return (1 + (size / frame.width - 1) * left,
+                CGSize(width: (window.midX - frame.midX) * left, height: (window.midY - frame.midY) * left))
+    }
+}
+
+private struct FromLaunchScreen: ViewModifier, Animatable {
+    var progress: CGFloat
+    let window: CGRect
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .visualEffect { [progress, window] content, proxy in
+                let place = LaunchMark.place(in: proxy.frame(in: .global), window: window, progress: progress)
+                return content.scaleEffect(place.scale).offset(place.offset)
+            }
+            // The offset is to the right in every language.
+            .environment(\.layoutDirection, .leftToRight)
+    }
+}
+
 /// A single page, with a stable action area and no timed slides. The same
 /// selection lives through a fold, a language change and a trip back from Find.
 struct WelcomeScreen: View {
@@ -47,6 +86,8 @@ struct WelcomeScreen: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
+    /// The mark left the middle of the launch screen, and the page is there.
+    @State private var landed = LaunchMark.isOver
     private let choices = WelcomeFeature.choices(pencil: DeviceNoun.takesPencil)
 
     var body: some View {
@@ -60,7 +101,9 @@ struct WelcomeScreen: View {
             let layout = wide ? AnyLayout(HStackLayout(spacing: short ? 24 : 44)) : AnyLayout(VStackLayout(spacing: compact ? 14 : 18))
             ScrollView {
                 VStack(spacing: short ? 2 : 8) {
-                    header
+                    header(window: window(proxy))
+                        // The mark comes in over the page.
+                        .zIndex(1)
                     layout {
                         showcase(height: artworkHeight(in: size, wide: wide, tablet: tablet, compact: compact),
                                  small: short || compact)
@@ -69,6 +112,7 @@ struct WelcomeScreen: View {
                             .frame(maxWidth: tablet ? 480 : wide ? 390 : 420)
                     }
                     .frame(maxWidth: .infinity, minHeight: max(0, size.height - (short ? 66 : 100)))
+                    .modifier(arrives)
                 }
                 .frame(maxWidth: 960)
                 .padding(.horizontal, inset)
@@ -79,6 +123,28 @@ struct WelcomeScreen: View {
             .multilineTextAlignment(.center)
             .besideWindowButtons(.horizontal)
         }
+        // At once: everything can be tapped while the mark is on its way.
+        .onAppear { landed = true }
+    }
+
+    private var arrives: Arrives { Arrives(landed: landed, reduceMotion: reduceMotion) }
+
+    /// The page around the mark.
+    private struct Arrives: ViewModifier {
+        let landed: Bool
+        let reduceMotion: Bool
+
+        func body(content: Content) -> some View {
+            content.opacity(landed ? 1 : 0).animation(reduceMotion ? Motion.fade : Motion.arriveAround, value: landed)
+        }
+    }
+
+    /// The whole window, where the launch screen had its mark in the middle.
+    private func window(_ proxy: GeometryProxy) -> CGRect {
+        let page = proxy.frame(in: .global), edges = proxy.safeAreaInsets
+        let left = direction == .leftToRight ? edges.leading : edges.trailing
+        return CGRect(x: page.minX - left, y: page.minY - edges.top,
+                      width: page.width + edges.leading + edges.trailing, height: page.height + edges.top + edges.bottom)
     }
 
     private func artworkHeight(in size: CGSize, wide: Bool, tablet: Bool, compact: Bool) -> CGFloat {
@@ -88,16 +154,24 @@ struct WelcomeScreen: View {
         return compact ? 155 : min(254, size.height * 0.27)
     }
 
-    private var header: some View {
+    private func header(window: CGRect) -> some View {
         HStack(spacing: 8) {
-            if !Distribution.isDeveloper { LogoMark(size: 32) }
+            if !Distribution.isDeveloper {
+                // With Reduce Motion it fades in where it stays.
+                LogoMark(size: 32)
+                    .modifier(FromLaunchScreen(progress: landed || reduceMotion ? 1 : 0, window: window))
+                    .animation(reduceMotion ? nil : Motion.arrive, value: landed)
+                    .opacity(landed || !reduceMotion ? 1 : 0)
+                    .animation(Motion.fade, value: landed)
+            }
             else { Color.clear.frame(width: 50, height: 32) }
             ViewThatFits(in: .horizontal) {
                 Text(verbatim: "EternalMonitor").font(.app(17, .semibold)).fixedSize()
                 Color.clear.frame(width: 0, height: 1)
             }
+            .modifier(arrives)
             Spacer(minLength: 2)
-            WelcomeLanguageMenu().layoutPriority(1)
+            WelcomeLanguageMenu().modifier(arrives).layoutPriority(1)
         }
     }
 

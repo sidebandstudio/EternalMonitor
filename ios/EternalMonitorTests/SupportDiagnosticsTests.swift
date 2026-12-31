@@ -218,6 +218,23 @@ final class SupportDiagnosticsTests: XCTestCase {
         XCTAssertTrue(try String(contentsOf: export).contains("VTDecodeFrame status=-12909"))
     }
 
+    /// The codecs are asked for later than the rest of it. A report made right
+    /// away still has them, in order and once.
+    func testAReportRightAfterLaunchHasTheWholeDevice() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SupportDiagnostics(directory: directory)
+        await store.recordDeviceSnapshot()
+        store.record("info", "update", "after the device")
+        let report = await store.report()
+        let log = try XCTUnwrap(report.components(separatedBy: "--- Log ---").last?.components(separatedBy: "--- Recent").first)
+        XCTAssertEqual(log.components(separatedBy: "hardware_decode_h264=").count, 2, log)
+        let places = try ["hardware=", "native_pixels=", "hardware_decode_h264=", "hardware_decode_hevc=", " thermal=", " low_power=", "after the device"]
+            .map { try XCTUnwrap(log.range(of: $0)?.lowerBound, $0) }
+        XCTAssertEqual(places, places.sorted())
+        XCTAssertTrue(report.contains("Storage error: none"))
+    }
+
     func testStorageFailureKeepsLatestErrorInMemory() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try Data().write(to: directory)

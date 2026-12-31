@@ -22,7 +22,6 @@ struct EternalMonitorApp: App {
         if !DeviceNoun.takesPencil {
             for key in ["tablet.tool", "drawingMode"] { UserDefaults.standard.removeObject(forKey: key) }
         }
-        FontRegistry.shared.registerBundledFonts()
         SupportDiagnostics.shared.recordDeviceSnapshot()
         SupportDiagnostics.shared.record("info", "update",
             RemoteConfig.summary(RemoteConfig.launch, rollout: UpdateChecker.shared.available?.rollout))
@@ -45,6 +44,8 @@ struct EternalMonitorApp: App {
                 .environmentObject(settings)
                 .preferredColorScheme(.dark)
                 .onAppear {
+                    // Whatever came first took the launch screen's place.
+                    LaunchMark.isOver = true
                     connectionManager.settings = settings
                     if E2E.autoconnectTarget == nil {
                         WhatsNew.shared.start(isNew: FirstRun.isFreshInstall(saved: FirstRun.saved, hasPairings: PairingStore.shared.hasPairings))
