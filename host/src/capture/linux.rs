@@ -566,7 +566,11 @@ impl Mirror {
             // the user's desktop when identifying the replacement.
             let previous = host.last_mutter_output.lock().take();
             gnome::before_open(previous.as_deref(), &current)
-                .map_err(|error| tracing::warn!(%error, "GNOME display inventory unavailable"))
+                .map_err(|error| {
+                    #[cfg(test)]
+                    eprintln!("GNOME display inventory unavailable: {error}");
+                    tracing::warn!(%error, "GNOME display inventory unavailable")
+                })
                 .ok()
         } else {
             None
@@ -698,17 +702,25 @@ impl Mirror {
             }
         }
         if let Some(before) = before {
-            match gnome::identify(&before) {
+            match gnome::identify(&before, &current) {
                 Ok(mut panel) => {
                     *host.last_mutter_output.lock() = Some(panel.name.clone());
+                    if !current() {
+                        return Err("Viewer left".into());
+                    }
                     if let Some(side) = side {
-                        if let Err(error) = panel.move_to(side) {
+                        if let Err(error) = gnome::move_if_current(&mut panel, side, &current) {
+                            if !current() {
+                                return Err("Viewer left".into());
+                            }
                             tracing::warn!(%error,"GNOME kept the previous position");
                         }
                     }
                     mirror.wayland_display = Some(panel);
                 }
                 Err(error) => {
+                    #[cfg(test)]
+                    eprintln!("GNOME display placement unavailable: {error}");
                     tracing::warn!(%error, ?before, "GNOME display placement unavailable")
                 }
             }

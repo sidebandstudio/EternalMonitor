@@ -10,7 +10,7 @@ use crate::{arrangement::Side, input::CaptureGeometry};
 use gio::glib::{variant::ToVariant, Variant};
 use std::{
     cell::Cell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -198,6 +198,14 @@ fn placement_after_resize(before: &Layout, panel: &Display) -> Result<Option<Lay
 }
 
 fn call(method: &str, params: Option<&Variant>) -> Result<Variant, Error> {
+    call_with_timeout(method, params, DISPLAY_CALL_MS)
+}
+
+fn call_with_timeout(
+    method: &str,
+    params: Option<&Variant>,
+    timeout: i32,
+) -> Result<Variant, Error> {
     let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)?;
     bus.call_sync(
         Some(BUS),
@@ -207,14 +215,18 @@ fn call(method: &str, params: Option<&Variant>) -> Result<Variant, Error> {
         params,
         None,
         gio::DBusCallFlags::NO_AUTO_START,
-        DISPLAY_CALL_MS,
+        timeout,
         gio::Cancellable::NONE,
     )
     .map_err(|e| format!("Mutter {method}: {e}").into())
 }
 
 fn state() -> Result<State, Error> {
-    call("GetCurrentState", None)?
+    state_with_timeout(DISPLAY_CALL_MS)
+}
+
+fn state_with_timeout(timeout: i32) -> Result<State, Error> {
+    call_with_timeout("GetCurrentState", None, timeout)?
         .get()
         .ok_or_else(|| "Unknown GNOME monitor configuration".into())
 }
@@ -307,43 +319,112 @@ pub(super) fn read() -> Result<Layout, Error> {
     layout(&state()?)
 }
 
+// The portal can start delivering pictures before DisplayConfig publishes
+// the logical monitor. Only reads can be retried. Keep the whole search
+// within the usual D-Bus call budget, including the time spent on slow reads.
+fn inventory<T>(
+    current: impl Fn() -> bool,
+    mut read: impl FnMut(i32) -> Result<State, Error>,
+    mut ready: impl FnMut(&State) -> Result<Option<T>, Error>,
+) -> Result<T, Error> {
+    let until = Instant::now() + Duration::from_millis(DISPLAY_CALL_MS as u64);
+    let mut last_error = None;
+    let mut pause = Duration::from_millis(40);
+    while current() {
+        let left = until.saturating_duration_since(Instant::now());
+        if left < Duration::from_millis(1) {
+            return Err(
+                last_error.unwrap_or_else(|| "GNOME has not updated its display list".into())
+            );
+        }
+        let answer = read(left.as_millis().min(1500) as i32);
+        if !current() {
+            break;
+        }
+        match answer {
+            Ok(state) => {
+                if let Some(value) = ready(&state)? {
+                    return Ok(value);
+                }
+                last_error = None;
+            }
+            Err(error) => last_error = Some(error),
+        }
+        std::thread::sleep(pause.min(until.saturating_duration_since(Instant::now())));
+        pause = (pause * 2).min(Duration::from_millis(200));
+    }
+    Err("Viewer left".into())
+}
+
+// Include inactive connectors and every member of a clone group. A
+// reactivated output is never evidence of a newly created virtual monitor.
+fn connectors(state: &State) -> HashSet<String> {
+    state.1.iter().map(|(spec, _, _)| spec.0.clone()).collect()
+}
+
 pub(super) fn before_open(
     previous: Option<&str>,
     current: impl Fn() -> bool,
-) -> Result<Layout, Error> {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let screens = read()?;
-        if previous.is_none_or(|name| screens.screen(name).is_none())
-            || Instant::now() >= deadline
-            || !current()
-        {
-            // Never assume that a surviving connector belongs to us. The
-            // normal new-panel check still excludes everything listed here.
-            return Ok(screens);
-        }
-        std::thread::sleep(Duration::from_millis(40));
+) -> Result<HashSet<String>, Error> {
+    if !super::gnome() && previous.is_none() {
+        // Other Wayland desktops may not offer the Mutter API at all.
+        return Ok(connectors(&state()?));
     }
+    inventory(current, state_with_timeout, |state| {
+        Ok(after_removal(previous, state))
+    })
 }
 
-fn new_panel(before: &Layout, state: &State) -> Result<Display, Error> {
-    let layout = layout(state)?;
-    let mut added = state.2.iter().filter_map(|group| {
-        let [spec] = &group.5[..] else { return None };
-        (spec.2 == "Virtual remote monitor" && before.screen(&spec.0).is_none())
-            .then(|| spec.0.clone())
-    });
-    let name = added
-        .next()
-        .ok_or("GNOME did not report a new virtual display")?;
-    if added.next().is_some() {
+// A replacement can reuse the connector only after we have seen it
+// disappear. A timeout never grants ownership of a surviving panel.
+fn after_removal(previous: Option<&str>, state: &State) -> Option<HashSet<String>> {
+    let names = connectors(state);
+    previous
+        .is_none_or(|name| !names.contains(name))
+        .then_some(names)
+}
+
+fn new_panel(
+    before: &HashSet<String>,
+    seen: &mut Option<Spec>,
+    state: &State,
+) -> Result<Option<Display>, Error> {
+    let mut added = state
+        .1
+        .iter()
+        .map(|(spec, _, _)| spec)
+        .filter(|spec| spec.2 == "Virtual remote monitor" && !before.contains(&spec.0));
+    let Some(spec) = added.next() else {
+        return Ok(None);
+    };
+    // A previously seen output can disappear between two reads. A different
+    // one then appearing alone is still ambiguous, even at the same position.
+    if added.next().is_some() || seen.get_or_insert_with(|| spec.clone()) != spec {
         return Err("More than one new remote display appeared".into());
     }
-    Ok(Display { name, layout })
+    let Some(group) = state.2.iter().find(|group| group.5.contains(spec)) else {
+        return Ok(None);
+    };
+    if group.5.len() != 1 {
+        return Err("The new remote display is a copy".into());
+    }
+    if active(state, spec).is_err() {
+        return Ok(None);
+    }
+    Ok(Some(Display {
+        name: spec.0.clone(),
+        layout: layout(state)?,
+    }))
 }
 
-pub(super) fn identify(before: &Layout) -> Result<Display, Error> {
-    new_panel(before, &state()?)
+pub(super) fn identify(
+    before: &HashSet<String>,
+    current: impl Fn() -> bool,
+) -> Result<Display, Error> {
+    let mut seen = None;
+    inventory(current, state_with_timeout, |state| {
+        new_panel(before, &mut seen, state)
+    })
 }
 
 fn configuration(state: &State, name: &str, wanted: &Layout) -> Result<Variant, Error> {
@@ -415,11 +496,22 @@ pub(super) fn set_scale(panel: &mut Display, wanted: u32) -> Result<(), Error> {
 }
 
 pub(super) fn move_to(panel: &mut Display, side: Side) -> Result<(), Error> {
+    move_if_current(panel, side, || true)
+}
+
+pub(super) fn move_if_current(
+    panel: &mut Display,
+    side: Side,
+    current_viewer: impl Fn() -> bool,
+) -> Result<(), Error> {
     let state = state()?;
     let current = layout(&state)?;
     let wanted = current.place(&panel.name, side)?;
     if !current.matches(&wanted) {
         let params = configuration(&state, &panel.name, &wanted)?;
+        if !current_viewer() {
+            return Err("Viewer left".into());
+        }
         call("ApplyMonitorsConfig", Some(&params))?;
     }
     panel.layout = read()?;
@@ -484,7 +576,7 @@ mod tests {
         let mut s = State::default();
         add(&mut s, "eDP", false, 0);
         add(&mut s, "Meta-1", true, 1500);
-        let mut panel = new_panel(&Layout::default(), &s).unwrap();
+        let mut panel = new_panel(&HashSet::new(), &mut None, &s).unwrap().unwrap();
         let mut before = panel.layout.place(&panel.name, Side::Left).unwrap();
         before.0[0].rect.top = 120;
         before.0[1].rect.top = 0;
@@ -509,8 +601,9 @@ mod tests {
         s.3.insert("layout-mode".into(), LOGICAL.to_variant());
         add(&mut s, "eDP", false, 0);
         let before = layout(&s).unwrap();
+        let known = connectors(&s);
         add(&mut s, "Meta-1", true, 1000);
-        let panel = new_panel(&before, &s).unwrap();
+        let panel = new_panel(&known, &mut None, &s).unwrap().unwrap();
         let wanted = panel.layout.place(&panel.name, Side::Left).unwrap();
         let config = configuration(&s, &panel.name, &wanted).unwrap();
         assert_eq!(config.type_().as_str(), "(uua(iiduba(ssa{sv}))a{sv})");
@@ -547,14 +640,98 @@ mod tests {
     }
 
     #[test]
+    fn delayed_removal_and_reuse_need_two_distinct_inventories() {
+        let mut main = State::default();
+        add(&mut main, "Meta-0", false, 0);
+        let mut extended = main.clone();
+        add(&mut extended, "Meta-1", true, 1500);
+        let mut reads = [Ok(extended.clone()), Err("busy".into()), Ok(main.clone())].into_iter();
+        let before = inventory(
+            || true,
+            |ms| {
+                assert!((1..=1500).contains(&ms));
+                reads.next().unwrap()
+            },
+            |state| Ok(after_removal(Some("Meta-1"), state)),
+        )
+        .unwrap();
+        assert_eq!(reads.len(), 0);
+        assert_eq!(before, HashSet::from(["Meta-0".to_owned()]));
+        // A PipeWire picture does not mean the logical monitor or even its
+        // first active mode is available on the DisplayConfig bus yet.
+        let mut registering = extended.clone();
+        registering.2.pop();
+        let mut waiting = extended.clone();
+        waiting.1[1].1[0].6.clear();
+        let mut reads = [Ok(main), Ok(registering), Ok(waiting), Ok(extended)].into_iter();
+        let mut seen = None;
+        let display = inventory(
+            || true,
+            |_| reads.next().unwrap(),
+            |state| new_panel(&before, &mut seen, state),
+        )
+        .unwrap();
+        assert_eq!(display.name, "Meta-1");
+        assert_eq!(reads.len(), 0);
+    }
+
+    #[test]
+    fn stop_during_a_slow_read_cannot_identify_or_move_a_screen() {
+        let watching = Cell::new(true);
+        let result: Result<Display, _> = inventory(
+            || watching.get(),
+            |_| {
+                watching.set(false);
+                Ok(State::default())
+            },
+            |_| panic!("inspected a display after disconnection"),
+        );
+        assert_eq!(result.err().unwrap().to_string(), "Viewer left");
+    }
+
+    #[test]
+    fn a_copy_an_inactive_connector_and_an_ambiguous_answer_are_never_adopted() {
+        let mut all = State::default();
+        add(&mut all, "eDP", false, 0);
+        add(&mut all, "Meta-1", true, 1500);
+        let mut inactive = all.clone();
+        inactive.2.pop();
+        assert!(new_panel(&connectors(&inactive), &mut None, &all)
+            .unwrap()
+            .is_none());
+        let mut another = State::default();
+        add(&mut another, "eDP", false, 0);
+        add(&mut another, "Meta-2", true, 1500);
+        let mut seen = None;
+        let known = HashSet::new();
+        assert!(new_panel(&known, &mut seen, &inactive).unwrap().is_none());
+        assert!(new_panel(&known, &mut seen, &another).is_err());
+        let mut copy = all.clone();
+        let remote = copy.2.pop().unwrap();
+        copy.2[0].5.extend(remote.5);
+        assert!(new_panel(&HashSet::new(), &mut None, &copy).is_err());
+        let mut ambiguous = all;
+        add(&mut ambiguous, "Meta-2", true, 3900);
+        let mut reads = [ambiguous].into_iter();
+        // Once two new connectors have been seen, a later disappearance
+        // cannot prove the surviving one is ours.
+        assert!(inventory(
+            || true,
+            |_| Ok(reads.next().expect("retried after ambiguity")),
+            |state| new_panel(&HashSet::new(), &mut None, state),
+        )
+        .is_err());
+    }
+
+    #[test]
     fn cannot_place_an_unrelated_or_ambiguous_connector() {
         let mut s = State::default();
-        let before = Layout::default();
+        let before = HashSet::new();
         add(&mut s, "DP-1", false, 0);
-        assert!(new_panel(&before, &s).is_err());
+        assert!(new_panel(&before, &mut None, &s).unwrap().is_none());
         assert!(configuration(&s, "DP-1", &layout(&s).unwrap()).is_err());
         add(&mut s, "Meta-1", true, 1500);
         add(&mut s, "Meta-2", true, 3900);
-        assert!(new_panel(&before, &s).is_err());
+        assert!(new_panel(&before, &mut None, &s).is_err());
     }
 }
