@@ -160,6 +160,27 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.string(forKey: LanguageStore.defaultsKey), "")
     }
 
+    @MainActor
+    func testSystemChangesFollowPreferencesUntilAnExplicitChoice() throws {
+        let suite = "LocalizationTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LanguageStore(defaults: defaults)
+        store.refreshSystemLanguage(preferences: ["it-IT", "ar-EG", "de-AT"])
+        XCTAssertEqual(store.current, .ar)
+        XCTAssertEqual(store.layoutDirection, .rightToLeft)
+        XCTAssertNil(defaults.object(forKey: LanguageStore.defaultsKey))
+        store.choice = .fr
+        store.refreshSystemLanguage(preferences: ["ja-JP"])
+        XCTAssertEqual(store.current, .fr)
+        XCTAssertEqual(LanguageStore(defaults: defaults).current, .fr)
+        store.choice = nil
+        store.refreshSystemLanguage(preferences: ["es-MX"])
+        XCTAssertEqual(store.current, .es)
+        XCTAssertEqual(store.layoutDirection, .leftToRight)
+        XCTAssertNil(LanguageStore(defaults: defaults).choice)
+    }
+
     /// A saved choice (or a launch argument) is read, not saved again.
     func testReadingTheChoiceSavesNothing() throws {
         let suite = "LocalizationTests.\(UUID())"

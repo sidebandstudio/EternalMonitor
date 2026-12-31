@@ -664,6 +664,19 @@ enum FirstRun {
         StarAsk.keptKey, StarAsk.tappedKey, StarAsk.closedKey,
     ]
 
+    static let greetingCompletedKey = "didContinueFromHello"
+
+    /// Only the animated introduction needs this earlier snapshot. Even a
+    /// default installation of 0.3.x left an installation ID. Looking for it
+    /// after startup would make a first launch look like an upgrade.
+    static func hasOpenedBefore(_ previous: [String: Any]) -> Bool {
+        let launchKeys: Set<String> = [
+            DiagnosticsUpload.identityKey, ForegroundMarker.key, Tour.waitsKey, WhatsNew.seenKey,
+            LanguageStore.defaultsKey, "hasReachedComputer", greetingCompletedKey,
+        ]
+        return !launchKeys.isDisjoint(with: previous.keys) || !upgradeKeys.isDisjoint(with: previous.keys)
+    }
+
     /// A computer answered, in this version or an earlier one: one is paired
     /// or listed as used, or its address was kept. A setting changed or a
     /// search started says nothing about that.

@@ -60,6 +60,24 @@ final class WelcomeTests: UITestCase {
         XCTAssertFalse(proceed.exists)
     }
 
+    /// The first screen follows iOS language order, even across regions.
+    /// Leaving before tapping Get started must not make Hello a recurring gate.
+    func testHelloUsesPreferredLanguageAndDoesNotRepeatAfterAnInterruptedLaunch() {
+        let app = XCUIApplication()
+        app.launchArguments = arguments + ["-AppleLanguages", "(fr-CA,en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
+        launchCleanly(app, withoutPairings: true)
+        let button = app.buttons["welcome.continue"]
+        XCTAssertTrue(button.waitForExistence(timeout: 15))
+        XCTAssertEqual(button.label, "Commencer")
+        XCTAssertEqual(app.buttons["welcome.language"].value as? String, "Français")
+        XCTAssertEqual(app.descendants(matching: .any)["welcome.hello"].firstMatch.label, "Bonjour")
+        app.launchEnvironment["EM_FRESH_INSTALL"] = nil
+        launchCleanly(app)
+        XCTAssertTrue(app.buttons["welcome.find"].waitForExistence(timeout: 15))
+        XCTAssertFalse(button.exists)
+    }
+
     /// A fresh install says the computer needs the app too. It offers that and
     /// the search, which starts only once it is tapped. Until a computer was
     /// reached, the next launch starts there again.

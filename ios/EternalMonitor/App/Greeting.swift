@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The greeting is artwork. Only the language picker writes to LanguageStore.
 struct Greeting: View {
-    let short: Bool
+    let availableHeight: CGFloat
+    private var short: Bool { availableHeight < 490 }
     let proceed: () -> Void
 
     @ObservedObject private var language = LanguageStore.shared
@@ -10,10 +11,8 @@ struct Greeting: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.scenePhase) private var scenePhase
 
-    private static let completedKey = "didContinueFromHello"
-
     @MainActor static var startsHere: Bool {
-        guard !LaunchMark.isOver, !UserDefaults.standard.bool(forKey: completedKey) else { return false }
+        guard !LaunchMark.isOver else { return false }
         #if DEBUG
         if UIPreview.opensWelcome { return false }
         #endif
@@ -23,11 +22,17 @@ struct Greeting: View {
     var body: some View {
         VStack(spacing: short ? 8 : 16) {
             Spacer(minLength: 0)
-            Writing(first: language.current, cycles: !reduceMotion && !voiceOver && language.choice == nil && scenePhase == .active)
-                .id(language.current)
-                .frame(maxWidth: short ? 246 : 390)
-                .frame(height: short ? 64 : 104)
-                .padding(.horizontal, short ? 0 : 18)
+            GreetingTablet()
+                .overlay {
+                    GeometryReader { proxy in
+                        let size = GreetingTablet.writingSize(in: proxy.size)
+                        Writing(first: language.current, cycles: !reduceMotion && !voiceOver && language.choice == nil && scenePhase == .active)
+                            .id(language.current)
+                            .frame(width: size.width, height: size.height)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .frame(maxWidth: 550, maxHeight: max(112, availableHeight - (short ? 212 : 365)))
                 .environment(\.layoutDirection, .leftToRight)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(L("Hello"))
@@ -35,7 +40,7 @@ struct Greeting: View {
                 .accessibilityIdentifier("welcome.hello")
             Spacer(minLength: 0)
             Button {
-                UserDefaults.standard.set(true, forKey: Self.completedKey)
+                UserDefaults.standard.set(true, forKey: FirstRun.greetingCompletedKey)
                 Haptics.play(.choice)
                 proceed()
                 AccessibilityNotification.ScreenChanged().post()

@@ -40,8 +40,8 @@ enum WelcomeFeature: String {
 /// The mark in the middle of the launch screen (`UILaunchScreen` in
 /// Info.plist), which goes from there to its place on the welcome screen.
 enum LaunchMark {
-    /// The first screen of this launch came. Nothing later starts from the
-    /// launch screen again: not Back, a new language or Run setup again.
+    /// True on existing installs and as soon as the first screen appears.
+    /// Back, a language change and Run setup again never repeat the intro.
     @MainActor static var isOver = false
     static let image = "LogoImage"
     static let size: CGFloat = 96
@@ -102,7 +102,7 @@ struct WelcomeScreen: View {
                         .zIndex(1)
                     Group {
                         if greeting {
-                            Greeting(short: short) {
+                            Greeting(availableHeight: size.height) {
                                 withAnimation(reduceMotion ? Motion.fade : Motion.screen) { greeting = false }
                             }
                             .transition(.opacity)

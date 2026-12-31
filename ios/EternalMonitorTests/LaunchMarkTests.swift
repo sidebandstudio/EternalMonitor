@@ -50,12 +50,25 @@ final class LaunchMarkTests: XCTestCase {
         }
     }
 
+    func testHelloOnlyBelongsToAnUnopenedInstallation() {
+        XCTAssertFalse(FirstRun.hasOpenedBefore([:]))
+        XCTAssertFalse(FirstRun.hasOpenedBefore(["AppleLanguages": ["es-MX"]]))
+        for key in [DiagnosticsUpload.identityKey, ForegroundMarker.key, LanguageStore.defaultsKey, Tour.waitsKey,
+                    FirstRun.greetingCompletedKey, "hasReachedComputer", "didSeeOnboarding", "lastHost", "deviceId"] {
+            XCTAssertTrue(FirstRun.hasOpenedBefore([key: true]), key)
+        }
+    }
+
     func testEveryGreetingHasDistinctStrokesInsideItsBounds() {
         var drawings = Set<String>()
         for language in AppLanguage.allCases {
             let ink = GreetingInk(language)
             XCTAssertTrue(drawings.insert(ink.path.description).inserted, language.rawValue)
-            for size in [CGSize(width: 246, height: 64), CGSize(width: 280, height: 104)] {
+            for width: CGFloat in [162, 280, 342, 550] {
+                let tablet = CGSize(width: width, height: width / GreetingTablet.aspect)
+                let size = GreetingTablet.writingSize(in: tablet)
+                XCTAssertLessThan(size.width, tablet.width * 0.9)
+                XCTAssertLessThan(size.height, tablet.height * 0.85)
                 let word = ink.fitted(to: size)
                 XCTAssertGreaterThan(word.width, 0, language.rawValue)
                 let bounds = word.path.cgPath.boundingBoxOfPath.insetBy(dx: -word.width / 2, dy: -word.width / 2)

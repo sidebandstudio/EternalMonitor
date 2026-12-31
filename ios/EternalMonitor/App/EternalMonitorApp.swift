@@ -18,6 +18,8 @@ struct EternalMonitorApp: App {
         if environment["EM_NO_PAIRINGS"] == "1" { try? KeychainPairingStorage.resetUITestPairings() }
         #endif
         #endif
+        // Before diagnostics and crash reporting write this launch's records.
+        LaunchMark.isOver = FirstRun.hasOpenedBefore(FirstRun.saved)
         // A backup of an iPad or a Duo can be put on another iPhone.
         if !DeviceNoun.takesPencil {
             for key in ["tablet.tool", "drawingMode"] { UserDefaults.standard.removeObject(forKey: key) }
@@ -69,6 +71,9 @@ struct EternalMonitorApp: App {
                 .onChange(of: settings.allowUSB) { _, _ in
                     connectionManager.refreshUSBAvailability()
                 }
+                .onReceive(NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)) { _ in
+                    LanguageStore.shared.refreshSystemLanguage()
+                }
                 .onChange(of: settings.autoReconnect) { _, _ in
                     connectionManager.automaticReconnectChanged()
                 }
@@ -106,6 +111,7 @@ struct EternalMonitorApp: App {
                 CrashReporting.shared.marker.clear()
                 connectionManager.handleAppBackgrounded()
             } else if phase == .active {
+                LanguageStore.shared.refreshSystemLanguage()
                 CrashReporting.shared.marker.activated(connectionManager.state)
                 connectionManager.handleAppForegrounded()
                 UpdateChecker.shared.checkIfDue()
