@@ -204,7 +204,7 @@ class SimulatorStartupTests(unittest.TestCase):
             root = Path(tmp)
             scripts = root / "scripts"
             scripts.mkdir()
-            for name in ("test_ios.sh", "ios_second_tries.py"):
+            for name in ("test_ios.sh", "ios_second_tries.py", "ios_test_run.py"):
                 (scripts / name).write_bytes(Path(__file__).with_name(name).read_bytes())
             (scripts / "ios_simulator.py").write_text('print("duo")')
             (root / "python3").symlink_to(sys.executable)
@@ -241,6 +241,8 @@ exit "$SECOND_STATUS"
                      "GITHUB_ACTIONS": str(ci).lower(), "EM_DERIVED_DATA": str(root / "derived"),
                      "FIRST": first, "SECOND": second, "FIRST_STATUS": str(first_status), "SECOND_STATUS": str(second_status)},
             )
+            self.assertTrue((root / "calls").exists(), result.stderr)
+            self.assertEqual(list(products.glob(".em-*.xctestrun")), [], "private run file left behind")
             self.calls = (root / "calls").read_text().splitlines()
             self.saved = {p.name.replace("ios-tests-session", ""): (p / "attempt").read_text().strip()
                           for p in (root / "build").glob("*.xcresult")}
