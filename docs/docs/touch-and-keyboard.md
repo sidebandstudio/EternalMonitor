@@ -22,16 +22,24 @@ Switch **Control PC** in the iPad's **Settings**.
 | Drag | Move or drag |
 | Two fingers | Scroll |
 | Touch and hold | Right-click |
-| Three-finger tap | Open the controls |
+| Three-finger tap | Open the controls unless you're using Touchscreen mode |
 
-In 0.4 or later, you can also tap or pull down the small bar at the top of the picture. Slide it sideways if it covers something.
+## Open the controls or hide the bar
+
+In 0.4 or later, tap or pull down the small bar at the top of the picture. Slide it sideways if it covers something.
+
+To hide it, open **Settings** in EternalMonitor on your iPad or iPhone and turn on **Hide the bar over the picture**. The first time, tap **OK** on the hint. With VoiceOver or Switch Control, the bar stays visible.
+
+**If the bar is hidden**, hold one finger where it was to show the controls. If you use a keyboard to control your computer, press **Control + Option + Command + ↓**.
+
+To bring the bar back, open **Settings** and turn off **Hide the bar over the picture**.
 
 ## Fingers as a mouse or a touchscreen
 
 On Windows with 0.4 or later, open **iPad settings** on the PC and pick under **Fingers work as**:
 
 - **Mouse** uses the gestures above.
-- **Touchscreen** sends up to ten fingers to Windows, so apps scroll, pinch and rotate. Only the top bar opens the controls.
+- **Touchscreen** sends up to ten fingers to Windows, including three-finger taps. Use the bar or the keyboard shortcut above to open the controls.
 
    ![Mouse and Touchscreen, next to Fingers work as in the PC window: click Touchscreen.](pictures/touch-and-keyboard-touchscreen.webp)
 

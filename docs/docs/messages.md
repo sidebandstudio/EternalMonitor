@@ -85,6 +85,8 @@ Your iPad couldn't become a second screen, so it mirrors your main screen instea
 - **Windows' display driver stopped responding. Restart the PC to use the second screen.** Restart Windows.
 - **The second screen isn't installed…** or **Part of the EternalMonitor install is missing or blocked…** Click **Download installer**, run `EternalMonitor-Setup.exe`, then click **Fix it**.
 - **Windows didn't add the second screen in time…** Click **Fix it**. If it keeps happening, run `EternalMonitor-Setup.exe` again.
+- **Windows added the second screen but kept your desktop off it…** Click **Fix it**. While the screen starts, press **Windows key + P** and choose **Extend**. You have 30 seconds. Windows remembers your choice.
+- **Windows added the second screen, but EternalMonitor couldn't get a picture from it…** Click **Fix it**. If it happens again, save your work and restart the PC.
 
 If the line ends with **EternalMonitor also tries again by itself later.**, EternalMonitor waits before retrying, from an hour up to a week, or until a driver, Windows, or EternalMonitor update. Click **Fix it** to try now.
 
