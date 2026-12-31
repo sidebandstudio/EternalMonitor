@@ -382,7 +382,7 @@ impl Host {
         super::wanted_among(shared, device, &modes)
     }
 
-    fn selected(&self, shared: &SharedControl) -> Options {
+    fn selected(&self, shared: &SharedControl, viewer: u32) -> Option<Options> {
         let mut options = self.permissions();
         if self.window {
             options.fps = requested_hz(shared);
@@ -411,7 +411,10 @@ impl Host {
                 _ => (),
             }
         }
-        options
+        // A Drawing mode change can end the old session while the desktop
+        // is being checked. Its missing size and cleared frame rate are not
+        // requests to replace the monitor. Let the stream handle the handoff.
+        (self.viewer(shared) == Some(viewer)).then_some(options)
     }
 }
 
@@ -1061,7 +1064,9 @@ pub(super) fn run(
         *host.problem.lock() = None;
         *host.kde_kept_size.lock() = None;
         host.retry_size.store(false, Ordering::Relaxed);
-        let options = host.selected(shared);
+        let Some(options) = host.selected(shared, id) else {
+            continue;
+        };
         *shared.vdd_status.lock() = if options.extend.is_some() {
             VddStatus::Attaching
         } else {
@@ -1376,7 +1381,10 @@ fn stream(
                 if scaling {
                     text.watch(shared);
                 }
-                let selected = mode_of(&sharing.host.selected(shared), track_rate);
+                let Some(choice) = sharing.host.selected(shared, viewer.get()) else {
+                    continue;
+                };
+                let selected = mode_of(&choice, track_rate);
                 let Some(Mode { size, hz }) = selected else {
                     break;
                 };
@@ -1681,6 +1689,28 @@ mod tests {
     }
 
     #[test]
+    fn a_drawing_handoff_is_not_a_request_for_the_fallback_resolution() {
+        use super::super::tests::connect_ipad_at;
+        let mut shared = SharedControl::new(0, 5_000_000);
+        install(&mut shared, None, &Default::default()).unwrap();
+        let host = shared.linux.as_ref().unwrap();
+        *shared.capture_target.lock() = CaptureTarget::VirtualExtended;
+        let size = (2360, 1640);
+        connect_ipad_at(&shared, 488, size, 120);
+        let first = host.viewer(&shared).unwrap();
+        let expected = Some("2360x1640".parse().unwrap());
+        assert_eq!(host.selected(&shared, first).unwrap().extend, expected);
+
+        // The next layout check can straddle either side of the new handshake.
+        shared.disconnect_ipad();
+        assert!(host.selected(&shared, first).is_none());
+        connect_ipad_at(&shared, 488, size, 120);
+        assert!(host.selected(&shared, first).is_none());
+        let next = host.viewer(&shared).unwrap();
+        assert_eq!(host.selected(&shared, next).unwrap().extend, expected);
+    }
+
+    #[test]
     fn a_slow_moment_never_becomes_the_rate_of_the_virtual_monitor() {
         let shared = SharedControl::new(0, 5_000_000);
         shared.target_fps.store(120, Ordering::SeqCst);
@@ -1849,7 +1879,7 @@ mod tests {
         let (slot, _frames) = super::super::frame_slot();
         let original = test_layout();
         let hz = x11::refresh_rate("DUMMY0").unwrap();
-        let options = host.selected(&shared);
+        let options = host.selected(&shared, viewer.get()).unwrap();
         let display = Mirror::open(host, &options, None, None, || true).unwrap();
         let area = display.geometry().unwrap();
         let Video::X11(_, sink) = &display.video else {
