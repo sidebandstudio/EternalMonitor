@@ -434,8 +434,9 @@ final class ConnectionManager: ObservableObject {
     private var saysItRestarts = false
     // The normal heartbeat can beat the first keyframe after a restart.
     private var restartDuringHold = false
-    private var deferredStall = false
-    private var askedAfterStall = false
+    // Keep asking on live heartbeats until the control channel can send
+    // one resume for this hold, even if the last decoder retry was recent.
+    private var deferredStall: UUID?
     private var degradedSinceUs: UInt64?
     private var reconnectTask: Task<Void, Never>?
     /// The automatic reconnect cycle allowed to write state. A cycle checks
@@ -2096,8 +2097,7 @@ final class ConnectionManager: ObservableObject {
         graphicsCardFreeAt = nil
         saysItRestarts = false
         restartDuringHold = false
-        deferredStall = false
-        askedAfterStall = false
+        deferredStall = nil
         pcSentVideo = false
         clearRestartNotice()
         secondScreenNeedsWindows11 = false
@@ -2189,6 +2189,7 @@ final class ConnectionManager: ObservableObject {
                 if self.pcRestarting { self.record(.info, "ctrl", "Picture back after the PC's stream restart") }
                 self.clearRestartNotice()
                 if self.restartDuringHold { self.restartDuringHold = false }
+                self.deferredStall = nil
                 if self.debugState.decodedFrames == 1 {
                     self.firstFrameAt = decodedAt
                     self.record(.info, "decode", "First frame decoded successfully" + self.attemptTimings)
@@ -2245,8 +2246,7 @@ final class ConnectionManager: ObservableObject {
                 let last = self.controlChannel?.lastHeartbeatAtUs.withLock { $0 } ?? 0
                 let silent = last > 0 && ControlChannel.clientNowUs() &- last > self.livenessTimeoutUs
                 if self.saysItRestarts || self.restartDuringHold || self.signalLost || silent {
-                    self.deferredStall = true
-                    self.askedAfterStall = false
+                    self.deferredStall = UUID()
                     return
                 }
                 self.record(.warning, "decode", "Picture held 5 s without a keyframe — reconnecting")
@@ -3311,17 +3311,16 @@ final class ConnectionManager: ObservableObject {
 
         // Give a restart or a short gap the rest of a ten-second hold.
         // The missing-heartbeat deadline above always takes precedence.
-        if deferredStall, state == .connected {
+        if let stall = deferredStall, state == .connected {
             guard let held = videoDecoder?.keyframeWaitUs, held >= VideoDecoder.reconnectAfterUs else {
-                deferredStall = false
+                deferredStall = nil
                 return
             }
             if held >= 10_000_000 {
                 record(.warning, "decode", "Picture held 10 s without a keyframe — reconnecting")
                 beginReconnect(.pcStoppedResponding, end: .pictureStalled)
-            } else if sinceUs <= livenessTimeoutUs && !saysItRestarts && !askedAfterStall {
-                askedAfterStall = true
-                channel.sendKeyframeRequest(streamEpoch: 0, lastCompleteSeq: 0, reason: .resume)
+            } else if sinceUs <= livenessTimeoutUs && !saysItRestarts {
+                channel.sendKeyframeRequest(streamEpoch: 0, lastCompleteSeq: 0, reason: .resume, afterStall: stall)
             }
         }
     }
