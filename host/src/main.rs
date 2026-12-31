@@ -35,26 +35,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(target_os = "linux")]
     eternal_host::audio::run_router_if_requested();
+    // All hosts take an optional UDP port before any mode switches. Keep
+    // the synthetic host's port 0 for tests that request an ephemeral port.
+    let host_port = || std::env::args().nth(1).and_then(|s| s.parse::<u16>().ok());
+    #[cfg(not(target_os = "linux"))]
+    let port = host_port();
     #[cfg(target_os = "linux")]
-    let linux_cli = if capture::synthetic_requested() {
-        None
+    let (port, linux_cli, restart) = if capture::synthetic_requested() {
+        (host_port(), None, false)
     } else {
-        let mut args = std::env::args().skip(1).peekable();
-        let single = args.len() == 1;
-        match args.peek().map(String::as_str) {
-            Some("--help" | "-h") => {
+        use capture::linux::Launch;
+        let (port, launch) = Launch::parse(std::env::args().skip(1))?;
+        match launch {
+            Launch::Help => {
                 println!("{}", capture::linux::HELP);
                 return Ok(());
             }
-            None => None,
-            Some(
-                "--gui"
-                | eternal_host::autostart::SIGN_IN_ARG
-                | eternal_host::relaunch::LINUX_RESTART,
-            ) if single => None,
-            _ => Some(capture::linux::Options::parse(args)?),
+            Launch::Window => (port, None, false),
+            Launch::Restart => (port, None, true),
+            Launch::Capture(options) => (port, Some(options), false),
         }
     };
+    let listen_port = port.unwrap_or(9876);
     #[cfg(target_os = "linux")]
     let (linux, command_line) = (!capture::synthetic_requested(), linux_cli.is_some());
     #[cfg(not(target_os = "linux"))]
@@ -68,8 +70,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _linux_lock = if linux {
         let show =
             !headless && !eternal_host::autostart::started_at_sign_in(std::env::args_os().skip(1));
-        let restart =
-            std::env::args().nth(1).as_deref() == Some(eternal_host::relaunch::LINUX_RESTART);
         let Some(lock) = capture::linux::lock_settings(show, restart)? else {
             return Ok(());
         };
@@ -185,11 +185,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if eternal_host::fix::before_any_graphics() {
         return Ok(());
     }
-
-    let listen_port: u16 = std::env::args()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(9876);
 
     // The installed host has its own instance lock. Detect a live stream
     // listener before Dev attempts to clean up the shared display driver.

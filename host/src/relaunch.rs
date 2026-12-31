@@ -470,7 +470,13 @@ pub fn hand_over_now(_: Reason) -> Result<(), String> {
     let run = || -> std::io::Result<()> {
         let (mut signal, child_end) = UnixStream::pair()?;
         signal.set_read_timeout(Some(READY_TIMEOUT))?;
+        // Keep a custom listening port across Restart. Do not forward
+        // --gui or --autostart, which would mask the handover argument.
+        let port = std::env::args()
+            .nth(1)
+            .and_then(|s| s.parse::<std::num::NonZeroU16>().ok());
         let mut child = Command::new(std::env::current_exe()?)
+            .args(port.map(|v| v.to_string()))
             .arg(LINUX_RESTART)
             .stdin(OwnedFd::from(child_end))
             .process_group(0)

@@ -60,8 +60,9 @@ impl Default for Options {
     }
 }
 
-pub const HELP: &str =
-    "eternal-host [--gui]     Open EternalMonitor\neternal-host --mirror | --extend | --tablet
+pub const HELP: &str = "eternal-host [PORT] [--gui]     Open EternalMonitor
+eternal-host [PORT] --mirror | --extend | --tablet
+  PORT                 UDP port from 1 to 65535 (default 9876)
   --size WIDTHxHEIGHT  Second display size (default 1920x1080)
   --output NAME        One X11 monitor instead of the full desktop
   --fps 30|60|90|120   Capture rate
@@ -73,6 +74,41 @@ pub const HELP: &str =
   --deck               Enable Deck actions
   --camera             Provide an iOS camera through PipeWire
 Press Ctrl+C to stop. On X11 --mirror includes all monitors by default.";
+
+/// The same optional UDP port comes first for a window, a restart or a
+/// headless desktop. Only a capture mode may grant access on the command line.
+#[derive(Debug, PartialEq)]
+pub enum Launch {
+    Window,
+    Restart,
+    Help,
+    Capture(Options),
+}
+
+impl Launch {
+    pub fn parse(
+        args: impl ExactSizeIterator<Item = String>,
+    ) -> Result<(Option<u16>, Self), String> {
+        let mut args = args.peekable();
+        let port = args
+            .next_if(|s| !s.starts_with('-'))
+            .map(|s| {
+                s.parse::<std::num::NonZeroU16>()
+                    .map(std::num::NonZeroU16::get)
+                    .map_err(|_| "Use a UDP port from 1 to 65535")
+            })
+            .transpose()?;
+        let single = args.len() == 1;
+        let launch = match args.peek().map(String::as_str) {
+            Some("--help" | "-h") => Self::Help,
+            None => Self::Window,
+            Some("--gui" | crate::autostart::SIGN_IN_ARG) if single => Self::Window,
+            Some(crate::relaunch::LINUX_RESTART) if single => Self::Restart,
+            _ => Self::Capture(Options::parse(args)?),
+        };
+        Ok((port, launch))
+    }
+}
 
 impl Options {
     pub fn target(&self) -> crate::control::CaptureTarget {
@@ -137,6 +173,49 @@ impl Options {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_port_before_the_mode_keeps_the_same_permissions_and_restart() {
+        let parse = |s: &str| {
+            Launch::parse(
+                s.split_whitespace()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+                    .into_iter(),
+            )
+        };
+        for s in ["", "--gui", crate::autostart::SIGN_IN_ARG] {
+            assert_eq!(parse(s), Ok((None, Launch::Window)));
+            assert_eq!(
+                parse(&format!("19876 {s}")),
+                Ok((Some(19876), Launch::Window))
+            );
+        }
+        for s in ["--mirror", "--extend --size 2360x1240 --input", "--tablet"] {
+            let expected = Options::parse(s.split_whitespace().map(str::to_owned)).unwrap();
+            assert_eq!(
+                parse(&format!("19876 {s}")),
+                Ok((Some(19876), Launch::Capture(expected)))
+            );
+        }
+        assert_eq!(parse("1 --help"), Ok((Some(1), Launch::Help)));
+        assert_eq!(
+            parse("65535 --linux-restart"),
+            Ok((Some(65535), Launch::Restart))
+        );
+        for s in [
+            "0",
+            "65536 --extend",
+            "70000",
+            "9876x --gui",
+            "9876 9877",
+            "--gui 9876",
+            "1234 --gui --input",
+            "19876 --linux-restart --mirror",
+        ] {
+            assert!(parse(s).is_err(), "{s}");
+        }
+    }
+
     #[test]
     fn modes_are_exclusive_and_never_grant_input_implicitly() {
         let parse = |s: &str| Options::parse(s.split_whitespace().map(str::to_string));

@@ -94,7 +94,7 @@ H.264 software encoding needs libx264. H.265 software encoding needs libx265.
    shares the entire X11 desktop unless you specify `--output NAME`.
 4. Use **Settings** to change desktop access, audio, startup and tray behavior.
    If the desktop has no StatusNotifier tray, use the normal window controls.
-   **Settings → Help → Fix a problem** and **Settings → Help → Check connection** provide diagnostics.
+   For diagnostics, open **Help → Fix a problem** or **Help → Check connection**.
 
 ### Check a live stream
 
@@ -123,8 +123,8 @@ problems from a connection or permission problem.
   (9876 by default), your LAN firewall rules and guest Wi-Fi isolation.
   Keep access limited to your trusted network. No internet port forwarding
   is needed. If the pairing window reports a keyring problem, unlock the
-  desktop keyring and reopen the host. Open **Settings → Help → Check
-  connection → Firewall on this PC** to see the streaming port. Once the
+  desktop keyring and reopen the host. Open **Help → Check connection →
+  Firewall on this PC** to see the streaming port. Once the
   host is listening, enter the device's address to get a copyable UFW
   rule. The app never changes the firewall.
 - **The computer connects but the picture waits.** Look on the Linux desktop
@@ -281,6 +281,12 @@ scripts/linux-cargo.sh run --release --locked -p eternal-host -- --extend --size
 Use `--mirror` (optionally `--output NAME` on X11), `--extend` (default
 1920 × 1080) or `--tablet`. Run the installed executable with `--help` for
 all options, including `--fps`, `--hevc`, `--camera` and `--deck`.
+
+The host listens on UDP 9876 by default. For a different port, put it
+before the mode, as in `eternal-host 19876 --gui` or `eternal-host 19876 --mirror`.
+**Restart EternalMonitor** keeps that port. Opening the desktop launcher
+again after quitting uses the default. **Check connection** shows the
+current port. Use the original port to remove a rule you added earlier.
 
 Release checks link to available releases. For a source installation, update
 the checkout and rerun `python3 scripts/install-linux.py`. Quit the host and

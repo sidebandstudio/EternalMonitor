@@ -16,7 +16,7 @@ use notice::{Notice, Waiting};
 pub(crate) mod portal;
 mod x11;
 
-pub use options::{Options, Size, HELP};
+pub use options::{Launch, Options, Size, HELP};
 use portal::Portal;
 
 use std::cell::Cell;
