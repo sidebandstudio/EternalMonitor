@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use eternal_host::capture::linux::{install, Options};
 use eternal_host::control::{SharedControl, SupervisorCommand};
-use eternal_host::transport::{session::Connections, v3};
+use eternal_host::transport::{probe, session::Connections, v3};
 use eternal_wire::reassembly::{AddOutcome, Reassembler};
 use eternal_wire::v2::control::{
     encode_control, parse_control, ControlMessage, InputEvent, KeyframeReason, KeyframeRequest,
@@ -273,10 +273,43 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
         .set_read_timeout(Some(Duration::from_millis(40)))
         .unwrap();
     let mut next_ping = Instant::now();
+    // Leave the extended display before acknowledging the first cursor.
+    // A stuck repeat timer used to take every turn ahead of the video.
+    #[derive(Debug)]
+    enum CursorTrip {
+        Waiting,
+        Leaving,
+        Hidden(Instant, u64),
+        WaitingForGray,
+        Returned,
+    }
+    let mut trip = CursorTrip::Waiting;
+    let warp = |x, y| {
+        let (c, i) = pointer.as_ref().expect("an extended display");
+        c.warp_pointer(0u32, c.setup().roots[*i].root, 0, 0, 0, 0, x, y)
+            .unwrap()
+            .check()
+            .unwrap();
+    };
+    let report_shape = |client: &mut Client, session_id, id| {
+        let message = ControlMessage::ReceiverReport(ReceiverReport {
+            pointer_shape_id: id,
+            ..Default::default()
+        });
+        let packet = encode_control(session_id, 3, &message);
+        let report = client
+            .seal(
+                start.elapsed(),
+                PacketType::ReceiverReport as u8,
+                &packet[CONTROL_HEADER_SIZE..],
+            )
+            .unwrap();
+        socket.send(&report).unwrap();
+    };
     'receive: loop {
         assert!(
             start.elapsed() < Duration::from_secs(12),
-            "Linux stream timed out. Live {live}, input sent {sent_input}, black {changed}, white {changed_pixels}, shape {shape:?}, visible {pointer_seen}, client drawing {}, withheld {}, latest {:?}",
+            "Linux stream timed out. Live {live}, input sent {sent_input}, black {changed}, white {changed_pixels}, shape {shape:?}, cursor {trip:?}, visible {pointer_seen}, client drawing {}, withheld {}, latest {:?}",
             shared.client_draws_pointer(), shared.pointer.withheld(), shared.pointer.latest().1
         );
         for output in outputs {
@@ -367,20 +400,8 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
                     }
                     let start_at = part.offset as usize;
                     pieces[start_at..start_at + part.data.len()].fill(true);
-                    if pieces.iter().all(|got| *got) {
-                        let message = ControlMessage::ReceiverReport(ReceiverReport {
-                            pointer_shape_id: part.shape_id,
-                            ..Default::default()
-                        });
-                        let packet = encode_control(session_id, 3, &message);
-                        let report = client
-                            .seal(
-                                start.elapsed(),
-                                PacketType::ReceiverReport as u8,
-                                &packet[CONTROL_HEADER_SIZE..],
-                            )
-                            .unwrap();
-                        socket.send(&report).unwrap();
+                    if matches!(trip, CursorTrip::Returned) && pieces.iter().all(|got| *got) {
+                        report_shape(&mut client, session_id, part.shape_id);
                     }
                 }
                 ClientOutput::Deliver {
@@ -395,7 +416,16 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
                     else {
                         unreachable!()
                     };
+                    if matches!(trip, CursorTrip::Waiting)
+                        && shape.is_some_and(|(id, _, _)| id == state.shape_id)
+                        && pieces.iter().all(|got| *got)
+                    {
+                        assert_eq!(state.flags & POINTER_VISIBLE, 0, "no report yet");
+                        warp(100, 100);
+                        trip = CursorTrip::Leaving;
+                    }
                     if state.flags & POINTER_VISIBLE != 0 {
+                        assert!(matches!(trip, CursorTrip::Returned));
                         let (id, hx, hy) = shape.expect("shape before position");
                         assert_eq!(id, state.shape_id);
                         assert!(pieces.iter().all(|got| *got));
@@ -479,6 +509,16 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
                     while decoder.receive_frame(&mut frame).is_ok() {
                         assert_eq!((frame.width(), frame.height()), (960, 540));
                         let luma = frame.data(0)[32 * frame.stride(0) + 32];
+                        if matches!(trip, CursorTrip::WaitingForGray) && (105..=150).contains(&luma)
+                        {
+                            assert!(shared.pointer.withheld());
+                            assert!(!shared.client_draws_pointer());
+                            report_shape(&mut client, session_id, shape.unwrap().0);
+                            trip = CursorTrip::Returned;
+                            warp(2239, 539);
+                            paint("#ffffff");
+                            continue;
+                        }
                         if changed && luma > 220 {
                             if let Some((c, i)) = &pointer {
                                 if changed_pixels || !pointer_seen {
@@ -497,30 +537,39 @@ fn encrypted_mirror_picks_up_desktop_changes_and_keeps_the_pairing() {
                                 }
                                 // Moving to the main screen must hide the overlay.
                                 changed_pixels = true;
-                                c.warp_pointer(
-                                    0u32,
-                                    c.setup().roots[*i].root,
-                                    0,
-                                    0,
-                                    0,
-                                    0,
-                                    100,
-                                    100,
-                                )
-                                .unwrap()
-                                .check()
-                                .unwrap();
+                                warp(100, 100);
                                 continue;
                             }
                             break 'receive;
                         }
                         if live && !changed && luma < 30 {
-                            paint("#ffffff");
+                            if !extended {
+                                paint("#ffffff");
+                            }
                             changed = true;
                         }
                     }
                 }
                 _ => {}
+            }
+        }
+        if matches!(trip, CursorTrip::Leaving) && shared.pointer.withheld() {
+            trip = CursorTrip::Hidden(Instant::now(), probe::turns(address.port()));
+        }
+        if let CursorTrip::Hidden(when, before) = trip {
+            if changed && when.elapsed() >= Duration::from_millis(300) {
+                let turns = probe::turns(address.port()) - before;
+                let rate = turns as f64 / when.elapsed().as_secs_f64();
+                eprintln!("Cursor off the shared screen, transport loop {rate:.0} turns/s");
+                assert!(turns > 0, "no transport activity measured");
+                assert!(
+                    rate < 3000.0,
+                    "busy transport while the cursor is off screen"
+                );
+                // Past the 100 ms repeat. This color has never appeared in
+                // the stream, so an earlier buffered picture cannot pass.
+                paint("#808080");
+                trip = CursorTrip::WaitingForGray;
             }
         }
         if pointer_left {
