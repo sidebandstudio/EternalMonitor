@@ -56,3 +56,7 @@ EternalMonitor turns your iPad, iPhone or iPhone Duo into a second screen for yo
 The [webcam](webcam.md), **Touchscreen**, **Drawing mode** and **Graphics tablet** are for Windows.
 
 To update, follow the [Mac update steps](update.md#on-a-mac).
+
+## If the picture is black or freezes
+
+Check [Screen Recording](#allow-the-three-permissions) first. If your iPad or iPhone connects but the picture stays black or freezes, open EternalMonitor on your Mac. Click **Settings**, then **Advanced**. Under **Video format**, choose **H.264**. To go back, choose **Automatic (HEVC)**.
