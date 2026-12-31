@@ -124,8 +124,8 @@ final class ControlPanelTests: UITestCase {
 
     /// Hidden in Settings, the bar says once how to get it back. Then a tap in
     /// its place is the PC's, and a finger held there opens the panel.
-    func testAHiddenBarSaysTheWayBackAndAlwaysOpens() {
-        let app = launch("second", ["EM_UI_HANDLE_GOES": "1"], ["-hidesHandle", "YES"])
+    func testAHiddenBarSaysTheWayBackAndAlwaysOpens() throws {
+        let app = launch("second", ["EM_UI_HANDLE_GOES": "1"], ["-hidesHandle", "YES", "-uiTestProbe", "YES"])
         let place = app.controlsHandle.frame
         let ok = app.buttons["display.handleGoes.ok"]
         XCTAssertTrue(ok.waitForExistence(timeout: 10))
@@ -145,6 +145,12 @@ final class ControlPanelTests: UITestCase {
         XCTAssertTrue(disconnect.waitForExistence(timeout: 5), "a finger held there opens the panel")
         app.closeControls()
         if UIDevice.current.userInterfaceIdiom == .pad {
+            // The iOS 18 simulator can drop modifiers on the first key.
+            // First check that a plain arrow reaches the PC with the panel closed.
+            let before = try XCTUnwrap(app.inputs)
+            app.typeKey(.downArrow, modifierFlags: [])
+            XCTAssertFalse(disconnect.waitForExistence(timeout: 1), "an arrow alone belongs to the PC")
+            XCTAssertGreaterThan(try XCTUnwrap(app.inputs), before)
             app.typeKey(.downArrow, modifierFlags: [.control, .option, .command])
             XCTAssertTrue(disconnect.waitForExistence(timeout: 5), "and so does the keyboard")
         }
