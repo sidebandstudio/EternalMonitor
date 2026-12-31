@@ -9,7 +9,7 @@ person handing the build out.
 Build `EternalMonitor-Setup.exe` with `scripts/build-installer.ps1` and send that single
 file. The tester double-clicks it, approves one Windows (UAC) prompt, and gets the host,
 FFmpeg, and the virtual display driver installed in one run — no unzip, no manual driver
-steps. To bundle the driver, drop the signed setup into `installer/vendor/vdd/` first (see
+steps. To bundle the driver, drop the driver zip into `installer/vendor/vdd/` first (see
 that folder's `README.txt`); without it the build still works but produces an app-only
 installer and the extended-display option won't appear.
 

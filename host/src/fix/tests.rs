@@ -668,6 +668,25 @@ fn a_second_screen_that_never_starts_leaves_everything_as_it_was() {
     assert!(world.saved.is_empty());
 }
 
+/// The driver keeps failing, and Setup has another one: said after trying.
+#[test]
+fn a_driver_that_fails_here_is_replaced_by_setup() {
+    let pc = StandIn::new(no_second_screen());
+    pc.0.lock().starts = Box::new(|_| false);
+    pc.0.lock().other_driver = true;
+    let view = settled(&start(&pc, Problem::SecondScreen));
+    let advice = advice(&view);
+    assert_eq!(advice.button, Button::Installer);
+    assert!(advice.body.english().contains("newer driver"));
+    // It starts all the same: nothing is said.
+    let pc = StandIn::new(no_second_screen());
+    pc.0.lock().other_driver = true;
+    assert!(matches!(
+        settled(&start(&pc, Problem::SecondScreen)).phase,
+        Phase::Ask(Ask::Sees) | Phase::Done { .. }
+    ));
+}
+
 #[test]
 fn a_driver_only_setup_can_repair_is_not_started_again() {
     let broken = |change: fn(&mut Facts)| {

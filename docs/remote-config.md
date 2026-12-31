@@ -115,6 +115,8 @@ off slow connections and could stop the iPad's automatic reconnects.
 - At least one of `display_driver` and `windows` is required as well.
   `display_driver` is an exact virtual display driver version or a patch
   range: two to four numbers, equal but for the last (25.7.0 to 25.7.99).
+  The driver Setup installs reads as 26.12.3.103, and the one that Setup up to
+  0.3.8 installed as 25.05.03.
   `windows` is one Windows build with a range of its updates (26100.0 to
   26100.2999, build.UBR). Combined with the driver release, no rule
   matches every PC on a Windows release.

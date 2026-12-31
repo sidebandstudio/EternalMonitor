@@ -946,6 +946,9 @@ impl Run {
         if self.weak {
             return self.needs_you(weak());
         }
+        if self.didnt_start && self.look()?.second.proven.is_none() && self.pc.other_driver() {
+            return self.needs_you(other_driver());
+        }
         let lines = self.link.view.lock().lines.clone();
         let ended = |mark| {
             lines
@@ -1849,6 +1852,14 @@ fn is_locked(facts: &Facts) -> bool {
 
 fn lost_panel(second: &Second) -> bool {
     matches!(second.failure, Some("panel_lost" | "panel_lost_before"))
+}
+
+fn other_driver() -> Advice {
+    Advice {
+        title: say("The second screen's driver doesn't work on this PC"),
+        body: say("Download the EternalMonitor installer and run it again. It tries a newer driver, and goes back to this one if that doesn't work either."),
+        button: Button::Installer,
+    }
 }
 
 fn no_second_screen() -> Found {

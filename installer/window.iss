@@ -63,6 +63,22 @@ function GetLastActivePopup(Window: Longword): Longword;
   external 'GetLastActivePopup@user32.dll stdcall setuponly';
 function GetCapture: Longword;
   external 'GetCapture@user32.dll stdcall setuponly';
+function GetTopWindow(Parent: Longword): Longword;
+  external 'GetTopWindow@user32.dll stdcall setuponly';
+function NextWindow(Window, Command: Longword): Longword;
+  external 'GetWindow@user32.dll stdcall setuponly';
+function GetWindowText(Window: Longword; Text: String; Size: Longint): Longint;
+  external 'GetWindowTextW@user32.dll stdcall setuponly';
+function GetWindowThreadProcessId(Window: Longword; var Process: Longword): Longword;
+  external 'GetWindowThreadProcessId@user32.dll stdcall setuponly';
+function GetForegroundWindow: Longword;
+  external 'GetForegroundWindow@user32.dll stdcall setuponly';
+function SetForegroundWindow(Window: Longword): Boolean;
+  external 'SetForegroundWindow@user32.dll stdcall setuponly';
+function SetWindowPos(Window, After: Longword; X, Y, W, H: Longint; Flags: Longword): Boolean;
+  external 'SetWindowPos@user32.dll stdcall setuponly';
+function ShowWindow(Window: Longword; How: Longint): Boolean;
+  external 'ShowWindow@user32.dll stdcall setuponly';
 function AllowSetForegroundWindow(Process: Longword): Boolean;
   external 'AllowSetForegroundWindow@user32.dll stdcall setuponly';
 procedure NotifyWinEvent(Event, Window: Longword; ObjectId, Child: Longint);
@@ -102,6 +118,9 @@ const
   ButtonWidth = 216;
   BarTop = 6;
   BarHeight = 7;
+  { From the bottom to the advice for Windows' question, which leaves the lowest
+    150 of the page free when both are in the middle of the screen. }
+  AdviceBottom = 28;
   { Around each button, for the ring that shows the focus. }
   Halo = 5;
   { From the edges to the shortcut and the languages. }
@@ -117,6 +136,8 @@ const
   TurnTakes = 240;
   { From then on there is room for the words under it. }
   WordsFrom = 0.8;
+  { The advice comes and goes in so many milliseconds. }
+  AdviceTakes = 200;
   { The bar is full for at least so long. }
   DoneFor = 600;
   { By then the app has a window, or something keeps it from opening. }
@@ -134,14 +155,21 @@ const
   StepAllowed = 1;
   StepFilesInPlace = 2;
   StepDone = 3;
+  { From here to the next step Windows may ask about a driver. The update window
+    says so. That of 0.4.0 up to Beta 235 doesn't know this step. }
+  StepMayAsk = 4;
+  { By then it has said so. And how often Setup looks for the question. }
+  SaysSoWithin = 700;
+  LookEvery = 250;
 
   AppTitle = 'EternalMonitor';
 
 var
   Page: TPanel;
   Light, Bar, Tick: TBitmapImage;
-  { The title, what is below it, and what is below the bar. }
-  Heading, Line, Now: TNewStaticText;
+  { The title, what is below it, what is below the bar, and what to choose
+    when Windows asks. }
+  Heading, Line, Now, Advice: TNewStaticText;
   MainButton, QuietButton, LanguageButton: TBitmapButton;
   Shortcut: TNewCheckBox;
   { In front of the box Windows draws. }
@@ -164,6 +192,8 @@ var
   Progress, ProgressGoal, ProgressTakes: Extended;
   { From 0, the button, to 1, the bar. }
   Turned: Extended;
+  { From 0 to 1: how much of the advice can be seen. }
+  Advised: Extended;
   DrawnBar, DrawnTurn: Integer;
   HotButton: TBitmapButton;
   Timer: Longword;
@@ -179,6 +209,14 @@ var
   RingOn: TWinControl;
   { Setup only has to end now. }
   Leave: Boolean;
+  { Windows may ask about the driver, since AsksSince. The app's update window
+    says so. The windows that were there before, and what that one said. }
+  Asks, SaysSo: Boolean;
+  AsksSince, LookedAt: Longword;
+  WereThere: array of Longword;
+  UpdateWindowSaid: String;
+  { The app's update window, when this one took its place. }
+  InPlaceOf: Longword;
 
 function T(const Name: String): String;
 begin
@@ -441,6 +479,18 @@ begin
   end;
 end;
 
+{ Give short text the full width. For longer text, LinePercent allows two
+  balanced lines with extra room for an unbroken publisher name. }
+function WidthFor(const Text: String; const Size, LinePercent: Integer): Integer;
+var
+  Whole: Integer;
+begin
+  Result := Page.Width - Px(100);
+  Whole := TextWidth(Text, Size);
+  if (Whole > Result) and ((Whole * LinePercent) div 100 < Result) then
+    Result := (Whole * LinePercent) div 100;
+end;
+
 { In the text's own direction. The window keeps the one Setup started with, and
   Windows takes each line by itself: so each line says it. }
 procedure Say(const Control: TNewStaticText; const Text: String; const Width: Integer);
@@ -629,9 +679,15 @@ begin
   end;
 end;
 
+{ These wait for the person. The advice says what to choose for as long as it takes. }
+function WindowsMayAsk: Boolean;
+begin
+  Result := (Step = 'StepDriver') or (Step = 'StepNewDriver');
+end;
+
 function StepText: String;
 begin
-  if (Step <> 'StepDriver') and (GetTickCount - StepSince >= SlowAfter) then
+  if not WindowsMayAsk and (GetTickCount - StepSince >= SlowAfter) then
     Result := T('StepSlow')
   else
     Result := T(Step);
@@ -715,10 +771,8 @@ begin
       Text := T(Problem);
       if Problem = 'ProblemNotAllowed' then
         MainText := T('TryAgainButton')
-      else if Problem = 'ProblemRestart' then
-        MainText := T('CloseButton')
       else
-        MainText := T('SettingsButton');
+        MainText := T('CloseButton');
       QuietText := T('OpenWithout');
     end;
     shRestart: begin
@@ -751,12 +805,7 @@ begin
   Heading.AdjustHeight;
 
   SetFont(Line.Font, 18, False, Shade(MutedColor, clWindowText));
-  Y := Page.Width - Px(100);
-  if TextWidth(Text, 18) > Y then
-    { Two lines of about the same length. }
-    Y := (TextWidth(Text, 18) * 6) div 10;
-  if Y > Page.Width - Px(100) then
-    Y := Page.Width - Px(100);
+  Y := WidthFor(Text, 18, 60);
   Say(Line, Text, Y - 4);
   Line.SetBounds(Middle - Y div 2, Heading.Top + Heading.Height + Px(6), Y, Px(24));
   Line.AdjustHeight;
@@ -825,12 +874,15 @@ begin
 end;
 
 { The bar goes on to Goal and gets most of the way in Takes milliseconds. A
-  step that ends early lets the bar catch up, one that takes longer never
-  makes it stand still. }
+  step that ends early lets the bar catch up. One that takes longer leaves it
+  standing there, and the words below it say what Setup waits for. It never goes
+  back. }
 procedure Begins(const Name: String; const Goal: Extended; const Takes: Integer);
 begin
-  ProgressGoal := Goal;
-  ProgressTakes := Takes;
+  if Goal > ProgressGoal then begin
+    ProgressGoal := Goal;
+    ProgressTakes := Takes;
+  end;
   if Name = Step then
     exit;
   Step := Name;
@@ -973,6 +1025,103 @@ begin
     PostMessage(Window, What, Value, 0);
 end;
 
+{ ---- Windows' question ----------------------------------------------------
+
+  Windows asks about the driver's publisher in a window of its own. It comes from
+  the background, so it can open behind others. }
+
+function SaidBy(const Window: Longword): String;
+begin
+  Result := StringOfChar(' ', 255);
+  Result := Copy(Result, 1, GetWindowText(Window, Result, 255));
+end;
+
+procedure WindowsAsksNow;
+var
+  Window: Longword;
+begin
+  SetArrayLength(WereThere, 0);
+  Window := GetTopWindow(0);
+  while Window <> 0 do begin
+    if IsWindowVisible(Window) then begin
+      SetArrayLength(WereThere, GetArrayLength(WereThere) + 1);
+      WereThere[GetArrayLength(WereThere) - 1] := Window;
+    end;
+    { GW_HWNDNEXT: the one below it. }
+    Window := NextWindow(Window, 2);
+  end;
+  UpdateWindowSaid := SaidBy(FindWindowByClassName(UpdateWindowClass));
+  Tell(UpdateStep, StepMayAsk);
+  AsksSince := GetTickCount;
+  LookedAt := AsksSince;
+  SaysSo := False;
+  Asks := True;
+end;
+
+{ An update window that doesn't know that Windows may ask still says "about half
+  a minute". This one takes its place, without the keyboard. }
+procedure TakeItsPlace;
+var
+  Window: Longword;
+  Style: Longint;
+begin
+  Window := FindWindowByClassName(UpdateWindowClass);
+  SaysSo := (Window <> 0) and (SaidBy(Window) <> UpdateWindowSaid);
+  if SaysSo then
+    exit;
+  InPlaceOf := Window;
+  StaysHidden := False;
+  { GWL_EXSTYLE, WS_EX_NOACTIVATE }
+  Style := GetWindowLong(WizardForm.Handle, -20);
+  SetWindowLong(WizardForm.Handle, -20, Style or $08000000);
+  WizardForm.Visible := True;
+  SetWindowLong(WizardForm.Handle, -20, Style);
+  { Above what is there: HWND_TOPMOST and HWND_NOTOPMOST with SWP_NOSIZE,
+    SWP_NOMOVE and SWP_NOACTIVATE. }
+  SetWindowPos(WizardForm.Handle, $FFFFFFFF, 0, 0, 0, 0, $13);
+  SetWindowPos(WizardForm.Handle, $FFFFFFFE, 0, 0, 0, 0, $13);
+  { SW_HIDE }
+  if InPlaceOf <> 0 then
+    ShowWindow(InPlaceOf, 0);
+end;
+
+{ What other programs open below this window from then on, such as the question,
+  comes in front of it, and gets the keyboard if this one has it. }
+procedure MakeRoom;
+var
+  Window, Opened, Own, Process: Longword;
+  I: Integer;
+begin
+  Opened := 0;
+  GetWindowThreadProcessId(WizardForm.Handle, Own);
+  Window := NextWindow(WizardForm.Handle, 2);
+  while Window <> 0 do begin
+    if IsWindowVisible(Window) and (Window <> InPlaceOf) then begin
+      I := GetArrayLength(WereThere) - 1;
+      while (I >= 0) and (WereThere[I] <> Window) do
+        I := I - 1;
+      GetWindowThreadProcessId(Window, Process);
+      if (I < 0) and (Process <> Own) then
+        Opened := Window;
+    end;
+    Window := NextWindow(Window, 2);
+  end;
+  if Opened = 0 then
+    exit;
+  if GetForegroundWindow = WizardForm.Handle then
+    SetForegroundWindow(Opened);
+  { SWP_NOSIZE, SWP_NOMOVE and SWP_NOACTIVATE }
+  SetWindowPos(WizardForm.Handle, Opened, 0, 0, 0, 0, $13);
+end;
+
+procedure WindowsAskedAll;
+begin
+  if not Asks then
+    exit;
+  Asks := False;
+  Tell(UpdateStep, StepFilesInPlace);
+end;
+
 { ---- What moves ---------------------------------------------------------- }
 
 { Between nothing and all of it. }
@@ -992,6 +1141,47 @@ begin
     Result := Goal
   else
     Result := From + (Goal - From) * Part(Passed * 2.5 / Takes);
+end;
+
+{ Windows' question covers the middle of the page. What to choose there is below
+  it, for as long as Windows may ask. }
+procedure ShowAdvice(Passed: Longword);
+var
+  Before: Extended;
+  Text: String;
+  W: Integer;
+begin
+  Before := Advised;
+  { A slow PC takes longer, and doesn't jump. }
+  if Passed > 40 then
+    Passed := 40;
+  if Asks then
+    Advised := Part(Advised + Passed * 1.0 / AdviceTakes)
+  else
+    Advised := Part(Advised - Passed * 1.0 / AdviceTakes);
+  if StandsStill or HighContrast then begin
+    Advised := 0;
+    if Asks then
+      Advised := 1;
+  end;
+  if Advised = Before then
+    exit;
+  if Before = 0 then begin
+    Text := T('DriverAdvice');
+    { Keep the name together so it can be compared with Windows' question. }
+    StringChangeEx(Text, 'SignPath Foundation', 'SignPath' + #$00A0 + 'Foundation', True);
+    SetFont(Advice.Font, 20, False, Shade(CanvasColor, clWindowText));
+    W := WidthFor(Text, 20, 70);
+    Say(Advice, Text, W - 4);
+    Advice.SetBounds((Page.Width - W) div 2, 0, W, Px(28));
+    Advice.AdjustHeight;
+    Advice.Top := Page.Height - Px(AdviceBottom) - Advice.Height;
+  end;
+  if not HighContrast then
+    Advice.Font.Color := Mixed(CanvasColor, TextColor, Advised);
+  Advice.Visible := Advised > 0;
+  if Before = 0 then
+    Announce(Advice);
 end;
 
 function IsUnderMouse(const Button: TBitmapButton): Boolean;
@@ -1107,10 +1297,13 @@ begin
   if Shows = shWorking then begin
     { [Run] names its steps in StatusMsg. }
     case WizardForm.StatusLabel.Caption of
-      'driver': Begins('StepDriver', 0.9, 12000);
-      'display': Begins('StepDisplay', 0.98, 8000);
+      'check': Begins('StepDisplay', 0.75, 3000);
+      { These two wait for an answer. }
+      'driver': Begins('StepDriver', 0.8, 5000);
+      'update': Begins('StepNewDriver', 0.95, 5000);
+      'display': Begins('StepDisplay', 0.93, 5000);
     end;
-    if (Step <> 'StepDriver') and not SaidSlow and (GetTickCount - StepSince >= SlowAfter) then begin
+    if not WindowsMayAsk and not SaidSlow and (GetTickCount - StepSince >= SlowAfter) then begin
       SaidSlow := True;
       ShowStep(StepText);
       Announce(Now);
@@ -1119,6 +1312,7 @@ begin
   end else if Shows = shOpening then
     Progress := Closer(Progress, 1, 300, Passed);
   DrawBar;
+  ShowAdvice(Passed);
 
   if Starting and (Turned >= 1) then begin
     Starting := False;
@@ -1126,6 +1320,15 @@ begin
   end;
 
   LetItMove;
+  if Asks and (GetTickCount - LookedAt >= LookEvery) then begin
+    LookedAt := GetTickCount;
+    if StaysHidden and not SaysSo and (GetTickCount - AsksSince >= SaysSoWithin) then
+      TakeItsPlace;
+    { Do not take focus from someone dragging the window. }
+    if not StaysHidden and (GetCapture = 0) then
+      MakeRoom;
+  end;
+
   Hover;
   { The wizard gives the focus to its own button behind the page. }
   if WizardForm.NextButton.Focused then
@@ -1345,6 +1548,8 @@ begin
   Bar.Visible := False;
   DrawnBar := -1;
   Now := AddText;
+  Advice := AddText;
+  Advice.Visible := False;
 
   MainButton := AddButton(@PressMain);
   Shortcut := TNewCheckBox.Create(WizardForm);
@@ -1442,13 +1647,9 @@ begin
           OpenApp;
       shRestart: WizardForm.YesRadio.Checked := True;
       shProblem:
-        case Problem of
-          'ProblemNotAllowed':
-            { As the person at the screen: Windows asks again, and the app opens as them. }
-            ShellExecAsOriginalUser('', ExpandConstant('{srcexe}'), '', '', SW_SHOWNORMAL, ewNoWait, Error);
-          'ProblemOtherApp', 'ProblemFilesMissing':
-            ShellExecAsOriginalUser('', 'ms-settings:appsfeatures', '', '', SW_SHOWNORMAL, ewNoWait, Error);
-        end;
+        if Problem = 'ProblemNotAllowed' then
+          { Windows asks again and the app opens as the person at the screen. }
+          ShellExecAsOriginalUser('', ExpandConstant('{srcexe}'), '', '', SW_SHOWNORMAL, ewNoWait, Error);
     end;
   end;
 end;
@@ -1525,6 +1726,9 @@ end;
 
 procedure DeinitializeSetup;
 begin
+  { It says how the update ended. SW_SHOWNOACTIVATE. }
+  if InPlaceOf <> 0 then
+    ShowWindow(InPlaceOf, 4);
   if Timer <> 0 then
     KillTimer(0, Timer);
 end;

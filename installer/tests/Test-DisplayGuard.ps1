@@ -168,17 +168,16 @@ try {
         Write-Output $out.Trim()
     }
 
-    # Setup ships the guard, saves before the vendor setup and checks after the tasks' Disable,
+    # Setup ships the guard, saves before the driver install and checks after the tasks' Disable,
     # with no Check, so a failed driver step still gets the check. [Run] ignores its exit code.
     if ($iss -notmatch 'Source: "scripts\\display-guard\.ps1"') { $failures += 'Setup does not install the guard' }
     $run = @(($iss -split "`n") | Where-Object { $_ -match '^Filename:' })
     $at = { param($pattern) for ($i = 0; $i -lt $run.Count; $i++) { if ($run[$i] -match $pattern) { return $i } }; -1 }
     $save = & $at 'display-guard\.ps1"" -Action save'
     $check = & $at 'display-guard\.ps1"" -Action check'
-    $vendor = & $at 'vdd-setup-x64\.exe'
     $tasks = & $at 'vdd-tasks-setup\.ps1'
-    if ($save -lt 0 -or $check -lt 0 -or !($save -lt $vendor -and $vendor -lt $tasks -and $tasks -lt $check)) {
-        $failures += "Setup does not save before the driver steps and check after them ($save, $vendor, $tasks, $check)"
+    if ($save -lt 0 -or $check -lt 0 -or !($save -lt $tasks -and $tasks -lt $check)) {
+        $failures += "Setup does not save before the driver steps and check after them ($save, $tasks, $check)"
     }
     foreach ($i in $save, $check) {
         if ($i -ge 0 -and ($run[$i] -match 'Check:|postinstall' -or $run[$i] -notmatch 'logoutput')) {

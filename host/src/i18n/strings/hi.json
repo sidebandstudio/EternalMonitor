@@ -704,6 +704,8 @@
   "Didn't start": "शुरू नहीं हुई",
   "Don't send": "न भेजें",
   "Download the EternalMonitor installer and run it again. It puts the driver back.": "EternalMonitor का इंस्टॉलर डाउनलोड करें और उसे फिर से चलाएँ। वह ड्राइवर वापस लगा देगा।",
+  "The second screen's driver doesn't work on this PC": "दूसरी स्क्रीन का ड्राइवर इस PC पर काम नहीं करता",
+  "Download the EternalMonitor installer and run it again. It tries a newer driver, and goes back to this one if that doesn't work either.": "EternalMonitor का इंस्टॉलर डाउनलोड करें और उसे फिर से चलाएँ। वह एक नया ड्राइवर आज़माएगा, और अगर वह भी काम न करे तो इसी पर लौट आएगा।",
   "Draw": "ड्रॉ करना",
   "EternalMonitor is running": "EternalMonitor चल रहा है",
   "EternalMonitor now uses the {card}": "EternalMonitor अब {card} इस्तेमाल करता है",

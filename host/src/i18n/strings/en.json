@@ -704,6 +704,8 @@
   "Didn't start": "Didn't start",
   "Don't send": "Don't send",
   "Download the EternalMonitor installer and run it again. It puts the driver back.": "Download the EternalMonitor installer and run it again. It puts the driver back.",
+  "The second screen's driver doesn't work on this PC": "The second screen's driver doesn't work on this PC",
+  "Download the EternalMonitor installer and run it again. It tries a newer driver, and goes back to this one if that doesn't work either.": "Download the EternalMonitor installer and run it again. It tries a newer driver, and goes back to this one if that doesn't work either.",
   "Draw": "Draw",
   "EternalMonitor is running": "EternalMonitor is running",
   "EternalMonitor now uses the {card}": "EternalMonitor now uses the {card}",

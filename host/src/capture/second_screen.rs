@@ -694,6 +694,27 @@ impl State {
         }
     }
 
+    /// The driver itself showed no screen, with this `problem`: Setup learns
+    /// of it ([`memory::NOTE_FILE`]). Windows names a driver that can't load,
+    /// can't start or gave up (codes 10, 31, 37, 39 and 43) whatever is on the
+    /// screens. Without such a code it counts only where Windows wasn't asleep
+    /// or locked and didn't just keep the desktop off the screen.
+    #[cfg(any(windows, test, debug_assertions))]
+    fn note_driver(&mut self, problem: Option<crate::vdd_device::VddProblem>, blocked: bool) {
+        use crate::vdd_device::VddProblem::{DriverError, NoDisplay};
+        let fails = match problem {
+            Some(DriverError(Some(code))) => matches!(code, 10 | 31 | 37 | 39 | 43),
+            // On Windows 10 a running driver can have no monitor even
+            // when it works. Replacing it would not address that limit.
+            Some(NoDisplay) if self.windows != Windows::Supported => false,
+            Some(DriverError(None) | NoDisplay) => !blocked && !self.desktop_away(),
+            _ => false,
+        };
+        if fails {
+            self.memory.note_driver_failed();
+        }
+    }
+
     /// The display took the built-in panel away: save that until Second
     /// screen is chosen again. Neither a blocked mirror nor a withheld
     /// desktop excuses it, since trying again takes the panel again.
@@ -1077,6 +1098,14 @@ pub fn load_memory(shared: &SharedControl) {
         Instant::now(),
     );
     memory.set_rule(rule, dir.join(memory::RULE_FILE_NAME));
+    let program = std::env::current_exe().ok();
+    if let Some(folder) = program.as_deref().and_then(std::path::Path::parent) {
+        crate::vdd_settings::log_setup_record(folder);
+        if crate::vdd_settings::driver_owned(folder) {
+            let driver = std::path::Path::new(crate::vdd_settings::DRIVER_FOLDER);
+            memory.set_note(driver.join(memory::NOTE_FILE));
+        }
+    }
     let uptime = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } / 1000;
     memory.set_boot(wall.saturating_sub(uptime));
     shared.second_screen.lock().memory = memory;
@@ -1325,6 +1354,20 @@ pub(crate) fn notice_failure(shared: &SharedControl) -> Option<&'static str> {
     failure
 }
 
+/// Whether running Setup again puts in another driver, because the one that is
+/// there fails on this PC. The same rules as `Get-KeepReason` in
+/// installer/scripts/vdd-driver-repair.ps1. Reads the device and the screens.
+#[cfg(windows)]
+pub(crate) fn setup_changes_driver(shared: &SharedControl) -> bool {
+    let older = |version: String| !crate::vdd_settings::driver_reads_cursor(&version);
+    shared.second_screen.lock().memory.driver_fails()
+        && crate::vdd_device::package_version().is_some_and(older)
+        && match crate::diagnostics::host_facts().hybrid {
+            Some(true) => crate::display_guard::built_in_screen_on() == Some(false),
+            hybrid => hybrid == Some(false),
+        }
+}
+
 /// The user asked to try again: a failed start, or one whose thread is gone,
 /// is tried once more at the next connection, and a saved failure is
 /// forgotten.
@@ -1540,6 +1583,7 @@ pub fn note_image(shared: &SharedControl, generation: u64) {
         if state.memory.forget(Instant::now(), true) {
             tracing::info!("The second screen works on this PC again — forgetting its failure");
         }
+        state.memory.note_driver_works();
     }
 }
 
@@ -2513,6 +2557,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         *status = VddStatus::TaskFailed;
         let mut state = shared.second_screen.lock();
         state.failure = Some("enable_failed");
+        state.note_driver(problem, false);
         if windows_10 {
             state.windows_10_failed("enable_failed", problem, now);
         }
@@ -2669,6 +2714,9 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             // version reads.
             state.failure = Some("attach_timeout");
             state.remember("attach_timeout", now, false, blocked);
+            if turned_on == TurnedOn::Beside {
+                state.note_driver(copied_problem, blocked);
+            }
             // The mirror shows nothing: the next connection tries again.
             if !blocked {
                 state.windows_10_failed("attach_timeout", copied_problem, now);

@@ -369,6 +369,35 @@ pub fn run_state() -> crate::vdd_settings::DriverRun {
     run_from(root_devnodes().as_deref(), driver_start)
 }
 
+/// The version of the driver package on the driver's device, on or off.
+#[cfg(windows)]
+pub fn package_version() -> Option<String> {
+    use windows::Win32::Devices::DeviceAndDriverInstallation::{
+        CM_Get_DevNode_PropertyW, CR_SUCCESS,
+    };
+    use windows::Win32::Devices::Properties::{
+        DEVPKEY_Device_DriverVersion, DEVPROPTYPE, DEVPROP_TYPE_STRING,
+    };
+    let devinst = root_devnodes()?.iter().find_map(|devnode| match *devnode {
+        Devnode::Driver { devinst, .. } => Some(devinst),
+        _ => None,
+    })?;
+    let mut text = [0u16; 64];
+    let (mut kind, mut size) = (DEVPROPTYPE(0), std::mem::size_of_val(&text) as u32);
+    let result = unsafe {
+        CM_Get_DevNode_PropertyW(
+            devinst,
+            &DEVPKEY_Device_DriverVersion,
+            &mut kind,
+            Some(text.as_mut_ptr().cast()),
+            &mut size,
+            0,
+        )
+    };
+    (result == CR_SUCCESS && kind == DEVPROP_TYPE_STRING)
+        .then(|| String::from_utf16_lossy(text.split(|&unit| unit == 0).next().unwrap_or(&[])))
+}
+
 /// The start of the driver running on `devinst`: this boot and the
 /// device's last arrival.
 #[cfg(windows)]

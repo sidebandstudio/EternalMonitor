@@ -6,6 +6,10 @@
 MIT licensed by its authors. `host/src/vdd_settings.rs` tests that the host
 edits this file in place.
 
+`vdd_settings-26.12.3.xml` is the same file from 26.12.3's
+`VirtualDisplayDriver-x64.Driver.Only.zip`, byte for byte. Setup puts it on a
+PC that had no driver.
+
 `vdd_settings-25.5.2-cp949.xml` and `vdd_settings-25.5.2-cp936.xml` are that
 file with a comment holding a folder path and a card name in non-ASCII text,
 saved in Windows code page 949 and 936 as Notepad's ANSI does: the
