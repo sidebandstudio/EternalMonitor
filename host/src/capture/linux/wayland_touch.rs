@@ -311,6 +311,7 @@ fn exercise_input(expected: Touch) {
     let mut shared = SharedControl::new(0, 5_000_000);
     let options = Options {
         input: true,
+        deck: true,
         extend: Some("2360x1240".parse().unwrap()),
         ..Default::default()
     };
@@ -415,6 +416,46 @@ fn exercise_input(expected: Touch) {
             );
         }
     }
+    // A Pencil menu click must use the tip's position, even if the
+    // pointer has since moved elsewhere. Only this session may send it.
+    let tip = crate::input::neutral::NormPoint { x: 28000, y: 19000 };
+    assert!(!pointer.right_click(SESSION + 1, tip, area));
+    assert!(pointer.right_click(SESSION, tip, area));
+    let at = hand.at(tip.x, tip.y);
+    for down in [true, false] {
+        let click = receiver.next("click", "the Pencil menu");
+        assert_eq!(click["button"], 3, "{click}");
+        assert_eq!(click["down"], down, "{click}");
+        assert!(
+            (click["x"].as_f64().unwrap() - f64::from(at.0)).abs() <= 1.5,
+            "{click}"
+        );
+        assert!(
+            (click["y"].as_f64().unwrap() - f64::from(at.1)).abs() <= 1.5,
+            "{click}"
+        );
+    }
+
+    // Retry the press after the middle button has already lifted.
+    // Nothing should be held when the next contact arrives.
+    let mut drag = super::tests::movement(12, 14000, 31000);
+    drag.buttons = 4;
+    drag.phase = crate::input::PHASE_BEGAN;
+    pointer.relay(SESSION, &drag, area, false);
+    let down = receiver.next("click", "starting a Pencil drag");
+    assert_eq!(down["button"], 2);
+    assert_eq!(down["down"], true);
+    assert!(!pointer.right_click(SESSION, tip, area));
+    let mut lift = drag;
+    lift.event_id += 1;
+    lift.phase = crate::input::PHASE_ENDED;
+    pointer.relay(SESSION, &lift, area, false);
+    let up = receiver.next("click", "ending a Pencil drag");
+    assert_eq!(up["button"], 2);
+    assert_eq!(up["down"], false);
+    pointer.relay(SESSION, &drag, area, false);
+    receiver.quiet("a retried middle press after its lift");
+
     if expected == Touch::Ready {
         // Two independent fingers come down, each moves alone, then one lifts
         // while the other stays down and still moves.
@@ -539,6 +580,7 @@ fn exercise_input(expected: Touch) {
     assert!(!input.tick_needed());
     assert!(!input.shortcut(&[29], Some(102), None));
     hand.say(&[(102, Down, 32768, 32768)]);
+    assert!(!pointer.right_click(SESSION, tip, area));
     receiver.quiet("nothing after detach");
 
     receiver.finish();

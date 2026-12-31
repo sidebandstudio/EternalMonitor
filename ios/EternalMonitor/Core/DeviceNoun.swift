@@ -7,8 +7,18 @@ import Foundation
 enum DeviceNoun {
     static let current = noun(forModel: Feedback.Context.modelIdentifier())
     static var isPhone: Bool { current == "iPhone" }
+    /// The scripted Pencil and its Settings page must use the same model.
+    static let pencilModel: String = {
+        #if DEBUG && targetEnvironment(simulator)
+        let environment = ProcessInfo.processInfo.environment
+        if environment["EM_UI_PENCIL"] != nil, let model = environment["EM_UI_PENCIL_MODEL"] {
+            return model
+        }
+        #endif
+        return Feedback.Context.modelIdentifier()
+    }()
     /// Every iPad takes some Apple Pencil. Of the iPhones only the Duo does.
-    static let takesPencil = takesPencil(model: Feedback.Context.modelIdentifier())
+    static let takesPencil = takesPencil(model: pencilModel)
     static let system = isPhone ? "iOS" : "iPadOS"
 
     /// A translated text for this device; `L` applies it. The catalog holds

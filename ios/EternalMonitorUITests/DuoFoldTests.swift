@@ -166,6 +166,27 @@ final class DuoFoldTests: UITestCase {
         }
     }
 
+    func testOnlyALeadingReplacementCanBelongToAnEarlierRun() {
+        let old = "Client session established peer=old session_id=1\n"
+        let replace = "Client reconnected — superseding session in place peer=new\n"
+        let connect = "Client session established peer=new session_id=2\n"
+        func read(_ current: String, after earlier: String = "") -> (sessions: [String], breaks: [String]) {
+            hostEvents(in: Data((earlier + current).utf8), after: earlier.utf8.count)
+        }
+        let retry = read(replace + connect, after: old)
+        XCTAssertEqual(retry.sessions, ["2"])
+        XCTAssertTrue(retry.breaks.isEmpty)
+        XCTAssertEqual(read(replace + connect).breaks.count, 1)
+        XCTAssertEqual(read(replace + connect, after: "listening\n").breaks.count, 1)
+        XCTAssertEqual(read(replace.replacingOccurrences(of: "=new", with: "=other") + connect, after: old).breaks.count, 1)
+        XCTAssertFalse(read(replace + replace + connect, after: old).breaks.isEmpty)
+        XCTAssertEqual(read(replace + connect + replace, after: old).breaks.count, 1)
+        XCTAssertEqual(read(connect + replace + connect, after: old).sessions.count, 2)
+        for rejected in ["Second client rejected", "turned away", "said goodbye", "liveness expired"] {
+            XCTAssertEqual(read(replace + connect + rejected + " peer=new\n", after: old).breaks.count, 1)
+        }
+    }
+
     func testStreamKeepsPictureAndTouchesAcrossFolds() throws {
         print("Duo touchscreens: \(EMTouchscreens())")
         let environment = ProcessInfo.processInfo.environment
@@ -599,7 +620,12 @@ final class DuoFoldTests: UITestCase {
     /// session from before `offset` is left out: the host notices only after
     /// 10 s that the app of an earlier try is gone.
     private func hostEvents(in log: String, after offset: Int) -> (sessions: [String], breaks: [String]) {
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: log)), data.count > offset else { return ([], []) }
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: log)) else { return ([], []) }
+        return hostEvents(in: data, after: offset)
+    }
+
+    private func hostEvents(in data: Data, after offset: Int) -> (sessions: [String], breaks: [String]) {
+        guard data.count > offset else { return ([], []) }
         // The host colours its console log.
         let text = String(decoding: data.dropFirst(offset), as: UTF8.self)
             .replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
@@ -611,6 +637,15 @@ final class DuoFoldTests: UITestCase {
         for line in text.split(separator: "\n").map(String.init) {
             if line.contains("Client session established") {
                 let id = line.range(of: #"session_id=\d+"#, options: .regularExpression)
+                // XCTest can relaunch before the previous app's 10 s lease ends.
+                // The host logs the *new* peer as replacing the old one just
+                // before it establishes this run's first session. Count every
+                // replacement from that point on, even for the very same peer.
+                if sessions.isEmpty, breaks.count == 1, breaks[0].contains("superseding session"),
+                   let source = peer(line), peer(breaks[0]) == source,
+                   data.range(of: Data("Client session established".utf8), options: .backwards, in: 0..<offset) != nil {
+                    breaks.removeFirst()
+                }
                 sessions.append(id.map { String(line[$0].dropFirst("session_id=".count)) } ?? line)
                 if let peer = peer(line) { peers.insert(peer) }
             } else if ["said goodbye", "liveness expired"].contains(where: line.contains), let peer = peer(line), !peers.contains(peer) {
@@ -704,8 +739,8 @@ final class DuoFoldTests: UITestCase {
             if presses.count >= targets.count { break }
             Thread.sleep(forTimeInterval: 0.25)
         } while Date() < pressDeadline
-        XCTAssertGreaterThanOrEqual(presses.count, targets.count, "\(screen) \(name): the PC got \(presses.count) clicks",
-                                    file: file, line: line)
+        XCTAssertEqual(presses.count, targets.count, "\(screen) \(name): the PC got \(presses.count) clicks",
+                       file: file, line: line)
         for (target, press) in zip(targets, presses) {
             // Where the PC should click, in its 0...65535 input space.
             let expected = CGPoint(x: (target.x - picture.minX) / picture.width * 65535,

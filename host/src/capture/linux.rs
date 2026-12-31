@@ -2104,6 +2104,7 @@ mod tests {
         input.attach(5, &options, portal.controls(), None).unwrap();
         display.retarget(&input, area);
         assert_eq!(desktop_layout().unwrap().0.len(), 2);
+        assert!(!input.right_click(5, crate::input::neutral::NormPoint { x: 4, y: 8 }, area));
         // Hover, put the tip down, then drag. Check both the ring and
         // the compositor's cursor. A tablet event can move just one.
         for (event_id, phase, x, y) in [

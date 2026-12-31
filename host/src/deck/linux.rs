@@ -41,9 +41,13 @@ impl Deck {
                 let keyboard = KeyboardTarget {
                     host: host.clone(),
                     session: session.clone(),
-                    grant: None,
+                    grant: Arc::default(),
                 };
+                // These run on separate workers. A tablet or buttons-only
+                // session needs a single portal prompt for both sets of keys.
+                let pencil = keyboard.clone();
                 pc.with("keys", move || Shortcuts(keyboard))
+                    .with(super::pencil::BY, move || super::pencil::Pencil(pencil))
             } else {
                 pc
             }
@@ -381,10 +385,11 @@ impl System for Desktop {
     }
 }
 
+#[derive(Clone)]
 struct KeyboardTarget {
     host: Arc<Host>,
     session: SharedSession,
-    grant: Option<portal::Shortcuts>,
+    grant: Arc<parking_lot::Mutex<Option<portal::Shortcuts>>>,
 }
 
 fn permitted(host: &Host) -> bool {
@@ -399,7 +404,7 @@ impl Keyboard for KeyboardTarget {
                 "Enable touch, mouse and keyboard in Settings to use shortcuts.",
             ));
         }
-        if let Some(ask) = &self.grant {
+        if let Some(ask) = self.grant.lock().as_ref() {
             if !ask.ended()
                 && ask.target().is_none()
                 && self.session.lock().deck_without_screen() == Some(ask.session)
@@ -465,9 +470,9 @@ impl Keyboard for KeyboardTarget {
             }
             session.deck_without_screen()
         };
+        let mut grant = self.grant.lock();
         if let Some(id) = id.filter(|_| linux::wayland()) {
-            if let Some(ask) = self
-                .grant
+            if let Some(ask) = grant
                 .as_ref()
                 .filter(|ask| ask.session == id && !ask.ended())
             {
@@ -476,7 +481,7 @@ impl Keyboard for KeyboardTarget {
                     .is_some_and(|target| target.shortcut(&mods, named, symbol));
             }
             let (host, session) = (self.host.clone(), self.session.clone());
-            self.grant = portal::Shortcuts::ask(id, move || {
+            *grant = portal::Shortcuts::ask(id, move || {
                 permitted(&host)
                     && session.lock().deck_without_screen() == Some(id)
                     && !crate::input::linux::locked()
@@ -484,7 +489,8 @@ impl Keyboard for KeyboardTarget {
             .ok();
             return false;
         }
-        self.grant = None;
+        *grant = None;
+        drop(grant);
         self.host.input.shortcut(&mods, named, symbol)
     }
 }

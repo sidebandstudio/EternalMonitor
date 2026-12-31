@@ -55,6 +55,7 @@ dbus-run-session -- "${server[@]}" bash -euc '
         if [[ $ETERNAL_TEST_DESKTOP == xorg-touch ]]; then
             scripts/linux-cargo.sh test --locked -p eternal-host --lib -- --ignored --nocapture \
                 direct_multitouch_reaches_the_second_screen_and_lifts_on_disconnect \
+                xorg_pen_contacts_end_before_a_menu_click_or_a_middle_drag \
                 pencil_moves_the_pointer_from_the_main_monitor_to_the_ipad --test-threads=1
             exit
         fi

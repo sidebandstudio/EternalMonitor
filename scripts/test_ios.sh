@@ -45,7 +45,7 @@ NEED_PAIRING=0
 SELECTED=0
 for argument in "$@"; do
     case "$argument" in
-        -only-testing:EternalMonitorTests*|-only-testing:EternalMonitorUITests/ConnectScreenTests*|-only-testing:EternalMonitorUITests/SettingsTests*|-only-testing:EternalMonitorUITests/WelcomeTests*|-only-testing:EternalMonitorUITests/WhatsNewUITests*|-only-testing:EternalMonitorUITests/UpdateBannerTests*|-only-testing:EternalMonitorUITests/DisplayStateTests*|-only-testing:EternalMonitorUITests/ControlPanelTests*|-only-testing:EternalMonitorUITests/PairingLandscapeTests*|-only-testing:EternalMonitorUITests/LowScreenTests*|-only-testing:EternalMonitorUITests/DeckScreenTests*|-only-testing:EternalMonitorUITests/TourTests*|-only-testing:EternalMonitorUITests/CameraScreenTests*) SELECTED=1 ;;
+        -only-testing:EternalMonitorTests*|-only-testing:EternalMonitorUITests/ConnectScreenTests*|-only-testing:EternalMonitorUITests/SettingsTests*|-only-testing:EternalMonitorUITests/WelcomeTests*|-only-testing:EternalMonitorUITests/WhatsNewUITests*|-only-testing:EternalMonitorUITests/UpdateBannerTests*|-only-testing:EternalMonitorUITests/DisplayStateTests*|-only-testing:EternalMonitorUITests/ControlPanelTests*|-only-testing:EternalMonitorUITests/PairingLandscapeTests*|-only-testing:EternalMonitorUITests/LowScreenTests*|-only-testing:EternalMonitorUITests/DeckScreenTests*|-only-testing:EternalMonitorUITests/QuickMenuUITests*|-only-testing:EternalMonitorUITests/TourTests*|-only-testing:EternalMonitorUITests/CameraScreenTests*) SELECTED=1 ;;
         -only-testing:EternalMonitorUITests/StreamLifecycleTests*) SELECTED=1; NEED_STREAM=1; NEED_LIFECYCLE=1 ;;
         -only-testing:EternalMonitorUITests/PairingFlowTests*) SELECTED=1; NEED_PAIRING=1 ;;
         -only-testing:EternalMonitorUITests/DeckRealPCTests*) SELECTED=1 ;;
@@ -187,16 +187,32 @@ if sys.argv[5]=='1':
 print(make_run(sys.argv[1], env, screenshots=os.environ.get("GITHUB_ACTIONS") == "true"))
 PYRUN
 )
-status=0
 # GitHub's machines stand still for seconds now and then, and another test runs
 # into its time limit each time. There a test that failed gets one more try,
 # and the run names it. A real fault fails twice.
 again=()
 if [ "${GITHUB_ACTIONS:-}" = true ]; then again=(-retry-tests-on-failure -test-iterations 2); fi
-xcodebuild test-without-building -xctestrun "$RUNFILE" \
-    -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO \
-    -resultBundlePath "$RESULT" ${again[@]+"${again[@]}"} \
-    "$@" >> "$LOG" 2>&1 || status=$?
+run_ios_tests() {
+    status=0
+    xcodebuild test-without-building -xctestrun "$RUNFILE" \
+        -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO \
+        -resultBundlePath "$RESULT" ${again[@]+"${again[@]}"} \
+        "$@" >> "$LOG" 2>&1 || status=$?
+}
+run_ios_tests "$@"
+# XCTest can abort while loading the UI runner, before it has a test to
+# retry. Keep the crash report and give that launch one more try on CI.
+# Never replay a suite that started, even if a later runner stalls.
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ "$status" = 65 ] &&
+    grep -Fq 'operation never finished bootstrapping' "$LOG" &&
+    grep -Fq 'EternalMonitorUITests-Runner at -[XCTWaiter(StallHandling) handleStalledWait:]' "$LOG" &&
+    ! grep -Eiq 'Test (Case|Suite) |Executed [1-9][0-9]* tests?' "$LOG" &&
+    [ ! -e "${RESULT%.xcresult}-bootstrap.xcresult" ] && [ ! -e "${LOG%.log}-bootstrap.log" ]; then
+    echo "::warning::XCTest stalled before the first test. Retrying the UI runner once."
+    mv "$LOG" "${LOG%.log}-bootstrap.log"
+    if [ -d "$RESULT" ]; then mv "$RESULT" "${RESULT%.xcresult}-bootstrap.xcresult"; fi
+    run_ios_tests "$@"
+fi
 tail -60 "$LOG"
 if [ ${#again[@]} -gt 0 ]; then
     python3 "$ROOT/scripts/ios_second_tries.py" "$LOG"
@@ -231,6 +247,8 @@ camera_pairs={
 }
 camera_seen=set()
 stop_seen=set()
+# The unselected Pencil menu is white on charcoal over the PC's picture.
+pencil=set()
 # Neutral notices have no lime accent. Require a second, tight screenshot
 # of the notice, so bright elements elsewhere cannot stand in for its text.
 notices={
@@ -271,6 +289,9 @@ if (shots/'manifest.json').is_file():
             if shot in [('TourTests/testSkipIsThereFromTheFirstMoment()', 'skipped'),
                         ('TourTests/testWhatWentWrongIsSaidInsteadOfTheTour()', 'refused, closed')]:
                 plain.add(attachment['exportedFileName'])
+            if shot[0] == 'QuickMenuUITests/testOverThePictureToo()' and shot[1] in (
+                    'quick-menu-mac', 'quick-menu-second', 'quick-menu-mirror'):
+                pencil.add(attachment['exportedFileName'])
             # A full 13-inch iPad can be more than 98% non-red with a
             # perfectly visible Stop button. Check its own bounds instead.
             for name in camera_pairs.get(shot[0], ()):
@@ -305,7 +326,7 @@ if camera_seen != stop_seen:
     sys.exit(f'FAIL: missing camera screen or Stop screenshot for {sorted(camera_seen ^ stop_seen)}')
 for path in paths:
     print(path, flush=True)
-    check=[] if path.name in blank | plain | red.keys() | notice_crops else ['--assert-ui']
+    check=[] if path.name in blank | plain | red.keys() | notice_crops | pencil else ['--assert-ui']
     result=subprocess.run([sys.argv[1],str(path),*check],text=True,capture_output=True)
     path.with_suffix('.pixels.json').write_text(result.stdout)
     if result.returncode:
@@ -315,6 +336,10 @@ for path in paths:
         sys.exit('FAIL: the blank tablet surface should be black')
     if path.name in plain and json.loads(result.stdout)['mean_luminance'] < 2:
         sys.exit('FAIL: the picture under the words is black')
+    if path.name in pencil:
+        metrics=json.loads(result.stdout)
+        if metrics['mean_luminance'] < 2 or not 0.00025 < metrics['white_fraction'] < 0.1:
+            sys.exit('FAIL: expected white Pencil menu labels over the test picture')
     if path.name in notice_crops and not 0.01 <= json.loads(result.stdout)['bright_fraction'] <= 0.45:
         sys.exit('FAIL: the notice needs light text on a dark background')
     if path.name in red and json.loads(result.stdout)['red_fraction'] < red[path.name]:

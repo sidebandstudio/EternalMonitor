@@ -15,24 +15,27 @@ use super::explorer::Explorer;
 use super::keys::{Keyboard, Keys, Mod, Shortcuts};
 use super::music::{Music, Order, Player, Playing};
 use super::open::Open;
+use super::pencil::{self, Pencil};
 use super::sound::{Card, Sound};
 use super::source::{say, Words};
 use super::speakers::{self, Speakers};
 use super::{Computer, Ready};
 use crate::input::mac::cg::{self, CgPoster};
 use crate::input::mac::current_layout::CurrentLayout;
-use crate::input::mac::keys::{hid_to_kvk, ModifierState};
-use crate::input::mac::layout::{us_character, Held, KeyLayout};
+use crate::input::mac::keys::{hid_to_kvk, modifier_flag, ModifierState};
+use crate::input::mac::layout::{us_character, Held, KeyLayout, Stroke};
 use crate::input::mac::{MacEvent, MacInjector};
 use crate::input::InputBlocked;
 
 pub(super) fn computer() -> Computer {
     let layout = CurrentLayout::follow();
+    let same = layout.clone();
     Computer::new(ready)
         .with("sound", || Sound::new(Speakers::noting(sound::CoreAudio)))
         .with("music", || Music::new(MediaKeys))
         .with("open", || Open::new(Explorer::<programs::Mac>::new()))
-        .with("keys", || Shortcuts(PostKeys(CgPoster::new(layout))))
+        .with("keys", move || Shortcuts(PostKeys(CgPoster::new(layout))))
+        .with(pencil::BY, move || Pencil(PostKeys(CgPoster::new(same))))
 }
 
 pub(super) fn microphones() -> Option<Box<dyn Card>> {
@@ -122,13 +125,8 @@ struct PostKeys(CgPoster);
 impl Keyboard for PostKeys {
     fn press(&mut self, keys: &Keys) -> bool {
         let layout = self.0.layout();
-        let Some(events) = events(keys, layout.as_deref()) else {
-            return false;
-        };
-        for event in &events {
-            self.0.post(event);
-        }
-        true
+        self.0
+            .post_shortcut(|held| events_with(keys, layout.as_deref(), held))
     }
 
     fn blocked(&self) -> Option<Words> {
@@ -140,10 +138,25 @@ impl Keyboard for PostKeys {
     }
 }
 
+#[cfg(test)]
+fn events(keys: &Keys, layout: Option<&KeyLayout>) -> Option<Vec<MacEvent>> {
+    events_with(keys, layout, 0)
+}
+
 /// The keys going down in order and up again the other way round. None when
 /// this keyboard has no such key, or has it only on another shortcut.
-fn events(keys: &Keys, layout: Option<&KeyLayout>) -> Option<Vec<MacEvent>> {
-    let (key, shift) = key_of(keys, layout)?;
+fn events_with(
+    keys: &Keys,
+    layout: Option<&KeyLayout>,
+    device_flags: u64,
+) -> Option<Vec<MacEvent>> {
+    let (key, shift, option) = match with_option(keys, layout) {
+        Some(stroke) => (stroke.kvk, stroke.shift, true),
+        None => {
+            let (key, shift) = key_of(keys, layout)?;
+            (key, shift, false)
+        }
+    };
     // With Shift and Command these take a picture of the screen, whatever
     // they type: 3, 4, 6 and 5.
     let adds_shift = shift && !keys.mods.contains(&Mod::Shift);
@@ -156,12 +169,30 @@ fn events(keys: &Keys, layout: Option<&KeyLayout>) -> Option<Vec<MacEvent>> {
         (Mod::Shift, 0xe1),
         (Mod::Cmd, 0xe3),
     ];
+    let mut state = ModifierState::default();
     let held: Vec<_> = held
         .into_iter()
-        .filter(|(held, _)| keys.mods.contains(held) || shift && *held == Mod::Shift)
-        .filter_map(|(_, usage)| hid_to_kvk(usage))
+        .filter(|(held, _)| {
+            let typed_with = shift && *held == Mod::Shift || option && *held == Mod::Alt;
+            typed_with || keys.mods.contains(held)
+        })
+        .filter_map(|(_, usage)| {
+            // A borrowed modifier keeps its original side(s) throughout.
+            // Only the shortcut's requested modifiers affect its key.
+            let mut borrowed = false;
+            for kvk in [usage, usage + 4].into_iter().filter_map(hid_to_kvk) {
+                if modifier_flag(kvk).is_some_and(|flag| device_flags & flag & 0xffff != 0) {
+                    state.update(kvk, true);
+                    borrowed = true;
+                }
+            }
+            if borrowed {
+                None
+            } else {
+                hid_to_kvk(usage)
+            }
+        })
         .collect();
-    let mut state = ModifierState::default();
     let mut events = Vec::new();
     let mut edge = |kvk, down| {
         let held = state.update(kvk, down);
@@ -177,6 +208,21 @@ fn events(keys: &Keys, layout: Option<&KeyLayout>) -> Option<Vec<MacEvent>> {
     edge(key, false);
     held.iter().rev().for_each(|kvk| edge(*kvk, false));
     Some(events)
+}
+
+/// The key of a sign alone or with Shift, as `[` is in the Pencil's menu, where
+/// this keyboard types it only with Option. A digit only alone: with Shift it
+/// is its key.
+fn with_option(keys: &Keys, layout: Option<&KeyLayout>) -> Option<Stroke> {
+    if !keys.alone() {
+        return None;
+    }
+    let (sign, layout) = (keys.character()?, layout?);
+    let digit = sign.is_ascii_digit() && keys.mods.is_empty();
+    if sign.is_alphanumeric() && !digit || layout.shortcut(sign, false).is_some() {
+        return None;
+    }
+    layout.with_option(sign)
 }
 
 /// The key, and whether its character needs Shift on this keyboard.
@@ -217,6 +263,13 @@ fn key_of(keys: &Keys, layout: Option<&KeyLayout>) -> Option<(u16, bool)> {
             keys.character()?.to_lowercase().next()?
         }
     };
+    // A digit alone is typed, so it takes the Shift a French keyboard needs
+    // for it. In a shortcut it is its key.
+    if character.is_ascii_digit() && keys.mods.is_empty() {
+        if let Some(stroke) = layout.and_then(|layout| layout.find(character, false)) {
+            return Some((stroke.kvk, stroke.shift));
+        }
+    }
     let command = keys.mods.contains(&Mod::Cmd);
     let found = layout.and_then(|layout| layout.shortcut(character, command));
     if let Some((kvk, shift)) = found {
@@ -229,7 +282,16 @@ fn key_of(keys: &Keys, layout: Option<&KeyLayout>) -> Option<(u16, bool)> {
         let usage = usages.find(|usage| us_character(*usage, shift) == Some(character))?;
         Some((hid_to_kvk(usage)?, shift))
     })?;
-    let typed = layout.and_then(|layout| layout.typed(kvk, Held { shift, command }));
+    let typed = layout.and_then(|layout| {
+        layout.typed(
+            kvk,
+            Held {
+                shift,
+                command,
+                option: false,
+            },
+        )
+    });
     let another = typed.is_some_and(|typed| typed.is_ascii_graphic());
     (!another).then_some((kvk, shift))
 }
@@ -262,6 +324,46 @@ mod tests {
             _ => None,
         });
         down.collect()
+    }
+
+    #[test]
+    fn undo_never_lifts_the_devices_command_or_uses_an_unasked_for_shift() {
+        let left = modifier_flag(0x37).unwrap();
+        let right = modifier_flag(0x36).unwrap();
+        let shift = modifier_flag(0x38).unwrap();
+        for command in [left, right, left | right] {
+            let undo = keys(&[Mod::Cmd], "Z");
+            let key = |down| MacEvent::Key {
+                kvk: 0x06,
+                down,
+                flags: command,
+            };
+            for held in [command, command | shift] {
+                assert_eq!(
+                    events_with(&undo, None, held).unwrap(),
+                    [key(true), key(false)]
+                );
+            }
+            let redo = keys(&[Mod::Cmd, Mod::Shift], "Z");
+            let edges = events_with(&redo, None, command).unwrap();
+            assert_eq!(edges.len(), 4);
+            assert_eq!(
+                edges[0],
+                MacEvent::FlagsChanged {
+                    kvk: 0x38,
+                    down: true,
+                    flags: command | shift
+                }
+            );
+            assert_eq!(
+                edges[3],
+                MacEvent::FlagsChanged {
+                    kvk: 0x38,
+                    down: false,
+                    flags: command
+                }
+            );
+        }
     }
 
     #[test]
@@ -357,6 +459,76 @@ mod tests {
         // Russian letters are no shortcut of their own.
         let copy = keys(&[Mod::Ctrl], "C");
         assert_eq!(pressed(&copy, Some(&russian())), [0x3b, 0x08]);
+    }
+
+    /// A German keyboard has [ on the 5 and a French one on Shift and the 5,
+    /// each with Option.
+    #[test]
+    fn a_sign_alone_is_typed_as_on_this_keyboard() {
+        let german = KeyLayout::new(|kvk, held| match (kvk, held.shift, held.option) {
+            (0x17, false, true) => Some('['),
+            (0x16, false, true) => Some(']'),
+            (0x21, false, false) => Some('ü'),
+            (0x0b, false, false) => Some('b'),
+            _ => None,
+        });
+        let french = KeyLayout::new(|kvk, held| match (kvk, held.shift, held.option) {
+            (0x17, true, true) => Some('['),
+            (0x17, false, true) => Some('{'),
+            _ => None,
+        });
+        assert_eq!(pressed(&keys(&[], "["), Some(&german)), [0x3a, 0x17]);
+        assert_eq!(pressed(&keys(&[], "]"), Some(&german)), [0x3a, 0x16]);
+        assert_eq!(pressed(&keys(&[], "["), Some(&french)), [0x3a, 0x38, 0x17]);
+        assert_eq!(pressed(&keys(&[], "B"), Some(&german)), [0x0b]);
+        assert_eq!(pressed(&keys(&[], "["), None), [0x21]);
+        // Shift stays where it was asked for.
+        for (sign, kvk) in [("[", 0x17), ("]", 0x16)] {
+            let shifted = keys(&[Mod::Shift], sign);
+            assert_eq!(pressed(&shifted, Some(&german)), [0x3a, 0x38, kvk]);
+        }
+        let shifted = keys(&[Mod::Shift], "[");
+        assert_eq!(pressed(&shifted, Some(&french)), [0x3a, 0x38, 0x17]);
+        assert_eq!(pressed(&shifted, None), [0x38, 0x21]);
+        // With Command it would be another shortcut.
+        let shortcut = pressed(&keys(&[Mod::Cmd], "["), Some(&german));
+        assert_eq!(shortcut, [0x37, 0x21]);
+    }
+
+    /// A French keyboard types its digits with Shift, and a Kazakh one with
+    /// Option. In a shortcut they are their keys.
+    #[test]
+    fn a_digit_alone_is_typed_and_in_a_shortcut_is_its_key() {
+        let french = crate::input::mac::layout::tests::french();
+        let kazakh = KeyLayout::new(|kvk, held| match (kvk, held.option) {
+            (0x14, true) => Some('3'),
+            (0x14, false) => Some('і'),
+            _ => None,
+        });
+        let three = keys(&[], "3");
+        assert_eq!(pressed(&three, None), [0x14]);
+        assert_eq!(pressed(&three, Some(&french)), [0x38, 0x14]);
+        assert_eq!(pressed(&three, Some(&kazakh)), [0x3a, 0x14]);
+        for (held, kvk) in [(Mod::Cmd, 0x37), (Mod::Ctrl, 0x3b), (Mod::Shift, 0x38)] {
+            for layout in [None, Some(&french), Some(&kazakh)] {
+                assert_eq!(pressed(&keys(&[held], "3"), layout), [kvk, 0x14]);
+            }
+        }
+        // Down with Shift, and nothing stays down.
+        let events = events(&three, Some(&french)).unwrap();
+        let shift = FLAG_SHIFT | 0x0002;
+        let held = |down, flags| MacEvent::FlagsChanged {
+            kvk: 0x38,
+            down,
+            flags,
+        };
+        let key = |down| MacEvent::Key {
+            kvk: 0x14,
+            down,
+            flags: shift,
+        };
+        let expected = [held(true, shift), key(true), key(false), held(false, 0)];
+        assert_eq!(events, expected);
     }
 
     #[test]

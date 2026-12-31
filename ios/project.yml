@@ -94,6 +94,7 @@ targets:
     platform: iOS
     sources:
       - path: EternalMonitorUITests
+      - path: EternalMonitor/Core/PencilGesture.swift
     dependencies:
       - target: EternalMonitor
     settings:

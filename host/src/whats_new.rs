@@ -17,7 +17,10 @@ use crate::gui::Platform;
 use crate::i18n::Lang;
 
 /// Every release with a file, the newest first.
-const FILES: &[(&str, &str)] = &[("0.4.0", include_str!("../../i18n/whats-new/0.4.0.json"))];
+const FILES: &[(&str, &str)] = &[
+    ("0.4.1", include_str!("../../i18n/whats-new/0.4.1.json")),
+    ("0.4.0", include_str!("../../i18n/whats-new/0.4.0.json")),
+];
 
 /// In the order in which a list groups them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

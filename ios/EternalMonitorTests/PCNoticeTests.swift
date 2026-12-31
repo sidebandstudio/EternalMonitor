@@ -59,6 +59,8 @@ final class PCNoticeTests: XCTestCase {
         try await until("Linux") { manager.sessionKind == .linux }
         XCTAssertTrue(manager.sessionHasPen)
         XCTAssertFalse(manager.sessionHasTouchscreen)
+        XCTAssertFalse(manager.hostSupportsPencilHold)
+        XCTAssertFalse(manager.sessionHasPencilHold)
 
         let all = HelloAck.moreTouch | HelloAck.morePencilHold | HelloAck.moreLinux
         for (more, linux, touch) in [(HelloAck.morePencilHold, false, false),
@@ -68,6 +70,9 @@ final class PCNoticeTests: XCTestCase {
             try await until("live flags \(more)") { manager.hostInfo?.more == more }
             XCTAssertEqual(manager.sessionKind, linux ? .linux : .windows)
             XCTAssertEqual(manager.sessionHasTouchscreen, touch)
+            let holds = more == HelloAck.morePencilHold || more == all
+            XCTAssertEqual(manager.hostSupportsPencilHold, holds)
+            XCTAssertEqual(manager.sessionHasPencilHold, holds)
             XCTAssertTrue(manager.sessionHasPen)
         }
     }

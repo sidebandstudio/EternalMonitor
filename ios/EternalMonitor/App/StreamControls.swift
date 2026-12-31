@@ -223,8 +223,24 @@ struct StreamControls: View {
             }
     }
 
+    /// Only one message fits below the handle. A missing input device
+    /// needs attention even on a slow network.
+    private var showsPenWarning: Bool {
+        !model.takesInput && model.tour == nil && connection.sessionDrawingMode && !connection.sessionHasPen
+            && !connection.sessionTabletMode && !connection.picturePaused && connection.screenIsSettled
+            && !connection.pictureRestoring && !connection.pcRestarting
+            && connection.linuxScreenNotice == nil && !connection.macNeedsScreenRecording
+    }
+
     private var showsWeakWiFi: Bool {
-        !model.isOpen && model.tour == nil && connection.wifiIsWeak && connection.screenFailure == nil
+        !model.isOpen && model.tour == nil && connection.wifiIsWeak && connection.screenFailure == nil && !showsPenWarning
+    }
+
+    private func words(for note: ConnectionManager.Note) -> String {
+        if note == .drawingOn && (!connection.sessionHasPen || !connection.sessionHasKeyboard) {
+            return L("Drawing mode is on, so your fingers do nothing on the picture")
+        }
+        return note.sentence(pc: connection.sessionComputer?.fullInText)
     }
 
     private var handleShows: HandleShows {
@@ -306,16 +322,23 @@ struct StreamControls: View {
             GeometryReader { tourWatch($0) }.allowsHitTesting(false).accessibilityHidden(true)
 
             if !model.isOpen, let failure = connection.screenFailure {
-                FailureNotice(sentence: failure.sentence(mac: connection.screen.isMac)).transition(.opacity)
-            }
-
-            if showsWeakWiFi {
+                FailureNotice(sentence: failure.sentence(mac: connection.screen.isMac), identifier: "display.screenFailure")
+                    .transition(.opacity)
+            } else if showsPenWarning {
+                FailureNotice(sentence: connection.sessionKind == .linux
+                    ? L("To draw with Apple Pencil, turn on pen input in EternalMonitor on Linux.")
+                    : connection.sessionHostIsMac
+                    ? L("Apple Pencil can't draw on this Mac yet. Turn on Accessibility for EternalMonitor on the Mac.")
+                    : L("Apple Pencil can't draw on this PC. Update EternalMonitor on the PC; Windows 10 needs version 1809 or later."),
+                              identifier: "display.penUnavailable")
+                    .transition(reduceMotion ? .identity : .opacity)
+            } else if showsWeakWiFi {
                 WeakWiFiNotice().transition(reduceMotion ? .identity : .opacity)
             }
 
             // The open panel has the switch itself.
             if !model.isOpen, let note = connection.note {
-                ChangeNotice(note: note, pc: connection.sessionComputer?.fullInText) { connection.takeBack() }
+                ChangeNotice(note: note, sentence: words(for: note)) { connection.takeBack() }
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .transition(.opacity)
             }
@@ -353,7 +376,7 @@ struct StreamControls: View {
             if let failure { AccessibilityNotification.Announcement(failure.sentence(mac: connection.screen.isMac)).post() }
         }
         .onChange(of: connection.note, initial: true) { _, note in
-            if let note { AccessibilityNotification.Announcement(note.sentence(pc: connection.sessionComputer?.fullInText)).post() }
+            if let note { AccessibilityNotification.Announcement(words(for: note)).post() }
         }
         .onChange(of: model.takesInput || asksForRole, initial: true) { _, covered in connection.noteCanBeSeen = !covered }
         .onDisappear { connection.noteCanBeSeen = false }
@@ -752,9 +775,10 @@ private struct WeakWiFiNotice: View {
     }
 }
 
-/// The PC couldn't do what was asked, and the panel is closed.
+/// What the computer couldn't do, over the unobstructed picture.
 private struct FailureNotice: View {
     let sentence: String
+    let identifier: String
 
     var body: some View {
         Label(sentence, systemImage: "exclamationmark.triangle")
@@ -770,7 +794,7 @@ private struct FailureNotice: View {
             .padding(.top, StreamControls.belowHandle)
             .allowsHitTesting(false)
             .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("display.screenFailure")
+            .accessibilityIdentifier(identifier)
     }
 }
 
@@ -792,12 +816,12 @@ extension ConnectionManager.Note {
 /// at once.
 private struct ChangeNotice: View {
     let note: ConnectionManager.Note
-    let pc: String?
+    let sentence: String
     let turnOff: () -> Void
 
     var body: some View {
         HStack(spacing: 14) {
-            Text(note.sentence(pc: pc))
+            Text(sentence)
                 .font(.app(16, .medium, relativeTo: .callout))
                 .foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)

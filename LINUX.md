@@ -208,6 +208,12 @@ desktop's tablet settings. Turn **Show a ring where the Pencil is** on or off
 in **Desktop access**. If a desktop cannot place an overlay in tablet mode,
 the drawing app may still show its own pen cursor.
 
+To use a Pencil Pro squeeze to hold a key or the middle mouse button,
+allow **Touch, mouse and keyboard**. To use **Right-click** in the Pencil
+menu, also allow **Deck**. End any other drag first. The click goes to
+the tip on the shared screen. [Drawing with Apple Pencil](docs/pencil-drawing.md)
+explains how to change the action.
+
 On multi-GPU systems, **Settings → Advanced → Graphics card** lets you
 choose a Linux graphics card. Restart the app to apply the change. This
 sets a preference for drawing the window and automatic video encoding.
@@ -359,7 +365,8 @@ Use disposable test sessions for desktop integration tests. The
   during a temporary slowdown, and verifies teardown after disconnect.
   With GTK 3 and its Python bindings, `--touch` checks the coordinates of
   two independent fingers, cancellation, release on detach and Deck
-  keyboard shortcuts at a native Wayland window on that monitor. On GNOME
+  keyboard shortcuts at a native Wayland window on that monitor. It also
+  checks a right-click at the tip and a shortcut with Ctrl held. On GNOME
   46, use `--touch-fallback` to check the same window receives mouse clicks
   and shortcuts while the host reports no touchscreen to the device.
 - `scripts/test-linux-power.sh` tests sleep, wake, shutdown and cancellation
@@ -449,7 +456,10 @@ the built-in panel on for the first run.
    over the iPad and check where the pointer lands. Toggle **Show a ring
    where the Pencil is**. Try the corners, light and heavy strokes, tilt,
    lift and palm rejection in the drawing app. Repeat in Graphics tablet.
-   Disconnect during a stroke and check that no button stays down.
+   For Pencil Pro, try **Right-click** from the menu over a blank part of
+   the canvas. Set a squeeze to **Hold middle button**, pan, then release
+   and hover. The canvas should stop moving. Disconnect during a stroke
+   and check that no button stays down.
 6. **Check media and Deck.** Reconnect in Mirror. Play a test sound and
    switch **Play on the PC too** off and on. Select another speaker.
    Try a Deck shortcut in a blank document. In a local call preview,

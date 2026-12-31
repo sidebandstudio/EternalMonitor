@@ -30,6 +30,20 @@ final class ControlPanelTests: UITestCase {
         add(shot)
     }
 
+    func testLinuxDrawingWithoutAPenPointsToDesktopAccess() {
+        let app = launch("mirror", ["EM_UI_PC_LINUX": "1", "EM_UI_PC_DRAWING": "1", "EM_UI_PC_NO_PEN": "1"])
+        let warning = app.descendants(matching: .any)["display.penUnavailable"].firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: 10))
+        XCTAssertTrue(warning.label.contains("To draw with Apple Pencil, turn on pen input in EternalMonitor on Linux."), warning.label)
+        let falseClaim = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Apple Pencil and keyboard control"))
+        XCTAssertFalse(falseClaim.firstMatch.exists)
+        capture("linux-pen-disabled", app: app)
+        app.openControls()
+        XCTAssertTrue(warning.waitForNonExistence(timeout: 5))
+        app.closeControls()
+        XCTAssertTrue(warning.waitForExistence(timeout: 10))
+    }
+
     func testLinuxExplainsTheMicrophoneBeforeItStarts() {
         let app = launch("mirror", ["EM_UI_MIC": "ready", "EM_UI_PC_LINUX": "1"])
         app.openControls()
@@ -276,6 +290,26 @@ final class ControlPanelTests: UITestCase {
         let button = UIDevice.current.userInterfaceIdiom == .phone ? "iPhone settings" : "iPad settings"
         XCTAssertEqual(moved.label, "Touch and picture are now on Studio Mac: open EternalMonitor there and click \(button).")
         capture("mac-settings-moved", app: app)
+    }
+
+    func testDrawingWithoutPencilSupportExplainsItOnlyOverThePicture() {
+        let app = launch("mac-no-control", ["EM_UI_PC_DRAWING": "1"])
+        let pen = app.descendants(matching: .any)["display.penUnavailable"].firstMatch
+        XCTAssertTrue(pen.waitForExistence(timeout: 10))
+        XCTAssertTrue(pen.label.contains("Accessibility"), pen.label)
+        let note = app.staticTexts["display.note"]
+        XCTAssertTrue(note.waitForExistence(timeout: 10))
+        XCTAssertEqual(note.label, "Drawing mode is on, so your fingers do nothing on the picture")
+        XCTAssertTrue(app.buttons["display.note.off"].isHittable)
+        XCTAssertFalse(pen.frame.intersects(note.frame))
+        capture("drawing-without-pen", app: app)
+        app.openControls()
+        XCTAssertTrue(pen.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(note.exists)
+        capture("drawing-without-pen-panel", app: app)
+        app.closeControls()
+        XCTAssertTrue(pen.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["display.note.off"].isHittable)
     }
 
     /// Where the panel fades out, a button is dark and can't be pressed.

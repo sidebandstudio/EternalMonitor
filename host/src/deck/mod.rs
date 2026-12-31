@@ -12,6 +12,8 @@
 //! only while someone does. Each device has a talk of its own ([`talks`]).
 
 pub mod book;
+#[cfg(any(windows, test))]
+mod chord;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod explorer;
 mod keys;
@@ -23,6 +25,7 @@ pub(crate) mod messages;
 mod music;
 pub(crate) mod obs;
 mod open;
+pub(crate) mod pencil;
 mod sample;
 mod sound;
 pub mod source;
@@ -103,6 +106,8 @@ struct State {
     talks: BTreeMap<u32, Conversation>,
     /// The window shows the buttons.
     window: bool,
+    /// Right-clicks on their way to whoever sends the input.
+    clicks: Vec<(Instant, pencil::Click)>,
     /// Nothing but the buttons on the device, or its screen again: what was
     /// chosen here, and when.
     full_wish: Option<(bool, Instant)>,
@@ -181,6 +186,20 @@ impl Default for Deck {
     fn default() -> Self {
         #[cfg(windows)]
         return Self::with(windows::computer).turning_off(windows::microphones);
+        // The simulator's computer shares a test pattern. Give it the real
+        // Pencil menu and choices without a way to type on the Mac running it.
+        #[cfg(all(target_os = "macos", debug_assertions, feature = "test-hooks"))]
+        if std::env::var_os("ETERNAL_E2E_DIR").is_some() {
+            struct NoKeyboard;
+            impl keys::Keyboard for NoKeyboard {
+                fn press(&mut self, _: &keys::Keys) -> bool {
+                    false
+                }
+            }
+            return Self::with(|| {
+                Computer::new(Ready::default).with(pencil::BY, || pencil::Pencil(NoKeyboard))
+            });
+        }
         #[cfg(target_os = "macos")]
         return Self::with(|| Computer::new(mac::ready));
         #[cfg(not(any(windows, target_os = "macos")))]
@@ -400,6 +419,7 @@ impl Deck {
     pub fn press(&self, button: u32, part: Part) {
         let state = self.state.lock();
         let found = state.book.as_ref().and_then(|book| book.button(button));
+        let found = found.filter(|button| button.what.by != pencil::BY);
         let face = state.faces.get(&button);
         let press = Press {
             saw: face.and_then(|face| face.now.tap).map(String::from),
@@ -458,18 +478,22 @@ impl Deck {
 
     /// Takes in what the device of `session` sent. `lateness` says how much
     /// longer than usual something sent at that time of the device's clock
-    /// took.
+    /// took. `controls`: its owner lets it control this computer, which its
+    /// Pencil's menu needs.
     pub(crate) fn hear(
         self: &Arc<Self>,
         session: u32,
         talk: Talk,
         now: Instant,
+        controls: bool,
         mut lateness: impl FnMut(u64) -> Option<Duration>,
     ) {
         let mut state = self.state.lock();
         let state = &mut *state;
         self.start(state);
-        let messages = state.talks.entry(session).or_default().end.hear(talk, now);
+        let talks = state.talks.entry(session).or_default();
+        talks.may_control(controls);
+        let messages = talks.end.hear(talk, now);
         for message in messages {
             match serde_json::from_slice(&message) {
                 Ok(heard) => state.take_in(session, heard, now, &mut lateness),
@@ -499,6 +523,28 @@ impl Deck {
         self.state.lock().talks.get_mut(&session)?.end.next(now)
     }
 
+    /// The right-clicks chosen in the Pencil's menu since the last call. Each
+    /// is answered with [`Self::clicked`].
+    pub(crate) fn take_clicks(&self) -> Vec<(Instant, pencil::Click)> {
+        std::mem::take(&mut self.state.lock().clicks)
+    }
+
+    #[cfg(all(test, not(windows)))]
+    pub(crate) fn pretend_click(&self, session: u32, tip: pencil::Tip, pressed: Instant) {
+        let click = pencil::Click { session, n: 1, tip };
+        let mut state = self.state.lock();
+        state.talks.entry(session).or_default();
+        state.clicks.push((pressed, click));
+    }
+
+    /// Whether the right-click went out. Its place may be gone.
+    pub(crate) fn clicked(&self, click: pencil::Click, went_out: bool) {
+        let result = went_out
+            .then_some(())
+            .ok_or_else(|| say("The right-click didn't go through. Try again."));
+        self.answer(click.session, click.n, result);
+    }
+
     // ── The work ───────────────────────────────────────────────────────────
 
     /// Starts the deck's thread, the first time.
@@ -516,8 +562,18 @@ impl Deck {
 }
 
 impl State {
+    /// What can be on a page.
     fn groups(&self) -> impl Iterator<Item = &Group> {
-        self.helpers.iter().flat_map(|helper| helper.groups.iter())
+        let helpers = self.helpers.iter();
+        let helpers = helpers.filter(|helper| helper.by != pencil::BY);
+        helpers.flat_map(|helper| helper.groups.iter())
+    }
+
+    /// What can be in the Pencil's menu.
+    fn ring_offers(&self) -> impl Iterator<Item = &Offer> {
+        let groups = self.helpers.iter().flat_map(|helper| helper.groups.iter());
+        let offers = groups.flat_map(|group| &group.offers);
+        offers.filter(|offer| pencil::takes(&offer.what))
     }
 
     fn offers(&self) -> impl Iterator<Item = &Offer> {
@@ -537,6 +593,13 @@ impl State {
             changed.iter().map(|changed| changed.button).collect()
         };
         self.touched.extend(buttons);
+        Ok(())
+    }
+
+    fn change_ring(&mut self, change: pencil::Change) -> Result<(), Refused> {
+        let book = self.book.as_mut().ok_or(Refused::Gone)?;
+        book.change_ring(change)?;
+        self.changed_here();
         Ok(())
     }
 
@@ -588,10 +651,11 @@ impl State {
     fn changed_here(&mut self) {
         // The face of an offer is known already, so a new button isn't blank
         // until the next look.
-        let buttons = self.book.iter().flat_map(Book::buttons);
+        let buttons = self.book.iter().flat_map(Book::all);
         let blank = buttons.filter(|button| !self.faces.contains_key(&button.id));
         let faces = blank.filter_map(|button| {
-            let offer = self.offers().find(|offer| offer.what == button.what)?;
+            let mut offers = self.offers().chain(self.ring_offers());
+            let offer = offers.find(|offer| offer.what == button.what)?;
             Some((button.id, offer.face.clone()))
         });
         let faces: Vec<_> = faces.collect();
@@ -654,6 +718,7 @@ pub fn does(what: &Do, name: &Words, lang: Lang) -> Words {
         ("open", _) => say_with("Opens {name}", &[("name", &name.spoken(lang))]),
         ("keys", _) => keys::does(what, lang),
         ("obs", _) => obs::does(what),
+        (pencil::BY, _) => pencil::does(what, lang),
         _ => name.clone(),
     }
 }
@@ -685,6 +750,8 @@ impl Refused {
             Self::LastPage => say("The last page stays."),
             Self::NothingToUndo => say("Nothing to undo."),
             Self::UnknownPicture => say("This picture isn't available."),
+            Self::RingFull => say("The menu is full."),
+            Self::RingSmallest => say("The menu keeps at least four."),
         }
     }
 }
@@ -692,6 +759,10 @@ impl Refused {
 /// The sentence for a change that couldn't be written.
 pub fn not_saved() -> Words {
     say("This change couldn't be saved. It is gone when EternalMonitor starts again.")
+}
+
+fn too_late() -> Words {
+    say("That came too late, so nothing happened.")
 }
 
 fn unknown() -> Words {

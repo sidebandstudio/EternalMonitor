@@ -10,6 +10,32 @@ struct KeyboardRelayMachine {
     private var pressed = Set<UInt16>()
     private var hardwareModifiers: [UInt16: UInt16] = [:]
     private var inferredModifiers = Set<UInt16>()
+    private var pencilKey: UInt16?
+
+    private var modifiersDown: Set<UInt16> {
+        var result = sticky.union(hardwareModifiers.values)
+        if let pencilKey, Self.modifierBit(pencilKey) != 0 { result.insert(pencilKey) }
+        return result
+    }
+
+    /// A hardware key, a sticky key and a squeeze can all hold the same
+    /// usage. The first owner presses it and the last one releases it.
+    mutating func pencil(_ changes: [WireInputEvent]) -> [WireInputEvent] {
+        changes.compactMap { change in
+            guard change.kind == 4 else { return change }
+            let usage = change.keycode
+            let down = change.phase == TouchRelayMachine.Phase.began
+            if down {
+                guard pencilKey == nil else { return nil }
+                pencilKey = usage
+            } else {
+                guard pencilKey == usage else { return nil }
+                pencilKey = nil
+            }
+            guard !pressed.contains(usage), !sticky.contains(usage), !hardwareModifiers.values.contains(usage) else { return nil }
+            return event(usage, down: down)
+        }
+    }
 
     static func mappedUsage(_ usage: UInt16, commandAsControl: Bool) -> UInt16 {
         if commandAsControl && usage == 0xe3 { return 0xe0 }
@@ -34,7 +60,7 @@ struct KeyboardRelayMachine {
     private func event(_ usage: UInt16, down: Bool) -> WireInputEvent {
         WireInputEvent(kind: 4, phase: down ? 0 : 2, buttons: 0, eventId: 0,
             xNorm: 0, yNorm: 0, keycode: usage,
-            modifiers: (Array(sticky) + Array(hardwareModifiers.values)).reduce(0) { $0 | Self.modifierBit($1) },
+            modifiers: modifiersDown.reduce(0) { $0 | Self.modifierBit($1) },
             clientTimeUs: 0)
     }
 
@@ -42,7 +68,7 @@ struct KeyboardRelayMachine {
                            commandAsControl: Bool) -> [WireInputEvent] {
         guard Self.isSupported(usage) else { return [] }
         var result: [WireInputEvent] = []
-        let before = Set(hardwareModifiers.values).union(sticky)
+        let before = modifiersDown
         let bit = Self.modifierBit(usage)
         var flags = modifiers
         if bit != 0 {
@@ -75,15 +101,15 @@ struct KeyboardRelayMachine {
                 }
             }
         }
-        let after = Set(hardwareModifiers.values).union(sticky)
+        let after = modifiersDown
         result += before.subtracting(after).sorted().reversed().map { event($0, down: false) }
         result += after.subtracting(before).sorted().map { event($0, down: true) }
         guard bit == 0 else { return result }
         if down {
             pressed.insert(usage)
-            result.append(event(usage, down: true))
+            if pencilKey != usage { result.append(event(usage, down: true)) }
         } else if pressed.remove(usage) != nil {
-            result.append(event(usage, down: false))
+            if pencilKey != usage { result.append(event(usage, down: false)) }
             result += releaseSticky()
         }
         return result
@@ -93,17 +119,18 @@ struct KeyboardRelayMachine {
         guard Self.modifierBit(usage) != 0 else { return [] }
         let down = !sticky.contains(usage)
         if down { sticky.insert(usage) } else { sticky.remove(usage) }
-        return hardwareModifiers.values.contains(usage) ? [] : [event(usage, down: down)]
+        return pencilKey == usage || hardwareModifiers.values.contains(usage) ? [] : [event(usage, down: down)]
     }
 
     private mutating func releaseSticky() -> [WireInputEvent] {
         let held = sticky.sorted().reversed()
         sticky.removeAll()
-        return held.filter { !hardwareModifiers.values.contains($0) }.map { event($0, down: false) }
+        return held.filter { $0 != pencilKey && !hardwareModifiers.values.contains($0) }.map { event($0, down: false) }
     }
 
     mutating func tap(_ usage: UInt16) -> [WireInputEvent] {
         guard Self.isSupported(usage) else { return [] }
+        guard usage != pencilKey else { return releaseSticky() }
         return [event(usage, down: true), event(usage, down: false)] + releaseSticky()
     }
 
@@ -140,7 +167,8 @@ struct KeyboardRelayMachine {
             if unit == 10 || unit == 13 { result += tap(0x28) }
             else if unit == 9 { result += tap(0x2b) }
             else if !sticky.isEmpty, let key = Self.asciiKey(unit) {
-                let shiftHeld = sticky.union(hardwareModifiers.values).contains { Self.modifierBit($0) == 1 }
+                if key.usage == pencilKey { result += releaseSticky(); continue }
+                let shiftHeld = modifiersDown.contains { Self.modifierBit($0) == 1 }
                 let addShift = key.shift && !shiftHeld
                 if addShift { result.append(event(0xe1, down: true)) }
                 result += [typedEvent(key.usage, down: true), typedEvent(key.usage, down: false)]
@@ -158,7 +186,7 @@ struct KeyboardRelayMachine {
     mutating func cancel() -> [WireInputEvent] {
         let keys = pressed.union(sticky).union(hardwareModifiers.values).sorted().reversed()
         pressed.removeAll(); sticky.removeAll(); hardwareModifiers.removeAll(); inferredModifiers.removeAll()
-        return keys.map { event($0, down: false) }
+        return keys.filter { $0 != pencilKey }.map { event($0, down: false) }
     }
 }
 
@@ -166,11 +194,32 @@ struct KeyboardRelayMachine {
 /// view recreation during a session. Retransmitted edges keep the same ID.
 struct InputEventSequencer {
     private var next: UInt32 = 0
+    private enum HeldControl: Hashable {
+        case middle
+        case key(UInt16)
+
+        init?(_ event: WireInputEvent) {
+            switch event.kind {
+            case 2 where event.buttons == 4: self = .middle
+            case 4: self = .key(event.keycode)
+            default: return nil
+            }
+        }
+    }
+    private var latest: [HeldControl: UInt32] = [:]
+
+    /// Suppress delayed Wi-Fi copies once the same control changes again.
+    func stillReleasing(_ event: WireInputEvent) -> Bool {
+        guard let control = HeldControl(event), event.phase == TouchRelayMachine.Phase.ended else { return false }
+        return latest[control] == event.eventId
+    }
+
     mutating func packets(_ events: [WireInputEvent], timeUs: UInt64, reliable: Bool = false) -> [WireInputEvent] {
         events.flatMap { source in
             next &+= 1
             var event = source
             event.eventId = next
+            if event.phase != TouchRelayMachine.Phase.moved, let control = HeldControl(event) { latest[control] = next }
             if event.kind != 1 || event.inputVer != 2 || event.clientTimeUs == 0 { event.clientTimeUs = timeUs }
             return reliable || event.phase == 1 ? [event] : [event, event]
         }

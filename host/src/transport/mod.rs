@@ -508,15 +508,21 @@ impl ConfigSource for SharedConfigSource<'_> {
     }
 
     fn more(&self) -> u32 {
-        let mut extra = 0;
-        if self.shared.linux_desktop() {
-            extra |= eternal_wire::v2::control::MORE_LINUX;
+        use eternal_wire::v2::control::{MORE_PENCIL_HOLD, MORE_TOUCH};
+        // A graphics tablet can drag with the Pencil, but has no touchscreen.
+        let mut more = MORE_PENCIL_HOLD;
+        #[cfg(target_os = "linux")]
+        if let Some(host) = &self.shared.linux {
+            more |= eternal_wire::v2::control::MORE_LINUX;
+            // A pen grant alone doesn't allow key or middle-button holds.
+            if !host.permissions().input {
+                more &= !MORE_PENCIL_HOLD;
+            }
         }
-        // A graphics tablet has only its Pencil.
         if !self.tablet_mode() && self.shared.input.touch() == crate::input::Touch::Ready {
-            extra |= eternal_wire::v2::control::MORE_TOUCH;
+            more |= MORE_TOUCH;
         }
-        extra
+        more
     }
 
     fn host_name(&self) -> String {
@@ -830,7 +836,7 @@ pub async fn start_sender(
                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
             }
             // A press has to be quick, and its answer as well.
-            _ = shared.deck.changed() => {}
+            _ = shared.deck.changed() => right_click(&shared, &state),
             _ = tokio::time::sleep_until(deck_due.unwrap_or_else(Instant::now).into()), if deck_due.is_some() => {
                 beat.mark(Phase::Tick);
                 send_talk(&links, &shared).await;
@@ -1787,7 +1793,8 @@ async fn act(
     }
     hear_device(shared, actions.device_state.take());
     if let Some((session, talk)) = actions.talk.take() {
-        shared.deck.hear(session, talk, now(), |at_us| {
+        let controls = shared.session.lock().deck_controls();
+        shared.deck.hear(session, talk, now(), controls, |at_us| {
             shared.session.lock().lateness(at_us, now())
         });
     }
@@ -1920,6 +1927,44 @@ async fn ask_device(links: &TransportLinks, shared: &SharedControl) {
     let datagram = shared.session.lock().encode_for_client(&message);
     if let Some((peer, datagram)) = datagram {
         let _ = links.send_to(&datagram, peer).await;
+    }
+}
+
+/// Right-clicks where the Pencil was when its menu opened, if the picture or
+/// the display it was on is still there and the device may still control it.
+fn right_click(shared: &SharedControl, state: &LoopState) {
+    for (pressed, click) in shared.deck.take_clicks() {
+        let (deck, controls) = {
+            let session = shared.session.lock();
+            (session.deck_session(), session.deck_controls())
+        };
+        let geometry = if !controls || deck != Some(click.session) {
+            None
+        } else if shared.tablet_mode {
+            state
+                .update_tablet_mapping(shared)
+                .filter(|_| click.tip.map == shared.tablet_mapping.load(Ordering::SeqCst) as u16)
+        } else {
+            *shared.capture_geometry.lock()
+        };
+        let Some(output) = geometry else {
+            shared.deck.clicked(click, false);
+            continue;
+        };
+        let at = crate::input::neutral::NormPoint {
+            x: click.tip.x,
+            y: click.tip.y,
+        };
+        let monitors = state.tablet_display.as_ref();
+        let monitors = monitors.map(|reading| std::sync::Arc::clone(&reading.monitors));
+        shared.sharp_text.touched(Instant::now());
+        // Queued is not clicked. The input thread says what came of it, to
+        // this click's session alone.
+        let deck = std::sync::Arc::clone(&shared.deck);
+        let answer = move |went_out| deck.clicked(click, went_out);
+        state
+            .input
+            .right_click(click.session, at, output, monitors, pressed, answer);
     }
 }
 
@@ -2996,6 +3041,27 @@ mod tests {
         }
     }
 
+    fn usb_hello(feature_caps: u16) -> ControlMessage {
+        ControlMessage::Hello2(Hello2 {
+            proto_min: 2,
+            proto_max: 2,
+            client_nonce: 1,
+            listen_port: 0,
+            decoder_caps: CAP_DECODE_H264,
+            feature_caps,
+            screen_px_w: 1920,
+            screen_px_h: 1080,
+            screen_pt_w: 960,
+            screen_pt_h: 540,
+            refresh_hz: 60,
+            device_name: "cable test".into(),
+            device_id: 0,
+            preferred_fps: 0,
+            auth_token: [0; 16],
+            pairing_code: 0,
+        })
+    }
+
     /// Accepts a USB session from a HELLO2 and carries it out through
     /// `act`, as the transport loop does.
     // The slot only keeps other tests out; nothing on this test's runtime
@@ -3019,24 +3085,7 @@ mod tests {
             tx: supervisor_tx,
             generation: 1,
         };
-        let hello = ControlMessage::Hello2(Hello2 {
-            proto_min: 2,
-            proto_max: 2,
-            client_nonce: 1,
-            listen_port: 0,
-            decoder_caps: CAP_DECODE_H264,
-            feature_caps: 0,
-            screen_px_w: 1920,
-            screen_px_h: 1080,
-            screen_pt_w: 960,
-            screen_pt_h: 540,
-            refresh_hz: 60,
-            device_name: "cable test".into(),
-            device_id: 0,
-            preferred_fps: 0,
-            auth_token: [0; 16],
-            pairing_code: 0,
-        });
+        let hello = usb_hello(0);
         let accepted =
             shared
                 .session
@@ -3044,6 +3093,164 @@ mod tests {
                 .handle_control(PeerId::usb(5), 0, hello, &config, now());
         assert!(accepted.new_target.is_some());
         act(accepted, state, &links, &shared, &config, &supervisor).await;
+    }
+
+    /// Where the tip was on the picture, or on the display a graphics tablet
+    /// still draws on, and only for the device that is there and controls the
+    /// computer. Not on Windows, where this would really click.
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn a_right_click_lands_where_the_tip_was_or_nowhere() {
+        use crate::deck::pencil::Tip;
+        use crate::input::{recorder, CaptureGeometry, Injection, InputThread};
+        use eternal_wire::v2::control::{FEATURE_DECK, FEATURE_TABLET, FEATURE_WANTS_INPUT};
+        const PLACE: Option<CaptureGeometry> = Some(CaptureGeometry {
+            left: 0,
+            top: 0,
+            width: 1920,
+            height: 1080,
+        });
+        let controls = FEATURE_DECK | FEATURE_WANTS_INPUT;
+        for (tablet, caps, place, map_ahead, other_session, clicks) in [
+            (false, controls, PLACE, 0, 0, true),
+            (false, FEATURE_DECK, PLACE, 0, 0, false),
+            (false, controls, None, 0, 0, false),
+            (false, controls, PLACE, 0, 1, false),
+            (true, controls, PLACE, 0, 0, true),
+            (true, controls, PLACE, 1, 0, false),
+            (true, controls, None, 0, 0, false),
+        ] {
+            let case = format!("{tablet} {caps:#x} {place:?} {map_ahead} {other_session}");
+            let mut shared = SharedControl::new(0, 20_000_000);
+            shared.tablet_mode = tablet;
+            let thread = InputThread::default();
+            let mut state = loop_state();
+            state.input = thread.begin(Default::default());
+            let config = SharedConfigSource {
+                shared: &shared,
+                stream_epoch: 1,
+                pen_available: true,
+                listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+            };
+            let features = if tablet { caps | FEATURE_TABLET } else { caps };
+            let hello = usb_hello(features);
+            let peer = PeerId::usb(5);
+            let accepted = shared
+                .session
+                .lock()
+                .handle_control(peer, 0, hello, &config, now());
+            assert!(accepted.new_target.is_some(), "{case}");
+            let session = shared.session.lock().deck_session().unwrap();
+            if tablet {
+                state.tablet_display = place.map(|place| tablet::Reading::here(&shared, place));
+                state.update_tablet_mapping(&shared);
+            } else {
+                *shared.capture_geometry.lock() = place;
+            }
+            let map = shared.tablet_mapping.load(Ordering::SeqCst) as u16 + map_ahead;
+            let tip = Tip { x: 0, y: 0, map };
+            recorder::take();
+            shared
+                .deck
+                .pretend_click(session + other_session, tip, Instant::now());
+            right_click(&shared, &state);
+            assert!(thread.wait_idle(Duration::from_secs(5)));
+            // Its device hears what came of it.
+            let told = shared.deck.next(session + other_session, now());
+            let told = told.and_then(|talk| talk.piece).expect("an answer").data;
+            let told = String::from_utf8(told).unwrap();
+            assert!(told.contains(&format!("\"ok\":{clicks}")), "{case}: {told}");
+            let injected = recorder::take();
+            let clicked = matches!(
+                injected[..],
+                [
+                    Injection::MoveAbs { .. },
+                    Injection::RightDown { .. },
+                    Injection::RightUp { .. }
+                ]
+            );
+            assert_eq!(clicked, clicks, "{case}: {injected:?}");
+            assert!(clicked || injected.is_empty(), "{case}: {injected:?}");
+            right_click(&shared, &state);
+            assert!(thread.wait_idle(Duration::from_secs(5)));
+            assert!(recorder::take().is_empty(), "once only");
+            if clicks {
+                let stale = Instant::now() - session::INPUT_LATE - Duration::from_millis(1);
+                shared.deck.pretend_click(session, tip, stale);
+                right_click(&shared, &state);
+                assert!(thread.wait_idle(Duration::from_secs(5)));
+                assert!(
+                    recorder::take().is_empty(),
+                    "a transport restart cannot revive a late click"
+                );
+            }
+        }
+    }
+
+    /// The transport doesn't wait for the click, and nobody hears that it went
+    /// out while it only waits. One the computer refused says so.
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn a_right_click_is_answered_once_the_computer_took_or_refused_it() {
+        use crate::deck::pencil::Tip;
+        use crate::input::neutral::NormPoint;
+        use crate::input::{CaptureGeometry, InputThread, Sink};
+        use eternal_wire::v2::control::{InputEvent, FEATURE_DECK, FEATURE_WANTS_INPUT};
+        use std::sync::mpsc;
+        struct Slow(mpsc::Receiver<bool>);
+        impl Sink for Slow {
+            fn relay(&mut self, _: u32, _: &InputEvent, _: CaptureGeometry, _: bool) {}
+            fn right_click(&mut self, _: u32, _: NormPoint, _: CaptureGeometry) -> bool {
+                self.0.recv().unwrap()
+            }
+            fn reset(&mut self) {}
+            fn keep_alive(&mut self, _: Option<CaptureGeometry>) {}
+            fn pen_available(&self) -> bool {
+                true
+            }
+            fn spaced_until(&self) -> Option<Instant> {
+                None
+            }
+            fn tick_needed(&self) -> bool {
+                false
+            }
+        }
+        for takes in [true, false] {
+            let shared = SharedControl::new(0, 20_000_000);
+            let (go, wait) = mpsc::channel();
+            let thread = InputThread::with_fake(move || Slow(wait));
+            let mut state = loop_state();
+            state.input = thread.begin(Default::default());
+            let config = SharedConfigSource {
+                shared: &shared,
+                stream_epoch: 1,
+                pen_available: true,
+                listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+            };
+            let hello = usb_hello(FEATURE_DECK | FEATURE_WANTS_INPUT);
+            let peer = PeerId::usb(5);
+            let accepted = shared
+                .session
+                .lock()
+                .handle_control(peer, 0, hello, &config, now());
+            assert!(accepted.new_target.is_some());
+            let session = shared.session.lock().deck_session().unwrap();
+            *shared.capture_geometry.lock() = Some(CaptureGeometry {
+                left: 0,
+                top: 0,
+                width: 1920,
+                height: 1080,
+            });
+            let tip = Tip { x: 0, y: 0, map: 0 };
+            shared.deck.pretend_click(session, tip, Instant::now());
+            right_click(&shared, &state);
+            assert!(shared.deck.next(session, now()).is_none(), "only queued");
+            go.send(takes).unwrap();
+            assert!(thread.wait_idle(Duration::from_secs(5)));
+            let told = shared.deck.next(session, now()).and_then(|talk| talk.piece);
+            let told = String::from_utf8(told.expect("an answer").data).unwrap();
+            assert!(told.contains(&format!("\"ok\":{takes}")), "{told}");
+        }
     }
 
     /// Taps are only made clean where the iPad says that nobody draws. An
@@ -4041,6 +4248,34 @@ mod tests {
         assert_eq!(config.host_caps() & HOSTCAP_POINTER, HOSTCAP_POINTER);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pen_grant_alone_never_advertises_a_pencil_hold() {
+        use crate::capture::linux::{self, Access};
+        use eternal_wire::v2::control::{MORE_LINUX, MORE_PENCIL_HOLD};
+        let mut shared = SharedControl::new(9876, 15_000_000);
+        linux::install(&mut shared, None, &Default::default()).unwrap();
+        let host = shared.linux.as_ref().unwrap();
+        let config = SharedConfigSource {
+            shared: &shared,
+            stream_epoch: 1,
+            pen_available: true,
+            listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+        };
+        for input in [false, true, false] {
+            *host.access.lock() = Some(Access {
+                input,
+                pen: true,
+                deck: true,
+                ..Default::default()
+            });
+            assert_eq!(
+                config.more(),
+                MORE_LINUX | if input { MORE_PENCIL_HOLD } else { 0 }
+            );
+        }
+    }
+
     /// Fingers reach the PC only where its screen is shown.
     #[cfg(not(windows))]
     #[test]
@@ -4055,7 +4290,11 @@ mod tests {
                 pen_available: true,
                 listen: SocketAddr::from(([127, 0, 0, 1], 0)),
             };
-            assert_eq!(config.more(), more, "tablet {tablet_mode}");
+            assert_eq!(
+                config.more(),
+                more | eternal_wire::v2::control::MORE_PENCIL_HOLD,
+                "tablet {tablet_mode}"
+            );
         }
     }
 

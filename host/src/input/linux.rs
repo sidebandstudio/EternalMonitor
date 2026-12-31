@@ -8,7 +8,7 @@ use super::{
     neutral::{resolve_intents, Button, InputIntent, NormPoint, PenIntent},
     norm_to_output_pixel,
     pen_mark::{Look, Pen, PenMark, Ring},
-    CaptureGeometry, EventDeduper, PenPhase, PenSample,
+    CaptureGeometry, InputOrder, PenPhase, PenSample,
 };
 use crate::capture::linux::{portal::Remote, DesktopAccess, Options};
 use ashpd::desktop::remote_desktop::KeyState;
@@ -127,32 +127,41 @@ impl Target {
         Ok(Self::X11(Box::new(c), root))
     }
     fn send(&self, action: Action) -> Result<()> {
-        self.send_with_shift(action, false)
+        self.dispatch(action, false, false)
     }
 
-    fn send_with_shift(&self, action: Action, shift_held: bool) -> Result<()> {
+    fn dispatch(&self, action: Action, shift_held: bool, confirm: bool) -> Result<()> {
         match self {
-            Self::None => Ok(()),
+            Self::None => Err("The desktop is no longer shared".into()),
             Self::TabletPointer(mouse) => {
                 match action {
                     Action::Motion(x, y) => mouse.lock().emit(&[
                         Ev::new(EventType::ABSOLUTE.0, Axis::ABS_X.0, x),
                         Ev::new(EventType::ABSOLUTE.0, Axis::ABS_Y.0, y),
                     ])?,
-                    Action::Key(Key::Mouse(Button::Left), down) => {
-                        mouse.lock().emit(&[Ev::new(
-                            EventType::KEY.0,
-                            KeyCode::BTN_LEFT.0,
-                            i32::from(down),
-                        )])?
+                    Action::Key(Key::Mouse(button), down) => {
+                        let code = match button {
+                            Button::Left => KeyCode::BTN_LEFT,
+                            Button::Middle => KeyCode::BTN_MIDDLE,
+                            Button::Right => KeyCode::BTN_RIGHT,
+                        };
+                        mouse
+                            .lock()
+                            .emit(&[Ev::new(EventType::KEY.0, code.0, i32::from(down))])?
                     }
-                    _ => return Err("Drawing tablet only accepts pointing and drawing".into()),
+                    _ => return Err("The tablet pointer only takes motion and buttons".into()),
                 }
                 Ok(())
             }
             Self::X11(c, root) => {
-                let post = |kind, code, x, y| {
-                    xtest::fake_input(c.as_ref(), kind, code, 0, *root, x, y, 0).map(|_| ())
+                let post = |kind, code, x, y| -> Result<()> {
+                    let request = xtest::fake_input(c.as_ref(), kind, code, 0, *root, x, y, 0)?;
+                    // Only the menu waits for X to accept the event. Ordinary
+                    // motion and drawing must not wait a round trip per sample.
+                    if confirm {
+                        request.check()?;
+                    }
+                    Ok(())
                 };
                 match action {
                     Action::Motion(x, y) => {
@@ -332,7 +341,7 @@ impl Target {
             }
         }
         play_shortcut(modifiers, main, &held, |k, down, shift| {
-            self.send_with_shift(Action::Key(k, down), shift).is_ok()
+            self.dispatch(Action::Key(k, down), shift, false).is_ok()
         })
     }
 }
@@ -430,13 +439,17 @@ fn evdev_key(usage: u16) -> Option<u16> {
     })
 }
 
-/// The tablet-only protocol permits absolute motion and a single left
-/// contact. Keep the mouse separate from the pressure-sensitive tablet
+/// A tablet can point, draw, drag with the middle button and use the
+/// menu's right-click. Keep the mouse separate from the pressure-sensitive tablet
 /// so libinput recognises both and a finger doesn't look like a pen.
 fn make_tablet_pointer() -> std::io::Result<Target> {
     let mut build = VirtualDevice::builder()?
         .name("EternalMonitor Tablet Pointer")
-        .with_keys(&AttributeSet::from_iter([KeyCode::BTN_LEFT]))?;
+        .with_keys(&AttributeSet::from_iter([
+            KeyCode::BTN_LEFT,
+            KeyCode::BTN_MIDDLE,
+            KeyCode::BTN_RIGHT,
+        ]))?;
     for axis in [Axis::ABS_X, Axis::ABS_Y] {
         build = build.with_absolute_axis(&UinputAbsSetup::new(
             axis,
@@ -569,6 +582,7 @@ impl Channel {
         d.target = target;
         d.owner = Some(session);
         d.control = options.input;
+        d.deck = options.deck;
         d.tablet = tablet;
         d.contacts = contacts;
         d.canvas = canvas;
@@ -688,6 +702,9 @@ impl Sink for Channel {
             d.relay(id, event, rect, late);
         }
     }
+    fn right_click(&mut self, id: u32, at: NormPoint, rect: CaptureGeometry) -> bool {
+        self.0.lock().menu_click(id, at, rect)
+    }
     fn fingers(&mut self, id: u32, frame: &Fingers, rect: CaptureGeometry, late: bool) {
         let mut d = self.0.lock();
         if d.owner == Some(id) {
@@ -730,6 +747,7 @@ struct Desktop {
     pen_capable: bool,
     access: Option<DesktopAccess>,
     control: bool,
+    deck: bool,
     tablet_only: bool,
     canvas: Option<(u32, u32)>,
     tablet_canvas: Option<(u32, u32)>,
@@ -744,7 +762,10 @@ struct Desktop {
     session: Option<u32>,
     keys: BTreeSet<Key>,
     contacts: Option<TouchDevice<Contacts>>,
-    dedup: EventDeduper,
+    order: InputOrder,
+    // A late move from a stroke that was ended by a menu cannot draw on it.
+    dropped_stroke: bool,
+    releasing: BTreeSet<Key>,
     surrogate: Option<u16>,
     pen: Option<PenIntent>,
     last_rect: CaptureGeometry,
@@ -776,6 +797,7 @@ impl Desktop {
             pen_capable,
             access: None,
             control: false,
+            deck: false,
             tablet_only: false,
             canvas: None,
             tablet_canvas: None,
@@ -790,7 +812,9 @@ impl Desktop {
             session: None,
             keys: BTreeSet::new(),
             contacts: None,
-            dedup: EventDeduper::default(),
+            order: InputOrder::default(),
+            dropped_stroke: false,
+            releasing: BTreeSet::new(),
             surrogate: None,
             pen: None,
             last_rect: CaptureGeometry {
@@ -819,11 +843,15 @@ impl Desktop {
     }
     fn close(&mut self) {
         self.reset();
+        // A release belongs to the old grant, even at the same coordinates.
+        self.retry_releases();
+        self.releasing.clear();
         self.owner = None;
         self.target = Target::None;
         self.tablet = None;
         self.contacts = None;
         self.control = false;
+        self.deck = false;
         self.motion.set(None);
         self.landing.set(None);
         self.tablet_only = false;
@@ -880,6 +908,10 @@ impl Desktop {
                 .is_some_and(|p| matches!(p.phase, PenPhase::Down | PenPhase::Move))
     }
     fn post(&self, action: Action) {
+        self.try_post(action, false);
+    }
+
+    fn try_post(&self, action: Action, confirm: bool) -> bool {
         if let (Action::Motion(x, y), Target::Portal(remote)) = (&action, &self.target) {
             let new_motion = self
                 .motion
@@ -896,18 +928,43 @@ impl Desktop {
         if matches!(action, Action::Motion(..) | Action::Touch(..)) {
             self.motion.set(Some(Instant::now()));
         }
-        if let Err(e) = self.target.send(action) {
-            tracing::debug!(error=%e,"Desktop declined input")
+        let result = if confirm {
+            self.target.dispatch(action, false, true)
+        } else {
+            self.target.send(action)
+        };
+        if let Err(e) = result {
+            tracing::debug!(error=%e,"Desktop declined input");
+            return false;
+        }
+        true
+    }
+
+    fn release(&mut self, key: Key) {
+        let confirm = key == Key::Mouse(Button::Right);
+        if self.try_post(Action::Key(key, false), confirm) {
+            self.releasing.remove(&key);
+        } else if !matches!(self.target, Target::None) {
+            self.releasing.insert(key);
         }
     }
+
+    fn retry_releases(&mut self) {
+        for key in std::mem::take(&mut self.releasing) {
+            self.release(key);
+        }
+    }
+
     fn key(&mut self, k: Key, down: bool) {
-        let changed = if down {
-            self.keys.insert(k)
-        } else {
-            self.keys.remove(&k)
-        };
-        if changed {
-            self.post(Action::Key(k, down));
+        if down {
+            if self.releasing.contains(&k) {
+                self.release(k);
+            }
+            if !self.releasing.contains(&k) && self.keys.insert(k) {
+                self.post(Action::Key(k, true));
+            }
+        } else if self.keys.remove(&k) || self.releasing.contains(&k) {
+            self.release(k);
         }
     }
     fn point(&self, at: NormPoint, rect: CaptureGeometry) {
@@ -916,7 +973,63 @@ impl Desktop {
         self.post(Action::Motion(x, y));
     }
 
-    fn pen(&mut self, p: PenIntent, rect: CaptureGeometry) {
+    /// A portal can grant absolute motion for pen positioning alone. A
+    /// tablet-only command-line session also has no keyboard or Deck grant.
+    fn permits_pointer(&self, menu: bool) -> bool {
+        if let Some(access) = &self.access {
+            return (self.control || self.tablet_only)
+                && access.lock().is_some_and(|a| a.input && (!menu || a.deck));
+        }
+        self.control && (!menu || self.deck)
+    }
+
+    fn menu_click(&mut self, id: u32, at: NormPoint, rect: CaptureGeometry) -> bool {
+        if self.owner != Some(id)
+            || rect.width == 0
+            || rect.height == 0
+            || matches!(self.target, Target::None)
+            || !self.permits_pointer(true)
+            || self.tick_needed()
+            || self.keys.iter().any(|k| matches!(k, Key::Mouse(_)))
+            || locked()
+        {
+            return false;
+        }
+        self.switch(id);
+        if !self.end_pen() {
+            return false;
+        }
+        let (x, y) = self.position(at, rect);
+        if !self.try_post(Action::Motion(x, y), true) {
+            return false;
+        }
+        self.landing.set(Some(at));
+        // A timed-out press may have reached the desktop. Still lift it,
+        // but only report success when the press itself was confirmed.
+        let key = Key::Mouse(Button::Right);
+        let pressed = self.try_post(Action::Key(key, true), true);
+        self.release(key);
+        pressed
+    }
+
+    fn end_pen(&mut self) -> bool {
+        let Some(pen) = self.pen else { return true };
+        self.dropped_stroke = matches!(pen.phase, PenPhase::Down | PenPhase::Move);
+        if !self.pen(
+            PenIntent {
+                phase: PenPhase::Leave,
+                ..pen
+            },
+            self.last_rect,
+        ) {
+            return false;
+        }
+        self.pen = None;
+        self.mark.leave();
+        true
+    }
+
+    fn pen(&mut self, p: PenIntent, rect: CaptureGeometry) -> bool {
         if let Some(device) = &mut self.tablet {
             let canvas = if self.tablet_only {
                 self.tablet_canvas.or(self.canvas)
@@ -926,7 +1039,8 @@ impl Desktop {
             let mapped =
                 canvas.map_or(p, |canvas| on_canvas(p, self.panel.unwrap_or(rect), canvas));
             if let Err(e) = device.emit(&stroke(mapped)) {
-                tracing::warn!(error=%e,"Linux tablet unavailable")
+                tracing::warn!(error=%e,"Linux tablet unavailable");
+                return false;
             }
             if self.tablet_only {
                 let (x, y) = norm_to_output_pixel(p.at.x, p.at.y, rect);
@@ -945,6 +1059,7 @@ impl Desktop {
             self.pen = Some(p);
             self.last_rect = rect;
         }
+        true
     }
 }
 
@@ -955,7 +1070,7 @@ impl Sink for Desktop {
             return;
         }
         self.switch(session);
-        if !self.dedup.accept(event) {
+        if !self.order.accept(event) {
             return;
         }
         if self.tablet_only {
@@ -965,6 +1080,21 @@ impl Sink for Desktop {
                     .ok()
                     .and_then(|reply| reply.reply().ok())
                     .map(|g| (g.width.into(), g.height.into()));
+            }
+        }
+        // The middle button and the pen share a tip. Even a late release
+        // must end the other contact before the pointer changes position.
+        if matches!(event.kind, super::KIND_MOUSE_ABS | super::KIND_TOUCH) && event.buttons & 4 != 0
+        {
+            let release = matches!(event.phase, super::PHASE_ENDED | super::PHASE_CANCELLED);
+            if !self.permits_pointer(false) {
+                if release {
+                    self.key(Key::Mouse(Button::Middle), false);
+                }
+                return;
+            }
+            if event.phase != super::PHASE_MOVED && !self.end_pen() {
+                return;
             }
         }
         for intent in resolve_intents(event) {
@@ -1008,6 +1138,15 @@ impl Sink for Desktop {
                     if !late
                         || matches!(p.phase, PenPhase::Leave | PenPhase::Up | PenPhase::Cancel) =>
                 {
+                    if self.dropped_stroke && matches!(p.phase, PenPhase::Move) {
+                        continue;
+                    }
+                    self.dropped_stroke = false;
+                    let middle = Key::Mouse(Button::Middle);
+                    self.key(middle, false);
+                    if self.releasing.contains(&middle) {
+                        continue;
+                    }
                     // A tablet event alone need not move the desktop mouse
                     // (notably in KWin). Move it through the selected portal
                     // stream or X11 output too, without synthesizing a click.
@@ -1015,7 +1154,7 @@ impl Sink for Desktop {
                     {
                         self.point(p.at, rect);
                     }
-                    self.pen(p, rect)
+                    self.pen(p, rect);
                 }
                 _ => (),
             }
@@ -1041,27 +1180,21 @@ impl Sink for Desktop {
         }
     }
     fn reset(&mut self) {
+        self.retry_releases();
         for k in std::mem::take(&mut self.keys) {
-            self.post(Action::Key(k, false))
+            self.release(k);
         }
         if let Some(touch) = &mut self.contacts {
             touch.reset();
         }
-        if let Some(p) = self.pen.take() {
-            self.pen(
-                PenIntent {
-                    phase: PenPhase::Leave,
-                    ..p
-                },
-                self.last_rect,
-            );
-            self.pen = None
-        }
+        self.end_pen();
+        self.pen = None;
         self.mark.leave();
         self.ring = Ring::default();
         self.surrogate = None;
         self.session = None;
-        self.dedup = EventDeduper::default();
+        self.order = InputOrder::default();
+        self.dropped_stroke = false;
     }
     fn touch(&self) -> Touch {
         self.check_touch(|eis| Some(eis.supports_touch()))
@@ -1076,6 +1209,7 @@ impl Sink for Desktop {
             self.reset();
             return;
         }
+        self.retry_releases();
         let area = output.map(|r| self.input_rect(r));
         if let Some(touch) = &mut self.contacts {
             touch.tick(area, Instant::now());
@@ -1085,7 +1219,7 @@ impl Sink for Desktop {
         None
     }
     fn tick_needed(&self) -> bool {
-        self.contacts.as_ref().is_some_and(TouchDevice::tick_needed)
+        !self.releasing.is_empty() || self.contacts.as_ref().is_some_and(TouchDevice::tick_needed)
     }
 }
 
@@ -1269,6 +1403,64 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_menu_click_requires_both_desktop_permissions_and_a_live_grant() {
+        use crate::capture::linux::Access;
+        let mut desktop = Desktop::new(false);
+        assert!(!desktop.permits_pointer(true));
+        desktop.control = true;
+        assert!(!desktop.permits_pointer(true));
+        desktop.deck = true;
+        assert!(desktop.permits_pointer(true));
+        desktop.control = false;
+        desktop.tablet_only = true;
+        assert!(!desktop.permits_pointer(false), "a pen-only invocation");
+        let grant = DesktopAccess::default();
+        desktop.access = Some(grant.clone());
+        for (input, deck) in [(false, false), (true, false), (true, true), (false, true)] {
+            *grant.lock() = Some(Access {
+                input,
+                pen: true,
+                deck,
+                ..Default::default()
+            });
+            assert_eq!(desktop.permits_pointer(false), input);
+            assert_eq!(desktop.permits_pointer(true), input && deck);
+        }
+        grant.lock().take();
+        assert!(!desktop.permits_pointer(true));
+    }
+
+    #[test]
+    fn the_linux_relay_ignores_presses_delivered_after_their_release() {
+        use crate::input::{KIND_KEY, KIND_MOUSE_ABS, PHASE_ENDED};
+        let area = CaptureGeometry {
+            left: 0,
+            top: 0,
+            width: 640,
+            height: 360,
+        };
+        let mut desktop = Desktop::new(false);
+        desktop.control = true;
+        let mut press = tablet_press();
+        for (kind, button) in [(KIND_KEY, 0), (KIND_MOUSE_ABS, 4)] {
+            press.kind = kind;
+            press.buttons = button;
+            press.keycode = 0xe0;
+            let mut lift = press;
+            lift.phase = PHASE_ENDED;
+            lift.event_id += 1;
+            desktop.relay(17, &lift, area, true);
+            desktop.relay(17, &press, area, false);
+            assert!(desktop.keys.is_empty());
+            press.event_id += 2;
+            desktop.relay(17, &press, area, false);
+            assert_eq!(desktop.keys.len(), 1);
+            desktop.reset();
+            assert!(desktop.keys.is_empty());
+        }
+    }
+
     fn tablet_press() -> InputEvent {
         InputEvent {
             input_ver: 1,
@@ -1334,6 +1526,90 @@ mod tests {
         *granted.lock() = Some(Access::default());
         input.tablet(18);
         assert!(matches!(input.0.lock().target, Target::None));
+    }
+
+    #[test]
+    #[ignore = "requires a disposable Xorg desktop and a uinput pen"]
+    fn xorg_pen_contacts_end_before_a_menu_click_or_a_middle_drag() {
+        use crate::capture::linux::Access;
+        use crate::input::{KIND_PENCIL, PHASE_BEGAN, PHASE_MOVED};
+        assert_eq!(
+            std::env::var("ETERNAL_TEST_DESKTOP").as_deref(),
+            Ok("xorg-touch")
+        );
+        let access = DesktopAccess::default();
+        let mut input = Channel::new(true, Some(access.clone())).unwrap();
+        *access.lock() = Some(Access {
+            pen: true,
+            ..Default::default()
+        });
+        input.tablet(17);
+        let area = CaptureGeometry {
+            left: 0,
+            top: 0,
+            width: 1280,
+            height: 720,
+        };
+        let tip = NormPoint { x: 32768, y: 32768 };
+        let mut pen = tablet_press();
+        pen.kind = KIND_PENCIL;
+        pen.pressure_x1000 = 600;
+        input.relay(17, &pen, area, false);
+        assert!(input.0.lock().pen.is_some());
+        // Neither pen permission alone nor a Deck grant allows clicks.
+        assert!(!input.right_click(17, tip, area));
+        access.lock().as_mut().unwrap().deck = true;
+        assert!(!input.right_click(17, tip, area));
+        access.lock().as_mut().unwrap().input = true;
+        assert!(!input.right_click(16, tip, area));
+        assert!(!input.right_click(17, tip, CaptureGeometry { width: 0, ..area }));
+        assert!(input.0.lock().pen.is_some());
+        assert!(input.right_click(17, tip, area));
+        let (observer, screen) = x11rb::connect(None).unwrap();
+        let root = observer.setup().roots[screen].root;
+        let check = || {
+            let d = input.0.lock();
+            let Target::X11(connection, _) = &d.target else {
+                panic!("expected XTest")
+            };
+            x11rb::wrapper::ConnectionExt::sync(connection.as_ref()).unwrap();
+            observer.query_pointer(root).unwrap().reply().unwrap()
+        };
+        let clicked = check();
+        assert!(clicked.root_x.abs_diff(640) <= 1 && clicked.root_y.abs_diff(360) <= 1);
+        assert!(!clicked.mask.contains(xproto::KeyButMask::BUTTON3));
+        assert!(input.0.lock().pen.is_none());
+        // The pen lift was lost. Newer moves from the stroke must neither
+        // draw over the menu nor move the pointer away from the chosen tip.
+        pen.phase = PHASE_MOVED;
+        let mut writer = input.clone();
+        for id in 2..=4 {
+            pen.event_id = id;
+            writer.relay(17, &pen, area, false);
+            assert!(input.0.lock().pen.is_none());
+            assert_eq!(check().root_x, clicked.root_x);
+        }
+        pen.event_id = 5;
+        pen.phase = PHASE_BEGAN;
+        writer.relay(17, &pen, area, false);
+        assert!(input.0.lock().pen.is_some());
+        let mut drag = tablet_press();
+        drag.buttons = 4;
+        drag.event_id = 6;
+        writer.relay(17, &drag, area, false);
+        assert!(check().mask.contains(xproto::KeyButMask::BUTTON2));
+        assert!(input.0.lock().pen.is_none());
+        writer.relay(17, &pen, area, false);
+        assert!(check().mask.contains(xproto::KeyButMask::BUTTON2));
+        // A new stroke lifts a lost middle drag before drawing.
+        pen.event_id = 7;
+        writer.relay(17, &pen, area, false);
+        assert!(!check().mask.contains(xproto::KeyButMask::BUTTON2));
+        assert!(input.0.lock().pen.is_some());
+        access.lock().as_mut().unwrap().deck = false;
+        assert!(!writer.right_click(17, tip, area));
+        writer.reset();
+        assert!(!writer.right_click(17, tip, area));
     }
 
     #[test]

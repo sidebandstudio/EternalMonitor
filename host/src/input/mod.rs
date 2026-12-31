@@ -45,6 +45,8 @@ pub(crate) use linux_mark::paint_ring;
 mod pen_taps;
 #[cfg(any(windows, test))]
 mod probe_guard;
+#[cfg(any(windows, test))]
+pub(crate) mod send_input;
 
 /// Desktop-space rectangle of the captured output (from DXGI's
 /// `DesktopCoordinates`) — the target space for absolute pointer mapping.
@@ -289,6 +291,74 @@ impl EventDeduper {
             // Moves are idempotent-ish; duplicates are harmless.
             _ => true,
         }
+    }
+}
+
+/// Each held control has its own sequence. A release can overtake both
+/// copies of its press, or be retried after an unrelated burst of input.
+/// Comparing every control to one global counter would lose real releases.
+#[derive(Debug, Default)]
+struct InputOrder {
+    recent: EventDeduper,
+    keys: std::collections::BTreeMap<u16, u32>,
+    buttons: [Option<u32>; 3],
+    pen: Option<u32>,
+}
+
+impl InputOrder {
+    fn accept(&mut self, event: &InputEvent) -> bool {
+        let id = event.event_id;
+        let newer = |last: u32| id.wrapping_sub(last) as i32 > 0;
+        if event.phase > PHASE_CANCELLED
+            || !(event.input_ver == 1 || (event.kind == KIND_PENCIL && event.input_ver == 2))
+        {
+            return false;
+        }
+        if !self.recent.accept(event) {
+            return false;
+        }
+        match event.kind {
+            KIND_KEY if event.phase != PHASE_MOVED => {
+                if self
+                    .keys
+                    .get(&event.keycode)
+                    .is_some_and(|&last| !newer(last))
+                {
+                    return false;
+                }
+                self.keys.insert(event.keycode, id);
+            }
+            KIND_TOUCH | KIND_MOUSE_ABS => {
+                let button = if event.buttons & 4 != 0 {
+                    2
+                } else {
+                    usize::from(event.buttons & 2 != 0)
+                };
+                if !self.buttons[button].is_none_or(newer) {
+                    return false;
+                }
+                // A middle drag takes over from the pen. Neither a late pen
+                // sample nor the previous drag may reverse that handoff.
+                if button == 2 && !self.pen.is_none_or(newer) {
+                    return false;
+                }
+                // A move can precede the press that starts it.
+                if event.phase != PHASE_MOVED {
+                    self.buttons[button] = Some(id);
+                    if button == 2 {
+                        self.pen = Some(id);
+                    }
+                }
+            }
+            KIND_PENCIL => {
+                if !self.pen.is_none_or(newer) {
+                    return false;
+                }
+                self.pen = Some(id);
+            }
+            _ => {}
+        }
+        true
     }
 }
 
@@ -593,10 +663,9 @@ fn log_injections(injections: &[Injection]) {
 /// dedupe state must not leak across sessions).
 #[derive(Debug, Default)]
 pub struct InputRelay {
-    session: Option<(u32, EventDeduper)>,
+    session: Option<(u32, InputOrder)>,
     held: HeldInputs,
     dropped: DroppedPresses,
-    pen_sequence: Option<u32>,
     /// Whether a tap of the Pencil stays where it began: nobody draws.
     clean_taps: bool,
     pen_taps: pen_taps::PenTaps,
@@ -607,6 +676,8 @@ pub struct InputRelay {
     mark: pen_mark::PenMark,
     #[cfg(windows)]
     pen_device: windows_inject::PenDevice,
+    #[cfg(windows)]
+    releases: send_input::Releases,
     #[cfg(windows)]
     touch: touch::TouchDevice<windows_touch::Win32Touch>,
     #[cfg(not(windows))]
@@ -842,7 +913,7 @@ impl InputRelay {
             .is_some_and(|(id, _)| *id == session_id)
         {
             self.reset();
-            self.session = Some((session_id, EventDeduper::default()));
+            self.session = Some((session_id, InputOrder::default()));
         }
         self.log_mapping(session_id, output, current_virtual_screen(output));
         self.touch
@@ -868,7 +939,9 @@ impl InputRelay {
         }
         #[cfg(windows)]
         {
-            self.pen_device.available() || self.pen_device.mouse_waiting()
+            self.releases.waiting()
+                || self.pen_device.available()
+                || self.pen_device.mouse_waiting()
         }
         #[cfg(all(test, not(windows)))]
         {
@@ -910,11 +983,27 @@ impl InputRelay {
         }
     }
 
-    fn inject(&mut self, injections: &[Injection]) {
+    #[cfg(windows)]
+    fn retry_releases(&mut self) {
+        self.releases.retry(|batch| {
+            let sent = windows_inject::inject(batch, &mut self.pen_device, self.output);
+            self.held.record(&batch[..sent]);
+            sent
+        });
+    }
+
+    /// How many of `injections` landed, from the first on.
+    fn inject(&mut self, injections: &[Injection]) -> usize {
         #[cfg(feature = "test-hooks")]
         hold::pass();
         #[cfg(windows)]
-        windows_inject::inject(injections, &mut self.pen_device, self.output);
+        let injections = {
+            self.retry_releases();
+            let sent = windows_inject::inject(injections, &mut self.pen_device, self.output);
+            self.releases.note(injections, sent);
+            &injections[..sent]
+        };
+        self.held.record(injections);
         #[cfg(not(windows))]
         {
             recorder::record(injections);
@@ -926,6 +1015,7 @@ impl InputRelay {
                 self.mark.follow(*sample);
             }
         }
+        injections.len()
     }
 
     /// Whether the PC shows a ring where the Pencil is, from here on.
@@ -942,6 +1032,8 @@ impl InputRelay {
                 }
             }
         }
+        #[cfg(windows)]
+        self.retry_releases();
         let releases = self.held.release();
         // The pen device ends only the pointer Windows holds, natively or on
         // the mouse fallback, and drops samples Windows never received,
@@ -959,7 +1051,6 @@ impl InputRelay {
         self.touch.reset();
         self.dropped = DroppedPresses::default();
         self.session = None;
-        self.pen_sequence = None;
         self.last_pen_input = None;
         self.logged_mapping = None;
     }
@@ -1005,6 +1096,8 @@ impl InputRelay {
     /// display moved or changed mode since the Pencil last moved. Also sends
     /// frames held back for their spacing.
     pub fn keep_pen_alive(&mut self, output: Option<CaptureGeometry>) {
+        #[cfg(windows)]
+        self.retry_releases();
         #[cfg(windows)]
         self.pen_device
             .flush(output.or(self.output), std::time::Instant::now());
@@ -1071,29 +1164,33 @@ impl InputRelay {
             Some((id, _)) if *id == session_id => {}
             _ => {
                 self.reset();
-                self.session = Some((session_id, EventDeduper::default()));
+                self.session = Some((session_id, InputOrder::default()));
             }
         }
-        // Pen updates are ordered samples. Replayed or reordered UDP packets
-        // must never move a stroke backwards or revive a released contact.
-        if event.kind == KIND_PENCIL {
-            if !matches!(event.input_ver, 1 | 2) || event.phase > PHASE_CANCELLED {
-                return;
-            }
-            if self
-                .pen_sequence
-                .is_some_and(|last| event.event_id.wrapping_sub(last) as i32 <= 0)
-            {
-                return;
-            }
-            self.pen_sequence = Some(event.event_id);
+        #[cfg(windows)]
+        if self.releases.waiting() {
+            // Even a duplicate release is a chance to finish a short write.
+            self.retry_releases();
         }
-        let deduper = &mut self.session.as_mut().expect("just ensured").1;
-        if !deduper.accept(event) {
+        let (_, order) = self.session.as_mut().expect("just ensured");
+        if !order.accept(event) {
             return;
         }
+        // The pen and middle button share a tip. Even if only a release
+        // arrived, or the new press is too late to land, end the previous
+        // contact before rejecting any older packets from that contact.
         if event.kind != KIND_PENCIL {
+            if matches!(event.kind, KIND_MOUSE_ABS | KIND_TOUCH)
+                && event.buttons & 4 != 0
+                && event.phase != PHASE_MOVED
+            {
+                self.leave_pen();
+            }
             return self.land(event, output, late);
+        }
+        if self.held.buttons & 4 != 0 {
+            let (x, y) = self.held.pointer;
+            self.inject(&[Injection::MiddleUp { x, y }]);
         }
         if event.phase == PHASE_CANCELLED && event.buttons & 1 != 0 && self.forget_tap() {
             return;
@@ -1111,6 +1208,36 @@ impl InputRelay {
         }
     }
 
+    /// The right mouse button, pressed and let go at `at` in `output`.
+    /// Whether it went down: a release Windows refuses is sent again later.
+    fn right_click(&mut self, session_id: u32, at: NormPoint, output: CaptureGeometry) -> bool {
+        // The Pencil hovers no more once its menu is open. If word of that was
+        // lost, it leaves now: Windows takes a pen before a mouse.
+        if let Some(pen) = self.held.pen {
+            self.leave_pen();
+            // The menu command and the samples travel separately. An older
+            // move can still be newer than our last sample. It must not be
+            // treated as a missing down and draw on the menu.
+            self.dropped.pen = matches!(pen.phase, PenPhase::Down | PenPhase::Move);
+        }
+        // A finger can be dragging with the same button. The menu's
+        // release would end its drag, even if the press changed nothing.
+        if self.held.buttons & 2 != 0 {
+            return false;
+        }
+        let screen = current_virtual_screen(output);
+        self.log_mapping(session_id, output, screen);
+        self.output = Some(output);
+        let injections: Vec<_> = neutral::right_click(at)
+            .into_iter()
+            .flat_map(|intent| windows_injections(intent, output, screen))
+            .collect();
+        let landed = self.inject(&injections);
+        injections[..landed]
+            .iter()
+            .any(|injection| matches!(injection, Injection::RightDown { .. }))
+    }
+
     /// The Pencil's contact ends without a lift. If the tip is still where it
     /// came down, and nobody draws, it leaves nothing behind: no click, and no
     /// menu for a tip that rested. Otherwise false, and it ends where it is.
@@ -1125,10 +1252,32 @@ impl InputRelay {
         {
             (sample.phase, sample.pressure) = (PenPhase::Forget, 0);
             let injections = [Injection::Pen(sample)];
-            self.held.record(&injections);
             self.inject(&injections);
         }
         true
+    }
+
+    /// An entire pair of pen-up packets can be lost. Discard held-back
+    /// samples too, or the next refresh could draw while the mouse pans.
+    fn leave_pen(&mut self) {
+        self.pen_taps = Default::default();
+        self.dropped.pen = false;
+        self.last_pen_input = None;
+        self.mark.leave();
+        #[cfg(windows)]
+        {
+            self.held.pen = None;
+            self.pen_device.reset(std::time::Instant::now());
+        }
+        #[cfg(not(windows))]
+        if let Some(mut sample) = self.held.pen.take() {
+            sample.phase = match sample.phase {
+                PenPhase::Down | PenPhase::Move => PenPhase::Cancel,
+                _ => PenPhase::Leave,
+            };
+            sample.pressure = 0;
+            self.inject(&[Injection::Pen(sample)]);
+        }
     }
 
     /// Map and inject one event.
@@ -1194,7 +1343,6 @@ impl InputRelay {
                 _ => {}
             }
         }
-        self.held.record(&injections);
         if event.kind == KIND_PENCIL {
             self.last_pen_input = Some(std::time::Instant::now());
         }
@@ -1596,6 +1744,298 @@ mod tests {
         // Nothing is held: dropping the relay releases nothing.
         drop(relay);
         assert!(recorder::take().is_empty());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_pencil_click_cannot_end_a_fingers_right_button_drag() {
+        let mut relay = InputRelay::default();
+        let mut drag = event(KIND_TOUCH, PHASE_BEGAN, 100, 200);
+        drag.buttons = 2;
+        relay.relay(1, &drag, OUTPUT);
+        assert!(matches!(
+            recorder::take().last(),
+            Some(Injection::RightDown { .. })
+        ));
+
+        assert!(!relay.right_click(1, NormPoint { x: 500, y: 900 }, OUTPUT));
+        assert!(recorder::take().is_empty());
+        relay.reset();
+        assert!(matches!(&recorder::take()[..], [Injection::RightUp { .. }]));
+        assert!(relay.right_click(1, NormPoint { x: 500, y: 900 }, OUTPUT));
+        assert!(matches!(
+            recorder::take().last(),
+            Some(Injection::RightUp { .. })
+        ));
+    }
+
+    #[cfg(not(windows))]
+    /// Also when word that the Pencil stopped hovering was lost.
+    #[test]
+    fn a_right_click_comes_after_the_pencil_and_holds_nothing() {
+        let output = CaptureGeometry {
+            left: 0,
+            top: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let mut relay = InputRelay::default();
+        let mut hover = event(KIND_PENCIL, PHASE_MOVED, 100, 100);
+        (hover.input_ver, hover.buttons) = (2, 0);
+        relay.relay(1, &hover, output);
+        recorder::take();
+        assert!(relay.right_click(1, NormPoint { x: 0, y: 65_535 }, output));
+        let injected = recorder::take();
+        assert!(
+            matches!(
+                injected[..],
+                [
+                    Injection::Pen(PenSample {
+                        phase: PenPhase::Leave,
+                        ..
+                    }),
+                    Injection::MoveAbs { x, y },
+                    Injection::RightDown { x: down_x, y: down_y },
+                    Injection::RightUp { x: up_x, y: up_y },
+                ] if (x, y) == (down_x, down_y) && (x, y) == (up_x, up_y) && y > 65_000
+            ),
+            "{injected:?}"
+        );
+        relay.reset();
+        assert!(recorder::take().is_empty());
+    }
+
+    #[test]
+    fn a_release_orders_only_its_own_control_across_retries_and_counter_wrap() {
+        for (kind, key, buttons) in [
+            (KIND_MOUSE_ABS, 0, 4),
+            (KIND_KEY, 0x2c, 0),
+            (KIND_KEY, 0xe0, 0),
+            (KIND_KEY, 0xe1, 0),
+            (KIND_KEY, 0xe3, 0),
+            (KIND_TOUCH, 0, 1),
+        ] {
+            for base in [1, u32::MAX - 1, u32::MAX] {
+                let packet = |delta, phase| InputEvent {
+                    event_id: base.wrapping_add(delta),
+                    keycode: key,
+                    buttons,
+                    ..event(kind, phase, 24, 32)
+                };
+                let mut order = InputOrder::default();
+                let down = packet(0, PHASE_BEGAN);
+                let up = packet(1, PHASE_ENDED);
+                assert!(order.accept(&up));
+                assert!(!order.accept(&down));
+                assert!(!order.accept(&up));
+                assert!(order.accept(&packet(2, PHASE_BEGAN)));
+                for delta in 3..14 {
+                    let other = InputEvent {
+                        keycode: 4,
+                        event_id: base.wrapping_add(delta),
+                        ..event(KIND_KEY, PHASE_BEGAN, 0, 0)
+                    };
+                    assert!(order.accept(&other));
+                }
+                // The old release is no longer one of the eight recent IDs.
+                assert!(!order.accept(&up));
+                assert!(order.accept(&packet(14, PHASE_ENDED)));
+                assert!(!order.accept(&packet(2, PHASE_BEGAN)));
+                // The first release needn't even have reached the computer.
+                let mut order = InputOrder::default();
+                assert!(order.accept(&down));
+                assert!(order.accept(&packet(2, PHASE_BEGAN)));
+                assert!(!order.accept(&up));
+                assert!(order.accept(&packet(3, PHASE_CANCELLED)));
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn reordering_cannot_latch_a_key_or_end_a_newer_drag() {
+        for key in [0, 0x2c, 0xe0, 0xe1, 0xe3] {
+            let mut relay = InputRelay::default();
+            let mut send = |id: u32, phase| {
+                let mut e = event(
+                    if key == 0 { KIND_MOUSE_ABS } else { KIND_KEY },
+                    phase,
+                    (id * 100) as u16,
+                    0,
+                );
+                e.event_id = id;
+                e.keycode = key;
+                e.buttons = if key == 0 { 4 } else { 0 };
+                relay.relay(1, &e, OUTPUT);
+            };
+            for id in [2, 2, 1, 1, 2, 2, 2, 2] {
+                send(id, if id == 1 { PHASE_BEGAN } else { PHASE_ENDED });
+            }
+            assert!(!recorder::take()
+                .iter()
+                .any(|i| matches!(i, Injection::KeyDown { .. } | Injection::MiddleDown { .. })));
+            send(3, PHASE_BEGAN);
+            send(5, PHASE_BEGAN);
+            recorder::take();
+            send(4, PHASE_ENDED);
+            send(4, PHASE_ENDED);
+            assert!(
+                recorder::take().is_empty(),
+                "a stale release cannot even move the pointer"
+            );
+            send(6, PHASE_ENDED);
+            assert!(matches!(
+                recorder::take().last(),
+                Some(Injection::MiddleUp { .. } | Injection::KeyUp { .. })
+            ));
+            relay.reset();
+            assert!(recorder::take().is_empty());
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_rest_of_a_stroke_cannot_press_on_the_right_click_menu() {
+        for clean_taps in [false, true] {
+            for lifted in [false, true] {
+                let mut relay = InputRelay::default();
+                relay.clean_taps = clean_taps;
+                let mut tip = event(KIND_PENCIL, PHASE_BEGAN, 500, 900);
+                tip.input_ver = 2;
+                relay.relay(1, &tip, OUTPUT);
+                tip.phase = PHASE_MOVED;
+                tip.event_id = 2;
+                tip.x_norm += 1;
+                relay.relay(1, &tip, OUTPUT);
+                recorder::take();
+
+                assert!(relay.right_click(1, NormPoint { x: 500, y: 900 }, OUTPUT));
+                let click = recorder::take();
+                assert!(matches!(
+                    click.first(),
+                    Some(Injection::Pen(PenSample {
+                        phase: PenPhase::Cancel,
+                        ..
+                    }))
+                ));
+                assert!(matches!(click.last(), Some(Injection::RightUp { .. })));
+                for id in [3, 3, 5, 4] {
+                    tip.event_id = id;
+                    tip.x_norm += 1200;
+                    relay.relay(1, &tip, OUTPUT);
+                }
+                if lifted {
+                    tip.event_id = 6;
+                    tip.phase = PHASE_ENDED;
+                    relay.relay(1, &tip, OUTPUT);
+                }
+                relay.keep_pen_alive(Some(OUTPUT));
+                assert!(recorder::take().is_empty());
+                tip.event_id = 7;
+                tip.phase = PHASE_BEGAN;
+                relay.relay(1, &tip, OUTPUT);
+                assert!(matches!(
+                    recorder::take().as_slice(),
+                    [Injection::Pen(PenSample {
+                        phase: PenPhase::Down,
+                        ..
+                    })]
+                ));
+                relay.reset();
+                recorder::take();
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_lost_lift_cannot_leave_a_pen_down_during_a_drag_or_revive_it() {
+        for clean_taps in [false, true] {
+            let mut relay = InputRelay::default();
+            relay.clean_taps = clean_taps;
+            let mut pen = event(KIND_PENCIL, PHASE_BEGAN, 16, 48);
+            pen.input_ver = 2;
+            relay.relay(1, &pen, OUTPUT);
+            let mut middle = event(KIND_MOUSE_ABS, PHASE_BEGAN, 16, 48);
+            middle.event_id = 4;
+            middle.buttons = 4;
+            relay.relay(1, &middle, OUTPUT);
+            let landed = recorder::take();
+            assert!(
+                matches!(
+                    landed.as_slice(),
+                    [
+                        Injection::Pen(PenSample {
+                            phase: PenPhase::Down,
+                            ..
+                        }),
+                        Injection::Pen(PenSample {
+                            phase: PenPhase::Cancel,
+                            ..
+                        }),
+                        Injection::MoveAbs { .. },
+                        Injection::MiddleDown { .. }
+                    ]
+                ),
+                "{landed:?}"
+            );
+            pen.event_id = 2;
+            pen.phase = PHASE_MOVED;
+            relay.relay(1, &pen, OUTPUT);
+            pen.phase = PHASE_ENDED;
+            pen.event_id = 3;
+            relay.relay(1, &pen, OUTPUT);
+            relay.keep_pen_alive(Some(OUTPUT));
+            assert!(recorder::take().is_empty());
+            // Even if every copy of the mouse release goes missing, a
+            // subsequent pen contact must begin with no drag in progress.
+            pen.phase = PHASE_BEGAN;
+            pen.event_id = 6;
+            relay.relay(1, &pen, OUTPUT);
+            assert!(matches!(
+                recorder::take().as_slice(),
+                [Injection::MiddleUp { .. }, Injection::Pen(_)]
+            ));
+            middle.phase = PHASE_ENDED;
+            middle.event_id = 5;
+            relay.relay(1, &middle, OUTPUT);
+            assert!(recorder::take().is_empty());
+            relay.reset();
+            recorder::take();
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn even_a_late_handoff_or_a_release_alone_ends_the_previous_contact() {
+        for phase in [PHASE_BEGAN, PHASE_ENDED] {
+            let mut relay = InputRelay::default();
+            relay.relay(1, &event(KIND_PENCIL, PHASE_BEGAN, 6, 9), OUTPUT);
+            recorder::take();
+            let edge = InputEvent {
+                event_id: 4,
+                buttons: 4,
+                ..event(KIND_MOUSE_ABS, phase, 18, 30)
+            };
+            relay.relay_event(1, &edge, OUTPUT, true);
+            assert!(matches!(
+                recorder::take().as_slice(),
+                [Injection::Pen(PenSample {
+                    phase: PenPhase::Cancel,
+                    ..
+                })]
+            ));
+            relay.relay(
+                1,
+                &InputEvent {
+                    event_id: 3,
+                    ..event(KIND_PENCIL, PHASE_MOVED, 7, 9)
+                },
+                OUTPUT,
+            );
+            relay.reset();
+            assert!(recorder::take().is_empty());
+        }
     }
 
     #[cfg(not(windows))]

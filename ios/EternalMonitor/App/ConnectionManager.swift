@@ -6,6 +6,9 @@ import QuartzCore
 import Combine
 import os
 import UIKit
+#if DEBUG
+import notify
+#endif
 
 enum ConnectionTarget {
     case udp(host: String, port: UInt16)
@@ -410,6 +413,8 @@ final class ConnectionManager: ObservableObject {
 
     /// The buttons this device shows for the computer.
     let deck = DeckModel()
+    /// What a squeeze of the Pencil opens.
+    let quickMenu = QuickMenuModel()
     let frameSlot = FrameSlot()
     /// The PC's pointer, drawn by `MetalView` when the PC sends it apart.
     let pointerOverlay = PointerOverlay()
@@ -621,6 +626,33 @@ final class ConnectionManager: ObservableObject {
         self.makeUDPLink = udpReceiver
         self.pairingStore = pairingStore ?? .shared
         self.computers = computers ?? .shared
+        connectQuickMenu()
+    }
+
+    private var quickMenuPlaces: AnyCancellable?
+
+    /// The menu has what the computer says is in it, and nothing without it.
+    private func connectQuickMenu() {
+        quickMenuPlaces = deck.$deck.map(\.pencil).combineLatest(deck.$isConnected, deck.$pictures) { buttons, isConnected, pictures in
+            isConnected ? QuickMenuNames.places(buttons ?? [], pictures) : []
+        }
+            .removeDuplicates()
+            .sink { [weak self] places in MainActor.assumeIsolated { self?.quickMenu.places = places } }
+        quickMenu.run = { [weak self] place, at in self?.draw(.place(place.id), at: at) }
+        quickMenu.perform = { [weak self] action, at in self?.draw(.action(action.rawValue), at: at) }
+        quickMenu.onOpen = { [weak self] open in self?.deck.look(open, for: .menu) }
+        deck.onPencilFailure = { [weak self] in self?.quickMenu.tell($0) }
+    }
+
+    /// This computer's program is from before the quick menu.
+    var pcIsBeforeQuickMenu: Bool {
+        guard state == .connected, !sessionOnlyDeck, notPrivate == nil else { return false }
+        return deck.deck.pencil == nil && (!sessionHasDeck || deck.deck.pages != nil)
+    }
+
+    /// `at`: where the tip was, in the window.
+    private func draw(_ drawing: DeckModel.Drawing, at point: CGPoint) {
+        deck.draw(drawing, tip: quickMenu.pad?.tip(at: point))
     }
 
     /// What's new is on screen: the picture comes after it.
@@ -902,11 +934,13 @@ final class ConnectionManager: ObservableObject {
     func previewTablet(display: StreamConfig) {
         hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: "Studio PC",
             heartbeatIntervalMs: 1000, reportIntervalMs: 500, livenessTimeoutMs: 3000,
-            streamConfig: display, hostCaps: HelloAck.hostCapTablet | HelloAck.hostCapPen, authToken: Data())
+            streamConfig: display, hostCaps: HelloAck.hostCapTablet | HelloAck.hostCapPen,
+            more: PencilPlayer.holdSupport, authToken: Data())
         hostStreamConfig = display
         sessionWantsInput = true
         transportMode = "USB"
         state = .connected
+        PencilPlayer.computer.talk(to: deck)
     }
 
     /// A PC that shows its screen in `mode` and does what the panel asks a
@@ -919,15 +953,18 @@ final class ConnectionManager: ObservableObject {
         let environment = ProcessInfo.processInfo.environment
         let asksTouch = environment["EM_UI_PC_TOUCH"] == "1", drawing = environment["EM_UI_PC_DRAWING"] == "1"
         let hasSettings = asksTouch || drawing || environment["EM_UI_PC_SETTINGS"] == "1"
+        let hasPen = control && environment["EM_UI_PC_NO_PEN"] != "1"
         let name = mac ? "Studio Mac" : "STUDIO-PC"
         hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: name,
             heartbeatIntervalMs: 1000, reportIntervalMs: 500, livenessTimeoutMs: 3000,
             streamConfig: .init(), hostCaps: HelloAck.hostCapScreenControls | (mac ? HelloAck.hostCapMac : 0)
-                | (control ? HelloAck.hostCapKeyboard | HelloAck.hostCapPen : 0)
+                | (control ? HelloAck.hostCapKeyboard : 0)
+                | (hasPen ? HelloAck.hostCapPen : 0)
                 | (hasSettings ? HelloAck.hostCapDeviceSettings : 0)
                 | (mode == .tablet ? HelloAck.hostCapTablet : 0),
             more: (environment["EM_UI_PC_TOUCHSCREEN"] == "1" ? HelloAck.moreTouch : 0)
-                | (environment["EM_UI_PC_LINUX"] == "1" ? HelloAck.moreLinux : 0), authToken: Data())
+                | (environment["EM_UI_PC_LINUX"] == "1" ? HelloAck.moreLinux : 0) | PencilPlayer.holdSupport,
+            authToken: Data())
         hostStreamConfig = StreamConfig(width: 2560, height: 1440)
         // A second screen has this device's shape, lying on its side.
         let own = UIScreen.main.nativeBounds.size
@@ -952,6 +989,7 @@ final class ConnectionManager: ObservableObject {
             sessionDrawingMode = true
         }
         if hasSettings { startDeviceSettings(trusted: true) }
+        if PencilPlayer.isThere { PencilPlayer.computer.talk(to: deck) }
         // Until someone has seen it.
         timing.noteOnSeconds = 60
         settleDrawingMode()
@@ -994,16 +1032,32 @@ final class ConnectionManager: ObservableObject {
         }
         guard trouble == "leaves" || trouble == "leaves-and-returns" else { return }
         // A second after somebody did something.
-        Task { @MainActor in
-            while deck.used == 0 { try? await Task.sleep(for: .milliseconds(50)) }
+        Task { @MainActor [weak self] in
+            while self?.deck.used == 0 && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
             try? await Task.sleep(for: .seconds(1))
+            guard let self, !Task.isCancelled else { return }
             deck.stop()
             (state, reconnectAttempt, problem) = (.disconnected, 1, .reconnecting(attempt: 1, of: 6))
             guard trouble == "leaves-and-returns" else { return }
-            try? await Task.sleep(for: .seconds(25))
-            (state, reconnectAttempt, problem) = (.connected, 0, nil)
-            deck.previewPages(notReady: nil, connected: true, mac: mac, answers: true)
+            if let signal = ProcessInfo.processInfo.environment["EM_UI_DECK_RETURN"] {
+                // Let the test finish editing and capture the warning first.
+                // XCTest can take longer to type than the whole preview.
+                var token: Int32 = 0
+                let status = notify_register_dispatch(signal, &token, .main) { [weak self] token in
+                    notify_cancel(token)
+                    MainActor.assumeIsolated { self?.returnPreviewDeck(mac: mac) }
+                }
+                assert(status == NOTIFY_STATUS_OK, "Can't receive the test's reconnect signal")
+            } else {
+                try? await Task.sleep(for: .seconds(25))
+                if !Task.isCancelled { returnPreviewDeck(mac: mac) }
+            }
         }
+    }
+
+    private func returnPreviewDeck(mac: Bool) {
+        (state, reconnectAttempt, problem) = (.connected, 0, nil)
+        deck.previewPages(notReady: nil, connected: true, mac: mac, answers: true)
     }
 
     private func previewSwitchingDeck(to only: Bool) {
@@ -1129,6 +1183,9 @@ final class ConnectionManager: ObservableObject {
     var sessionHasAudio: Bool {
         (!sessionHostIsMac && sessionKind != .linux) || (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapAudio != 0
     }
+    /// Quick menu places alone don't mean the computer can release a hold safely.
+    var hostSupportsPencilHold: Bool { (hostInfo?.more ?? 0) & HelloAck.morePencilHold != 0 }
+    var sessionHasPencilHold: Bool { sessionWantsInput && hostSupportsPencilHold }
     var sessionHasPen: Bool {
         sessionWantsInput && (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapPen != 0
     }
@@ -1140,6 +1197,26 @@ final class ConnectionManager: ObservableObject {
         #endif
         controlChannelBox.value?.sendInputs(inputSequence.packets(events,
             timeUs: ControlChannel.clientNowUs(), reliable: mediaLink?.isUSB == true))
+    }
+
+    /// The end of what a squeeze holds down. Over Wi-Fi both copies of an edge
+    /// can be lost at once, and nothing after it would let go. The same edge
+    /// goes out again: a PC that has it drops it by its number.
+    func sendRelease(_ events: [WireInputEvent]) {
+        guard sessionWantsInput, let channel = controlChannelBox.value else { return }
+        let isUSB = mediaLink?.isUSB == true
+        let packets = inputSequence.packets(events, timeUs: ControlChannel.clientNowUs(), reliable: isUSB)
+        channel.sendInputs(packets)
+        guard !isUSB else { return }
+        // Space the retries across a short Wi-Fi outage. The original
+        // timestamp stays within the host's one-second late-input window.
+        for seconds in [0.05, 0.15, 0.4, 0.85] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self, weak channel] in
+                guard let self, sessionWantsInput, let channel, channel === controlChannelBox.value else { return }
+                let pending = packets.filter(inputSequence.stillReleasing)
+                if !pending.isEmpty { channel.sendInputs(pending) }
+            }
+        }
     }
 
     /// The PC takes fingers as a touchscreen's, where its screen is shown.
@@ -2972,7 +3049,8 @@ final class ConnectionManager: ObservableObject {
             guard let self, full != self.sessionOnlyDeck || self.isSwitchingDeck else { return }
             self.beOnlyDeck(full)
         }
-        deck.start(with: computer, isMac: sessionHostIsMac, isFull: sessionOnlyDeck) { [weak channel] in channel?.sendDeck($0) }
+        deck.start(with: computer, isMac: sessionHostIsMac, isFull: sessionOnlyDeck,
+                   hasPencil: !PencilGesture.here.isEmpty && !sessionOnlyDeck) { [weak channel] in channel?.sendDeck($0) }
     }
 
     /// Nothing goes on with this PC by itself: the person decides, on a screen

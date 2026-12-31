@@ -159,6 +159,47 @@ final class EveryRoleTests: UITestCase {
         }
     }
 
+    /// While the picture is showing neither side has the buttons open.
+    /// The choice and the updated menu must still arrive from the computer.
+    func testEditingThePencilMenuWhileStreaming() throws {
+        let model = try XCTUnwrap(ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"])
+        try XCTSkipIf(PencilGesture.fitting(model: model).isEmpty, "This device has no Pencil gestures.")
+        continueAfterFailure = false
+        try pairOnce()
+        stopIfRunning(app)
+        if try pc().mode != "mirror" { try click("tray", "mirror") }
+        launch([:])
+        try comeToTheStart()
+        app.openControls()
+        app.tapControl("display.settings", until: app.buttons["settings.done"])
+        for id in ["settings.pencil", "settings.quickMenu"] {
+            let button = app.buttons[id]
+            XCTAssertTrue(app.swipeUp(toReveal: button))
+            button.tap()
+        }
+        let first = app.buttons["quickMenu.edit.0"]
+        func expect(_ title: String, line: UInt = #line) {
+            let set = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", title), object: first)
+            guard XCTWaiter().wait(for: [set], timeout: 10) == .completed else {
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = "menu-expected-\(title)"
+                add(shot)
+                let actual = first.exists ? first.label : "no first action"
+                return XCTFail("Expected \(title), saw \(actual)", line: line)
+            }
+        }
+        expect("Brush")
+        first.tap()
+        XCTAssertTrue(app.buttons["quickMenu.own"].waitForExistence(timeout: 8))
+        let click = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'deck.offer.' AND label == 'Right-click'")).firstMatch
+        XCTAssertTrue(app.swipeUp(toReveal: click))
+        click.tap()
+        expect("Right-click")
+        app.buttons["quickMenu.reset"].tap()
+        expect("Brush")
+        XCTAssertEqual(try pc().who, "watching")
+    }
+
     // MARK: - What must be true
 
     private func check(_ row: Table.Row, notSession last: UInt32? = nil) throws {

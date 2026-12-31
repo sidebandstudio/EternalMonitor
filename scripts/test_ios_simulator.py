@@ -192,6 +192,92 @@ class SimulatorSelectionTests(unittest.TestCase):
                 self.assertEqual(self.calls, ["xcrun simctl list -j devices available"])
 
 
+class SimulatorStartupTests(unittest.TestCase):
+    stall = ("EternalMonitorUITests-Runner (4190) encountered an error (Early unexpected exit, "
+             "operation never finished bootstrapping - no restart will be attempted. "
+             "(Underlying Error: The test runner crashed while preparing to run tests: "
+             "EternalMonitorUITests-Runner at -[XCTWaiter(StallHandling) handleStalledWait:]))")
+    passed = "Executed 1 test, with 0 failures"
+
+    def launch(self, first, second=passed, ci=True, first_status=65, second_status=0):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            for name in ("test_ios.sh", "ios_second_tries.py"):
+                (scripts / name).write_bytes(Path(__file__).with_name(name).read_bytes())
+            (scripts / "ios_simulator.py").write_text('print("duo")')
+            (root / "python3").symlink_to(sys.executable)
+            for name, body in [
+                ("scripts/pixels.sh", "exit 0"),
+                ("xcrun", "exit 0"),
+                ("xcodebuild", """
+set -eu
+echo "$*" >> calls
+while [ "$1" != -resultBundlePath ]; do shift; done
+mkdir "$2"
+if [ ! -e started ]; then
+    touch started
+    echo first > "$2/attempt"
+    echo "$FIRST"
+    exit "$FIRST_STATUS"
+fi
+echo second > "$2/attempt"
+echo "$SECOND"
+exit "$SECOND_STATUS"
+"""),
+            ]:
+                file = root / name
+                file.write_text("#!/bin/sh\n" + body + "\n")
+                file.chmod(0o755)
+            products = root / "derived/Build/Products"
+            products.mkdir(parents=True)
+            (products / "px").touch()
+            (products / "test.xctestrun").write_bytes(plistlib.dumps({"EternalMonitorTests": {}, "EternalMonitorUITests": {}}))
+            result = subprocess.run(
+                ["bash", str(scripts / "test_ios.sh"), "-only-testing:EternalMonitorUITests/TourTests"],
+                cwd=root, capture_output=True, text=True,
+                env={"PATH": tmp + os.pathsep + os.defpath, "EM_PREBUILT": "1", "EM_SETTLE": "0", "EM_TEST_STAMP": "session",
+                     "GITHUB_ACTIONS": str(ci).lower(), "EM_DERIVED_DATA": str(root / "derived"),
+                     "FIRST": first, "SECOND": second, "FIRST_STATUS": str(first_status), "SECOND_STATUS": str(second_status)},
+            )
+            self.calls = (root / "calls").read_text().splitlines()
+            self.saved = {p.name.replace("ios-tests-session", ""): (p / "attempt").read_text().strip()
+                          for p in (root / "build").glob("*.xcresult")}
+            self.boot = [p.read_text().strip() for p in (root / "build").glob("*-bootstrap.log")]
+            return result
+
+    def test_ci_retains_the_stalled_runner_and_repeats_the_same_selection(self):
+        result = self.launch(self.stall)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls, [self.calls[0]] * 2)
+        self.assertIn("-only-testing:EternalMonitorUITests/TourTests", self.calls[0])
+        self.assertIn("::warning::", result.stdout)
+        self.assertEqual(self.boot, [self.stall])
+        self.assertEqual(self.saved["-bootstrap.xcresult"], "first")
+        self.assertCountEqual(self.saved.values(), ["first", "second"])
+
+    def test_no_replay_of_started_tests_or_other_crashes(self):
+        for log, settings in [
+            ("Test Suite 'DeckTests' started.\n" + self.stall, {}),
+            ("Test Case '-[DeckTests testEdit]' failed.\n" + self.stall, {}),
+            (self.passed + "\n" + self.stall, {}),
+            (self.stall.replace("handleStalledWait:", "anotherCrash:"), {}),
+            (self.stall, {"first_status": 130}),
+            (self.stall, {"ci": False}),
+        ]:
+            with self.subTest(log=log, settings=settings):
+                self.assertNotEqual(self.launch(log, **settings).returncode, 0)
+                self.assertEqual(len(self.calls), 1)
+                self.assertEqual(self.boot, [])
+
+    def test_second_stall_failure_or_empty_selection_still_fails(self):
+        for log, status in [(self.stall, 65), ("Executed 1 test, with 1 failure", 65), ("Executed 0 tests", 0)]:
+            with self.subTest(log=log):
+                self.assertNotEqual(self.launch(self.stall, log, second_status=status).returncode, 0)
+                self.assertEqual(len(self.calls), 2)
+
+
 class SimulatorPinningTests(unittest.TestCase):
     """The UI test and the logs collected after it use one simulator."""
 
