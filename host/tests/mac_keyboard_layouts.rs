@@ -13,8 +13,9 @@ fn main() {}
 fn main() {
     mac::every_layout_types_what_the_shortcut_says();
     mac::letters_are_where_each_layout_has_them();
+    mac::the_signs_for_a_brush_are_found_with_option();
     mac::the_layout_in_use_is_read_on_the_main_thread();
-    println!("test result: ok. 3 passed");
+    println!("test result: ok. 4 passed");
 }
 
 #[cfg(target_os = "macos")]
@@ -118,7 +119,15 @@ mod mac {
             let data = installed(name);
             for shape in SHAPES.into_iter().chain([keyboard_type()]) {
                 let layout = Arc::new(data.key_layout(shape));
-                let types = |kvk, shift, command| data.types(kvk, Held { shift, command }, shape);
+                let types = |kvk, shift, command| {
+                    let option = false;
+                    let held = Held {
+                        shift,
+                        command,
+                        option,
+                    };
+                    data.types(kvk, held, shape)
+                };
                 let (mut missing, mut nothing) = (String::new(), String::new());
                 for (usage, shift) in
                     (0x04..=0x38).flat_map(|usage| [(usage, false), (usage, true)])
@@ -210,6 +219,33 @@ mod mac {
                 assert_eq!(found, Some(kvk), "{letter} on {name}");
             }
         }
+    }
+
+    /// `[` and `]` make a brush smaller and bigger. Where they are typed with
+    /// Option, that is what is pressed.
+    pub fn the_signs_for_a_brush_are_found_with_option() {
+        for name in LAYOUTS {
+            let data = installed(name);
+            let layout = data.key_layout(keyboard_type());
+            for sign in ['[', ']'] {
+                let Some(stroke) = layout.with_option(sign) else {
+                    continue;
+                };
+                let held = Held {
+                    shift: stroke.shift,
+                    command: false,
+                    option: true,
+                };
+                let typed = data.types(stroke.kvk, held, keyboard_type());
+                assert_eq!(typed, Some(sign), "{name}");
+            }
+        }
+        let german = installed("German").key_layout(keyboard_type());
+        let five_and_six = ['[', ']'].map(|sign| {
+            assert_eq!(german.find(sign, false), None, "not without Option");
+            german.with_option(sign).map(|key| (key.kvk, key.shift))
+        });
+        assert_eq!(five_and_six, [Some((0x17, false)), Some((0x16, false))]);
     }
 
     pub fn the_layout_in_use_is_read_on_the_main_thread() {

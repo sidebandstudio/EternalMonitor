@@ -14,8 +14,21 @@ final class UITestProbe: ObservableObject {
 
     func tabletPressed() { tabletPresses += 1 }
 
+    /// Record at the end of a scripted stroke, even if XCTest only sees
+    /// the screen after the next one.
+    @Published private(set) var pencilCheckpoints: [Int] = []
+    func pencilCheckpoint() { pencilCheckpoints.append(tabletPresses) }
+
     /// Something was typed or touched for the PC.
-    func sentInput() { inputs += 1 }
+    func sentInput() {
+        // A view update can synchronously end a hovering or held Pencil.
+        // The input itself goes out at once. Publish the debug count later.
+        DispatchQueue.main.async { self.inputs += 1 }
+    }
+
+    /// What the Pencil's quick menu did.
+    @Published private(set) var ranFromMenu: [String] = []
+    func ran(_ action: String) { ranFromMenu.append(action) }
 
     func signalLost() { signalLosses += 1 }
 
@@ -35,7 +48,7 @@ final class UITestProbe: ObservableObject {
                     .frame(width: 1, height: 1)
                     .accessibilityElement()
                     .accessibilityIdentifier("debug.probe")
-                    .accessibilityValue("signalLosses=\(probe.signalLosses) connects=\(probe.connects) reconnects=\(probe.reconnects) tabletPresses=\(probe.tabletPresses) inputs=\(probe.inputs)")
+                    .accessibilityValue("signalLosses=\(probe.signalLosses) connects=\(probe.connects) reconnects=\(probe.reconnects) tabletPresses=\(probe.tabletPresses) inputs=\(probe.inputs) checkpoints=\(probe.pencilCheckpoints.map(String.init).joined(separator: ",")) menu=\(probe.ranFromMenu.joined(separator: ","))")
                     .allowsHitTesting(false)
             }
         }

@@ -262,6 +262,26 @@ final class ControlPanelTests: UITestCase {
         capture("mac-settings-moved", app: app)
     }
 
+    func testDrawingWithoutPencilSupportExplainsItOnlyOverThePicture() {
+        let app = launch("mac-no-control", ["EM_UI_PC_DRAWING": "1"])
+        let pen = app.descendants(matching: .any)["display.penUnavailable"].firstMatch
+        XCTAssertTrue(pen.waitForExistence(timeout: 10))
+        XCTAssertTrue(pen.label.contains("Accessibility"), pen.label)
+        let note = app.staticTexts["display.note"]
+        XCTAssertTrue(note.waitForExistence(timeout: 10))
+        XCTAssertEqual(note.label, "Drawing mode is on, so your fingers do nothing on the picture")
+        XCTAssertTrue(app.buttons["display.note.off"].isHittable)
+        XCTAssertFalse(pen.frame.intersects(note.frame))
+        capture("drawing-without-pen", app: app)
+        app.openControls()
+        XCTAssertTrue(pen.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(note.exists)
+        capture("drawing-without-pen-panel", app: app)
+        app.closeControls()
+        XCTAssertTrue(pen.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["display.note.off"].isHittable)
+    }
+
     /// Where the panel fades out, a button is dark and can't be pressed.
     func testNothingIsPressedInTheDarkEdge() throws {
         let app = launch("mirror", ["EM_UI_PC_DRAWING": "1"])

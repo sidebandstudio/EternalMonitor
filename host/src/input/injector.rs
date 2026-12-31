@@ -32,6 +32,7 @@ use eternal_wire::v2::control::{FingerPhase, Fingers, InputEvent};
 use parking_lot::{Condvar, Mutex};
 use tracing::{info, warn};
 
+use super::neutral::NormPoint;
 use super::{
     CaptureGeometry, InputRelay, Monitors, KIND_HOVER, KIND_MOUSE_ABS, KIND_PENCIL, KIND_TOUCH,
     PHASE_MOVED,
@@ -75,6 +76,11 @@ pub(crate) trait Sink {
     fn clean_taps(&mut self, _on: bool) {}
     /// Whether the PC shows a ring where the Pencil is, from here on.
     fn mark_pen(&mut self, _on: bool) {}
+    /// The right mouse button, pressed and let go there. Whether the press
+    /// went out.
+    fn right_click(&mut self, _: u32, _at: NormPoint, _: CaptureGeometry) -> bool {
+        false
+    }
     fn reset(&mut self);
     fn keep_alive(&mut self, output: Option<CaptureGeometry>);
     fn pen_available(&self) -> bool;
@@ -113,6 +119,9 @@ impl Sink for InputRelay {
     fn mark_pen(&mut self, on: bool) {
         InputRelay::mark_pen(self, on);
     }
+    fn right_click(&mut self, session_id: u32, at: NormPoint, output: CaptureGeometry) -> bool {
+        InputRelay::right_click(self, session_id, at, output)
+    }
     fn reset(&mut self) {
         InputRelay::reset(self);
     }
@@ -144,7 +153,37 @@ impl Sink for InputRelay {
 
 type Geometry = Arc<Mutex<Option<CaptureGeometry>>>;
 
-#[derive(Debug, Clone)]
+/// Tells whoever asked for a right-click whether it went out: exactly once,
+/// and that it didn't if it is dropped anywhere on its way.
+struct Answer(Option<Box<dyn FnOnce(bool) + Send>>);
+
+impl Answer {
+    fn new(tell: impl FnOnce(bool) + Send + 'static) -> Self {
+        Self(Some(Box::new(tell)))
+    }
+
+    fn tell(mut self, went_out: bool) {
+        if let Some(tell) = self.0.take() {
+            tell(went_out);
+        }
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        if let Some(tell) = self.0.take() {
+            tell(false);
+        }
+    }
+}
+
+impl std::fmt::Debug for Answer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Answer")
+    }
+}
+
+#[derive(Debug)]
 enum Command {
     /// A stream generation starts: what the one before it holds is
     /// released first. Only a video session follows live capture bounds.
@@ -167,6 +206,15 @@ enum Command {
         fingers: Fingers,
         output: CaptureGeometry,
         late: bool,
+    },
+    /// The right mouse button, pressed and let go at once.
+    RightClick {
+        session_id: u32,
+        at: NormPoint,
+        output: CaptureGeometry,
+        /// As in [`Command::Relay`].
+        monitors: Option<Arc<Monitors>>,
+        answer: Answer,
     },
     /// Release what the PC holds: the session ended, expired or is on hold.
     Reset,
@@ -256,7 +304,7 @@ impl Command {
     fn is_edge(&self) -> bool {
         match self {
             Command::Relay { event, .. } => event.phase != PHASE_MOVED,
-            Command::Fingers { .. } => true,
+            Command::Fingers { .. } | Command::RightClick { .. } => true,
             Command::Begin { .. } | Command::Reset | Command::End | Command::ReleaseAll => true,
             #[cfg(any(target_os = "macos", test))]
             Command::Recheck | Command::Sleep => true,
@@ -267,7 +315,7 @@ impl Command {
     fn releases(&self) -> bool {
         match self {
             Command::Reset | Command::End | Command::ReleaseAll => true,
-            Command::Begin { .. } => false,
+            Command::Begin { .. } | Command::RightClick { .. } => false,
             Command::Relay { event, .. } => event.phase > PHASE_MOVED,
             Command::Fingers { fingers, .. } => {
                 fingers.fingers.iter().any(|f| f.phase != FingerPhase::Down)
@@ -405,6 +453,9 @@ impl Shared {
                 }
                 None => state.dropped += 1,
             }
+            // Unlocked first: a right-click dropped here says so.
+            drop(state);
+            drop(command);
             return;
         }
         #[cfg(any(test, feature = "test-hooks"))]
@@ -751,6 +802,29 @@ impl Injector {
         });
     }
 
+    /// Queue a right-click there, after everything the device sent before.
+    /// `monitors`: as in [`Self::relay_over`]. `answer` hears once whether it
+    /// went out, on the input thread or, if the queue is full, on this one.
+    pub(crate) fn right_click(
+        &self,
+        session_id: u32,
+        at: NormPoint,
+        output: CaptureGeometry,
+        monitors: Option<Arc<Monitors>>,
+        pressed: Instant,
+        answer: impl FnOnce(bool) + Send + 'static,
+    ) {
+        // Time spent waiting for a transport counts against INPUT_LATE too.
+        let command = Command::RightClick {
+            session_id,
+            at,
+            output,
+            monitors,
+            answer: Answer::new(answer),
+        };
+        self.shared.push(self.generation, command, pressed);
+    }
+
     /// Queue a release of every key, button and pen contact the PC holds.
     pub fn reset(&self) {
         self.push(Command::Reset);
@@ -938,6 +1012,27 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                         current.last_monitors = None;
                     }
                 }
+                Command::RightClick {
+                    session_id,
+                    at,
+                    output,
+                    monitors,
+                    answer,
+                } if ours => {
+                    // It holds nothing before it starts, so one that waited
+                    // too long is nothing at all.
+                    if gone(monitors.as_deref()) {
+                        sink.reset();
+                    } else if waited <= shared.limits.stale_after {
+                        let went_out = sink.right_click(session_id, at, output);
+                        // Windows can take the press and refuse the release.
+                        if let Some(current) = current.as_mut() {
+                            current.last_output = Some(output);
+                            current.last_monitors = monitors;
+                        }
+                        answer.tell(went_out);
+                    }
+                }
                 Command::ReleaseAll => {
                     current = None;
                     sink.reset();
@@ -947,8 +1042,11 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                 #[cfg(any(target_os = "macos", test))]
                 Command::Sleep => sink.reset(),
                 // An ended generation's: its end released what it held.
-                Command::End | Command::Reset | Command::Relay { .. } | Command::Fingers { .. } => {
-                }
+                Command::End
+                | Command::Reset
+                | Command::Relay { .. }
+                | Command::Fingers { .. }
+                | Command::RightClick { .. } => {}
             }
             if then_reset
                 && current
@@ -1656,6 +1754,229 @@ pub(crate) mod tests {
                 .map(|id| relayed(KIND_KEY, PHASE_BEGAN, id))
                 .collect::<Vec<_>>()
         );
+    }
+
+    /// With scripts/win/Input-Probe.ps1 in front, set ETERNAL_INPUT_WINDOW_PID
+    /// to its PID. Check the probe's log for the one right down and up.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "right-clicks inside the signed-in input probe"]
+    fn right_click_is_the_first_and_last_input_to_a_real_probe() {
+        use windows::Win32::Foundation::{POINT, RECT};
+        use windows::Win32::Graphics::Gdi::ClientToScreen;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetClientRect, GetForegroundWindow, GetWindowThreadProcessId,
+        };
+        let pid: u32 = std::env::var("ETERNAL_INPUT_WINDOW_PID")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_ne!(pid, 0);
+        crate::input::windows_inject::become_per_monitor_dpi_aware();
+        // Injection checks the foreground PID, title and bounds again at delivery.
+        let mut rect = RECT::default();
+        let mut origin = POINT::default();
+        unsafe {
+            let window = GetForegroundWindow();
+            let mut owner = 0;
+            GetWindowThreadProcessId(window, Some(&mut owner));
+            assert_eq!(owner, pid);
+            GetClientRect(window, &mut rect).unwrap();
+            assert!(ClientToScreen(window, &mut origin).as_bool());
+        }
+        assert!(rect.right > 100 && rect.bottom > 100);
+        let output = CaptureGeometry {
+            left: origin.x,
+            top: origin.y,
+            width: rect.right as u32,
+            height: rect.bottom as u32,
+        };
+        let thread = InputThread::default();
+        let injector = thread.begin(Arc::new(Mutex::new(Some(output))));
+        let (tx, rx) = mpsc::channel();
+        let center = NormPoint { x: 32768, y: 32768 };
+        injector.right_click(1, center, output, None, Instant::now(), move |sent| {
+            let _ = tx.send(sent);
+        });
+        assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap());
+        drop(injector);
+        assert!(thread.wait_idle(Duration::from_secs(2)));
+    }
+
+    /// What became of the right-clicks a test asked for, by number.
+    type Told = Arc<Mutex<Vec<(u32, bool)>>>;
+
+    fn click(injector: &Injector, n: u32, monitors: Option<Arc<Monitors>>, told: &Told) {
+        let told = Arc::clone(told);
+        let at = NormPoint { x: 0, y: 0 };
+        injector.right_click(1, at, OUTPUT, monitors, Instant::now(), move |went_out| {
+            told.lock().push((n, went_out));
+        });
+    }
+
+    /// The computer takes right-clicks, or refuses them.
+    struct Clicks {
+        takes: bool,
+        calls: mpsc::Sender<&'static str>,
+    }
+    impl Sink for Clicks {
+        fn relay(&mut self, _: u32, _: &InputEvent, _: CaptureGeometry, _: bool) {}
+        fn right_click(&mut self, _: u32, _: NormPoint, _: CaptureGeometry) -> bool {
+            let _ = self.calls.send("click");
+            self.takes
+        }
+        fn reset(&mut self) {
+            let _ = self.calls.send("reset");
+        }
+        fn keep_alive(&mut self, _: Option<CaptureGeometry>) {}
+        fn pen_available(&self) -> bool {
+            true
+        }
+        fn spaced_until(&self) -> Option<Instant> {
+            None
+        }
+        fn tick_needed(&self) -> bool {
+            false
+        }
+    }
+
+    /// Windows may have taken the press and refused the release, so the end
+    /// releases it also when nothing but the click was ever sent.
+    #[test]
+    fn a_right_click_says_what_came_of_it_and_the_end_releases_it() {
+        for takes in [true, false] {
+            for restarts in [true, false] {
+                let (calls, called) = mpsc::channel();
+                let thread = InputThread::with_fake(move || Clicks { takes, calls });
+                let injector = thread.begin_tablet();
+                let told = Told::default();
+                click(&injector, 1, None, &told);
+                assert!(thread.wait_idle(Duration::from_secs(5)));
+                assert_eq!(*told.lock(), [(1, takes)]);
+                // The next stream can begin before the last one ends.
+                let next = restarts.then(|| thread.begin_tablet());
+                drop(injector);
+                assert!(thread.wait_idle(Duration::from_secs(5)));
+                let calls: Vec<_> = called.try_iter().collect();
+                assert_eq!(calls, ["click", "reset"], "{takes} {restarts}");
+                assert_eq!(told.lock().len(), 1, "told once");
+                drop(next);
+            }
+        }
+    }
+
+    /// Half a click is tried again only over the monitors it was meant for.
+    #[test]
+    fn a_right_click_is_remembered_with_its_monitors() {
+        struct Half(Option<Instant>, mpsc::Sender<&'static str>);
+        impl Sink for Half {
+            fn relay(&mut self, _: u32, _: &InputEvent, _: CaptureGeometry, _: bool) {}
+            fn right_click(&mut self, _: u32, _: NormPoint, _: CaptureGeometry) -> bool {
+                crate::input::TEST_MONITORS.with_borrow_mut(|monitors| monitors.0.clear());
+                self.0 = Some(Instant::now());
+                true
+            }
+            fn reset(&mut self) {
+                self.0 = None;
+                let _ = self.1.send("reset");
+            }
+            fn keep_alive(&mut self, _: Option<CaptureGeometry>) {
+                self.0 = None;
+                let _ = self.1.send("tried again");
+            }
+            fn pen_available(&self) -> bool {
+                true
+            }
+            fn spaced_until(&self) -> Option<Instant> {
+                self.0
+            }
+            fn tick_needed(&self) -> bool {
+                false
+            }
+        }
+        let (calls, called) = mpsc::channel();
+        let mapped = Monitors(vec![(7, [1920, 0, 3840, 1080])]);
+        let on_thread = mapped.clone();
+        let thread = InputThread::with_fake(move || {
+            crate::input::TEST_MONITORS.set(on_thread);
+            Half(None, calls)
+        });
+        let injector = thread.begin_tablet();
+        click(&injector, 1, Some(Arc::new(mapped)), &Told::default());
+        assert_eq!(called.recv_timeout(Duration::from_secs(5)), Ok("reset"));
+    }
+
+    /// Queued is not clicked: until the computer took it nobody hears
+    /// anything, and one that never gets there says so.
+    #[test]
+    fn a_right_click_that_is_dropped_on_its_way_says_so_once() {
+        let mut harness = harness(Limits {
+            capacity: 4,
+            merge_from: 100,
+            stale_after: Duration::from_secs(10),
+        });
+        harness.stuck();
+        let told = Told::default();
+        let injector = harness.injector.take().unwrap();
+        // One that waited too long.
+        let late = Arc::clone(&told);
+        injector.shared.push(
+            injector.generation,
+            Command::RightClick {
+                session_id: 1,
+                at: NormPoint { x: 0, y: 0 },
+                output: OUTPUT,
+                monitors: None,
+                answer: Answer::new(move |went_out| late.lock().push((1, went_out))),
+            },
+            Instant::now() - Duration::from_secs(20),
+        );
+        // One whose monitor has gone.
+        let mut gone = crate::input::monitors();
+        gone.0.push((7, [1920, 0, 3840, 1080]));
+        click(&injector, 2, Some(Arc::new(gone)), &told);
+        // One of a stream that is over when its turn comes.
+        let newer = harness.thread.begin(geometry());
+        click(&injector, 3, None, &told);
+        assert!(told.lock().is_empty(), "nothing came of them yet");
+        // One that finds the queue full: at once, and without the thread.
+        click(&newer, 4, None, &told);
+        assert_eq!(*told.lock(), [(4, false)]);
+        harness.go.send(()).unwrap();
+        assert!(harness.thread.wait_idle(Duration::from_secs(5)));
+        assert_eq!(
+            *told.lock(),
+            [(4, false), (1, false), (2, false), (3, false)]
+        );
+    }
+
+    /// Whoever hears the answer may ask for something else right away.
+    #[test]
+    fn an_answer_is_told_without_the_queue_locked() {
+        let harness = harness(Limits {
+            capacity: 1,
+            ..Limits::default()
+        });
+        // Begin can still occupy the only slot when the worker first
+        // reports pen availability. Let it drain before blocking the sink.
+        harness.settled(0);
+        harness.stuck();
+        harness.send(KIND_KEY, PHASE_BEGAN, 1);
+        let injector = harness.injector.as_ref().unwrap();
+        let shared = Arc::clone(&injector.shared);
+        let (free, was_free) = mpsc::channel();
+        injector.right_click(
+            1,
+            NormPoint { x: 0, y: 0 },
+            OUTPUT,
+            None,
+            Instant::now(),
+            move |_| {
+                let _ = free.send(shared.state.try_lock().is_some());
+            },
+        );
+        assert_eq!(was_free.try_recv(), Ok(true));
+        harness.go.send(()).unwrap();
     }
 
     #[test]

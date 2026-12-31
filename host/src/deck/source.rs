@@ -10,6 +10,7 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::pencil::Click;
 use crate::i18n::{self, Lang};
 
 /// What a button does, as it is saved.
@@ -240,7 +241,8 @@ pub struct Face {
 
 impl Face {
     pub(crate) fn new(symbol: &'static str, name: Words) -> Self {
-        debug_assert!(SYMBOLS.contains(&symbol), "{symbol}");
+        let known = SYMBOLS.contains(&symbol) || super::pencil::SYMBOLS.contains(&symbol);
+        debug_assert!(known, "{symbol}");
         Self {
             name,
             symbol,
@@ -349,6 +351,8 @@ pub struct Press {
     pub at: Instant,
     /// [`Now::tap`] of the button that was pressed.
     pub saw: Option<String>,
+    /// Where the Pencil was, for a press of its menu.
+    pub(crate) click: Option<Click>,
 }
 
 impl Press {
@@ -358,6 +362,7 @@ impl Press {
             part,
             at: Instant::now(),
             saw: None,
+            click: None,
         }
     }
 }

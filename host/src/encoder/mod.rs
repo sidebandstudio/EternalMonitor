@@ -721,6 +721,7 @@ fn run_encode_loop(
                         (&LAUNCH_FAILURES, resets),
                         behind.open.encoder(),
                         behind.open.args.size,
+                        behind.open.args.target_fps,
                         error.as_ref(),
                         crate::gpu::vendors_present,
                     );
@@ -2476,17 +2477,15 @@ fn note_nvidia_driver(
     }
 }
 
-/// Hardware encoders that failed to open this launch, each at the encoded
-/// size it failed at. Each is not tried again at that size, so its FFmpeg
-/// errors are logged once instead of at every pipeline start and reopen
-/// (field triage, Nov 2026: 13-44 lines per PC, over and over, for an NVENC
-/// API too old, an AMF component or a Quick Sync session that could not be
-/// created). Forgotten when the user clicks Restart, as the fallback notice
-/// asks after a driver update. A stall is not a failure: the driver did not
-/// answer in time, which says nothing about the encoder.
+/// Remember a hardware refusal at one encoded size and frame rate until
+/// Restart. A card that refuses 120 fps may still take 60. Bitrate changes
+/// with the connection, so keeping it out of the key avoids repeating FFmpeg
+/// errors at every adjustment on a PC with an unsupported driver. A stalled
+/// driver has not answered yet, so its open is never recorded as a refusal.
 #[derive(Default)]
 pub(crate) struct LaunchFailures {
-    opens: Vec<(String, (u32, u32))>,
+    /// Encoder, encoded size and frame rate.
+    opens: Vec<(String, (u32, u32), u32)>,
     /// AMD and Intel cards whose encoder failed to open: the fallback
     /// notice asks for their driver update.
     vendors: Vec<GpuVendor>,
@@ -2503,14 +2502,15 @@ static LAUNCH_FAILURES: parking_lot::Mutex<LaunchFailures> =
     });
 
 impl LaunchFailures {
-    /// Why `encoder` is not opened at `size`: it failed there this launch.
-    fn earlier(&self, encoder: &str, size: (u32, u32)) -> Option<String> {
+    /// Why `encoder` is not opened at `size` and `fps`: it failed there this
+    /// launch.
+    fn earlier(&self, encoder: &str, size: (u32, u32), fps: u32) -> Option<String> {
         self.opens
             .iter()
-            .any(|(name, at)| name == encoder && *at == size)
+            .any(|(name, at, rate)| name == encoder && (*at, *rate) == (size, fps))
             .then(|| {
                 format!(
-                    "{encoder} failed to open at {}x{} earlier in this launch; not tried again until Restart",
+                    "{encoder} failed to open at {}x{} and {fps} fps earlier in this launch; not tried again until Restart",
                     size.0, size.1
                 )
             })
@@ -2518,13 +2518,13 @@ impl LaunchFailures {
 
     /// Whether an encoder named with `suffix` failed this launch.
     fn any(&self, suffix: &str) -> bool {
-        self.opens.iter().any(|(name, _)| name.ends_with(suffix))
+        self.opens.iter().any(|(name, ..)| name.ends_with(suffix))
     }
 
-    /// `encoder` failed to open at `size`, for a reason of its own.
-    fn failed(&mut self, encoder: &str, size: (u32, u32)) {
-        if self.earlier(encoder, size).is_none() {
-            self.opens.push((encoder.to_string(), size));
+    /// `encoder` failed to open at `size` and `fps`, for a reason of its own.
+    fn failed(&mut self, encoder: &str, size: (u32, u32), fps: u32) {
+        if self.earlier(encoder, size, fps).is_none() {
+            self.opens.push((encoder.to_string(), size, fps));
         }
     }
 }
@@ -2566,8 +2566,9 @@ pub fn forget_launch_failures() {
 }
 
 /// Opens a session as [`EncoderState::new`] does, unless `encoder_name`
-/// failed to open at this size earlier in this launch, and remembers a
-/// hardware encoder's own failure in `failures` (see [`note_open_failure`]).
+/// failed to open at this size and frame rate earlier in this launch, and
+/// remembers a hardware encoder's own failure in `failures` (see
+/// [`note_open_failure`]).
 #[allow(clippy::too_many_arguments)]
 fn open_session(
     publisher: Publisher,
@@ -2582,7 +2583,7 @@ fn open_session(
     progress: &mut dyn FnMut(),
 ) -> Result<EncoderState, Box<dyn std::error::Error + Send + Sync>> {
     let size = encoded_size(capture_width, capture_height);
-    if let Some(why) = failures.lock().earlier(encoder_name, size) {
+    if let Some(why) = failures.lock().earlier(encoder_name, size, target_fps) {
         return Err(why.into());
     }
     let opened = EncoderState::new(
@@ -2607,6 +2608,7 @@ fn open_session(
             (failures, resets),
             encoder_name,
             size,
+            target_fps,
             error.as_ref(),
             crate::gpu::vendors_present,
         );
@@ -2614,8 +2616,8 @@ fn open_session(
     opened
 }
 
-/// Remembers a hardware encoder's own failure to open at `size`, and shows
-/// its driver note on the home page. Not once the pipeline is over, nor
+/// Remembers a hardware encoder's own failure to open at `size` and `fps`, and
+/// shows its driver note on the home page. Not once the pipeline is over, nor
 /// when the failures were forgotten since it started (`resets`): the next
 /// pipeline tries every encoder for itself.
 fn note_open_failure(
@@ -2623,6 +2625,7 @@ fn note_open_failure(
     (failures, resets): (&parking_lot::Mutex<LaunchFailures>, u64),
     encoder_name: &str,
     size: (u32, u32),
+    fps: u32,
     error: &(dyn std::error::Error + Send + Sync + 'static),
     vendors_present: impl FnOnce() -> Option<Vec<GpuVendor>>,
 ) {
@@ -2643,7 +2646,7 @@ fn note_open_failure(
         let remembered = publisher.publish(|_| {
             let current = failures.resets == resets;
             if current {
-                failures.failed(encoder_name, size);
+                failures.failed(encoder_name, size, fps);
             }
             current
         });
@@ -4059,6 +4062,7 @@ fn find_ffmpeg_exe() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     mod card_return;
+    mod hardware_sizes;
     use super::*;
     use crate::stats::PIPELINE_STATS;
 
@@ -6549,25 +6553,26 @@ mod tests {
                 (&remembered, 0),
                 name,
                 size,
+                60,
                 error.as_ref(),
                 cards,
             );
         };
         fail("h264_nvenc", hd, || panic!("NVENC never reads the cards"));
-        assert!(remembered.lock().earlier("h264_nvenc", hd).is_some());
+        assert!(remembered.lock().earlier("h264_nvenc", hd, 60).is_some());
         // Another size, another encoder: tried.
         assert!(remembered
             .lock()
-            .earlier("h264_nvenc", (2732, 2048))
+            .earlier("h264_nvenc", (2732, 2048), 60)
             .is_none());
-        assert!(remembered.lock().earlier("hevc_nvenc", hd).is_none());
+        assert!(remembered.lock().earlier("hevc_nvenc", hd, 60).is_none());
         assert!(remembered.lock().any("_nvenc"));
         assert!(!remembered.lock().any("_amf"));
         // Software encoders are never left out.
         fail("libx264", hd, || panic!("read"));
         fail("libx265", hd, || panic!("read"));
-        assert!(remembered.lock().earlier("libx264", hd).is_none());
-        assert!(remembered.lock().earlier("libx265", hd).is_none());
+        assert!(remembered.lock().earlier("libx264", hd, 60).is_none());
+        assert!(remembered.lock().earlier("libx265", hd, 60).is_none());
         // AMF on a PC with an AMD card: its driver gets the note.
         fail("h264_amf", hd, || Some(vec![Nvidia, Amd]));
         assert_eq!(remembered.lock().vendors, [Amd]);
@@ -6575,7 +6580,7 @@ mod tests {
         // failure is expected there. Still remembered.
         fail("h264_qsv", hd, || Some(vec![Nvidia, Amd]));
         assert_eq!(remembered.lock().vendors, [Amd]);
-        assert!(remembered.lock().earlier("h264_qsv", hd).is_some());
+        assert!(remembered.lock().earlier("h264_qsv", hd, 60).is_some());
         // Unknown cards (DXGI listed some, not all): no note.
         fail("hevc_qsv", hd, || None);
         assert_eq!(remembered.lock().vendors, [Amd]);
@@ -6589,16 +6594,109 @@ mod tests {
                 .lock()
                 .opens
                 .iter()
-                .filter(|(name, size)| name == "h264_nvenc" && *size == hd)
+                .filter(|(name, size, _)| name == "h264_nvenc" && *size == hd)
                 .count(),
             1
         );
-        let why = remembered.lock().earlier("h264_amf", hd).unwrap();
+        let why = remembered.lock().earlier("h264_amf", hd, 60).unwrap();
         assert!(
-            why.contains("h264_amf failed to open at 1920x1080 earlier in this launch"),
+            why.contains("h264_amf failed to open at 1920x1080 and 60 fps earlier in this launch"),
             "{why}"
         );
         assert!(why.contains("Restart"), "{why}");
+    }
+
+    #[test]
+    fn an_encoder_refused_at_120_fps_is_still_opened_at_60() {
+        ffmpeg_next::init().unwrap();
+        // A nonexistent encoder with a hardware suffix always refuses,
+        // without opening a real device or depending on its drivers.
+        let encoder = "missing_nvenc";
+        let failures = parking_lot::Mutex::new(LaunchFailures::default());
+        let publisher = a_publisher();
+        let tried = |fps, bitrate| {
+            let error = open_session(
+                publisher,
+                (&failures, 0),
+                encoder,
+                1920,
+                1080,
+                bitrate,
+                fps,
+                &mut EncoderInput::Yuv420,
+                Opening::First,
+                &mut || {},
+            )
+            .err()
+            .expect("the missing encoder cannot open");
+            !error.to_string().contains("earlier in this launch")
+        };
+        assert!(tried(120, 8_000_000));
+        assert!(!tried(120, 4_000_000));
+        assert!(tried(60, 8_000_000));
+        assert!(!tried(60, 4_000_000));
+        assert_eq!(failures.lock().opens.len(), 2);
+    }
+
+    /// An open at 120 fps goes on in the background and is refused once the
+    /// stream wants 30: 120 is what the card refused.
+    #[test]
+    fn an_open_refused_in_the_background_is_remembered_at_its_own_frame_rate() {
+        if no_hevc_nvenc() {
+            return;
+        }
+        let lanes: &'static crate::stall::Lanes = Box::leak(Box::new(crate::stall::Lanes::new()));
+        // Reserve a distinct size and take the result while the encode-loop
+        // test lock is held, before another stream starts.
+        let size = (96, 80);
+        let mut refused = Vec::new();
+        let shared = std::cell::OnceCell::new();
+        let release = parking_lot::Mutex::new(None);
+        stream_size_until(
+            || size,
+            nvenc_card(),
+            |live| {
+                live.target_fps.store(120, Ordering::SeqCst);
+                let _ = shared.set(live.clone());
+            },
+            |name| {
+                (name == "h264_nvenc").then(|| {
+                    let (refuse, mut open) = parked_background_open(
+                        lanes,
+                        name,
+                        ffmpeg_next::format::Pixel::YUV420P,
+                        || {
+                            Err(ffmpeg_next::Error::Other {
+                                errno: libc::EINVAL,
+                            })
+                        },
+                    );
+                    open.args.size = size;
+                    open.args.target_fps = 120;
+                    *release.lock() = Some(refuse);
+                    Err(still_opening(name, open))
+                })
+            },
+            |encoder| {
+                if encoder == "libx264" {
+                    if let Some(refuse) = release.lock().take() {
+                        let shared: &SharedControl = shared.get().expect("connected");
+                        shared.target_fps.store(30, Ordering::SeqCst);
+                        refuse.send(()).unwrap();
+                    }
+                }
+                LAUNCH_FAILURES.lock().opens.retain(|(name, at, fps)| {
+                    if name == "h264_nvenc" && *at == size {
+                        refused.push(*fps);
+                        false
+                    } else {
+                        true
+                    }
+                });
+                !refused.is_empty()
+            },
+        );
+        assert_eq!(refused, [120]);
     }
 
     #[test]
@@ -6632,7 +6730,10 @@ mod tests {
             return;
         };
         eprintln!("first open: {first}");
-        assert!(failures.lock().earlier("h264_qsv", (1280, 720)).is_some());
+        assert!(failures
+            .lock()
+            .earlier("h264_qsv", (1280, 720), 60)
+            .is_some());
         // Every pipeline after it: no open, no FFmpeg line, and the reason.
         for _ in 0..3 {
             let (again, lines) = open(&failures);
@@ -8452,6 +8553,7 @@ mod tests {
                 (&failures, resets),
                 "h264_amf",
                 size,
+                60,
                 error.as_ref(),
                 || {
                     during();
@@ -8478,7 +8580,7 @@ mod tests {
         nothing_kept("forgotten while it failed");
         // The next pipeline's own failure counts.
         fail(live, 1, &|| {});
-        assert!(failures.lock().earlier("h264_amf", size).is_some());
+        assert!(failures.lock().earlier("h264_amf", size, 60).is_some());
         assert_eq!(live.stats.lock().driver_update_vendors, [GpuVendor::Amd]);
     }
 
@@ -8498,13 +8600,14 @@ mod tests {
             (&failures, 0),
             "h264_amf",
             size,
+            60,
             error.as_ref(),
             || {
                 shared.running.store(false, Ordering::SeqCst);
                 Some(vec![GpuVendor::Amd])
             },
         );
-        assert!(failures.lock().earlier("h264_amf", size).is_some());
+        assert!(failures.lock().earlier("h264_amf", size, 60).is_some());
         assert!(failures.lock().vendors.is_empty());
         assert!(publisher.stats.lock().driver_update_vendors.is_empty());
     }
@@ -8523,6 +8626,7 @@ mod tests {
             (&failures, 0),
             "h264_amf",
             (1920, 1080),
+            60,
             error.as_ref(),
             || {
                 listed = true;
@@ -8942,10 +9046,11 @@ mod tests {
                 (&failures, 0),
                 "hevc_amf",
                 size,
+                60,
                 error.as_ref(),
                 || Some(vec![GpuVendor::Amd]),
             );
-            assert!(failures.lock().earlier("hevc_amf", size).is_some());
+            assert!(failures.lock().earlier("hevc_amf", size, 60).is_some());
             assert_eq!(!failures.lock().vendors.is_empty(), noted, "{size:?}");
         }
         assert_eq!(

@@ -36,6 +36,61 @@ or USB transport. The host skips capture, audio and encoding. It sends no
 independent pointer stream. The iPad enters the tablet surface without
 waiting for a first frame and keeps its media receiver closed.
 
+## Squeeze, double-tap and the quick menu
+
+On an iPad for Apple Pencil Pro a squeeze opens a ring of four to eight actions
+around the tip, on the graphics tablet and over the picture. iPadOS 17.5 or
+later tells apps about it. A double-tap, on Apple Pencil Pro and the 2nd
+generation, does nothing until someone chooses it under **Settings > Apple Pencil**.
+Either can open the menu, run one action or do nothing.
+
+- `QuickMenu.swift` has the rules, without UIKit. Squeezed, moved and let go,
+  the action in that direction runs. Let go where the squeeze began, the menu stays
+  for a tap. The middle is the way out. Near an edge the menu moves in: for the
+  first 0.4 seconds a movement counts from where the squeeze began, so a flick works
+  there too, and after that from what is under the tip.
+- `PencilGestures.swift` lies over the drawing surface and hears both gestures.
+  It is there for touches only while the menu is open. Then every touch is the
+  menu's to its end, so what chooses or closes never draws, and the PC hears
+  that the Pencil left. A stroke that begins during a squeeze closes the menu and
+  draws nothing. Closed, the menu costs the hover path one comparison.
+- The menu closes without a choice when the connection, the monitor or the
+  picture's size changes, or the app leaves the front.
+- iPadOS' own setting wins. If it says a squeeze or double-tap does nothing, it
+  does nothing here, and if it runs a shortcut, no app hears of it.
+
+### Holding something for as long as a squeeze lasts
+
+A squeeze can hold the middle mouse button, Space, Ctrl (Command on a Mac) or Shift
+instead. The computer advertises `MORE_PENCIL_HOLD` before the iPad sends these
+ordinary mouse and keyboard events. An older computer keeps taking pen strokes.
+Quick menu actions work independently of this flag.
+
+- The button makes the Pencil a mouse. The pen leaves first, then the button goes down
+  where the tip is, hovering or touching. If the squeeze doesn't say where the tip is, the
+  button waits until it is seen. While it is held, no pen event is sent and new touches
+  are ignored. A tip that was down during the squeeze sends nothing until it lifts.
+- Out of reach and back somewhere else, the tip has not dragged there: the button goes
+  up and down again, as a mouse that is lifted.
+- A key changes nothing about the pen.
+- A squeeze that begins during a stroke is ignored, unless **Squeeze during a stroke** is
+  on. Then the button ends the stroke where it is, and a key goes down during it.
+- It is let go when the squeeze ends or is cancelled, the touch is cancelled, the menu
+  would close (see above), the pad goes, or the PC takes no more keys. Over Wi-Fi the
+  release is repeated after 50, 150, 400 and 850 ms with the same event ID, unless the same
+  control was pressed again. The computer orders each key and button separately.
+  On a graphics tablet the resting pad says it. The PC lets go at a session's end.
+- A graphics tablet session takes the middle button as a contact of its own, and no keys.
+  **Move without clicking** disables the button.
+
+What the actions are belongs to the computer. They go over the
+[deck's talk](deck.md#the-pencils-quick-menu), not as key events: a graphics tablet
+session has none. A computer from before the menu has none, and the iPad says that
+it needs an update.
+
+No simulator has a Pencil. In debug builds `EM_UI_PENCIL` plays one into the same
+code (`PencilPlayer.swift`).
+
 ## On a Mac
 
 On a Mac the Pencil is a tablet pen: pointer events that carry pressure and

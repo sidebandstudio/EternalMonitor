@@ -506,6 +506,7 @@ jobs:
               EternalMonitorUITests/DisplayStateTests/testAWeakWiFiIsNamedOverThePictureAndNotOverThePanel
               EternalMonitorUITests/DisplayStateTests/testAPCWithNoDisplaySaysSoOverTheHeldPicture
               EternalMonitorUITests/DisplayStateTests/testTabletAreaBlankAndReturn
+              EternalMonitorUITests/QuickMenuUITests/testATapChoosesOnceAndDrawsNothing
               EternalMonitorUITests/DeckScreenTests/testButtonsAreChangedOnTheDevice
               EternalMonitorUITests/DeckScreenTests/testThePanelHasBothTabs
               EternalMonitorUITests/DeckScreenTests/testAPressIsSent

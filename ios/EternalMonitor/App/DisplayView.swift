@@ -33,6 +33,7 @@ struct DisplayView: View {
                                        && connectionManager.modeOnItsWay == nil,
                                    onToggleControls: { controls.open() }, onTouching: { controls.touching($0) })
                         .ignoresSafeArea()
+                    QuickMenuLayer(menu: connectionManager.quickMenu, active: takesPencil)
                 }
             }
             .streamSurfaceDirection()
@@ -80,24 +81,6 @@ struct DisplayView: View {
                     .transition(.opacity)
                     .allowsHitTesting(false)
             }
-
-            VStack {
-                if !connectionManager.picturePaused && connectionManager.sessionDrawingMode && !connectionManager.sessionHasPen
-                    && !connectionManager.macNeedsScreenRecording {
-                    Text(connectionManager.sessionHostIsMac
-                        ? L("Apple Pencil can't draw on this Mac yet. Turn on Accessibility for EternalMonitor on the Mac.")
-                        : L("Apple Pencil can't draw on this PC. Update EternalMonitor on the PC; Windows 10 needs version 1809 or later."))
-                        .font(.app(14, relativeTo: .footnote))
-                        .foregroundStyle(Theme.text)
-                        .padding(12)
-                        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
-                        .padding(.horizontal, 16)
-                        .accessibilityIdentifier("display.penUnavailable")
-                }
-
-                Spacer()
-            }
-            .padding(.top, StreamControls.belowHandle)
         }
         .statusBarHidden(true)
         .edgeTouchesFirst()
@@ -114,6 +97,13 @@ struct DisplayView: View {
         .onChange(of: connectionManager.sessionHasKeyboard) { _, available in
             if !available, connectionManager.state == .connected { controls.keyboard = false }
         }
+    }
+
+    /// The Pencil's own gestures do something: nothing is over the picture,
+    /// and it is the computer's as it is now.
+    private var takesPencil: Bool {
+        !controls.takesInput && !connectionManager.signalLost && connectionManager.modeOnItsWay == nil && !connectionManager.pcLocked
+            && !connectionManager.pcNoDisplay && !connectionManager.pictureRestoring
     }
 
     /// Keeps a long notice off an iPhone's screen edges.
