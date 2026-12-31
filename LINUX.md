@@ -383,9 +383,50 @@ checks the received frame count and the output state on connection and
 after changes from both ends. Without the two `EM_ROLE_` variables the
 script runs its usual local test with a simulated display driver.
 
-For hardware testing, compare discovery and a direct address, reconnect
-over Wi-Fi, connect and unplug a cable, move a window between displays and
-try all four corners with a finger and Pencil. Check pressure, hover, lift
-and palm rejection in a drawing app. Disconnect in mid-drag and verify that
-the original display layout returns. Keep pairing codes, QR images and
-private content out of shared evidence.
+## Test on hardware
+
+Use a blank drawing and a test window. Note the current primary display,
+resolution, refresh rate and scale before you start. On a laptop, keep
+the built-in panel on for the first run.
+
+1. **Start disconnected.** Open the host with Second screen selected.
+   Check the desktop's display settings. The monitor count should stay
+   the same until the iPad connects.
+2. **Check both connections.** With USB unplugged, try discovery and then
+   the PC's LAN address. Reconnect to the saved PC. Plug in a trusted data
+   cable and check which connection the app reports. Unplug it and check
+   that you can return to Wi-Fi. For a cable-only success, use the
+   [Wi-Fi checks](#if-the-cable-works-but-wi-fi-doesnt).
+3. **Extend the desktop.** Switch from Mirror to Second screen. On Plasma
+   choose **New Virtual Output**. Move a window onto the iPad. Try the
+   device size and the 2360 × 1240 preset. Compare the active mode in
+   desktop settings with **Live performance**. A 120 Hz display can receive
+   fewer than 120 frames per second. Check both values when changing the
+   frame rate, rotating or reconnecting.
+4. **Try unequal screen heights.** Put the iPad beside a shorter monitor
+   with their tops aligned. On Plasma or X11, move the mouse from just
+   below the shorter monitor's bottom edge toward that screen. Compare
+   **Ease cursor crossing** off and on. With it on, the pointer should
+   reach the nearest corner. Check that a held drag stays on the iPad.
+5. **Draw.** Start with the pointer on the PC. Bring a hover-capable Pencil
+   over the iPad and check where the pointer lands. Toggle **Show a ring
+   where the Pencil is**. Try the corners, light and heavy strokes, tilt,
+   lift and palm rejection in the drawing app. Repeat in Graphics tablet.
+   Disconnect during a stroke and check that no button stays down.
+6. **Check media and Deck.** Reconnect in Mirror. Play a test sound and
+   switch **Play on the PC too** off and on. Select another speaker.
+   Try a Deck shortcut in a blank document. In a local call preview,
+   request the camera and decline once before approving. With the camera
+   running, check that a second reader needs approval too. Stop it on the
+   iPad. For the microphone, use a local level meter to verify mute and Stop.
+7. **Leave the session.** Return to Mirror, connect as a second screen
+   again and disconnect. Check for a leftover monitor, a displaced
+   desktop or a held input. Your selected speaker should stay selected.
+   Quit the host and compare the layout and refresh rate with the starting
+   values.
+
+For a failure, record the exact step, distribution, desktop version,
+Wayland or X11, GPU, app builds, device model and connection type. Include
+the expected and actual result. **Run diagnostics → Copy** provides a
+short report. Keep pairing codes, QR images, addresses, personal content
+and raw logs out of public reports.
