@@ -99,7 +99,8 @@ on your iPad. Tap **Accept**, then **Install**.
    network**, tap **Allow**. Without this, the iPad cannot see your PC.
    The app uses your iPad's language; to change it, open **Language** in the
    app's settings.
-3. Tap your PC. The iPad finds it by itself. If your PC isn't there, tap
+3. Tap your PC. The iPad finds it by itself. If the iPad finds nothing, tap
+   **It's already open there** for what to check. If your PC isn't there, tap
    **It isn't here** for the other ways to connect:
    - **Scan the code.** On the iPad, tap **Scan the code**, allow the
      camera, and point it at the code in the PC window. If the PC still shows

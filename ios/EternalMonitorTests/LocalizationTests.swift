@@ -163,10 +163,26 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.string(forKey: LanguageStore.defaultsKey), before)
     }
 
-    /// Only a fresh install starts with the welcome screen. What the app saves by itself at
+    /// Setup stays the first screen until a computer was reached. A setting
+    /// changed or a search started doesn't pass for that.
+    func testOnlyAComputerThatWasReachedEndsSetup() {
+        XCTAssertFalse(FirstRun.hasReachedComputer(saved: [:], hasPairings: false))
+        let nothing: [String: Any] = [
+            "didSeeOnboarding": true, "playPCaudio": false, "allowUSB": true, "deviceId": "42", "checkForUpdates": false,
+            "updateDismissedBuild": 40, "lastHost": "", "recentConnections": Data("[]".utf8), "hasReachedComputer": false,
+        ]
+        XCTAssertFalse(FirstRun.hasReachedComputer(saved: nothing, hasPairings: false))
+        XCTAssertTrue(FirstRun.hasReachedComputer(saved: nothing, hasPairings: true))
+        let reached: [String: Any] = ["lastHost": "192.168.1.20", "hasReachedComputer": true, "recentConnections": Data(#"[{"isUSB":true}]"#.utf8)]
+        for (key, value) in reached {
+            XCTAssertTrue(FirstRun.hasReachedComputer(saved: nothing.merging([key: value]) { $1 }, hasPairings: false), key)
+        }
+    }
+
+    /// Only a fresh install gets the short tour. What the app saves by itself at
     /// launch doesn't count; anything a person's use saved does, a single
     /// changed setting included.
-    func testTheWelcomeScreenIsForFreshInstallsOnly() {
+    func testTheTourIsForFreshInstallsOnly() {
         let launchWrites: [String: Any] = [
             "diagnosticsInstallationID": "A1B2", ForegroundMarker.key: ["version": "0.3.3"],
             "remoteConfigFetchedAt": Date(), "updateCheckedAt": Date(), "updateAvailableBuild": 40,

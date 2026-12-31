@@ -139,6 +139,7 @@ final class SavedByEarlierVersionsTests: XCTestCase {
     func testTheAppIsNotNewHereAndTheDeviceKeepsItsNumber() throws {
         try forEach("changed") { saved in
             XCTAssertFalse(FirstRun.isFreshInstall(saved: FirstRun.saved, hasPairings: false), saved.version)
+            XCTAssertTrue(FirstRun.hasReachedComputer(saved: FirstRun.saved, hasPairings: false), saved.version)
             XCTAssertEqual(String(DeviceIdentity.load()), saved.defaults["deviceId"] as? String, saved.version)
             let upload = DiagnosticsUpload(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
                                            configuration: nil, automaticallyFlush: false)

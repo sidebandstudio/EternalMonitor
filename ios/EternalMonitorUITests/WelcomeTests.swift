@@ -26,23 +26,31 @@ final class WelcomeTests: UITestCase {
         add(shot)
     }
 
-    /// A fresh install opens with the welcome screen, which has one main
-    /// button and searches only once it is tapped. It isn't shown again.
-    func testAFreshInstallStartsWithOneButton() {
+    /// A fresh install says the computer needs the app too. It offers that and
+    /// the search, which starts only once it is tapped. Until a computer was
+    /// reached, the next launch starts there again.
+    func testAFreshInstallSaysTheComputerNeedsTheAppToo() {
         let app = XCUIApplication()
         launchFresh(app)
         let find = app.buttons["welcome.find"]
         XCTAssertTrue(find.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertTrue(app.buttons["welcome.getApp"].exists)
+        XCTAssertTrue(app.buttons["welcome.getApp"].isHittable)
+        XCTAssertTrue(find.isHittable)
+        XCTAssertEqual(app.staticTexts["connect.title"].label, "One app here, one on your computer")
         XCTAssertEqual(app.buttons.count, 2, "nothing else to decide")
         XCTAssertFalse(app.descendants(matching: .any)["connect.progress"].exists, "searching before the button")
         capture("welcome", app)
         find.tap()
         XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
+        // Off to the Settings app and back: the search goes on.
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
+        XCTAssertFalse(find.exists, "a search the person started was thrown away")
         app.launchArguments = arguments
         launchCleanly(app)
-        XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 15))
-        XCTAssertFalse(find.exists)
+        XCTAssertTrue(find.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["welcome.getApp"].exists)
     }
 
     /// Somebody without the computer's app gets its address there, can go
@@ -60,7 +68,11 @@ final class WelcomeTests: UITestCase {
         XCTAssertEqual(address.label, "eternalmonitor.dev")
         XCTAssertTrue(app.buttons["getApp.share"].isHittable)
         XCTAssertEqual(app.buttons["getApp.share"].label, "Share the download link")
+        let copy = app.buttons["getApp.copy"]
+        XCTAssertEqual(copy.label, "Copy link")
         capture("get-app", app)
+        copy.tap()
+        XCTAssertTrue(app.buttons["Link copied"].waitForExistence(timeout: 5))
         app.buttons["connect.back"].tap()
         XCTAssertTrue(getApp.waitForExistence(timeout: 5))
         getApp.tap()
@@ -71,14 +83,107 @@ final class WelcomeTests: UITestCase {
         XCTAssertFalse(address.exists)
         let later = app.buttons["connect.getApp"]
         XCTAssertTrue(later.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertTrue(app.swipeUp(toReveal: later))
+        XCTAssertTrue(later.isHittable, "in sight without scrolling")
+        capture("not-found", app)
         later.tap()
         XCTAssertTrue(address.waitForExistence(timeout: 5))
     }
 
-    /// Someone updating who only ever changed a setting (never connected,
-    /// never closed the old tips card) skips the welcome screen and keeps the setting.
-    func testUpgraderWithAChangedSettingSkipsTheWelcomeScreen() {
+    /// Nothing found, and no computer before: the app may be missing there.
+    /// What else to check comes when asked for, and Back undoes each step.
+    func testTheChecklistWaitsToBeAskedFor() {
+        let app = XCUIApplication()
+        app.launchEnvironment["EM_UI_PREVIEW"] = "none"
+        launchFresh(app)
+        let find = app.buttons["welcome.find"], help = app.buttons["connect.troubleshoot"], type = app.buttons["connect.type"]
+        XCTAssertTrue(find.waitForExistence(timeout: 15))
+        find.tap()
+        XCTAssertTrue(help.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["connect.getApp"].isHittable)
+        XCTAssertFalse(type.exists)
+        XCTAssertFalse(app.buttons["connect.useCable"].exists)
+        help.tap()
+        XCTAssertTrue(type.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["connect.useCable"].exists)
+        XCTAssertTrue(app.buttons["connect.getApp"].isHittable, "still first in the list")
+        capture("checklist", app)
+        app.buttons["connect.back"].tap()
+        XCTAssertTrue(help.waitForExistence(timeout: 5))
+        app.buttons["connect.back"].tap()
+        XCTAssertTrue(find.waitForExistence(timeout: 5))
+    }
+
+    /// Whoever chose the search too early, or said no to Local Network, gets
+    /// back to where the computer's app is, and from there to the search.
+    func testTheSearchLeadsBackToTheStart() {
+        for mode in ["looking", "none", "searchBlocked"] {
+            let app = XCUIApplication()
+            app.launchEnvironment["EM_UI_PREVIEW"] = mode
+            launchFresh(app)
+            let find = app.buttons["welcome.find"], back = app.buttons["connect.back"]
+            for _ in 0..<2 {
+                XCTAssertTrue(find.waitForExistence(timeout: 15), mode)
+                find.tap()
+                XCTAssertTrue(back.waitForExistence(timeout: 10), mode)
+                back.tap()
+            }
+            XCTAssertTrue(app.buttons["welcome.getApp"].waitForExistence(timeout: 5), mode)
+        }
+    }
+
+    /// The computer came first: its app is open, so it is one tap away.
+    func testAComputerThatIsReadyIsThereAtOnce() {
+        let app = XCUIApplication()
+        app.launchEnvironment["EM_UI_PREVIEW"] = "found"
+        launchFresh(app)
+        let find = app.buttons["welcome.find"]
+        XCTAssertTrue(find.waitForExistence(timeout: 15))
+        find.tap()
+        XCTAssertTrue(app.buttons["connect.pc"].waitForExistence(timeout: 5))
+    }
+
+    /// Someone updating who used a computer goes straight to the computers.
+    func testUpgraderWithAComputerSkipsSetup() {
+        let app = XCUIApplication()
+        // Saved while nothing here has passed the welcome screen.
+        app.launchEnvironment["EM_UI_PREVIEW"] = "saved"
+        app.launchArguments = arguments + ["-didSeeOnboarding", "YES"]
+        app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
+        app.launchEnvironment["EM_UI_REACHED"] = "1"
+        launchCleanly(app, withoutPairings: true)
+        XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 15))
+        app.launchArguments = arguments
+        app.launchEnvironment = ["EM_UI_PREVIEW": "none"]
+        launchCleanly(app)
+        // The checklist at once: its app is there.
+        XCTAssertTrue(app.buttons["connect.type"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.buttons["welcome.find"].exists)
+        XCTAssertFalse(app.buttons["connect.troubleshoot"].exists)
+        // Leaves nothing for the tests after this one.
+        app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
+        launchCleanly(app, withoutPairings: true)
+    }
+
+    /// Someone who has used a computer has no first steps to go back to.
+    func testAReturningUserHasNoWayIntoTheFirstSteps() {
+        let app = XCUIApplication()
+        app.launchArguments = arguments + ["-didSeeOnboarding", "YES"]
+        app.launchEnvironment["EM_UI_PREVIEW"] = "saved"
+        app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
+        launchCleanly(app, withoutPairings: true)
+        let notHere = app.buttons["connect.notHere"]
+        XCTAssertTrue(notHere.waitForExistence(timeout: 15), app.debugDescription)
+        notHere.tap()
+        XCTAssertTrue(app.buttons["connect.type"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["connect.getApp"].exists)
+        // Back is the way to the list.
+        app.buttons["connect.back"].tap()
+        XCTAssertTrue(notHere.waitForExistence(timeout: 5))
+    }
+
+    /// Someone updating who changed a setting and never reached a computer
+    /// still starts with setup, and keeps the setting.
+    func testUpgraderWithoutAComputerStartsWithSetup() {
         let app = XCUIApplication()
         let arguments = arguments + ["-settingsOnPC", "NO"]
         // The earlier version: nothing saved, then Keep screen awake turned off.
@@ -98,8 +203,10 @@ final class WelcomeTests: UITestCase {
         // The update: nothing in the launch arguments says it was used.
         app.launchArguments = arguments
         launchCleanly(app)
-        XCTAssertTrue(settings.waitForExistence(timeout: 15))
-        XCTAssertFalse(app.buttons["welcome.find"].exists)
+        let find = app.buttons["welcome.find"]
+        XCTAssertTrue(find.waitForExistence(timeout: 15))
+        find.tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
         XCTAssertTrue(awake.waitForExistence(timeout: 5))
         XCTAssertEqual(awake.value as? String, "0")

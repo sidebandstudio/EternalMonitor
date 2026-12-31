@@ -1,5 +1,9 @@
 ## EternalMonitor unreleased
 
+- If you start on your iPhone or iPad, the first screen now says your
+  computer needs EternalMonitor too. Copy or share the free download link,
+  then come back and tap **Find my computer**. Until you've connected once,
+  EternalMonitor opens there, and the link is a tap away if nothing is found.
 - Experimental Windows builds with PortAudio and Steam Streaming Microphone
   can receive audio from a paired iPad during a screen session. Choose
   **Microphone** on the iPad to share once or automatically with that PC.

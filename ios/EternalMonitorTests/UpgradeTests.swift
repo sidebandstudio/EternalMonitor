@@ -62,6 +62,7 @@ final class UpgradeTests: XCTestCase {
         XCTAssertFalse(DiagnosticsUpload(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
                                          configuration: nil, automaticallyFlush: false).enabled)
         XCTAssertFalse(FirstRun.isFreshInstall(saved: Self.stored, hasPairings: false))
+        XCTAssertTrue(FirstRun.hasReachedComputer(saved: Self.stored, hasPairings: false))
     }
 
     /// The PCs listed before, as those versions saved them. 0.3.4 and older
