@@ -454,6 +454,7 @@ impl State {
                 }
                 *status = VddStatus::Attaching;
                 self.attaching = true;
+                self.retry_when_back = None;
                 Step::Attach
             }
             VddStatus::Active if connected => {
@@ -624,7 +625,7 @@ impl State {
         secure: bool,
     ) {
         let due = self.retry_when_back.is_some_and(|at| now >= at);
-        if !due || !connected || *status != VddStatus::Failed {
+        if !due || !connected || !matches!(status, VddStatus::Failed | VddStatus::TaskFailed) {
             return;
         }
         if secure || self.desktop_away() {
@@ -1168,7 +1169,8 @@ pub(crate) fn note_connected(shared: &SharedControl, now: Instant) {
         }
         return;
     }
-    let retrying = *status == VddStatus::Failed && state.retry_when_back.is_some();
+    let retrying = matches!(*status, VddStatus::Failed | VddStatus::TaskFailed)
+        && state.retry_when_back.is_some();
     drop((state, status));
     if retrying {
         tracing::info!(
@@ -1891,6 +1893,9 @@ struct Queue {
 struct LateEnable {
     session: u32,
     confirmed: bool,
+    /// The desktop was away at the failure or since: if the display never
+    /// comes, it is tried again once the desktop is back ([`end_late`]).
+    away: bool,
     next: Instant,
     until: Instant,
 }
@@ -2708,10 +2713,21 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         let windows_10 = windows_10_hold_applies(shared);
         let problem = *shared.vdd_problem.lock();
         let now = driver.now();
+        let late = session.filter(|_| crate::vdd::enable_may_finish(report));
+        let away = away_now(shared);
         let mut status = shared.vdd_status.lock();
         *status = VddStatus::TaskFailed;
         let mut state = shared.second_screen.lock();
         state.failure = Some("enable_failed");
+        // A device that says what is wrong, or missing tasks, need more than
+        // the desktop back. An Enable that can still finish is waited for.
+        if away
+            && late.is_none()
+            && report.is_err()
+            && crate::vdd::enable_failure_reason(report) != "task_missing"
+        {
+            state.retry_when_back = Some(now);
+        }
         if windows_10 {
             state.windows_10_failed("enable_failed", problem, now);
         }
@@ -2719,10 +2735,11 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         if on_windows_10 {
             windows_10_start_done(shared, driver, "enable_failed", Duration::ZERO);
         }
-        if let Some(session) = session.filter(|_| crate::vdd::enable_may_finish(report)) {
+        if let Some(session) = late {
             shared.vdd_worker.queue.lock().late = Some(LateEnable {
                 session,
                 confirmed: false,
+                away,
                 next: now + DEVICE_READ_EVERY,
                 until: now + Duration::from_secs(120),
             });
@@ -2951,6 +2968,30 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     }
 }
 
+/// Whether the user's desktop is away, or capture says a secure screen
+/// holds it.
+#[cfg(any(windows, test, debug_assertions))]
+fn away_now(shared: &SharedControl) -> bool {
+    let secure =
+        *shared.capture_block.lock() == Some(crate::capture::recovery::CaptureBlock::SecureDesktop);
+    secure || shared.second_screen.lock().desktop_away()
+}
+
+/// The wait for a late Enable is over with no display. If the PC was locked
+/// or its displays were off meanwhile, that may be why: try the second screen
+/// once more when the desktop is back, as for any other failure while it was
+/// away. A new start that fails with the desktop there is not tried again.
+#[cfg(any(windows, test, debug_assertions))]
+fn end_late(shared: &SharedControl, late: &LateEnable, now: Instant) {
+    if !late.away || !shared.second_screen_chosen() || quitting(shared) || ending_queued(shared) {
+        return;
+    }
+    let status = shared.vdd_status.lock();
+    if *status == VddStatus::TaskFailed {
+        shared.second_screen.lock().retry_when_back = Some(now);
+    }
+}
+
 // Only the failed Enable can still add this screen. Leave the mirror alone
 // until both Windows and DXGI identify it for the original viewer.
 #[cfg(any(windows, test, debug_assertions))]
@@ -2970,15 +3011,13 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
             && *shared.vdd_status.lock() == VddStatus::TaskFailed
             && driver.now() < late.until
     };
+    late.away = late.away || away_now(shared);
     if !waiting() {
+        end_late(shared, &late, driver.now());
         return;
     }
-    let available = || {
-        let secure = *shared.capture_block.lock()
-            == Some(crate::capture::recovery::CaptureBlock::SecureDesktop);
-        // A brief hold pauses adoption without losing the original deadline.
-        shared.client_heard() && !secure && !shared.second_screen.lock().desktop_away()
-    };
+    // A brief hold pauses adoption without losing the original deadline.
+    let available = || shared.client_heard() && !away_now(shared);
     // The task and the monitor can arrive in either order. Remember the
     // gate's one confirmation while waiting for DXGI to see the monitor.
     late.confirmed = late.confirmed || driver.confirm_enable();
@@ -2992,6 +3031,7 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
         return;
     };
     if !waiting() {
+        end_late(shared, &late, driver.now());
         return;
     }
     {
@@ -3700,7 +3740,10 @@ fn release_pending(shared: &SharedControl, driver: &impl Driver) {
     {
         return;
     }
-    shared.vdd_worker.queue.lock().late = None;
+    let late = shared.vdd_worker.queue.lock().late.take();
+    if let Some(late) = late {
+        end_late(shared, &late, driver.now());
+    }
     if let Some(done) = driver.disable_pending() {
         shared.second_screen.lock().note_toggle(driver.now());
         if done {
@@ -10055,6 +10098,143 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    fn enables(driver: &FakeDriver) -> usize {
+        let calls = driver.calls();
+        calls.iter().filter(|&&call| call == Call::Enable).count()
+    }
+
+    /// The PC was locked or asleep past the wait for a late Enable: the iPad
+    /// stayed on the mirror after the user came back, until Try again.
+    #[test]
+    fn a_lock_that_outlasts_the_late_enable_wait_gets_one_new_start() {
+        for report in [Err("display task timed out"), Err("display task queued")] {
+            for end in [
+                "locked",
+                "slept",
+                "back early",
+                "new session",
+                "no lock",
+                "mirror",
+                "stop",
+            ] {
+                let shared = second_screen_selected();
+                let away = away(&shared);
+                let on = Cell::new(false);
+                let screens = |at| {
+                    if on.get() {
+                        extended(at)
+                    } else {
+                        vec![output("panel", true)]
+                    }
+                };
+                let mut driver = FakeDriver {
+                    screens: Some(&screens),
+                    paths: Some(&|at| Some(paths(&screens(at)))),
+                    enable_fails: Some(report),
+                    ..FakeDriver::new(secs(17.0), None, &|_| {})
+                };
+                connect_and_attach(&shared, &driver);
+                assert_eq!(*shared.vdd_status.lock(), VddStatus::TaskFailed);
+                away.store(end != "no lock", Ordering::Relaxed);
+                driver.sleep(secs(5.0));
+                tick(&shared, &driver);
+                match end {
+                    "back early" => away.store(false, Ordering::Relaxed),
+                    "new session" => {
+                        disconnect(&shared);
+                        tick(&shared, &driver);
+                        connect_viewer(&shared);
+                        note_connected(&shared, driver.now());
+                    }
+                    "mirror" => *shared.capture_target.lock() = CaptureTarget::PrimaryAuto,
+                    "stop" => stream_stopped(&shared),
+                    _ => {}
+                }
+                if end == "slept" {
+                    // The clock counts the sleep, and nothing ran meanwhile.
+                    driver.sleep(secs(3600.0));
+                } else {
+                    for _ in 0..200 {
+                        driver.sleep(secs(1.0));
+                        if end == "back early" && enables(&driver) > 1 {
+                            break;
+                        }
+                        tick(&shared, &driver);
+                        if end != "back early" {
+                            assert_eq!(enables(&driver), 1, "{end}: tried while away");
+                        }
+                    }
+                }
+                if matches!(end, "locked" | "slept" | "new session") {
+                    tick(&shared, &driver);
+                    assert_eq!(enables(&driver), 1, "{end}: tried while away");
+                    // It works now that the desktop is back.
+                    driver.enable_fails = None;
+                    on.set(true);
+                }
+                away.store(false, Ordering::Relaxed);
+                driver.sleep(DESKTOP_CHECK);
+                match end {
+                    "locked" | "slept" | "new session" => {
+                        assert_eq!(tick(&shared, &driver), Step::Attach, "{end}");
+                        assert_streams(&shared, &driver, "virtual");
+                        assert_eq!(enables(&driver), 2, "{end}");
+                    }
+                    // Its new start failed too, with the desktop there.
+                    "back early" => {
+                        for _ in 0..300 {
+                            driver.sleep(secs(1.0));
+                            tick(&shared, &driver);
+                        }
+                        assert_eq!(enables(&driver), 2);
+                    }
+                    _ => {
+                        for _ in 0..30 {
+                            driver.sleep(secs(1.0));
+                            assert_eq!(tick(&shared, &driver), Step::Nothing, "{end}");
+                        }
+                        assert_eq!(enables(&driver), 1, "{end}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// An Enable refused or failed while the PC was locked, as one still
+    /// behind the last Disable is: tried again once, after the unlock.
+    #[test]
+    fn an_enable_that_fails_while_the_desktop_is_away_is_tried_again_once_it_is_back() {
+        for (report, locked, tries) in [
+            (Err("display task failed"), true, 2),
+            (Err("display task not responding"), true, 2),
+            (Err("display task failed"), false, 1),
+            // An unlock doesn't repair these.
+            (Err("display tasks missing"), true, 1),
+            (Ok(DeviceState::Missing), true, 1),
+            (Ok(DeviceState::Problem(43)), true, 1),
+        ] {
+            let shared = second_screen_selected();
+            let away = away(&shared);
+            away.store(locked, Ordering::Relaxed);
+            let driver = FakeDriver {
+                enable_fails: Some(report),
+                ..FakeDriver::new(secs(2.0), None, &|_| {})
+            };
+            connect_and_attach(&shared, &driver);
+            for _ in 0..60 {
+                driver.sleep(secs(1.0));
+                assert_eq!(tick(&shared, &driver), Step::Nothing, "{report:?}");
+            }
+            away.store(false, Ordering::Relaxed);
+            for _ in 0..60 {
+                driver.sleep(secs(1.0));
+                tick(&shared, &driver);
+            }
+            assert_eq!(enables(&driver), tries, "{report:?} locked={locked}");
+            assert_eq!(*shared.vdd_status.lock(), VddStatus::TaskFailed);
         }
     }
 
