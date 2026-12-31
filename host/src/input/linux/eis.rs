@@ -303,12 +303,12 @@ impl Eis {
     pub(super) fn enter(&self, x: i32, y: i32) -> Result<()> {
         if self.legacy_edges {
             let p = self.viewport.lock().pixels;
-            self.send(Action::Motion(interior(x, p.0), interior(y, p.1)))?;
+            self.send(Action::Motion(interior(x, p.0), interior(y, p.1)), false)?;
         }
         Ok(())
     }
 
-    pub(super) fn send(&self, action: Action) -> Result<()> {
+    pub(super) fn send(&self, action: Action, shift_held: bool) -> Result<()> {
         let active = self.devices.lock();
         let viewport = self.viewport.lock();
         let cap = match action {
@@ -368,11 +368,11 @@ impl Eis {
                         .ok_or("Key missing from the desktop layout")?,
                     Key::Mouse(_) => unreachable!(),
                 };
-                if down && shift {
+                if down && shift && !shift_held {
                     k.key(42, Press);
                 }
                 k.key(code, if down { Press } else { Released });
-                if !down && shift {
+                if !down && shift && !shift_held {
                     k.key(42, Released);
                 }
             }

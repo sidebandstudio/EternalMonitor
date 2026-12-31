@@ -127,6 +127,10 @@ impl Target {
         Ok(Self::X11(Box::new(c), root))
     }
     fn send(&self, action: Action) -> Result<()> {
+        self.send_with_shift(action, false)
+    }
+
+    fn send_with_shift(&self, action: Action, shift_held: bool) -> Result<()> {
         match self {
             Self::None => Ok(()),
             Self::TabletPointer(mouse) => {
@@ -192,7 +196,7 @@ impl Target {
                             }
                             _ => unreachable!(),
                         };
-                        if shift && down {
+                        if shift && !shift_held && down {
                             post(xproto::KEY_PRESS_EVENT, 50, 0, 0)?
                         }
                         post(
@@ -205,7 +209,7 @@ impl Target {
                             0,
                             0,
                         )?;
-                        if shift && !down {
+                        if shift && !shift_held && !down {
                             post(xproto::KEY_RELEASE_EVENT, 50, 0, 0)?
                         }
                     }
@@ -228,7 +232,7 @@ impl Target {
             Self::Portal(weak) => {
                 let r = weak.upgrade().ok_or("Desktop share ended")?;
                 if let Some(eis) = r.eis.get() {
-                    return eis.send(action);
+                    return eis.send(action, shift_held);
                 }
                 let handle = r.runtime.clone();
                 handle.block_on(async move {
@@ -293,7 +297,17 @@ impl Target {
         key: Option<u16>,
         symbol: Option<char>,
     ) -> bool {
-        if matches!(self, Self::None) {
+        self.shortcut_keeping(modifiers, key, symbol, &BTreeSet::new())
+    }
+
+    fn shortcut_keeping(
+        &self,
+        modifiers: &[u16],
+        key: Option<u16>,
+        symbol: Option<char>,
+        held: &BTreeSet<Key>,
+    ) -> bool {
+        if matches!(self, Self::None | Self::TabletPointer(_)) {
             return false;
         }
         let main = if let Some(c) = symbol {
@@ -303,17 +317,68 @@ impl Target {
         } else {
             return false;
         };
-        let keys = modifiers.iter().copied().map(Key::Code).chain([main]);
-        let mut pressed = Vec::new();
-        let ok = keys.into_iter().all(|k| {
-            pressed.push(k);
-            self.send(Action::Key(k, true)).is_ok()
-        });
-        for k in pressed.into_iter().rev() {
-            let _ = self.send(Action::Key(k, false));
+        let mut held = held.clone();
+        if let Self::X11(c, root) = self {
+            // XTest shares the desktop keyboard's modifiers, including
+            // those held outside the iPad input stream.
+            let Some(reply) = c.query_pointer(*root).ok().and_then(|r| r.reply().ok()) else {
+                return false;
+            };
+            if reply.mask.contains(xproto::KeyButMask::CONTROL) {
+                held.insert(Key::Code(29));
+            }
+            if reply.mask.contains(xproto::KeyButMask::SHIFT) {
+                held.insert(Key::Code(42));
+            }
         }
-        ok
+        play_shortcut(modifiers, main, &held, |k, down, shift| {
+            self.send_with_shift(Action::Key(k, down), shift).is_ok()
+        })
     }
+}
+
+// The keyboard relay and Deck use the same virtual keyboard. Only lift
+// modifiers this shortcut pressed, even when posting its main key fails.
+fn play_shortcut(
+    modifiers: &[u16],
+    main: Key,
+    held: &BTreeSet<Key>,
+    mut send: impl FnMut(Key, bool, bool) -> bool,
+) -> bool {
+    let down = |code| {
+        let other = match code {
+            29 => 97,   // Ctrl
+            42 => 54,   // Shift
+            125 => 126, // Super. Right Alt can be AltGr, so keep it distinct.
+            _ => code,
+        };
+        held.contains(&Key::Code(code)) || held.contains(&Key::Code(other))
+    };
+    if held.contains(&main) {
+        return false;
+    }
+    let shift = down(42) || modifiers.contains(&42);
+    let mut pressed = Vec::new();
+    let mut keys = modifiers
+        .iter()
+        .copied()
+        .filter(|&m| !down(m))
+        .map(Key::Code)
+        .chain([main]);
+    let mut ok = keys.all(|k| {
+        if pressed.contains(&k) {
+            return true;
+        }
+        // A timeout can follow a delivered press, so still try its release.
+        pressed.push(k);
+        send(k, true, shift)
+    });
+    for k in pressed.into_iter().rev() {
+        if !(0..2).any(|_| send(k, false, shift)) {
+            ok = false;
+        }
+    }
+    ok
 }
 
 fn keysym(c: char) -> u32 {
@@ -560,7 +625,9 @@ impl Channel {
                 return false;
             }
         }
-        desktop.target.shortcut(mods, key, symbol)
+        desktop
+            .target
+            .shortcut_keeping(mods, key, symbol, &desktop.keys)
     }
 
     pub fn marker(&self) -> Option<(u16, u16, bool)> {
@@ -1077,6 +1144,71 @@ mod tests {
     }
 
     #[test]
+    fn a_shortcut_releases_only_its_own_keys_even_after_a_refusal() {
+        let held = BTreeSet::from([Key::Code(97), Key::Code(54)]);
+        let key = Key::Symbol(keysym('+'));
+        let mut events = Vec::new();
+        assert!(!play_shortcut(
+            &[29, 42, 56],
+            key,
+            &held,
+            |k, down, shift| {
+                assert!(shift, "a symbol cannot release the existing Shift");
+                events.push((k, down));
+                k != key || !down
+            }
+        ));
+        assert_eq!(
+            events,
+            [
+                (Key::Code(56), true),
+                (key, true),
+                (key, false),
+                (Key::Code(56), false),
+            ]
+        );
+        assert!(!play_shortcut(
+            &[29],
+            Key::Code(54),
+            &held,
+            |_, _, _| panic!("held key")
+        ));
+    }
+
+    #[test]
+    fn a_shortcut_retries_a_missed_release_before_lifting_its_modifiers() {
+        let ctrl = Key::Code(29);
+        let key = Key::Code(102);
+        let mut events = Vec::new();
+        assert!(play_shortcut(
+            &[29, 29],
+            key,
+            &BTreeSet::new(),
+            |k, down, shift| {
+                assert!(!shift);
+                events.push((k, down));
+                events.len() != 3
+            }
+        ));
+        assert_eq!(
+            events,
+            [
+                (ctrl, true),
+                (key, true),
+                (key, false),
+                (key, false),
+                (ctrl, false)
+            ]
+        );
+        let mut attempts = 0;
+        assert!(!play_shortcut(&[], key, &BTreeSet::new(), |_, down, _| {
+            attempts += 1;
+            down
+        }));
+        assert_eq!(attempts, 3);
+    }
+
+    #[test]
     fn a_held_button_keeps_a_stationary_ipad_drag_on_the_ipad() {
         let channel = Channel::new(false, None).unwrap();
         let button = Key::Mouse(Button::Left);
@@ -1101,6 +1233,26 @@ mod tests {
                 mouse.contains(xproto::KeyButMask::BUTTON1),
             )
         };
+        // Another XTest client is holding Ctrl. A shortcut on our own
+        // connection must leave that Ctrl down for the next keystroke.
+        let other = Target::open(None).unwrap();
+        let ours = Target::open(None).unwrap();
+        let ctrl = |down| {
+            other.send(Action::Key(Key::Code(29), down)).unwrap();
+            let Target::X11(c, _) = &other else {
+                unreachable!()
+            };
+            x11rb::wrapper::ConnectionExt::sync(c.as_ref()).unwrap();
+        };
+        ctrl(true);
+        assert!(ours.shortcut(&[29], Some(102), None));
+        let Target::X11(c, _) = &ours else {
+            unreachable!()
+        };
+        x11rb::wrapper::ConnectionExt::sync(c.as_ref()).unwrap();
+        let mask = observer.query_pointer(root).unwrap().reply().unwrap().mask;
+        ctrl(false);
+        assert!(mask.contains(xproto::KeyButMask::CONTROL));
         let mut input = Desktop::new(false);
         for _ in 0..24 {
             assert_eq!(state(), (false, false));

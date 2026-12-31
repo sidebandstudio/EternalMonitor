@@ -502,6 +502,24 @@ fn exercise_input(expected: Touch) {
     );
     assert_eq!(keys[1]["keyval"], "Home");
     assert_eq!(keys[1]["state"], serde_json::json!(["control"]));
+    // A Deck shortcut borrows a modifier already held on the iPad. The
+    // receiver must keep seeing it until the original key actually lifts.
+    let mut ctrl = super::tests::movement(40, 0, 0);
+    ctrl.kind = crate::input::KIND_KEY;
+    ctrl.keycode = 0xe0;
+    ctrl.phase = crate::input::PHASE_BEGAN;
+    pointer.relay(SESSION, &ctrl, area, false);
+    receiver.chord(&[(true, 37)], "Ctrl held on the iPad");
+    assert!(input.shortcut(&[29], Some(102), None));
+    let keys = receiver.chord(&[(true, 110), (false, 110)], "Home with Ctrl held");
+    assert_eq!(keys[0]["state"], serde_json::json!(["control"]));
+    assert!(input.shortcut(&[], Some(107), None));
+    let keys = receiver.chord(&[(true, 115), (false, 115)], "End before Ctrl lifts");
+    assert_eq!(keys[0]["state"], serde_json::json!(["control"]));
+    ctrl.phase = crate::input::PHASE_ENDED;
+    ctrl.event_id += 1;
+    pointer.relay(SESSION, &ctrl, area, false);
+    receiver.chord(&[(false, 37)], "Ctrl lifted on the iPad");
     receiver.quiet("no key stays down");
 
     // Ending the session lifts what is still down, and nothing more
