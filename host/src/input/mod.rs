@@ -1214,6 +1214,11 @@ impl InputRelay {
             // treated as a missing down and draw on the menu.
             self.dropped.pen = matches!(pen.phase, PenPhase::Down | PenPhase::Move);
         }
+        // A finger can be dragging with the same button. The menu's
+        // release would end its drag, even if the press changed nothing.
+        if self.held.buttons & 2 != 0 {
+            return false;
+        }
         let screen = current_virtual_screen(output);
         self.log_mapping(session_id, output, screen);
         self.output = Some(output);
@@ -1733,6 +1738,29 @@ mod tests {
         // Nothing is held: dropping the relay releases nothing.
         drop(relay);
         assert!(recorder::take().is_empty());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_pencil_click_cannot_end_a_fingers_right_button_drag() {
+        let mut relay = InputRelay::default();
+        let mut drag = event(KIND_TOUCH, PHASE_BEGAN, 100, 200);
+        drag.buttons = 2;
+        relay.relay(1, &drag, OUTPUT);
+        assert!(matches!(
+            recorder::take().last(),
+            Some(Injection::RightDown { .. })
+        ));
+
+        assert!(!relay.right_click(1, NormPoint { x: 500, y: 900 }, OUTPUT));
+        assert!(recorder::take().is_empty());
+        relay.reset();
+        assert!(matches!(&recorder::take()[..], [Injection::RightUp { .. }]));
+        assert!(relay.right_click(1, NormPoint { x: 500, y: 900 }, OUTPUT));
+        assert!(matches!(
+            recorder::take().last(),
+            Some(Injection::RightUp { .. })
+        ));
     }
 
     #[cfg(not(windows))]

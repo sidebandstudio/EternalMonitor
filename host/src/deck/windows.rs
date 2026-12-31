@@ -745,8 +745,76 @@ mod tests {
         let in_front = || unsafe { GetForegroundWindow() } == window;
         assert!(pump(Duration::from_secs(3), in_front), "not in front");
 
+        struct Release<F: Fn()>(F);
+        impl<F: Fn()> Drop for Release<F> {
+            fn drop(&mut self) {
+                (self.0)();
+            }
+        }
+
+        // On a German keyboard Windows can synthesize Ctrl for AltGr.
+        // Refuse both releases after '['. A device then presses left Ctrl
+        // before the deferred Alt release reaches the desktop.
+        fn alt_gr_retry(window: HWND) {
+            use crate::input::{send_input::Keyboard, Injection};
+            use windows::Win32::UI::Input::KeyboardAndMouse::KEYEVENTF_SCANCODE;
+
+            let ctrl = VK_LCONTROL.0;
+            let modifiers = chord::missing(&[], false, true, is_down);
+            assert_eq!(modifiers.len(), 2, "a modifier is already down");
+            let alt = modifiers[1];
+            let in_front = || unsafe { GetForegroundWindow() } == window;
+            assert!(in_front(), "someone uses this computer");
+            let release = Release(|| {
+                let mut owed = vec![0x38, alt, ctrl];
+                chord::let_go(&mut owed, send);
+                chord::let_go(&mut owed, send);
+            });
+            let mut first = true;
+            let (pressed, owed) = chord::press(&modifiers, 0x38, |edges| {
+                if std::mem::take(&mut first) {
+                    send(&edges[..4])
+                } else {
+                    0
+                }
+            });
+            assert!(pressed && owed == [alt, ctrl]);
+            assert!(pump(Duration::from_secs(2), || !HEARD
+                .lock()
+                .unwrap()
+                .is_empty()));
+            assert_eq!(std::mem::take(&mut *HEARD.lock().unwrap()), ["["]);
+            assert!(in_front() && is_down(ctrl));
+            let mut press = input(VK_LCONTROL, false);
+            unsafe {
+                press.Anonymous.ki.wVk = VIRTUAL_KEY(0);
+                press.Anonymous.ki.wScan = 0x1d;
+                press.Anonymous.ki.dwFlags = KEYEVENTF_SCANCODE;
+                assert_eq!(SendInput(&[press], size_of::<INPUT>() as i32), 1);
+            }
+            let mut keyboard = Keyboard::default();
+            keyboard.owed = owed;
+            keyboard.record(&[Injection::KeyDown {
+                scan: 0x1d,
+                extended: false,
+            }]);
+            assert_eq!(keyboard.owed, [alt]);
+            chord::let_go(&mut keyboard.owed, send);
+            assert!(pump(Duration::from_secs(1), || !is_down(VK_MENU.0)));
+            pump(Duration::from_millis(60), || false);
+            let held = is_down(ctrl);
+            drop(release);
+            assert!(pump(Duration::from_secs(1), || !is_down(ctrl)));
+            println!("German [ with Alt {alt:#x}: left Ctrl retained = {held}");
+            assert!(held);
+        }
+
         let mut heard = Vec::new();
-        for id in [w!("00000409"), w!("00000407"), w!("0000040c")] {
+        for (id, german) in [
+            (w!("00000409"), false),
+            (w!("00000407"), true),
+            (w!("0000040c"), false),
+        ] {
             unsafe {
                 let layout = LoadKeyboardLayoutW(id, KLF_NOTELLSHELL).unwrap();
                 if !original.contains(&layout) && !restore.loaded.contains(&layout) {
@@ -766,6 +834,9 @@ mod tests {
             }
             pump(Duration::from_millis(200), || false);
             heard.push(std::mem::take(&mut *HEARD.lock().unwrap()));
+            if german {
+                alt_gr_retry(window);
+            }
         }
         // As a keyboard's Ctrl, or one that waits for the next key.
         let mut kept = Vec::new();
@@ -780,12 +851,6 @@ mod tests {
             assert!(in_front(), "someone uses this computer");
             assert!(!is_down(ctrl.0), "Ctrl is already down");
             assert_eq!(hold(false), 1);
-            struct Release<F: Fn()>(F);
-            impl<F: Fn()> Drop for Release<F> {
-                fn drop(&mut self) {
-                    (self.0)();
-                }
-            }
             let release = Release(|| {
                 if hold(true) == 0 {
                     let _ = hold(true);

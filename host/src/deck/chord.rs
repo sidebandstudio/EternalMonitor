@@ -45,11 +45,10 @@ pub(super) fn missing(
     let shift = (shift && !mods.contains(&Mod::Shift)).then_some(SHIFT);
     let mut missing: Vec<_> = wanted.chain(shift).filter(|key| !held(*key)).collect();
     if alt_gr {
-        // Any Ctrl and any Alt make an AltGr. Where a keyboard has one,
-        // Windows lets the left Ctrl go together with the right Alt, so
-        // beside somebody's Ctrl it is the left Alt.
+        // Ctrl + left Alt types the same character. Keep the two releases
+        // independent even if the device takes over Ctrl during a retry.
         missing.extend_from_slice(match (held(CONTROL), held(ALT)) {
-            (false, false) => &[LEFT_CONTROL, RIGHT_ALT],
+            (false, false) => &[LEFT_CONTROL, ALT],
             (true, false) => &[ALT],
             (false, true) => &[LEFT_CONTROL],
             (true, true) => &[],
@@ -239,8 +238,36 @@ mod tests {
         }
         assert_eq!(
             missing(&[], true, true, |_| false),
-            [SHIFT, LEFT_CONTROL, RIGHT_ALT]
+            [SHIFT, LEFT_CONTROL, ALT]
         );
+    }
+
+    #[test]
+    fn an_alt_gr_retry_leaves_the_devices_new_ctrl_down() {
+        use crate::input::{send_input::Keyboard, Injection};
+        let mut windows = Windows {
+            // Ctrl, Alt and the 8 were taken. Neither modifier came up.
+            takes: vec![4, 0, 0],
+            ..Default::default()
+        };
+        let (done, owed) = windows.press(&[], true, EIGHT);
+        assert!(done && owed.len() == 2);
+        let keys = parking_lot::Mutex::new(Keyboard::default());
+        keys.lock().owed = owed;
+        retry_releases(
+            &keys,
+            |batch| windows.send(batch),
+            |_| {
+                keys.lock().record(&[Injection::KeyDown {
+                    scan: 0x1d,
+                    extended: false,
+                }]);
+            },
+        );
+        assert_eq!(windows.typed.len(), 1);
+        assert_eq!(windows.down, BTreeSet::from([LEFT_CONTROL]));
+        let state = keys.lock();
+        assert!(state.held(LEFT_CONTROL) && state.owed.is_empty());
     }
 
     #[test]
