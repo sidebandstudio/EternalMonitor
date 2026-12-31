@@ -1440,10 +1440,6 @@
   "Run diagnostics": "진단 실행",
   "Front camera": "전면 카메라",
   "Rear camera": "후면 카메라",
-  "Checks the stream for two seconds without starting the camera.": "카메라를 켜지 않고 2초 동안 스트림을 확인합니다.",
-  "No new frames. Move a window and check again.": "새 프레임이 없습니다. 창을 움직인 후 다시 확인하세요.",
-  "Software encoding in use. Check your graphics driver.": "소프트웨어 인코딩 중입니다. 그래픽 드라이버를 확인하세요.",
-  "No device names, addresses or pairing codes.": "기기 이름, 주소, 페어링 코드는 포함되지 않습니다.",
   "Hardware dashboard": "하드웨어 대시보드",
   "See CPU and memory use in a window or overlay. Move it to your second screen.": "창이나 오버레이에서 CPU 및 메모리 사용량을 확인하세요. 두 번째 화면으로 옮길 수도 있습니다.",
   "Open dashboard": "대시보드 열기",
@@ -1490,5 +1486,9 @@
   "What Windows itself measures.": "Windows가 측정하는 값입니다.",
   "Your sources aren’t reporting any readings yet.": "현재 활성화된 소스에서 제공하는 데이터가 없습니다.",
   "Window": "창",
-  "Your sources stay as they are.": "소스 설정은 유지됩니다."
+  "Your sources stay as they are.": "소스 설정은 유지됩니다.",
+  "Checks the stream for two seconds without starting the camera.": "카메라를 켜지 않고 2초 동안 스트림을 확인합니다.",
+  "No new frames. Move a window and check again.": "새 프레임이 없습니다. 창을 움직인 후 다시 확인하세요.",
+  "Software encoding in use. Check your graphics driver.": "소프트웨어 인코딩 중입니다. 그래픽 드라이버를 확인하세요.",
+  "No device names, addresses or pairing codes.": "기기 이름, 주소, 페어링 코드는 포함되지 않습니다."
 }

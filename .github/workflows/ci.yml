@@ -126,14 +126,20 @@ jobs:
       - name: Lint workspace
         if: matrix.lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Check EM Dev identity, storage, USB defaults and optional hardware dashboard
+      - name: Test the optional hardware dashboard
+        if: matrix.lint
+        run: >-
+          cargo test --locked -p eternal-host --features developer,hardware-dashboard
+          --config profile.test.package.eternal-host.debug-assertions=false
+          --lib -- gui::dashboard::
+      - name: Check EM Dev identity, storage and USB defaults
         if: matrix.lint
         # Compile all host unit tests with the app's assertion settings.
         # Only this crate needs the override. Keep the dependency cache.
         run: >-
           cargo test --locked -p eternal-host --features developer,hardware-dashboard
           --config profile.test.package.eternal-host.debug-assertions=false
-          --lib -- build_identity release_builds_ignore_the_direct_endpoint gui::dashboard::
+          --lib -- build_identity release_builds_ignore_the_direct_endpoint
 
       - name: Test workspace
         if: ${{ !cancelled() }}
@@ -219,14 +225,20 @@ jobs:
       - name: Lint workspace
         if: matrix.lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Check EM Dev identity, storage, USB defaults and optional hardware dashboard
+      - name: Test the optional hardware dashboard
+        if: matrix.lint
+        run: >-
+          cargo test --locked -p eternal-host --features developer,hardware-dashboard
+          --config profile.test.package.eternal-host.debug-assertions=false
+          --lib -- gui::dashboard::
+      - name: Check EM Dev identity, storage and USB defaults
         if: matrix.lint
         # Compile all host unit tests with the app's assertion settings.
         # Only this crate needs the override. Keep the dependency cache.
         run: >-
           cargo test --locked -p eternal-host --features developer,hardware-dashboard
           --config profile.test.package.eternal-host.debug-assertions=false
-          --lib -- build_identity release_builds_ignore_the_direct_endpoint gui::dashboard::
+          --lib -- build_identity release_builds_ignore_the_direct_endpoint
       - name: Test workspace
         if: ${{ !cancelled() }}
         # Goes on after a failure, so one run draws every picture that changed.

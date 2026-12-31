@@ -1440,10 +1440,6 @@
   "Run diagnostics": "Lancer le diagnostic",
   "Front camera": "Caméra avant",
   "Rear camera": "Caméra arrière",
-  "Checks the stream for two seconds without starting the camera.": "Vérifie le flux pendant deux secondes sans activer la caméra.",
-  "No new frames. Move a window and check again.": "Aucune nouvelle image. Déplacez une fenêtre et réessayez.",
-  "Software encoding in use. Check your graphics driver.": "Encodage logiciel actif. Vérifiez le pilote graphique.",
-  "No device names, addresses or pairing codes.": "Sans noms d’appareils, adresses ni codes de jumelage.",
   "Hardware dashboard": "Tableau de bord matériel",
   "See CPU and memory use in a window or overlay. Move it to your second screen.": "Suivez le processeur et la mémoire dans une fenêtre ou en superposition. Déplacez le tout sur votre deuxième écran.",
   "Open dashboard": "Ouvrir le tableau de bord",
@@ -1490,5 +1486,9 @@
   "What Windows itself measures.": "Mesures fournies par Windows.",
   "Your sources aren’t reporting any readings yet.": "Les sources actives ne transmettent rien pour le moment.",
   "Window": "Fenêtre",
-  "Your sources stay as they are.": "Vos sources seront conservées."
+  "Your sources stay as they are.": "Vos sources seront conservées.",
+  "Checks the stream for two seconds without starting the camera.": "Vérifie le flux pendant deux secondes sans activer la caméra.",
+  "No new frames. Move a window and check again.": "Aucune nouvelle image. Déplacez une fenêtre et réessayez.",
+  "Software encoding in use. Check your graphics driver.": "Encodage logiciel actif. Vérifiez le pilote graphique.",
+  "No device names, addresses or pairing codes.": "Sans noms d’appareils, adresses ni codes de jumelage."
 }

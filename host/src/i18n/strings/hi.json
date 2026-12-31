@@ -1440,10 +1440,6 @@
   "Run diagnostics": "जाँच शुरू करें",
   "Front camera": "सामने का कैमरा",
   "Rear camera": "पीछे का कैमरा",
-  "Checks the stream for two seconds without starting the camera.": "कैमरा चालू किए बिना दो सेकंड तक स्ट्रीम की जाँच करता है।",
-  "No new frames. Move a window and check again.": "नए फ़्रेम नहीं मिले। विंडो को खिसकाकर फिर से जाँचें।",
-  "Software encoding in use. Check your graphics driver.": "सॉफ़्टवेयर एन्कोडिंग चालू है। ग्राफ़िक्स ड्राइवर की जाँच करें।",
-  "No device names, addresses or pairing codes.": "डिवाइस के नाम, पते और पेयरिंग कोड शामिल नहीं हैं।",
   "Hardware dashboard": "हार्डवेयर डैशबोर्ड",
   "See CPU and memory use in a window or overlay. Move it to your second screen.": "विंडो या ओवरले में CPU और मेमोरी का इस्तेमाल देखें। इसे अपनी दूसरी स्क्रीन पर ले जा सकते हैं।",
   "Open dashboard": "डैशबोर्ड खोलें",
@@ -1490,5 +1486,9 @@
   "What Windows itself measures.": "Windows से मिलने वाली रीडिंग।",
   "Your sources aren’t reporting any readings yet.": "चालू स्रोतों से अभी कोई डेटा नहीं मिल रहा है।",
   "Window": "विंडो",
-  "Your sources stay as they are.": "आपके चुने हुए स्रोत वही रहेंगे।"
+  "Your sources stay as they are.": "आपके चुने हुए स्रोत वही रहेंगे।",
+  "Checks the stream for two seconds without starting the camera.": "कैमरा चालू किए बिना दो सेकंड तक स्ट्रीम की जाँच करता है।",
+  "No new frames. Move a window and check again.": "नए फ़्रेम नहीं मिले। विंडो को खिसकाकर फिर से जाँचें।",
+  "Software encoding in use. Check your graphics driver.": "सॉफ़्टवेयर एन्कोडिंग चालू है। ग्राफ़िक्स ड्राइवर की जाँच करें।",
+  "No device names, addresses or pairing codes.": "डिवाइस के नाम, पते और पेयरिंग कोड शामिल नहीं हैं।"
 }

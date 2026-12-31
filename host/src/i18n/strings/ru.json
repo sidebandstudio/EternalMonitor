@@ -1440,10 +1440,6 @@
   "Run diagnostics": "Запустить проверку",
   "Front camera": "Передняя камера",
   "Rear camera": "Задняя камера",
-  "Checks the stream for two seconds without starting the camera.": "Проверка потока в течение двух секунд без включения камеры.",
-  "No new frames. Move a window and check again.": "Нет новых кадров. Переместите окно и повторите проверку.",
-  "Software encoding in use. Check your graphics driver.": "Используется программное кодирование. Проверьте видеодрайвер.",
-  "No device names, addresses or pairing codes.": "Без имён устройств, адресов и кодов сопряжения.",
   "Hardware dashboard": "Панель оборудования",
   "See CPU and memory use in a window or overlay. Move it to your second screen.": "Следите за загрузкой процессора и памяти в окне или поверх других окон. Панель можно перенести на второй экран.",
   "Open dashboard": "Открыть панель оборудования",
@@ -1490,5 +1486,9 @@
   "What Windows itself measures.": "Показатели, доступные в Windows.",
   "Your sources aren’t reporting any readings yet.": "Активные источники пока не передают данные.",
   "Window": "Окно",
-  "Your sources stay as they are.": "Настройки источников сохранятся."
+  "Your sources stay as they are.": "Настройки источников сохранятся.",
+  "Checks the stream for two seconds without starting the camera.": "Проверка потока в течение двух секунд без включения камеры.",
+  "No new frames. Move a window and check again.": "Нет новых кадров. Переместите окно и повторите проверку.",
+  "Software encoding in use. Check your graphics driver.": "Используется программное кодирование. Проверьте видеодрайвер.",
+  "No device names, addresses or pairing codes.": "Без имён устройств, адресов и кодов сопряжения."
 }

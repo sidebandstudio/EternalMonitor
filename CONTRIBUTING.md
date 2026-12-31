@@ -65,29 +65,6 @@ This builds into `target/developer`. Rebuild with the same command after you pul
 Settings and logs live under `%APPDATA%\EternalMonitor Dev`. Local credentials live
 under `%LOCALAPPDATA%\EternalMonitor Dev`. The build doesn't install a display driver.
 
-**Optional Windows hardware dashboard**
-
-To try the dashboard, add the feature flag to the Windows build.
-
-```powershell
-cargo run --locked -p eternal-host --profile developer --features developer,hardware-dashboard
-```
-
-After setup, turn on **Hardware dashboard** on Home. The first time a device
-connects, you can also accept or dismiss a one-time invitation. Opening the
-dashboard starts local sampling. Closing it or turning it off stops sampling.
-Drag the window to an extended display or switch to the overlay. A locked
-overlay passes clicks through. Use **Unlock overlay** or **Restore dashboard
-window** on Home to get the controls back.
-
-Windows supplies CPU, memory and available GPU counters. HWiNFO and RTSS are
-optional and start off. For HWiNFO, select **Report value in Gadget** for
-each sensor you want to share in [HWiNFO's sensor settings](https://docs.rainmeter.net/tips/hwinfo/).
-For game frame rates, enable RTSS in the dashboard while RTSS is monitoring
-the game. Missing readings stay unavailable. The dashboard saves its choices
-in `hardware-dashboard.json` next to the host settings. It keeps the readings
-and trends in memory only.
-
 **Mac test host**
 
 ```bash
@@ -112,6 +89,29 @@ For hardware, run `xcodegen generate --spec ios/developer.yml`, open
 `ios/EternalMonitorDev.xcodeproj`, choose your signing team for the app and run the
 EternalMonitor scheme. The Dev project runs Release by default. Use the regular
 project and release scripts for distribution.
+
+### Optional Windows hardware dashboard
+
+To try the dashboard, add the feature flag to the Windows build.
+
+```powershell
+cargo run --locked -p eternal-host --profile developer --features developer,hardware-dashboard
+```
+
+After setup, turn on **Hardware dashboard** on Home. The first time a device
+connects, you can also accept or dismiss a one-time invitation. Opening the
+dashboard starts local sampling. Closing it or turning it off stops sampling.
+Drag the window to an extended display or switch to the overlay. A locked
+overlay passes clicks through. Use **Unlock overlay** or **Restore dashboard
+window** on Home to get the controls back.
+
+Windows supplies CPU, memory and available GPU counters. HWiNFO and RTSS are
+optional and start off. For HWiNFO, select **Report value in Gadget** for
+each sensor you want to share in [HWiNFO's sensor settings](https://docs.rainmeter.net/tips/hwinfo/).
+For game frame rates, enable RTSS in the dashboard while RTSS is monitoring
+the game. Missing readings stay unavailable. The dashboard saves its choices
+in `hardware-dashboard.json` next to the host settings. It keeps the readings
+and trends in memory only.
 
 ### A quick check anyone can repeat
 

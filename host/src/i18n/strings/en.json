@@ -1440,10 +1440,6 @@
   "Run diagnostics": "Run diagnostics",
   "Front camera": "Front camera",
   "Rear camera": "Rear camera",
-  "Checks the stream for two seconds without starting the camera.": "Checks the stream for two seconds without starting the camera.",
-  "No new frames. Move a window and check again.": "No new frames. Move a window and check again.",
-  "Software encoding in use. Check your graphics driver.": "Software encoding in use. Check your graphics driver.",
-  "No device names, addresses or pairing codes.": "No device names, addresses or pairing codes.",
   "Hardware dashboard": "Hardware dashboard",
   "See CPU and memory use in a window or overlay. Move it to your second screen.": "See CPU and memory use in a window or overlay. Move it to your second screen.",
   "Open dashboard": "Open dashboard",
@@ -1490,5 +1486,9 @@
   "What Windows itself measures.": "What Windows itself measures.",
   "Your sources aren’t reporting any readings yet.": "Your sources aren’t reporting any readings yet.",
   "Window": "Window",
-  "Your sources stay as they are.": "Your sources stay as they are."
+  "Your sources stay as they are.": "Your sources stay as they are.",
+  "Checks the stream for two seconds without starting the camera.": "Checks the stream for two seconds without starting the camera.",
+  "No new frames. Move a window and check again.": "No new frames. Move a window and check again.",
+  "Software encoding in use. Check your graphics driver.": "Software encoding in use. Check your graphics driver.",
+  "No device names, addresses or pairing codes.": "No device names, addresses or pairing codes."
 }

@@ -1440,10 +1440,6 @@
   "Run diagnostics": "بدء التشخيص",
   "Front camera": "الكاميرا الأمامية",
   "Rear camera": "الكاميرا الخلفية",
-  "Checks the stream for two seconds without starting the camera.": "يفحص البث لمدة ثانيتين دون تشغيل الكاميرا.",
-  "No new frames. Move a window and check again.": "لا توجد إطارات جديدة. حرّك نافذة وأعد الفحص.",
-  "Software encoding in use. Check your graphics driver.": "الترميز البرمجي قيد الاستخدام. تحقق من برنامج تشغيل الرسومات.",
-  "No device names, addresses or pairing codes.": "لا يتضمن أسماء الأجهزة أو العناوين أو رموز الاقتران.",
   "Hardware dashboard": "لوحة مراقبة الجهاز",
   "See CPU and memory use in a window or overlay. Move it to your second screen.": "راقب استخدام المعالج والذاكرة في نافذة أو طبقة عائمة. يمكنك نقلها إلى شاشتك الثانية.",
   "Open dashboard": "فتح لوحة المراقبة",
@@ -1490,5 +1486,9 @@
   "What Windows itself measures.": "البيانات التي يقيسها Windows.",
   "Your sources aren’t reporting any readings yet.": "لا تقدم المصادر المفعّلة قراءات حاليًا.",
   "Window": "نافذة",
-  "Your sources stay as they are.": "ستبقى إعدادات المصادر كما هي."
+  "Your sources stay as they are.": "ستبقى إعدادات المصادر كما هي.",
+  "Checks the stream for two seconds without starting the camera.": "يفحص البث لمدة ثانيتين دون تشغيل الكاميرا.",
+  "No new frames. Move a window and check again.": "لا توجد إطارات جديدة. حرّك نافذة وأعد الفحص.",
+  "Software encoding in use. Check your graphics driver.": "الترميز البرمجي قيد الاستخدام. تحقق من برنامج تشغيل الرسومات.",
+  "No device names, addresses or pairing codes.": "لا يتضمن أسماء الأجهزة أو العناوين أو رموز الاقتران."
 }
