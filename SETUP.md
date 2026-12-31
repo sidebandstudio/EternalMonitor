@@ -316,11 +316,17 @@ stays in the iPad's **Settings**: touch and the screen at the top, drawing under
 - **Tap** to click. **Drag** to move something. **Two fingers** scroll.
   **Touch and hold** to right-click. Apple Pencil works as a pen in Windows.
   On a Windows PC, **iPad settings** > **Fingers work as** > **Touchscreen** gives
-  Windows all your fingers instead, so you can pinch, too. Then only the small bar
-  opens the controls. See [what fingers work as](docs/keyboard-input.md#what-fingers-work-as).
-- **Open the controls:** tap the small bar at the top of the picture, or pull
-  it down. A tap with **three fingers** works too. Slide the bar sideways if it
-  covers something. Tap beside the controls to close them.
+  Windows all your fingers instead, so you can pinch, too.
+- **Open the controls** by tapping the small bar at the top of the picture or
+  pulling it down. Tap beside the controls to close them. A **three-finger
+  tap** opens them in **Mouse** mode. In **Touchscreen** mode that tap goes
+  to Windows. See [what fingers work as](docs/keyboard-input.md#what-fingers-work-as).
+- **Move or hide the bar** if it covers something. Slide it sideways, or open
+  **Settings** on the iPad and turn on **Hide the bar over the picture**.
+  The first time, tap **OK** on the hint. Hold one finger where the bar was
+  to open the controls again. If you use a keyboard to control the PC,
+  press **Control + Option + Command + ↓**. With VoiceOver or Switch
+  Control, the bar stays visible.
 - **A short tour** comes once with the first picture after a new install. To see
   it again, choose **Show the short tour** under **Help** on the PC, or in
   **Settings** on the iPad.
@@ -340,6 +346,15 @@ stays in the iPad's **Settings**: touch and the screen at the top, drawing under
   iPad** and **Sound** in the controls on the iPad says **On this iPad**. To hear
   it from the PC as well, turn on **Play on the PC too** in the PC window, or **Play
   on your PC too** on the iPad.
+- **Microphone** sends sound in the other direction. It's experimental and
+  requires a [Windows source build with PortAudio](README.md#try-the-microphone-on-windows-experimental)
+  and the Steam Streaming Microphone driver. Steam can stay closed. In a
+  paired screen session, open the controls on the iPad. Tap **Microphone**,
+  then **Share this time** and allow microphone access if asked. Select
+  **Steam Streaming Microphone** in your call. Other apps using that input
+  can hear you too. The camera can stay off. **Mute on PC** silences the
+  input on Windows while the iPad keeps sending sound. Tap
+  **Microphone on · Stop** on the iPad to end sharing.
 - **Only watch, don't control:** turn off **Touch controls your PC** in the
   controls on the iPad, or **Touch controls this PC** under **iPad settings** on
   the PC.
@@ -547,6 +562,13 @@ In the PC window, open **Settings**, click **Advanced**, then **Performance**, a
 click **Copy logs**. Review the text before sharing it. The full log can include
 device names, user folders and network addresses.
 
+If **Second screen** won't start, try **Mirror** on the same cable or Wi-Fi
+connection. Move a window on the PC and check that it moves on the iPad.
+Switch back to **Second screen** and tell us what you see on the iPad. If
+you see **What happened** on the PC, click it and include the exact message
+in your report. Add the time and your time zone. Leave out pairing codes and
+QR codes.
+
 If Second screen failed on **Windows 10**, copy the logs before closing the app.
 Look near the top for **Second screen on Windows 10 (latest attempt)**. If you
 see `vdd_log=pending`, wait a few seconds and copy again. Share just the two
@@ -558,7 +580,9 @@ Say what you tried, what you saw, your iPad model, and whether you used Wi-Fi or
 USB. On iPad, open **Settings → Diagnostics** (with an older app on the PC,
 **Settings → Advanced → Diagnostics**), then **Export diagnostics**
 for a text file or **Copy diagnostics**. Include both reports when possible.
-If you can't attach the report, copy the **Support ID** from the same screen into your message.
+If the iPad has shared diagnostics, tap **Copy Support ID** on that screen
+and email the ID to [hello@sideband.studio](mailto:hello@sideband.studio).
+It helps us find the iPad report. We still need the message from Windows.
 
 Reports include Windows build, CPU, GPU and driver details; iPad hardware,
 iPadOS and app build; encoder/decoder setup, connection events and periodic

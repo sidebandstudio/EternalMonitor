@@ -1,6 +1,13 @@
 ## What changed and why
 
 
+## Related issues (if any)
+
+<!-- Use Refs #<number> for each issue. Say what this PR covers and what still
+needs work or testing. If nothing remains, point to the test or result below.
+Leave closure to the maintainer who checks the whole issue after merge. -->
+
+
 ## How you tested it
 
 <!-- For app changes, try EM Dev. Include a short test someone else can repeat.

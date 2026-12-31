@@ -145,9 +145,13 @@ Push your branch to your fork and open a pull request targeting `sidebandstudio/
 
 Say what changed, why you changed it and which commands you ran. For hardware changes, include your GPU, OS version and iPad or iPhone model. Add screenshots for UI changes. Draft pull requests are welcome for early feedback.
 
+If your change addresses an issue, use `Refs #<number>` in the PR description. For each issue, say what now works and what still needs work or testing. For example, if a fix works over Wi-Fi and the report also covers USB, mention that USB still needs a test. Avoid closing keywords in the PR and its commits.
+
 ## What happens next
 
 Someone reads every pull request and replies.
+
+After a merge, a maintainer checks each issue against the original request, follow-up comments and test results on `main`. We close it when all required changes have landed and the results cover the full request. If a related PR, device check or reproduction step is still needed, we keep the issue open.
 
 EternalMonitor is maintained by Sideband Studio (`hello@sideband.studio`). Pull requests into `main` require an approving review from a code owner in [`.github/CODEOWNERS`](.github/CODEOWNERS), currently [@whoisaldo](https://github.com/whoisaldo). New commits dismiss earlier approvals, and the rule applies to other administrators too. Only the maintainer account has a review bypass for its own changes while it is the sole maintainer. All changes to `main` still go through a pull request.
 
