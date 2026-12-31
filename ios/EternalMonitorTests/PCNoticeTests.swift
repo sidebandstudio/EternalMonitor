@@ -48,6 +48,30 @@ final class PCNoticeTests: XCTestCase {
         XCTAssertNil(manager.appleDevicesUnreachable)
     }
 
+    func testLinuxAndTouchStayIndependentOfPencilHoldsAsCapabilitiesChange() async throws {
+        let manager = ConnectionManager()
+        defer { manager.cancel() }
+        let host = FakeUDPHost()
+        let pen = HelloAck.hostCapPen
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let accepted = await Task.detached { host.acceptSession(hostCaps: pen, more: HelloAck.moreLinux) }.value
+        XCTAssertTrue(accepted)
+        try await until("Linux") { manager.sessionKind == .linux }
+        XCTAssertTrue(manager.sessionHasPen)
+        XCTAssertFalse(manager.sessionHasTouchscreen)
+
+        let all = HelloAck.moreTouch | HelloAck.morePencilHold | HelloAck.moreLinux
+        for (more, linux, touch) in [(HelloAck.morePencilHold, false, false),
+                                     (HelloAck.moreTouch, false, true), (all, true, true),
+                                     (HelloAck.moreLinux, true, false), (0, false, false)] {
+            host.sendHeartbeat(framesSent: 0, hostCaps: pen, more: more)
+            try await until("live flags \(more)") { manager.hostInfo?.more == more }
+            XCTAssertEqual(manager.sessionKind, linux ? .linux : .windows)
+            XCTAssertEqual(manager.sessionHasTouchscreen, touch)
+            XCTAssertTrue(manager.sessionHasPen)
+        }
+    }
+
     func testLinuxWaitsForPermissionAndUsesThePortTheHostSees() async throws {
         let manager = ConnectionManager()
         defer { manager.cancel() }

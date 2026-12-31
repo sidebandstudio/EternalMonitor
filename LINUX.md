@@ -5,6 +5,12 @@ later on your iPad or iPhone. You can pair, choose a screen, change picture
 and audio settings, arrange your displays, set up Deck and OBS, use an iOS
 camera or microphone, check performance and troubleshoot from the same window.
 
+**Upgrading an earlier Linux preview.** Update the host and the iPad or
+iPhone app together if you built from PR #489 through `077fd5f74`. Those
+builds used the same flag for Linux that newer apps use for Apple Pencil
+holds. Mixing versions can show the wrong desktop controls or offer a hold
+that the host cannot release. Your existing pairings still work.
+
 ## Build and install
 
 Start in a graphical session as your regular user. This branch is under

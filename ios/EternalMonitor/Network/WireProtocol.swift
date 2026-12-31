@@ -400,7 +400,8 @@ struct HelloAck: Equatable {
     var more: UInt32 = 0
     /// The PC takes `Fingers`, as a touchscreen's.
     static let moreTouch: UInt32 = 1 << 0
-    static let moreLinux: UInt32 = 1 << 1
+    static let morePencilHold: UInt32 = 1 << 1
+    static let moreLinux: UInt32 = 1 << 2
 }
 
 struct Heartbeat: Equatable {
