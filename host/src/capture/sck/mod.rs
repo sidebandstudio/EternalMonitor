@@ -199,10 +199,11 @@ pub fn is_from_display(screen_rect: DisplayBounds, bounds: DisplayBounds) -> boo
         && (screen_rect.height - bounds.height).abs() <= SLOP
 }
 
-/// After a needed key picture, which starts coarse, a still desktop is sent
-/// this often for this long: about the 20 frames the encoder takes to make
-/// it sharp.
-const SETTLE_EVERY: Duration = Duration::from_millis(25);
+/// After a requested key picture, a still desktop needs more detail.
+/// On M1 Max, HEVC at 2670×1878 needed 23 more frames to make text sharp
+/// again. Allow for the capture loop waking a little late. The extra
+/// frames stop at the same deadline, even if the loop falls behind.
+const SETTLE_EVERY: Duration = Duration::from_millis(22);
 const SETTLE_FOR: Duration = Duration::from_millis(600);
 
 /// Where the stream stands with its last needed key picture.
@@ -1021,28 +1022,31 @@ mod tests {
         assert_eq!(key, KeyPicture::Wanted);
         assert_eq!(due(&pacing, key, start + 200 * MS), Some(Duration::ZERO));
 
-        // The encoder makes it at 5.0 s: the same picture follows quickly
-        // for a moment, then only at the keepalive.
+        // The key picture was sent at 5.0 s. Check the real cadence with
+        // prompt wakes and again with two milliseconds lost at each wake.
         shared.force_next_idr.store(false, Ordering::SeqCst);
         shared.key_picture_ms.store(5_000, Ordering::SeqCst);
-        let (mut sent, mut last) = (0, 0);
-        for ms in 0..2_000u32 {
-            let at = start + (200 + ms) * MS;
-            let key = KeyPicture::of(&shared, 5_000 + u64::from(ms));
-            if due(&pacing, key, at) == Some(Duration::ZERO) {
-                pacing.resent(at);
-                if ms < 700 {
-                    (sent, last) = (sent + 1, ms);
+        let made = start + 200 * MS;
+        for (late, count) in [(0, 27), (2, 24)] {
+            pacing.resent(made);
+            let mut at = made;
+            let mut sent = 0;
+            while at < made + 600 * MS {
+                let key = KeyPicture::of(&shared, 5_000 + (at - made).as_millis() as u64);
+                let wait = due(&pacing, key, at).unwrap();
+                assert!(wait > Duration::ZERO, "don't catch up in a burst");
+                at += wait + late * MS;
+                let key = KeyPicture::of(&shared, 5_000 + (at - made).as_millis() as u64);
+                if due(&pacing, key, at) == Some(Duration::ZERO) {
+                    pacing.resent(at);
+                    sent += 1;
                 }
             }
+            assert_eq!(sent, count, "late by {late} ms");
+            let quiet = KeyPicture::of(&shared, 5_600);
+            assert_eq!(quiet, KeyPicture::Settled);
+            assert!(due(&pacing, quiet, made + 600 * MS).unwrap() > 500 * MS);
         }
-        assert!((20..=25).contains(&sent), "{sent}");
-        assert!((500..=600).contains(&last), "{last}");
-        assert_eq!(
-            KeyPicture::of(&shared, 5_600),
-            KeyPicture::Settled,
-            "no constant repeats"
-        );
     }
 
     #[test]
