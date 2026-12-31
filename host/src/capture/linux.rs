@@ -385,11 +385,7 @@ impl Host {
     fn selected(&self, shared: &SharedControl) -> Options {
         let mut options = self.permissions();
         if self.window {
-            options.fps = if !wayland() || mutter() {
-                requested_hz(shared)
-            } else {
-                shared.effective_fps()
-            };
+            options.fps = requested_hz(shared);
             let target = shared.capture_target.lock().clone();
             match target {
                 CaptureTarget::VirtualExtended => {
@@ -1256,7 +1252,9 @@ fn stream(
     let owner = options
         .extend
         .and_then(|_| screen_owner(shared, viewer.get()));
-    let track_rate = mutter()
+    let plasma = sharing.display.portal.is_some() && kde();
+    let track_rate = plasma
+        || mutter()
         || sharing
             .display
             .x11
@@ -1385,25 +1383,31 @@ fn stream(
                 // Leave the latest request queued until the previous layout
                 // has been restored. A quick second turn must not replace
                 // the subscription or remember a temporary position.
-                if resize_due.is_none()
-                    && mode::needs_change(
-                        requested,
-                        selected,
-                        (area.width, area.height),
-                        sharing.host.retry_size.swap(false, Ordering::Acquire),
-                    )
-                {
+                let live = (area.width, area.height);
+                let retry =
+                    resize_due.is_none() && sharing.host.retry_size.swap(false, Ordering::Acquire);
+                if resize_due.is_none() && mode::needs_change(requested, selected, live, retry) {
                     if sharing.display.x11.is_some() {
                         break;
                     }
                     crossing.take();
                     attempted = false;
-                    // Retrying an explicitly refused size also needs feedback.
-                    let resizing = requested.map(|m| m.size) != Some(size)
-                        || (area.width, area.height) != (size.width.into(), size.height.into());
+                    // A rate change must not retry a rotation or resolution
+                    // that Plasma already refused. Keep the working picture.
+                    let same_size = requested.map(|m| m.size) == Some(size);
+                    let resizing =
+                        !same_size || (retry && live != (size.width.into(), size.height.into()));
+                    let target = if plasma && !resizing {
+                        Size {
+                            width: area.width.try_into()?,
+                            height: area.height.try_into()?,
+                        }
+                    } else {
+                        size
+                    };
                     requested = selected;
                     let result = sharing.display.resize(
-                        size,
+                        target,
                         hz.unwrap_or_else(|| shared.effective_fps()),
                         current,
                     );
@@ -1414,17 +1418,22 @@ fn stream(
                                 .then_some((u32::from(actual.width), u32::from(actual.height)));
                             let pending = Pending {
                                 due: Instant::now() + Duration::from_secs(5),
-                                mode: Mode { size: actual, hz },
+                                // Only Mutter requires the PipeWire stream
+                                // and compositor to confirm the same rate.
+                                mode: Mode {
+                                    size: actual,
+                                    hz: hz.filter(|_| !plasma),
+                                },
                             };
                             resize_due = Some((pending, resizing));
                         }
                         Err(error) => {
                             if resizing {
                                 shared.desk.resized(false);
+                                *sharing.host.kde_kept_size.lock() =
+                                    plasma.then_some((area.width, area.height));
                             }
                             tracing::warn!(%error, ?hz, "The desktop kept the current mode");
-                            *sharing.host.kde_kept_size.lock() =
-                                kde().then_some((area.width, area.height));
                         }
                     }
                 }
@@ -1695,10 +1704,10 @@ mod tests {
         assert_eq!(chosen.unwrap().hz, Some(60));
         assert!(mode::needs_change(asked, chosen, live, false));
         // A compositor with fixed modes keeps asking only for a size.
-        let kwin = mode_of(&options(shared.effective_fps()), false);
-        assert_eq!(kwin.unwrap().hz, None);
+        let fixed = mode_of(&options(shared.effective_fps()), false);
+        assert_eq!(fixed.unwrap().hz, None);
         assert!(!mode::needs_change(
-            kwin,
+            fixed,
             mode_of(&options(120), false),
             live,
             false
@@ -1811,6 +1820,17 @@ mod tests {
         assert_eq!(std::env::var("ETERNAL_TEST_DESKTOP").as_deref(), Ok("xorg"));
         assert!(!wayland());
         check_refresh_changes("Xorg", x11::refresh_rate);
+    }
+
+    #[test]
+    #[ignore = "requires a private Plasma Wayland session with custom virtual output modes"]
+    fn plasma_changes_only_the_rate_of_the_second_screen() {
+        assert_eq!(
+            std::env::var("ETERNAL_TEST_DESKTOP").as_deref(),
+            Ok("kde-vm")
+        );
+        assert!(wayland() && kde());
+        check_refresh_changes("Plasma", kde::refresh_rate);
     }
 
     #[test]

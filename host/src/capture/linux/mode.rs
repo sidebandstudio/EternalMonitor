@@ -1,5 +1,5 @@
-//! A virtual output on Mutter or a spare X11 connector follows the viewer's
-//! requested rate. A temporary slowdown must not leave it capped at 60 Hz.
+//! A virtual output on Mutter, Plasma or a spare X11 connector follows the
+//! viewer's requested rate. A temporary slowdown must not cap it at 60 Hz.
 
 use super::Size;
 use std::time::Instant;
@@ -104,8 +104,8 @@ mod tests {
         // A retry is for a refused size only, never for a rate.
         assert!(!needs_change(at_120, at_120, live, true));
         // An output with no controllable refresh rate keeps its size.
-        let kwin = mode("2360x1640", None);
-        assert!(!needs_change(kwin, kwin, live, false));
+        let fixed = mode("2360x1640", None);
+        assert!(!needs_change(fixed, fixed, live, false));
     }
 
     #[test]

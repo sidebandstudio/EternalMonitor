@@ -150,6 +150,15 @@ pub(super) fn read() -> Result<Layout, Error> {
     State::read()?.layout()
 }
 
+#[cfg(test)]
+pub(super) fn refresh_rate(name: &str) -> Result<f64, Error> {
+    let state = State::read()?;
+    let out = state.output(name)?;
+    out.current_mode()
+        .map(|m| m.hz)
+        .ok_or_else(|| "Missing active Plasma mode".into())
+}
+
 fn is_portal(name: &str) -> bool {
     name.starts_with("Virtual-virtual-xdp-kde-")
 }
@@ -204,18 +213,28 @@ fn mode_size(out: &Output, size: Size) -> Size {
     }
 }
 
-fn mode_id(out: &Output, size: Size, fps: u32) -> Option<&str> {
-    out.modes
-        .iter()
-        .filter(|m| {
-            m.size.width == u32::from(size.width) && m.size.height == u32::from(size.height)
-        })
-        .min_by(|a, b| {
-            (a.hz - f64::from(fps))
-                .abs()
-                .total_cmp(&(b.hz - f64::from(fps)).abs())
-        })
-        .map(|m| m.id.as_str())
+impl Mode {
+    fn fits(&self, size: Size) -> bool {
+        self.size.width == u32::from(size.width) && self.size.height == u32::from(size.height)
+    }
+}
+
+impl Output {
+    fn current_mode(&self) -> Option<&Mode> {
+        self.modes.iter().find(|m| m.id == self.current)
+    }
+}
+
+fn nearest_mode(out: &Output, size: Size, fps: u32) -> Option<&Mode> {
+    out.modes.iter().filter(|m| m.fits(size)).min_by(|a, b| {
+        (a.hz - f64::from(fps))
+            .abs()
+            .total_cmp(&(b.hz - f64::from(fps)).abs())
+    })
+}
+
+fn needs_custom_mode(out: &Output, size: Size, fps: u32) -> bool {
+    nearest_mode(out, size, fps).is_none_or(|m| m.hz.round() != f64::from(fps))
 }
 
 /// Older KWin portals offer only one physical mode. KScreen can still
@@ -339,43 +358,48 @@ impl Display {
         let mut state = State::read()?;
         let out = state.output(&self.name)?;
         let mode = mode_size(out, size);
-        if mode_id(out, mode, fps).is_none() {
-            // On older Plasma versions the command is not supported. Verify
-            // the resulting list even when the helper exits successfully.
+        if needs_custom_mode(out, mode, fps) {
+            // A mode added for 60 Hz must not prevent adding 120 Hz at the
+            // same size. Older Plasma versions may only offer a fixed mode.
             let output = selector(out);
             let (w, h) = (mode.width, mode.height);
-            doctor(&[format!(
+            if let Err(error) = doctor(&[format!(
                 "output.{output}.addCustomMode.{w}.{h}.{}.reduced",
                 fps * 1000
-            )])?;
+            )]) {
+                if nearest_mode(out, mode, fps).is_none() {
+                    return Err(error);
+                }
+                tracing::debug!(%error, fps, "Using the closest available Plasma refresh rate");
+            }
+            // Some versions accept the command without adding a mode.
             state = State::read()?;
         }
         let out = state.output(&self.name)?;
-        let id = mode_id(out, mode, fps).ok_or(
+        let chosen = nearest_mode(out, mode, fps).ok_or(
             "This KDE version cannot set the requested iPad resolution. Try 1920 × 1080 or update Plasma.",
         )?;
-        if id != out.current {
+        if chosen.id != out.current {
+            let id = &chosen.id;
             if !id.bytes().all(|b| b.is_ascii_digit()) {
                 return Err("Invalid KDE display mode".into());
             }
             let mut args = vec![format!("output.{}.mode.{id}", selector(out))];
-            let current = state.layout()?;
-            let scale = out.scale.unwrap_or(1.);
-            let wanted = current.resized(
-                &self.name,
-                (f64::from(size.width) / scale).round() as u32,
-                (f64::from(size.height) / scale).round() as u32,
-            )?;
-            state.positions(&current, &wanted, &mut args)?;
+            if !out.current_mode().is_some_and(|m| m.fits(mode)) {
+                let current = state.layout()?;
+                let scale = out.scale.unwrap_or(1.);
+                let wanted = current.resized(
+                    &self.name,
+                    (f64::from(size.width) / scale).round() as u32,
+                    (f64::from(size.height) / scale).round() as u32,
+                )?;
+                state.positions(&current, &wanted, &mut args)?;
+            }
             doctor(&args)?;
             state = State::read()?;
         }
         let out = state.output(&self.name)?;
-        if !out.modes.iter().any(|m| {
-            m.id == out.current
-                && m.size.width == mode.width as u32
-                && m.size.height == mode.height as u32
-        }) {
+        if !out.current_mode().is_some_and(|m| m.fits(mode)) {
             return Err("KDE kept the previous resolution".into());
         }
         self.layout = state.layout()?;
@@ -546,9 +570,15 @@ mod tests {
         assert_eq!(layout.0.len(), 2);
         assert!(layout.0[0].primary);
         assert_eq!(layout.bounds(), (3640, 1240));
-        assert_eq!(
-            mode_id(&state.outputs[2], "2360x1240".parse().unwrap(), 60),
-            Some("2")
-        );
+        let panel = &state.outputs[2];
+        let size = "2360x1240".parse().unwrap();
+        assert_eq!(nearest_mode(panel, size, 60).unwrap().id, "2");
+        assert_eq!(nearest_mode(panel, size, 120).unwrap().id, "3");
+        assert!(!needs_custom_mode(panel, size, 60));
+        assert!(!needs_custom_mode(panel, size, 120));
+        assert!(needs_custom_mode(panel, size, 90));
+        let fixed = "1920x1080".parse().unwrap();
+        assert!(needs_custom_mode(panel, fixed, 120));
+        assert_eq!(nearest_mode(panel, fixed, 120).unwrap().id, "1");
     }
 }

@@ -186,7 +186,7 @@ before creating a monitor or asking you to share one.
 
 | Desktop | Mirror and second screen | Pointer and touch |
 | --- | --- | --- |
-| Plasma Wayland | Share one monitor or choose **New Virtual Output**. With a single fixed mode, the host tries to rotate that output. If Plasma supplies empty frames after rotation, the host restores the working orientation and reports the actual size. You can retry without reconnecting. | Grant remote input. **Ease cursor crossing** uses a temporary KWin script during second screen sessions. |
+| Plasma Wayland | Share one monitor or choose **New Virtual Output**. On a virtual output, the host requests the iPad’s resolution and refresh rate. If Plasma limits the available rates, it uses the closest one at that size. With a single fixed mode, the host tries to rotate that output. If Plasma supplies empty frames after rotation, the host restores the working orientation and reports the actual size. You can retry without reconnecting. | Grant remote input. **Ease cursor crossing** uses a temporary KWin script during second screen sessions. |
 | GNOME Wayland | Select **Virtual Monitor** to extend. Use **Allow Remote Interaction** for input. The host uses Mutter's display configuration for supported sizes and positions. | On an EIS connection the desktop must grant access and supply a touchscreen for the shared monitor. Where the desktop supplies only a pointer, as on GNOME 46, use fingers as a mouse. |
 | Other Wayland | The portal must offer the requested source. The compositor controls display placement and mode changes. | The compositor and portal decide which input types are allowed. |
 | X11 | Mirror shares the primary monitor by default. Choose a specific monitor in Advanced. Interactive extension needs a spare `VIRTUAL` or `DUMMY` output. A logical RandR monitor alone may only support viewing. | Pointer and keyboard use XTest. Direct multi-touch needs a working XInput touchscreen and access to `/dev/uinput`. |
@@ -385,6 +385,10 @@ Use disposable test sessions for desktop integration tests. The
   that lets you reopen the window on Wayland.
 - `scripts/test-linux-kwin.sh` checks cursor watcher cleanup with
   a private Plasma 6 compositor. It needs `kwin_wayland`, `qdbus6`, `busctl` and `gdbus`.
+  In a disposable Plasma Wayland VM with custom virtual modes, run
+  `ETERNAL_TEST_DESKTOP=kde-vm scripts/linux-cargo.sh test --locked -p eternal-host --lib plasma_changes_only_the_rate_of_the_second_screen -- --ignored --nocapture`.
+  Grant access to **New Virtual Output**. The test checks that only this
+  output changes from 60 to 120 Hz and back at 2360 × 1240, then closes.
 - `scripts/test-linux-media.sh` uses a separate PipeWire graph. Run it in
   a test VM without physical audio devices to check audio, volume, mute,
   silence on the original speaker, audio recovery after a helper crash
