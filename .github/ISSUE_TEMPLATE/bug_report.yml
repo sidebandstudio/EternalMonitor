@@ -14,7 +14,7 @@ body:
       description: |
         What did you expect? Include the exact error if you saw one.
 
-        If **Second screen** won't start on Windows, try **Mirror** on the same connection. Does the picture update? Switch back to Second screen. If the PC shows **What happened**, include the message under it.
+        If **Second screen** won't start on Windows, try **Mirror** on the same connection. Does the picture update? Switch back to Second screen. On the PC, click **What happened** if available and include the exact message.
       placeholder: Mirror works over USB. When I switch to Second screen, the iPad goes black.
     validations:
       required: true
@@ -59,7 +59,7 @@ body:
       description: |
         Device models and OS versions help. If you know when it happened, include the time and time zone.
 
-        **This issue is public.** Hide pairing codes, QR codes and private details in screenshots. Keep full logs and your Support ID private. If needed, review the logs and email them or your Support ID to `hello@sideband.studio` with the issue number.
+        **This issue is public.** Hide pairing codes, QR codes and private details in screenshots. Keep full logs and your Support ID private. If you need to share either, email `hello@sideband.studio` with the issue number. Review logs before sending.
 
         - [Find diagnostics in 0.4 or later](https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md#getting-help).
         - In 0.3.9, open **Performance → Copy logs** on the PC or **Settings → Support → Diagnostics** on the iPad.

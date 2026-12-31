@@ -27,9 +27,9 @@ body:
       description: |
         Include Wi-Fi or cable, the mode you tried and how smooth it felt. Add the EternalMonitor version on each device if known. For EM Dev, include the revision and say whether you used a simulator.
 
-        If **Second screen** won't start on Windows, does **Mirror** work on the same connection? Include the exact message under **What happened** on the PC if you see it.
+        If **Second screen** won't start on Windows, does **Mirror** work on the same connection? Switch back to Second screen. On the PC, click **What happened** if available and include the exact message.
 
-        This issue is public. Leave out pairing codes, QR codes, Support IDs and full logs.
+        **This issue is public.** Leave out pairing codes, QR codes, Support IDs and full logs. If you need to share your Support ID or a reviewed log, email `hello@sideband.studio` with the issue number.
       placeholder: Smooth over USB as a second screen, Apple Pencil pressure works in Clip Studio Paint.
     validations:
       required: true
