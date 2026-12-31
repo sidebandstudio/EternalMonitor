@@ -270,18 +270,18 @@ pub(crate) fn frame_budget_for(target_fps: u32) -> Duration {
     Duration::from_micros(1_000_000 / fps)
 }
 
-/// Spaces the capture loop's rounds. Windows always sleeps a little longer
-/// than asked, about 0.3 ms. Counted from where each sleep ended, that made
-/// 58.9 pictures a second of 60 and 115.7 of 120, and the iPad showed the
-/// missing ones as small jerks. So each round is due one budget after the
-/// one before was due, however late that sleep ended.
-#[cfg(any(windows, test))]
+/// Space capture rounds one frame budget apart, counting from the previous
+/// deadline. Waiting a full interval after the desktop copy reduced a Linux
+/// 60 fps stream to 50 fps. Counting from the end of each sleep also let
+/// Windows' 0.3 ms oversleep accumulate, dropping 60 to 58.9 and 120 to
+/// 115.7 fps. The missing pictures showed up as small jerks on the iPad.
+#[cfg(any(windows, target_os = "linux", test))]
 #[derive(Debug, Default)]
 pub(crate) struct Pace {
     due: Option<Instant>,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 impl Pace {
     /// How long to wait, `now`, at the end of a round that began at `began`.
     /// After a round that ran late by a whole budget, and after a break, the

@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use gstreamer_app::{gst, prelude::*, AppSink};
 use gstreamer_video::{prelude::*, VideoFrameRef, VideoInfo};
 
-use super::{frame_budget_for, frame_buffer, FrameSlot, RawFrame};
+use super::{frame_budget_for, frame_buffer, FrameSlot, Pace, RawFrame};
 use crate::arrangement::{NotMoved, Side};
 use crate::control::{CaptureTarget, Presence, SharedControl, VddStatus};
 use crate::input::{linux::Channel, CaptureGeometry};
@@ -1271,6 +1271,7 @@ fn stream(
     let mut last = None;
     let mut sent = Instant::now();
     let mut checked = Instant::now();
+    let mut pace = Pace::default();
     let mut marker = None;
     let mut cursor = None;
     let mut video_cursor = None;
@@ -1295,6 +1296,7 @@ fn stream(
     let mut text = scale::Text::new();
     let scaling = options.extend.is_some() && shared.sharp_text.is_on();
     loop {
+        let frame_start = Instant::now();
         if !current() {
             let Some(owner) = owner else { break };
             crossing.take();
@@ -1636,7 +1638,10 @@ fn stream(
             cached,
         });
         let budget = frame_budget_for(shared.effective_fps());
-        std::thread::sleep(budget.saturating_sub(sent.elapsed()));
+        let wait = pace.wait(frame_start, Instant::now(), budget);
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
+        }
     }
     Ok(())
 }
