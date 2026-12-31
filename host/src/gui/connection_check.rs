@@ -1218,7 +1218,7 @@ fn firewall_help_port(
 
 /// A UFW command the help offers to copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Ufw {
+enum Ufw {
     Status,
     Allow,
     Undo,
@@ -1270,14 +1270,14 @@ fn removal_port(typed: &str) -> Option<FirewallPort> {
     })
 }
 
-/// The firewall help's row, which opens to show its steps. `copied`: the command
-/// whose Copy button shows a check mark. Returns a command to copy.
+/// A check mark belongs to the exact command copied. Editing either field
+/// can change the command while the mark is still visible.
 fn firewall_help(
     ui: &mut egui::Ui,
     port: FirewallPort,
     help: &mut FirewallHelp,
-    copied: Option<Ufw>,
-) -> Option<(Ufw, String)> {
+    copied: impl Fn(egui::Id) -> bool,
+) -> Option<(egui::Id, String)> {
     let port_text = port.number.to_string();
     let about = trf(
         "Wi-Fi streaming needs inbound UDP port {port}. EternalMonitor can't tell whether a firewall blocks it.",
@@ -1291,8 +1291,13 @@ fn firewall_help(
         ui.spacing_mut().item_spacing.y = 6.0;
         let mut command = |ui: &mut egui::Ui, which: Ufw, device, port| {
             if let Some(text) = ufw_command(which, device, port) {
-                if command_row(ui, &text, copied == Some(which)) {
-                    copy = Some((which, text));
+                let id = egui::Id::new(&text);
+                let marked = copied(id);
+                if marked {
+                    ui.ctx().request_repaint_after(Duration::from_millis(400));
+                }
+                if command_row(ui, &text, marked) {
+                    copy = Some((id, text));
                 }
             }
         };
@@ -1349,7 +1354,7 @@ fn firewall_help(
                 });
             }
         }
-        if port.allow {
+        if port.allow && device.is_some() {
             ui.add_space(6.0);
             widgets::wrapped(
                 ui,
@@ -1408,14 +1413,9 @@ impl AnalyzerApp {
     fn firewall_help(&mut self, ui: &mut egui::Ui, port: FirewallPort) {
         let id = egui::Id::new("linux-firewall-help");
         let mut help: FirewallHelp = ui.data(|data| data.get_temp(id)).unwrap_or_default();
-        let copied = [Ufw::Status, Ufw::Allow, Ufw::Undo]
-            .into_iter()
-            .find(|&which| self.recently_copied(Copied::Ufw(which)));
-        if let Some((which, text)) = firewall_help(ui, port, &mut help, copied) {
-            self.copy(ui.ctx(), Copied::Ufw(which), text);
-        }
-        if copied.is_some() {
-            ui.ctx().request_repaint_after(Duration::from_millis(400));
+        let copied = |command| self.recently_copied(Copied::Ufw(command));
+        if let Some((command, text)) = firewall_help(ui, port, &mut help, copied) {
+            self.copy(ui.ctx(), Copied::Ufw(command), text);
         }
         ui.data_mut(|data| data.insert_temp(id, help));
     }
@@ -2232,6 +2232,62 @@ mod tests {
         }
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn firewall_help_follows_the_address_and_port_shown_now() {
+        use crate::i18n::{activate, Lang};
+        use egui_kittest::{kittest::Queryable, Harness};
+
+        activate(Lang::En);
+        let help = FirewallHelp {
+            open: true,
+            typed: "192.168.48.2".into(),
+            original_port: Some("19876".into()),
+        };
+        let mut window = Harness::builder()
+            .with_size(egui::vec2(560.0, 860.0))
+            .build_ui_state(
+                |ui, (help, last): &mut (FirewallHelp, Option<egui::Id>)| {
+                    if ui.ctx().cumulative_frame_nr() == 0 {
+                        super::super::theme::install(ui.ctx(), Lang::En);
+                        return;
+                    }
+                    let port = FirewallPort { number: 9876, allow: true };
+                    if let Some((id, text)) = firewall_help(ui, port, help, |id| *last == Some(id)) {
+                        assert_eq!(text, "sudo ufw delete allow in proto udp from 192.168.48.2 to any port 19876");
+                        *last = Some(id);
+                    }
+                },
+                (help, None),
+            );
+        window.run_steps(5);
+        window.get_by_label_contains("With another firewall");
+        window
+            .get_all_by_label("Copy command")
+            .last()
+            .unwrap()
+            .click();
+        window.run_steps(4);
+        window.get_by_label("Copied");
+        window.state_mut().0.original_port = Some("9876".into());
+        window.run_steps(3);
+        assert!(window.query_by_label("Copied").is_none());
+        window.state_mut().0.original_port = Some("19876".into());
+        window.state_mut().0.typed = "192.168.48.3".into();
+        window.run_steps(3);
+        assert!(window.query_by_label("Copied").is_none());
+        for address in ["", "192.168.100.100/24", "8.8.8.8"] {
+            window.state_mut().0.typed = address.into();
+            window.run_steps(3);
+            window.get_by_label("sudo ufw status");
+            assert!(window.query_by_label_contains("sudo ufw allow").is_none());
+            assert!(window.query_by_label_contains("sudo ufw delete").is_none());
+            assert!(window
+                .query_by_label_contains("With another firewall")
+                .is_none());
+        }
+    }
+
     /// The help in each language, at the narrowest Check connection: closed,
     /// and open with a typed address, a wrong one and none.
     #[test]
@@ -2276,7 +2332,7 @@ mod tests {
                                             allow: copied != Some(Ufw::Undo)
                                         },
                                         &mut help,
-                                        copied
+                                        |_| copied.is_some()
                                     ),
                                     None
                                 );

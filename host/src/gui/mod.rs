@@ -502,7 +502,7 @@ enum Copied {
     Email,
     AgentLine(crate::agents::Agent),
     /// A firewall command from Check connection on Linux.
-    Ufw(connection_check::Ufw),
+    Ufw(egui::Id),
 }
 
 pub struct AnalyzerApp {
