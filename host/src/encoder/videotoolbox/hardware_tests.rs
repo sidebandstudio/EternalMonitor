@@ -1772,7 +1772,23 @@ fn a_needed_key_picture_is_small_and_gets_sharp() {
         let still = (0..12).map(|_| show(&page, 750)).last().unwrap();
         shared.force_next_idr.store(true, Ordering::SeqCst);
         let key = show(&page, 100);
-        let after: Vec<_> = (0..22).map(|_| show(&page, 25)).collect();
+        // Give capture the same 550 ms as before. Use its actual schedule
+        // so this check cannot silently drift away from ScreenCaptureKit.
+        let made = shared.key_picture_ms.load(Ordering::SeqCst);
+        let start = Instant::now();
+        let mut pacing = crate::capture::sck::SparsePacing::new();
+        pacing.resent(start);
+        let mut after = Vec::new();
+        let mut last = 0;
+        for ms in 1..=550 {
+            let at = start + Duration::from_millis(ms);
+            let phase = crate::capture::sck::KeyPicture::of(&shared, made + ms);
+            if pacing.keepalive_in(true, true, phase, at) == Some(Duration::ZERO) {
+                after.push(show(&page, ms - last));
+                pacing.resent(at);
+                last = ms;
+            }
+        }
         eprintln!("KEY {codec:?} first={first:?} still={still:?} needed={key:?} after={after:?}");
         producer.close();
         encoder.join().unwrap().unwrap();
