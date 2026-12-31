@@ -154,6 +154,10 @@ jobs:
           ./scripts/win/Test-VddToggle.ps1
           ./scripts/win/Test-VddState.ps1
           ./scripts/win/Test-VddTask.ps1
+      - name: Verify Setup finds and checks the Windows C runtime
+        if: ${{ !cancelled() && matrix.lint }}
+        shell: powershell
+        run: ./installer/tests/Test-VCRuntime.ps1
       - name: Verify virtual display driver ownership on uninstall
         if: ${{ !cancelled() && matrix.lint }}
         shell: powershell

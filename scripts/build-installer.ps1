@@ -58,22 +58,7 @@ Copy-Item "target\release\eternal_camera.dll" (Join-Path $staging "camera\Eterna
 # other program brought it would refuse to start the app. Microsoft allows it to
 # ship beside the app (it is in Visual Studio's redistributable folder).
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-$runtime = if (Test-Path $vswhere) {
-    # The newest installation may be SQL Server Management Studio, which
-    # has no VC redistributables. Compare the runtimes across installations.
-    & $vswhere -products * -property installationPath |
-        ForEach-Object { Get-ChildItem "$_\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140.dll" -ErrorAction SilentlyContinue } |
-        Sort-Object { [version]$_.VersionInfo.FileVersionRaw } | Select-Object -Last 1
-}
-$runtimeSig = if ($runtime) { Get-AuthenticodeSignature $runtime.FullName }
-if ($runtimeSig -and $runtimeSig.Status -eq "Valid" -and $runtimeSig.SignerCertificate.Subject -match "O=Microsoft Corporation") {
-    Copy-Item $runtime.FullName $staging
-    Write-Host "      C runtime: $($runtime.VersionInfo.FileVersionRaw)"
-} elseif ($StrictSignature -or $env:CI) {
-    throw "vcruntime140.dll, signed by Microsoft, was not found in Visual Studio's redistributable folder."
-} else {
-    Write-Warning "vcruntime140.dll was not found: the app won't start on a PC without Microsoft's C runtime."
-}
+& "$PSScriptRoot\win\Copy-VCRuntime.ps1" -VsWhere $vswhere -Staging $staging -Required:($StrictSignature -or $env:CI)
 
 # FFmpeg runtime DLLs + utility. FFMPEG_DIR (the same env var the build uses)
 # wins; .cargo\config.toml is the fallback for developer machines that pin it there.
