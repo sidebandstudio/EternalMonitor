@@ -279,6 +279,21 @@ exit "$SECOND_STATUS"
                 self.assertNotEqual(self.launch(self.stall, log, second_status=status).returncode, 0)
                 self.assertEqual(len(self.calls), 2)
 
+    def test_ci_names_final_failures_separately_from_successful_retries(self):
+        log = "\n".join([
+            "Test Case '-[EternalMonitorTests.AudioTests testSwitch]' failed (2.0 seconds).",
+            "Test Case '-[EternalMonitorTests.AudioTests testSwitch]' passed (0.3 seconds).",
+            "Test Case '-[EternalMonitorTests.DeckTests testEdit]' failed (1.1 seconds).",
+            "Test Case '-[EternalMonitorTests.DeckTests testEdit]' failed (1.2 seconds).",
+            "Executed 2 tests, with 1 failure",
+        ])
+        result = self.launch(log)
+        self.assertEqual(result.returncode, 65)
+        self.assertEqual(result.stdout.count("::error title=Failed test::"), 1)
+        self.assertIn("::error title=Failed test::DeckTests.testEdit", result.stdout)
+        self.assertIn("::warning title=Passed only on the second try::AudioTests.testSwitch", result.stdout)
+        self.assertEqual(len(self.calls), 1)
+
 
 class SimulatorPinningTests(unittest.TestCase):
     """The UI test and the logs collected after it use one simulator."""

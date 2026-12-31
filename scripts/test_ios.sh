@@ -213,10 +213,6 @@ if [ "${GITHUB_ACTIONS:-}" = true ] && [ "$status" = 65 ] &&
     if [ -d "$RESULT" ]; then mv "$RESULT" "${RESULT%.xcresult}-bootstrap.xcresult"; fi
     run_ios_tests "$@"
 fi
-tail -60 "$LOG"
-if [ ${#again[@]} -gt 0 ]; then
-    python3 "$ROOT/scripts/ios_second_tries.py" "$LOG"
-fi
 if ! python3 - "$LOG" <<'PYCOUNT'
 import pathlib,re,sys
 text=pathlib.Path(sys.argv[1]).read_text(errors='replace')
@@ -345,6 +341,12 @@ for path in paths:
     if path.name in red and json.loads(result.stdout)['red_fraction'] < red[path.name]:
         sys.exit(f'FAIL: missing camera red in {path.name}')
 PY
+fi
+# A unit run can print more than a thousand attachment export messages.
+# Keep the test summary and any failed cases visible at the end of the job.
+tail -60 "$LOG"
+if [ ${#again[@]} -gt 0 ]; then
+    python3 "$ROOT/scripts/ios_second_tries.py" "$LOG"
 fi
 echo "Result bundle: $RESULT"
 echo "Screenshots: $SHOTS"
