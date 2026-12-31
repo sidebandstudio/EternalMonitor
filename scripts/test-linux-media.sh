@@ -51,6 +51,7 @@ dbus-run-session -- bash -euc '
         viewer_negotiates_each_offered_size_and_comes_back_at_another \
         second_viewer_sees_nothing_until_let_in unsupported_size_is_never_claimed \
         viewer_that_comes_back_sees_nothing_from_before \
+        a_short_lived_link_does_not_end_this_camera_or_another \
         camera_comes_back_alone_after_pipewire_removes_its_node \
         pipewire_readers_need_individual_approval_and_stop_together \
         connected_viewer_receives_only_requested_frames --test-threads=1

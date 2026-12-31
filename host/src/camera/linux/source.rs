@@ -202,8 +202,8 @@ impl Drop for Source {
 
 /// A link the node watches. The listener goes before its proxy.
 struct Watched {
-    _listener: LinkListener,
-    _link: Link,
+    listener: LinkListener,
+    link: Link,
 }
 
 /// What only the PipeWire thread has.
@@ -267,11 +267,20 @@ fn run(
     // The registry round trip below also gets the server version. The
     // client library may be newer than the server (e.g. a sandboxed app).
     let scheduling_mode = Rc::new(Cell::new(StreamFlags::TRIGGER));
+    let retiring = Rc::new(RefCell::new(Vec::new()));
     let core_events = core
         .add_listener_local()
         .info({
             let mode = scheduling_mode.clone();
             move |info| mode.set(scheduling(info.version()))
+        })
+        .done({
+            let retiring = retiring.clone();
+            move |id, seq| {
+                if id == PW_ID_CORE {
+                    retiring.borrow_mut().retain(|(pending, _)| *pending != seq);
+                }
+            }
         })
         .error({
             let (shared, running) = (shared.clone(), running.clone());
@@ -339,6 +348,7 @@ fn run(
         .add_listener_local()
         .global({
             let (graph, links, publish) = (graph.clone(), links.clone(), publish.clone());
+            let shared = shared.clone();
             let registry = registry.downgrade();
             move |global| {
                 match global.type_ {
@@ -356,9 +366,17 @@ fn run(
                     }
                     ObjectType::Link => {
                         let end = |key: &str| global.props.as_ref()?.get(key)?.parse::<u32>().ok();
+                        let output = end(*pw::keys::LINK_OUTPUT_NODE);
+                        // Avoid subscribing to unrelated audio and video links.
+                        // An unknown output still blocks pictures until resolved.
+                        if let (Some(ours), Some(from)) = (shared.lock().node, output) {
+                            if ours != from {
+                                return;
+                            }
+                        }
                         graph.borrow_mut().link(
                             global.id,
-                            end(*pw::keys::LINK_OUTPUT_NODE).unwrap_or(u32::MAX),
+                            output.unwrap_or(u32::MAX),
                             end(*pw::keys::LINK_INPUT_NODE).unwrap_or(u32::MAX),
                         );
                         let link = registry
@@ -381,10 +399,7 @@ fn run(
                                     publish();
                                 })
                                 .register();
-                            let watched = Watched {
-                                _listener: listener,
-                                _link: link,
-                            };
+                            let watched = Watched { listener, link };
                             links.borrow_mut().insert(global.id, watched);
                         }
                     }
@@ -396,6 +411,7 @@ fn run(
         .global_remove({
             let (graph, links, publish) = (graph.clone(), links.clone(), publish.clone());
             let node = node.clone();
+            let core = core.clone();
             move |id| {
                 let mut shared = node.shared.lock();
                 // Another program removed the node, whatever the stream says.
@@ -404,7 +420,17 @@ fn run(
                 }
                 drop(shared);
                 graph.borrow_mut().remove(id);
-                links.borrow_mut().remove(&id);
+                if let Some(Watched { listener, link }) = links.borrow_mut().remove(&id) {
+                    // A viewer can leave before the server processes our bind.
+                    // Stop listening now, but keep the proxy until the reply.
+                    // Destroying a failed bind before its remove_id reaches us
+                    // sends Destroy for an unknown resource and kills the stream.
+                    drop(listener);
+                    match core.sync(0) {
+                        Ok(seq) => retiring.borrow_mut().push((seq, link)),
+                        Err(error) => node.shared.lock().fail(format!("PipeWire sync: {error}")),
+                    }
+                }
                 publish();
             }
         })

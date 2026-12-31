@@ -665,11 +665,15 @@ impl Viewer {
     }
 
     fn open(camera: u32, size: Size) -> Self {
+        Self::connect(camera, size, false)
+    }
+
+    fn connect(camera: u32, size: Size, probe_first: bool) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let (tell, heard) = mpsc::sync_channel(32);
         let thread = std::thread::spawn({
             let stop = stop.clone();
-            move || watch(camera, size, &stop, tell)
+            move || watch(camera, size, &stop, tell, probe_first)
         });
         Self {
             size,
@@ -795,7 +799,13 @@ fn shows(camera: &mut LinuxCamera, viewer: &mut Viewer, size: usize, picture: &[
     })
 }
 
-fn watch(camera: u32, size: Size, stop: &AtomicBool, tell: mpsc::SyncSender<Heard>) {
+fn watch(
+    camera: u32,
+    size: Size,
+    stop: &AtomicBool,
+    tell: mpsc::SyncSender<Heard>,
+    probe_first: bool,
+) {
     // Keep the PipeWire callback nonblocking. Fail the test outside the
     // callback if we cannot inspect every frame, including a joiner's first.
     let overrun = Rc::new(Cell::new(false));
@@ -817,15 +827,27 @@ fn watch(camera: u32, size: Size, stop: &AtomicBool, tell: mpsc::SyncSender<Hear
         .unwrap();
     // Ports by id: their node and whether they send.
     let ports = Rc::new(RefCell::new(Vec::<(u32, u32, bool)>::new()));
+    let probe = Rc::new(Cell::new(None));
+    let probe_ended = Rc::new(Cell::new(!probe_first));
     let registry = core.get_registry_rc().unwrap();
     let _ports = registry
         .add_listener_local()
         .global({
             let ports = ports.clone();
+            let (probe, probe_ended) = (probe.clone(), probe_ended.clone());
             move |global| {
                 let Some(props) = global.props else {
                     return;
                 };
+                if !probe_ended.get()
+                    && matches!(global.type_, ObjectType::Link)
+                    && props
+                        .get(*pw::keys::LINK_OUTPUT_NODE)
+                        .and_then(|s| s.parse().ok())
+                        == Some(camera)
+                {
+                    probe.set(Some(global.id));
+                }
                 if !matches!(global.type_, ObjectType::Port) {
                     return;
                 }
@@ -835,6 +857,14 @@ fn watch(camera: u32, size: Size, stop: &AtomicBool, tell: mpsc::SyncSender<Hear
                 let out = props.get(*pw::keys::PORT_DIRECTION) == Some("out");
                 if let Some(node) = node {
                     ports.borrow_mut().push((global.id, node, out));
+                }
+            }
+        })
+        .global_remove({
+            let (probe, probe_ended) = (probe.clone(), probe_ended.clone());
+            move |id| {
+                if probe.get() == Some(id) {
+                    probe_ended.set(true);
                 }
             }
         })
@@ -945,6 +975,7 @@ fn watch(camera: u32, size: Size, stop: &AtomicBool, tell: mpsc::SyncSender<Hear
         .unwrap();
     // The listener goes before its link.
     let mut link: Option<(LinkListener, Link)> = None;
+    let mut probing = false;
     while !stop.load(Ordering::Relaxed) && !overrun.get() {
         // SAFETY: entered above, on this thread.
         unsafe {
@@ -953,7 +984,7 @@ fn watch(camera: u32, size: Size, stop: &AtomicBool, tell: mpsc::SyncSender<Hear
         };
         let me = stream.node_id();
         let ready = matches!(stream.state(), StreamState::Paused | StreamState::Streaming);
-        if link.is_some() || me == u32::MAX || !ready {
+        if link.is_some() || me == u32::MAX || !ready || (probing && !probe_ended.get()) {
             continue;
         }
         let port = |node: u32, out: bool| {
@@ -974,6 +1005,13 @@ fn watch(camera: u32, size: Size, stop: &AtomicBool, tell: mpsc::SyncSender<Hear
                     },
                 )
                 .unwrap();
+            if !probe_ended.get() {
+                // Queue creation and removal in the same write. Wait for
+                // both registry events before making the lasting link.
+                drop(made);
+                probing = true;
+                continue;
+            }
             let events = made
                 .add_listener_local()
                 .info({
@@ -1003,6 +1041,36 @@ fn watch(camera: u32, size: Size, stop: &AtomicBool, tell: mpsc::SyncSender<Hear
     // SAFETY: entered above, on this thread.
     unsafe { main.loop_().leave() };
     assert!(!overrun.get(), "The test viewer fell behind the camera");
+}
+
+#[test]
+#[ignore = "requires an isolated PipeWire instance"]
+fn a_short_lived_link_does_not_end_this_camera_or_another() {
+    isolated();
+    let mut first = LinuxCamera::open().unwrap();
+    let mut watching = Viewer::open(node(&first), SIZES[2]);
+    until("The first reader never arrived", || {
+        first.wanted().is_some()
+    });
+    let reader = first.requested.clone();
+    let live = pattern(SIZES[2], 1);
+    assert!(shows(&mut first, &mut watching, 2, &live));
+
+    let mut second = LinuxCamera::with(Source::open(format!("{}-other", node_name())).unwrap());
+    let mut rejoined = Viewer::connect(node(&second), SIZES[2], true);
+    until("The reader could not reopen the second camera", || {
+        first.show(2, &mut |to| to.copy_from_slice(&live));
+        watching.drain(Some(&live));
+        for camera in [&first, &second] {
+            assert_eq!(camera.source.shared.lock().error, None);
+        }
+        second.wanted().is_some()
+    });
+    rejoined.black("The second camera never resumed", None);
+    let next = pattern(SIZES[2], 2);
+    assert!(shows(&mut second, &mut rejoined, 2, &next));
+    assert_eq!(first.wanted().unwrap().programs, reader);
+    assert!(shows(&mut first, &mut watching, 2, &live));
 }
 
 #[test]
