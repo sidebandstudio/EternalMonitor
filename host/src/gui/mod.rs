@@ -2233,11 +2233,6 @@ impl AnalyzerApp {
                                             open = Some(Page::Settings);
                                         }
                                         self.help_menu(ui, snap);
-                                        if self.welcome.as_ref().is_some_and(|w| !w.is_done()) {
-                                            widgets::named_by(ui, tr("Language"), |ui| {
-                                                self.language_picker(ui, 176.0);
-                                            });
-                                        }
                                         #[cfg(windows)]
                                         if self.welcome.is_none()
                                             && widgets::tool_button(
@@ -2249,6 +2244,11 @@ impl AnalyzerApp {
                                         {
                                             self.monitor.from_home = true;
                                             open = Some(Page::Performance);
+                                        }
+                                        if self.welcome.as_ref().is_some_and(|w| !w.is_done()) {
+                                            widgets::named_by(ui, tr("Language"), |ui| {
+                                                self.language_picker(ui, 176.0);
+                                            });
                                         }
                                         if self.welcome.is_none() {
                                             self.whats_new_button(ui);
