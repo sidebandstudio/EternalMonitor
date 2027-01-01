@@ -18,24 +18,28 @@ def measure(log, link=None):
             switch = fields
         if "E2E_FIRST_FRAME" in line:
             active_link = fields.get("link", "udp")
-            if active_link == link:
+            if link is None or active_link == link:
                 selected_sessions += 1
                 if selected_sessions > 1:
                     raise ValueError("multiple sessions on the measured link")
-                if switch and switch.get("to") == link:
+                if link and switch and switch.get("to") == link:
                     switch_ms = int(fields["monotonic_ms"]) - int(switch["monotonic_ms"])
         if "E2E_STATS" in line and (link is None or active_link == link):
             samples.append({key: int(value) for key, value in fields.items() if value.isdigit()})
-    if not samples:
+    # One snapshot only has the HUD rate. An average needs an interval.
+    if len(samples) < 2:
         return None
     first, last = samples[0], samples[-1]
     # A reconnect resets decoded. Never combine two sessions into a passing row.
     if any(b["decoded"] < a["decoded"] for a, b in zip(samples, samples[1:])):
         raise ValueError("decoded counter reset during the measurement")
-    duration = (last.get("monotonic_ms", 0) - first.get("monotonic_ms", 0)) / 1000
+    if any("monotonic_ms" not in sample for sample in samples):
+        raise ValueError("missing decoder timestamp")
+    if any(b["monotonic_ms"] <= a["monotonic_ms"] for a, b in zip(samples, samples[1:])):
+        raise ValueError("decoder timestamps did not advance")
+    duration = (last["monotonic_ms"] - first["monotonic_ms"]) / 1000
     return dict(last, link=link, switch_ms=switch_ms, measured_seconds=round(duration, 3),
-                average_fps=round((last["decoded"] - first["decoded"]) / duration, 2)
-                if duration > 0 else last["fps"])
+                average_fps=round((last["decoded"] - first["decoded"]) / duration, 2))
 
 
 def main():

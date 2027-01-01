@@ -88,21 +88,24 @@ enum E2E {
         #endif
     }
 
-    static func firstFrame(width: Int, height: Int, link: String = "udp") {
+    static func firstFrame(width: Int, height: Int, link: String, decodedAt: TimeInterval) {
         guard enabled else { return }
-        let monotonicMs = DispatchTime.now().uptimeNanoseconds / 1_000_000
+        let monotonicMs = UInt64(decodedAt * 1_000)
         emit("E2E_FIRST_FRAME w=\(width) h=\(height) link=\(link) monotonic_ms=\(monotonicMs)")
     }
 
     static func linkSwitch(from: String, to: String) {
         guard enabled else { return }
-        let monotonicMs = DispatchTime.now().uptimeNanoseconds / 1_000_000
+        let monotonicMs = UInt64(ProcessInfo.processInfo.systemUptime * 1_000)
         emit("E2E_LINK_SWITCH from=\(from) to=\(to) monotonic_ms=\(monotonicMs)")
     }
 
-    static func stats(decoded: Int, width: Int, height: Int, fps: Double, counters: FrameAssembler.Counters, decodeDepth: UInt8 = 0) {
+    static func stats(
+        decoded: Int, width: Int, height: Int, decodedAt: TimeInterval, fps: Double,
+        counters: FrameAssembler.Counters, decodeDepth: UInt8 = 0
+    ) {
         guard enabled else { return }
-        let monotonicMs = DispatchTime.now().uptimeNanoseconds / 1_000_000
+        let monotonicMs = UInt64(decodedAt * 1_000)
         emit(
             "E2E_STATS decoded=\(decoded) w=\(width) h=\(height) fps=\(Int(fps)) dropped=\(counters.framesDropped) repaired=\(counters.fragsRepaired) nacks=\(counters.nacksSent) jitter_us=\(counters.jitterUs) monotonic_ms=\(monotonicMs) assembled=\(counters.framesComplete) decode_depth=\(decodeDepth)"
         )
