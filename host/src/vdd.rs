@@ -391,6 +391,14 @@ impl DriverTasks {
 pub const TASK_ENABLE: &str = "EternalMonitor VDD Enable";
 pub const TASK_DISABLE: &str = "EternalMonitor VDD Disable";
 
+/// The hardware test exercises real display changes, but Windows must
+/// forget them when the test display is removed. This also applies to
+/// the host's refresh repair after Disable.
+#[cfg(windows)]
+pub(crate) fn save_display_change(keep: bool) -> bool {
+    keep && !crate::capture::dxgi::e2e_virtual_only()
+}
+
 /// Run one of the two installer-owned actions on a fresh COM thread. A
 /// scheduler RPC can hang just like a call to the graphics driver.
 #[cfg(windows)]

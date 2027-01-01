@@ -253,6 +253,12 @@ pub fn advertise_service(
     computer: Arc<ComputerName>,
     on_browse: impl FnMut() + Send + 'static,
 ) -> Option<ServiceDaemon> {
+    // The display fixture dials by address. Do not offer a second,
+    // temporary PC to nearby devices that know the installed host.
+    #[cfg(windows)]
+    if crate::capture::dxgi::e2e_virtual_only() {
+        return None;
+    }
     let mdns = match ServiceDaemon::new() {
         Ok(d) => d,
         Err(e) => {

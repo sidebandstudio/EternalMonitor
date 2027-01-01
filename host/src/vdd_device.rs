@@ -607,7 +607,7 @@ pub fn set_display_mode(
                 PCWSTR(name.as_ptr()),
                 Some(&devmode),
                 None,
-                if keep {
+                if crate::vdd::save_display_change(keep) {
                     CDS_UPDATEREGISTRY
                 } else {
                     Default::default()

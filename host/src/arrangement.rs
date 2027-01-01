@@ -1398,7 +1398,7 @@ mod windows_impl {
 
         fn apply(&mut self, layout: &Layout, keep: bool) -> Result<(), i32> {
             let mut flags = SDC_APPLY;
-            if keep {
+            if crate::vdd::save_display_change(keep) {
                 flags |= SDC_SAVE_TO_DATABASE;
             }
             let result = set(layout, flags);
