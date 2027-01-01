@@ -77,6 +77,7 @@ impl Preset {
                     "°C" | "°F" if kind == Some(Kind::GpuHeat) => 1,
                     "RPM" | "rpm" => 2,
                     "W" => 3,
+                    "%" if id.starts_with("windows/card/") && id.ends_with("/power") => 3,
                     "°C" | "°F" => 4,
                     _ => continue,
                 },
@@ -197,6 +198,7 @@ pub(super) struct Detail {
     pub alias: String,
     pub statistic: Statistic,
     pub color: Option<Color>,
+    pub decimals: Option<u8>,
     pub hide_graph: bool,
     pub limit: Option<Limit>,
 }
@@ -256,6 +258,7 @@ impl Style {
         self.columns = self.columns.min(4);
         let mut kept = 0;
         self.details.retain(|id, detail| {
+            detail.decimals = detail.decimals.filter(|d| *d <= 3);
             detail.alias = detail
                 .alias
                 .chars()

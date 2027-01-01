@@ -114,11 +114,12 @@ to preview your changes. Choose **Balanced**, **Gaming**, **Streaming** or
 - Choose compact rows or tiles, the number of columns, the value color and
   whether to draw graphs. The layout uses fewer columns in narrow windows.
   Scale and opacity apply to the overlay. Sampling and history length apply to both views.
-- Use the pencil beside a reading to set a short name, color and graph.
+- Use the pencil beside a reading to set a short name, color, graph and
+  number of decimal places.
   **Value shown** can display the latest sample or the minimum, average or
   maximum over the chart period. The average counts each available sample
   once. The chart still shows individual samples. A missing sensor shows a dash.
-- **Highlight** compares the displayed value to a limit you choose. A red
+- **Highlight** compares the selected statistic before rounding to a limit you choose. A red
   value and an exclamation mark flag readings outside the limit. If the sensor
   changes units, set the limit again in the new unit.
 - Choose a corner under **Placement**, or drag the top bar to use a custom
@@ -128,8 +129,14 @@ to preview your changes. Choose **Balanced**, **Gaming**, **Streaming** or
   **Restore dashboard window** on Home to get the controls back.
 
 Windows provides CPU load, memory use as a percentage or in GiB and, where
-available, GPU load and dedicated graphics memory in use across adapters.
-Three optional sources start off.
+available, the busiest GPU engine and dedicated graphics memory in use
+across adapters. **GPU sensors** adds temperature, fan RPM, power and
+memory clock for each supported card. [Windows reports GPU power as a
+percentage](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/ns-d3dkmthk-_d3dkmt_adapter_perfdata).
+For watts, select the corresponding HWiNFO sensor. Turn off **GPU sensors**
+to keep just the basic Windows counters.
+
+Three other sources start off.
 
 - **EternalMonitor** shows the host’s outgoing frame rate, bandwidth and
   encode time during an active stream. A stopped stream leaves no live reading.

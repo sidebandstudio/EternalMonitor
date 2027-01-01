@@ -153,9 +153,12 @@ impl Preferences {
         self.style.graphs.unwrap_or(self.graphs)
     }
 
-    fn reads(&self, source: &str) -> bool {
-        match source {
-            "Windows" => self.sources.native,
+    fn reads(&self, pick: &Pick) -> bool {
+        match pick.source.as_str() {
+            "Windows" => {
+                self.sources.native
+                    && (self.sources.gpu_sensors || !pick.id.starts_with("windows/card/"))
+            }
             "HWiNFO" => self.sources.hwinfo,
             "RTSS" => self.sources.rtss,
             "EternalMonitor" => self.sources.stream,
@@ -175,6 +178,7 @@ struct Tile {
     unit: String,
     source: String,
     value: Option<f64>,
+    decimals: Option<u8>,
 }
 
 /// What one sensor said. NaN is where it said nothing.
@@ -257,13 +261,13 @@ impl View {
         };
         picks
             .iter()
-            .filter(|pick| prefs.reads(&pick.source))
+            .filter(|pick| prefs.reads(pick))
             .map(|pick| {
                 let reading = sample.readings.iter().find(|r| r.id == pick.id);
                 let detail = prefs.style.details.get(&pick.id).filter(|_| overlay);
                 let alias = detail.map(|d| d.alias.trim()).filter(|s| !s.is_empty());
                 let label = display_name(&pick.id, reading.map_or(&pick.label, |r| &r.label));
-                let name = alias.unwrap_or(label);
+                let name = alias.unwrap_or(&label);
                 let statistic = detail.map(|d| d.statistic).unwrap_or_default();
                 let value = reading.filter(|r| r.value.is_finite()).and_then(|r| {
                     if statistic == style::Statistic::Latest {
@@ -290,6 +294,11 @@ impl View {
                         .unwrap_or_default(),
                     source: pick.source.clone(),
                     value,
+                    decimals: detail.and_then(|d| d.decimals).or_else(|| {
+                        (pick.id.starts_with("windows/card/")
+                            && (pick.id.ends_with("/power") || pick.id.ends_with("/temp")))
+                        .then_some(1)
+                    }),
                 }
             })
             .collect()
@@ -335,8 +344,18 @@ impl View {
 
 // Use the stable source ID for built-ins, even if the sensor is away and
 // the stored pick was saved in a different language. Keep user labels intact.
-fn display_name<'a>(id: &str, label: &'a str) -> &'a str {
-    match id {
+fn display_name<'a>(id: &str, label: &'a str) -> Cow<'a, str> {
+    if id.starts_with("windows/card/") {
+        let metric = match id.rsplit('/').next() {
+            Some("temp") => tr("GPU temp"),
+            Some("clock") => tr("VRAM clock"),
+            Some("power") => tr("Power"),
+            Some("fan") => tr("GPU fan"),
+            _ => return Cow::Borrowed(label),
+        };
+        return Cow::Owned(format!("{metric} · {label}"));
+    }
+    Cow::Borrowed(match id {
         "windows/memory" => tr("Memory"),
         "windows/ram-used" => tr("RAM used"),
         "windows/vram" => tr("VRAM used"),
@@ -347,7 +366,7 @@ fn display_name<'a>(id: &str, label: &'a str) -> &'a str {
         "stream/encode-ms" => tr("Encode time"),
         _ if id.starts_with("hwinfo/") && label == "HWiNFO sensor" => tr("HWiNFO sensor"),
         _ => label,
-    }
+    })
 }
 
 fn seconds(value: impl std::fmt::Display) -> String {
@@ -376,6 +395,9 @@ enum Kind {
 fn first_looked_for(reading: &Reading) -> Option<Kind> {
     if reading.id.starts_with("stream/") {
         return None;
+    }
+    if reading.id.starts_with("windows/card/") {
+        return reading.id.ends_with("/temp").then_some(Kind::GpuHeat);
     }
     let label = reading.label.to_lowercase();
     let (cpu, gpu) = (label.contains("cpu"), label.contains("gpu"));
@@ -409,7 +431,8 @@ fn automatic(readings: &[Reading], overlay: bool) -> Vec<Pick> {
                     "stream/bandwidth" => 9,
                     "stream/encode-ms" => 10,
                     "windows/ram-used" => 11,
-                    _ => 12,
+                    id if id.starts_with("windows/card/") && id.ends_with("/power") => 12,
+                    _ => 13,
                 },
                 |kind| kind as usize,
             );

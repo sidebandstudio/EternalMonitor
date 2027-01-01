@@ -103,9 +103,9 @@ impl View {
     pub(super) fn preview(&self, ui: &mut Ui, prefs: &Preferences, sample: &Sample, now: Instant) {
         widgets::wrapped(ui, tr("Overlay preview"), strong);
         let width = ui.available_width();
-        let cols = prefs.overlay_columns(width - EDGE * 2.0);
         let shown = self.tiles(prefs, sample, true);
         let count = shown.len().max(1);
+        let cols = prefs.columns_for(width - EDGE * 2.0, count);
         let height = (count.div_ceil(cols) as f32 * (prefs.row_height() + GAP) + 2.0 * EDGE)
             .clamp(98.0, 360.0);
         let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
@@ -147,12 +147,7 @@ impl View {
         }
         let fresh = self.fresh(now, prefs);
         let low = prefs.row_height();
-        let columns = prefs.overlay_columns(body.width()).min(shown.len());
-        let columns = if prefs.style.columns == 0 && shown.len() == 4 && columns == 3 {
-            2
-        } else {
-            columns
-        };
+        let columns = prefs.columns_for(body.width(), shown.len());
         let rows = shown.len().div_ceil(columns);
         // A scroll area can report an extra fraction of a point. Only
         // give it drags if the rows really don't fit at minimum height.
@@ -211,6 +206,32 @@ impl Preferences {
         tiles::columns(width, maximum, least, GAP)
     }
 
+    fn columns_for(&self, available: f32, count: usize) -> usize {
+        // A wide editor must not show more columns than the actual overlay.
+        // A user-resized floating overlay still uses all its own width.
+        let width = if self.overlay {
+            available
+        } else {
+            available.min(self.overlay_width() - 2.0 * EDGE)
+        };
+        let cols = self.overlay_columns(width).min(count);
+        if self.style.columns == 0 && count == 4 && cols == 3 {
+            2
+        } else {
+            cols
+        }
+    }
+
+    fn overlay_width(&self) -> f32 {
+        match (self.style.rows, self.style.columns) {
+            (true, 1) => 290.0,
+            (false, 1) => 260.0,
+            (false, 2) => 310.0,
+            (false, 4) => 520.0,
+            _ => 420.0,
+        }
+    }
+
     /// Keep common selections visible without scrolling, including after
     /// locking. A change in the live sensor count never moves the window.
     pub(crate) fn overlay_size(&self) -> eframe::egui::Vec2 {
@@ -223,16 +244,31 @@ impl Preferences {
             .overlay_readings
             .as_ref()
             .map_or(max, |items| items.len().max(1));
-        let width = match (self.style.rows, self.style.columns) {
-            (true, 1) => 290.0,
-            (false, 1) => 260.0,
-            (false, 2) => 310.0,
-            (false, 4) => 520.0,
-            _ => 420.0,
-        };
+        let width = self.overlay_width();
         let columns = self.overlay_columns(width - 2.0 * EDGE);
         let rows = count.div_ceil(columns);
         let height = (self.row_height() + GAP) * rows as f32 + 2.0 * EDGE + BAR - GAP + 16.0;
         vec2(width, height.clamp(100.0, 510.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Preferences;
+
+    #[test]
+    fn a_wide_preview_follows_the_floating_layout() {
+        let mut prefs = Preferences::default();
+        assert_eq!(prefs.columns_for(600.0, 6), 3);
+        assert_eq!(prefs.columns_for(600.0, 4), 2);
+        prefs.style.columns = 4;
+        assert_eq!(prefs.columns_for(600.0, 6), 4);
+        prefs.style.rows = true;
+        assert_eq!(prefs.columns_for(600.0, 6), 2);
+        assert_eq!(prefs.columns_for(245.0, 6), 1);
+        prefs.overlay = true;
+        prefs.style.rows = false;
+        prefs.style.columns = 0;
+        assert_eq!(prefs.columns_for(600.0, 6), 5);
     }
 }

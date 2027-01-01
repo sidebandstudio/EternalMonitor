@@ -5,6 +5,8 @@
 //! reading. RTSS program names are never read. HWiNFO labels can include
 //! the user's own text, so keep them local to the dashboard.
 
+#[cfg(windows)]
+mod graphics;
 #[cfg(any(windows, test))]
 mod hwinfo;
 #[cfg(any(windows, test))]
@@ -18,6 +20,7 @@ mod windows;
 #[serde(default)]
 pub(crate) struct Sources {
     pub native: bool,
+    pub gpu_sensors: bool,
     pub hwinfo: bool,
     pub rtss: bool,
     pub stream: bool,
@@ -27,6 +30,7 @@ impl Default for Sources {
     fn default() -> Self {
         Self {
             native: true,
+            gpu_sensors: true,
             hwinfo: false,
             rtss: false,
             stream: false,
@@ -156,7 +160,9 @@ mod tests {
     fn missing_settings_keep_the_defaults() {
         let sources: Sources = serde_json::from_str("{}").unwrap();
         assert_eq!(sources, Sources::default());
-        assert!(sources.native && !sources.hwinfo && !sources.rtss);
+        assert!(sources.native && sources.gpu_sensors && !sources.hwinfo && !sources.rtss);
+        let previous: Sources = serde_json::from_str(r#"{"native":false}"#).unwrap();
+        assert!(!previous.native);
         let sources: Sources = serde_json::from_str(r#"{"rtss":true}"#).unwrap();
         assert!(sources.native && !sources.hwinfo && sources.rtss);
         let saved = serde_json::to_string(&sources).unwrap();
@@ -194,6 +200,7 @@ mod tests {
     fn nothing_is_read_with_every_source_off() {
         let sample = Sampler::default().sample(Sources {
             native: false,
+            gpu_sensors: false,
             hwinfo: false,
             rtss: false,
             stream: false,

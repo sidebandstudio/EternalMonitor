@@ -26,6 +26,7 @@ use windows::Win32::System::Threading::GetSystemTimes;
 pub(super) struct Sampler {
     cpu: Option<native::CpuTimes>,
     gpu: Option<GpuQuery>,
+    cards: Option<super::graphics::Cards>,
     rtss: rtss::Tracker,
 }
 
@@ -37,6 +38,16 @@ impl Sampler {
             // The next difference must not span the time it was off.
             self.cpu = None;
             self.gpu = None;
+        }
+        if sources.native && sources.gpu_sensors {
+            if self.cards.as_ref().is_none_or(|cards| !cards.current()) {
+                self.cards = super::graphics::Cards::open();
+            }
+            if let Some(cards) = &mut self.cards {
+                cards.sample(sample);
+            }
+        } else {
+            self.cards = None;
         }
         if sources.hwinfo {
             read_hwinfo(sample);
@@ -400,8 +411,12 @@ mod tests {
             .any(|r| r.id == "windows/ram-used" && r.unit == "GiB"));
         for reading in second.readings {
             match reading.unit.as_str() {
-                "%" => assert!((0.0..=100.0).contains(&reading.value), "{reading:?}"),
-                "GiB" => assert!(reading.value.is_finite() && reading.value >= 0.0),
+                "%" if !reading.id.ends_with("/power") => {
+                    assert!((0.0..=100.0).contains(&reading.value), "{reading:?}")
+                }
+                "GiB" | "%" | "RPM" | "MHz" | "°C" => {
+                    assert!(reading.value.is_finite() && reading.value >= 0.0)
+                }
                 _ => panic!("unexpected reading: {reading:?}"),
             }
         }

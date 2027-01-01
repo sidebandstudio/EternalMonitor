@@ -23,6 +23,67 @@ pub(super) fn used_memory(id: &str, label: &str, bytes: f64) -> Reading {
     }
 }
 
+/// WDDM reports power as tenths of a percentage, never watts. A zero
+/// field can also mean the driver doesn't supply that particular sensor.
+#[derive(Default)]
+pub(super) struct AdapterData {
+    pub tenths_c: u32,
+    pub fan_rpm: u32,
+    pub max_fan: u32,
+    pub memory_hz: u64,
+    pub power_tenths_percent: u32,
+}
+
+impl AdapterData {
+    pub fn append(&self, card: &str, name: &str, sample: &mut super::Sample) {
+        let mut push = |key: &str, value: f64, unit: &str| {
+            sample.readings.push(Reading {
+                id: format!("windows/card/{card}/{key}"),
+                label: name.into(),
+                unit: unit.into(),
+                value,
+                source: "Windows",
+            });
+        };
+        if (1..=2000).contains(&self.tenths_c) {
+            push("temp", f64::from(self.tenths_c) / 10.0, "°C");
+        }
+        // A stopped fan is meaningful only on cards with an RPM sensor.
+        if self.fan_rpm <= 100_000 && (self.fan_rpm > 0 || (1..=100_000).contains(&self.max_fan)) {
+            push("fan", f64::from(self.fan_rpm), "RPM");
+        }
+        if (1..=10_000).contains(&self.power_tenths_percent) {
+            push("power", f64::from(self.power_tenths_percent) / 10.0, "%");
+        }
+        if (1_000_000..=100_000_000_000).contains(&self.memory_hz) {
+            push("clock", self.memory_hz as f64 / 1_000_000.0, "MHz");
+        }
+    }
+}
+
+pub(super) fn card_name(model: &str, slot: u32) -> String {
+    let model = model.trim();
+    let short = [
+        "NVIDIA GeForce ",
+        "AMD Radeon(TM) ",
+        "AMD Radeon ",
+        "Intel(R) ",
+    ]
+    .into_iter()
+    .find_map(|p| model.strip_prefix(p))
+    .unwrap_or(model);
+    let short = match short {
+        "Graphics" if model.starts_with("AMD") => "Radeon",
+        "" => "GPU",
+        other => other,
+    };
+    let mut name: String = short.chars().filter(|c| !c.is_control()).take(40).collect();
+    if slot > 1 {
+        name.push_str(&format!(" #{slot}"));
+    }
+    name
+}
+
 /// Adapter memory is already summed over processes. Exclude any totals
 /// and count each physical adapter once, including on hybrid laptops.
 pub(super) fn dedicated_memory<'a>(values: impl Iterator<Item = (&'a str, f64)>) -> Option<f64> {
@@ -83,6 +144,50 @@ fn engine(instance: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn driver_sensor_units_work_for_multiple_gpus_and_a_stopped_fan() {
+        let mut sample = super::super::Sample::default();
+        let data = AdapterData {
+            tenths_c: 332,
+            fan_rpm: 0,
+            max_fan: 3600,
+            memory_hz: 15_001_000_000,
+            power_tenths_percent: 136,
+        };
+        data.append(
+            "first",
+            &card_name("NVIDIA GeForce RTX 5080", 1),
+            &mut sample,
+        );
+        data.append("second", &card_name("AMD Radeon RX 7600S", 1), &mut sample);
+        let r = &sample.readings;
+        assert_eq!(r.len(), 8);
+        assert_eq!(r[0].label, "RTX 5080");
+        assert_eq!(r[4].label, "RX 7600S");
+        assert_ne!(r[0].id, r[4].id);
+        assert_eq!((r[0].value, r[0].unit.as_str()), (33.2, "°C"));
+        assert_eq!((r[1].value, r[1].unit.as_str()), (0.0, "RPM"));
+        assert_eq!((r[2].value, r[2].unit.as_str()), (13.6, "%"));
+        assert_eq!((r[3].value, r[3].unit.as_str()), (15001.0, "MHz"));
+        assert_eq!(card_name("AMD Radeon(TM) Graphics", 1), "Radeon");
+        assert_eq!(card_name("Intel(R) Arc", 2), "Arc #2");
+    }
+
+    #[test]
+    fn unsupported_graphics_fields_do_not_become_zero_or_giant_readings() {
+        let mut sample = super::super::Sample::default();
+        AdapterData::default().append("first", "GPU", &mut sample);
+        AdapterData {
+            tenths_c: u32::MAX,
+            fan_rpm: u32::MAX,
+            max_fan: u32::MAX,
+            memory_hz: u64::MAX,
+            power_tenths_percent: u32::MAX,
+        }
+        .append("second", "GPU", &mut sample);
+        assert!(sample.readings.is_empty());
+    }
 
     #[test]
     fn percent_keeps_the_key_independent_of_the_shown_name() {

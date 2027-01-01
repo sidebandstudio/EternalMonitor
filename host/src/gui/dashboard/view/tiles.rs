@@ -24,6 +24,29 @@ pub(super) fn number(value: f64, unit: &str) -> String {
         _ if value.abs() < 100.0 => 1,
         _ => 0,
     };
+    decimal_number(value, decimals)
+}
+
+impl Tile {
+    fn range(&self, trend: &Trend) -> String {
+        let low = self.formatted(trend.low);
+        let high = self.formatted(trend.high);
+        if low == high {
+            low
+        } else {
+            format!("{low} – {high}")
+        }
+    }
+
+    fn formatted(&self, value: f64) -> String {
+        match self.decimals {
+            Some(precision) => decimal_number(value, usize::from(precision.min(3))),
+            None => number(value, &self.unit),
+        }
+    }
+}
+
+fn decimal_number(value: f64, decimals: usize) -> String {
     let text = format!("{value:.decimals$}");
     // Rounding can leave a minus in front of nothing.
     match text.strip_prefix('-') {
@@ -46,7 +69,7 @@ fn value_line(ui: &Ui, tile: &Tile, size: f32, width: f32) -> Arc<Galley> {
 fn colored_value(ui: &Ui, tile: &Tile, size: f32, width: f32, ink: Color32) -> Arc<Galley> {
     let layout = |size: f32| {
         let mut job = match tile.value {
-            Some(value) => widgets::value_with_unit(&number(value, &tile.unit), &tile.unit, size),
+            Some(value) => widgets::value_with_unit(&tile.formatted(value), &tile.unit, size),
             None => widgets::value_with_unit(NONE, "", size),
         };
         job.sections[0].format.color = ink;
@@ -65,7 +88,7 @@ fn colored_value(ui: &Ui, tile: &Tile, size: f32, width: f32, ink: Color32) -> A
 fn describe(ui: &Ui, rect: Rect, tile: &Tile) -> egui::Response {
     let response = ui.interact(rect, ui.id().with(("reading", &tile.id)), Sense::hover());
     let value = tile.value.map_or(NONE.to_string(), |value| {
-        format!("{} {}", number(value, &tile.unit), tile.unit)
+        format!("{} {}", tile.formatted(value), tile.unit)
     });
     let said = format!("{}: {}", tile.label, value.trim());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &said));
@@ -190,22 +213,14 @@ pub(super) fn wide_card(ui: &mut Ui, rect: Rect, tile: &Tile, drawn: &Drawn) {
             (
                 format!(
                     "{} {} · −{}",
-                    number(value, &tile.unit),
+                    tile.formatted(value),
                     tile.unit,
                     seconds(ago.as_secs())
                 ),
                 TEXT,
             )
         } else {
-            (
-                format!(
-                    "{} – {} {}",
-                    number(trend.low, &tile.unit),
-                    number(trend.high, &tile.unit),
-                    tile.unit
-                ),
-                TEXT_MUTED,
-            )
+            (format!("{} {}", tile.range(&trend), tile.unit), TEXT_MUTED)
         };
         let range = line(ui, &reading, mono, color, plot.right() - left);
         painter.galley(pos2(plot.right() - range.size().x, foot), range, color);
@@ -270,17 +285,9 @@ pub(super) fn card(ui: &mut Ui, rect: Rect, tile: &Tile, drawn: &Drawn) {
     let source_width = source.size().x;
     let range = match (pointed, &trend) {
         (Some((value, ago)), _) => {
-            format!(
-                "{} · −{}",
-                number(value, &tile.unit),
-                seconds(ago.as_secs())
-            )
+            format!("{} · −{}", tile.formatted(value), seconds(ago.as_secs()))
         }
-        (None, Some(trend)) => format!(
-            "{} – {}",
-            number(trend.low, &tile.unit),
-            number(trend.high, &tile.unit)
-        ),
+        (None, Some(trend)) => tile.range(trend),
         (None, None) => String::new(),
     };
     let mono = FontId::new(10.5, FontFamily::Monospace);
@@ -307,10 +314,7 @@ pub(super) fn compact(ui: &mut Ui, rect: Rect, tile: &Tile, drawn: &Drawn) {
     let response = describe(ui, rect, tile);
     if alarm {
         let label = format!("{} · {}", tile.label, crate::i18n::tr("Outside limit"));
-        let value = tile
-            .value
-            .map(|v| number(v, &tile.unit))
-            .unwrap_or_default();
+        let value = tile.value.map(|v| tile.formatted(v)).unwrap_or_default();
         let said = format!("{label}: {value} {}", tile.unit);
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &said));
     }
@@ -323,7 +327,8 @@ pub(super) fn compact(ui: &mut Ui, rect: Rect, tile: &Tile, drawn: &Drawn) {
     let ink = if alarm { DANGER } else { color.ink() };
     // Translated built-in labels already use the display order. User
     // aliases stay in reading order for saving and for accessibility.
-    let mut name = if detail.is_some_and(|d| !d.alias.trim().is_empty()) {
+    let alias = detail.is_some_and(|d| !d.alias.trim().is_empty());
+    let mut name = if alias {
         crate::i18n::bidi::visual_name(&tile.label)
     } else {
         tile.label.clone()
@@ -344,7 +349,12 @@ pub(super) fn compact(ui: &mut Ui, rect: Rect, tile: &Tile, drawn: &Drawn) {
             inside.right() - value.size().x,
             inside.center().y - value.size().y / 2.0,
         );
-        let available = (at.x - inside.left() - 6.0).max(1.0);
+        // Hold the plot still while the value changes digit count.
+        let value_width = (inside.width() * 0.34)
+            .clamp(56.0, 84.0)
+            .max(value.size().x);
+        let plot_right = inside.right() - value_width - 7.0;
+        let available = (plot_right - inside.left() + 1.0).max(1.0);
         let label_width = if show_plot {
             (available - 46.0).max(68.0).min(available)
         } else {
@@ -358,12 +368,38 @@ pub(super) fn compact(ui: &mut Ui, rect: Rect, tile: &Tile, drawn: &Drawn) {
             label_width,
         );
         let cut = label.elided;
-        let left = pos2(inside.left(), inside.center().y - label.size().y / 2.0);
-        painter.galley(left, label, label_color);
+        // Keep the cards distinguishable in two-column compact layouts.
+        // Never split a name the user supplied.
+        let model = name.rsplit_once(" · ").filter(|_| {
+            (cut || inside.width() < 225.0) && !alias && tile.id.starts_with("windows/card/")
+        });
+        if let Some((metric, card)) = model {
+            let first = line(
+                ui,
+                metric,
+                FontId::new(11.5, medium()),
+                label_color,
+                label_width,
+            );
+            let second = line(
+                ui,
+                card,
+                FontId::proportional(10.5),
+                TEXT_MUTED,
+                label_width,
+            );
+            let top = inside.center().y - (first.size().y + second.size().y) / 2.0;
+            let next = top + first.size().y;
+            painter.galley(pos2(inside.left(), top), first, label_color);
+            painter.galley(pos2(inside.left(), next), second, TEXT_MUTED);
+        } else {
+            let left = pos2(inside.left(), inside.center().y - label.size().y / 2.0);
+            painter.galley(left, label, label_color);
+        }
         painter.galley_at_opacity(faded, at, value);
         let plot = Rect::from_min_max(
             pos2(inside.left() + label_width + 4.0, inside.top() + 4.0),
-            pos2(at.x - 7.0, inside.bottom() - 4.0),
+            pos2(plot_right, inside.bottom() - 4.0),
         );
         (cut, plot)
     } else {

@@ -37,6 +37,7 @@ fn everything_on() -> Preferences {
     Preferences {
         sources: Sources {
             native: true,
+            gpu_sensors: true,
             hwinfo: true,
             rtss: true,
             stream: false,
@@ -337,6 +338,44 @@ fn presets_select_only_available_metrics_and_separate_stream_and_game_frames() {
     for preset in Preset::ALL {
         assert!(preset.picks(&[]).is_empty());
     }
+}
+
+#[test]
+fn the_windows_thermal_controls_do_not_confuse_power_with_load() {
+    use style::Preset;
+    let mut sample = sample();
+    sample.readings.truncate(3);
+    for (kind, unit) in [
+        ("power", "%"),
+        ("temp", "°C"),
+        ("clock", "MHz"),
+        ("fan", "RPM"),
+    ] {
+        let mut r = reading("Windows", "GPU", unit, 42.0);
+        r.id = format!("windows/card/a/{kind}");
+        sample.readings.insert(0, r);
+    }
+    let gaming = Preset::Gaming.picks(&sample.readings);
+    assert_eq!(gaming[0].id, "Windows/GPU load");
+    assert_eq!(gaming[1].id, "windows/card/a/temp");
+    let cooling = Preset::Thermals.picks(&sample.readings);
+    assert_eq!(cooling.len(), 3);
+    assert!(cooling.iter().any(|r| r.id.ends_with("/power")));
+    assert!(cooling.iter().all(|r| !r.id.ends_with("/clock")));
+    let mut prefs = Preferences {
+        overlay_readings: Some(gaming),
+        ..Default::default()
+    };
+    let view = View::default();
+    let shown = view.tiles(&prefs, &sample, true);
+    assert_eq!(shown[1].label, format!("{} · GPU", tr("GPU temp")));
+    assert_eq!(shown[1].decimals, Some(1));
+    prefs.sources.gpu_sensors = false;
+    let basic = view.tiles(&prefs, &sample, true);
+    assert!(basic.iter().any(|t| t.id == "Windows/GPU load"));
+    assert!(basic.iter().all(|t| !t.id.starts_with("windows/card/")));
+    prefs.sources.native = false;
+    assert!(view.tiles(&prefs, &sample, true).is_empty());
 }
 
 #[test]
@@ -665,11 +704,15 @@ mod interaction {
                 ..Default::default()
             },
         );
-        let mut app = window(prefs, sample(), vec2(840.0, 1300.0));
+        let mut app = window(prefs, sample(), vec2(840.0, 1380.0));
         press(&mut app, "Overlay options");
         press(&mut app, "Edit reading: CPU load");
         app.get_by_label("Unit changed. Set a new limit.");
-        for (label, option) in [("Value shown", "Maximum"), ("Highlight", "Above")] {
+        for (label, option) in [
+            ("Value shown", "Maximum"),
+            ("Decimal places", "1"),
+            ("Highlight", "Above"),
+        ] {
             app.get_by_role_and_label(Role::ComboBox, label).click();
             app.run_steps(5);
             press(&mut app, option);
@@ -682,7 +725,8 @@ mod interaction {
         assert_eq!(chosen.statistic, style::Statistic::Maximum);
         assert_eq!(chosen.limit, Some(style::Limit::new(false, "%")));
         assert_ne!(chosen.limit.as_ref().unwrap().value, 37.4);
-        app.get_by_label("Max · CPU load: 39 %");
+        assert_eq!(chosen.decimals, Some(1));
+        app.get_by_label("Max · CPU load: 39.3 %");
         picture(&mut app, "overlay-statistic");
     }
 
@@ -716,6 +760,30 @@ mod interaction {
         assert!(app
             .query_by_label("Graphics · Outside limit: 82 %")
             .is_none());
+    }
+
+    #[test]
+    fn a_sub_percent_power_sample_is_not_rounded_down_to_zero() {
+        let mut source = sample();
+        source.readings.truncate(1);
+        source.readings[0].id = "windows/card/test/power".into();
+        source.readings[0].label = "Radeon".into();
+        source.readings[0].value = 0.4;
+        let prefs = Preferences {
+            overlay: true,
+            ..Default::default()
+        };
+        let mut app = window(prefs, source, vec2(420.0, 175.0));
+        app.get_by_label("Power · Radeon: 0.4 %");
+        app.state_mut()
+            .prefs
+            .style
+            .details
+            .entry("windows/card/test/power".into())
+            .or_default()
+            .decimals = Some(2);
+        app.run_steps(3);
+        app.get_by_label("Power · Radeon: 0.40 %");
     }
 
     #[test]
@@ -805,6 +873,7 @@ mod interaction {
         let nothing = Preferences {
             sources: Sources {
                 native: false,
+                gpu_sensors: false,
                 hwinfo: false,
                 rtss: false,
                 stream: false,

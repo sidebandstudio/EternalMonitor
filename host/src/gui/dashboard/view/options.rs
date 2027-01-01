@@ -187,7 +187,10 @@ fn overlay_controls(ui: &mut Ui, prefs: &mut Preferences) {
             Preset::Streaming if !prefs.sources.stream => Some(tr(
                 "Turn on EternalMonitor in Sources to see stream readings.",
             )),
-            Preset::Thermals if !prefs.sources.hwinfo => {
+            Preset::Thermals
+                if !prefs.sources.hwinfo
+                    && !(prefs.sources.native && prefs.sources.gpu_sensors) =>
+            {
                 Some(tr("Choose temperature, power or fan sensors in HWiNFO."))
             }
             _ => None,
@@ -238,6 +241,13 @@ fn details(ui: &mut Ui, prefs: &mut Preferences, pick: &Pick, live: Option<&Read
             muted,
         );
     }
+    choice(
+        ui,
+        tr("Decimal places"),
+        &mut edit.decimals,
+        &[None, Some(0), Some(1), Some(2), Some(3)],
+        |d| d.map_or_else(|| tr("Automatic").to_owned(), |n| n.to_string()),
+    );
     let colors = [
         None,
         Some(Color::White),
@@ -329,6 +339,7 @@ fn percent(part: f32) -> String {
 /// Sources of readings, as rows of a card.
 pub(super) fn sources(ui: &mut Ui, prefs: &mut Preferences) {
     let on = &mut prefs.sources;
+    let gpu_sensors = &mut on.gpu_sensors;
     let rows = [
         (
             "Windows",
@@ -358,6 +369,14 @@ pub(super) fn sources(ui: &mut Ui, prefs: &mut Preferences) {
         widgets::setting_row(ui, name, what, widgets::SWITCH.x, |ui| {
             widgets::toggle(ui, on, name);
         });
+        if name == "Windows" && *on {
+            widgets::rule(ui);
+            let title = tr("GPU sensors");
+            let description = tr("Temperature, fan speed, power and memory clock when available.");
+            widgets::setting_row(ui, title, description, widgets::SWITCH.x, |ui| {
+                widgets::toggle(ui, gpu_sensors, title);
+            });
+        }
     }
 }
 
@@ -450,7 +469,7 @@ fn readings(ui: &mut Ui, prefs: &mut Preferences, sample: &Sample, panel: &mut P
             ui.spacing_mut().item_spacing.y = 0.0;
             for (at, pick) in picks.iter().enumerate() {
                 let live = sample.readings.iter().find(|r| r.id == pick.id);
-                let name = display_name(&pick.id, live.map_or(&pick.label, |r| &r.label));
+                let name = &display_name(&pick.id, live.map_or(&pick.label, |r| &r.label));
                 ui.push_id(&pick.id, |ui| {
                     row(ui, name, &pick.source, live.is_some(), |ui| {
                         if act(ui, Mark::Remove, tr("Hide"), name, true) {
@@ -507,7 +526,7 @@ fn readings(ui: &mut Ui, prefs: &mut Preferences, sample: &Sample, panel: &mut P
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (at, reading) in found.into_iter().enumerate() {
                     ui.push_id(("add", at, &reading.id), |ui| {
-                        let name = display_name(&reading.id, &reading.label);
+                        let name = &display_name(&reading.id, &reading.label);
                         row(ui, name, reading.source, true, |ui| {
                             if act(ui, Mark::Add, tr("Show"), name, true) {
                                 edit = Some(Edit::Add(pick(reading)));
@@ -537,12 +556,21 @@ fn row(ui: &mut Ui, name: &str, source: &str, here: bool, buttons: impl FnOnce(&
         ui.spacing_mut().item_spacing.x = 2.0;
         buttons(ui);
         ui.add_space(6.0);
-        ui.label(faint(source));
-        ui.add_space(6.0);
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            let color = if here { TEXT } else { TEXT_FAINT };
-            widgets::truncated(ui, name, |name| strong(name).color(color));
-        });
+        let color = if here { TEXT } else { TEXT_FAINT };
+        if let Some((metric, model)) = name.split_once(" · ").filter(|_| source == "Windows") {
+            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.add_space(2.0);
+                widgets::truncated(ui, metric, |s| strong(s).color(color)).on_hover_text(name);
+                widgets::truncated(ui, model, muted).on_hover_text(name);
+            });
+        } else {
+            ui.label(faint(source));
+            ui.add_space(6.0);
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                widgets::truncated(ui, name, |s| strong(s).color(color)).on_hover_text(name);
+            });
+        }
     });
 }
 

@@ -147,6 +147,7 @@ fn turning_it_off_discards_the_worker_and_live_data() {
         let mut app = Dashboard::from_path(Some(path.to_owned()));
         app.saved.preferences.sources = Sources {
             native: false,
+            gpu_sensors: false,
             hwinfo: false,
             rtss: false,
             stream: false,
