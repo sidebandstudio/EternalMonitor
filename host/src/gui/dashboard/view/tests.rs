@@ -490,6 +490,31 @@ mod interaction {
     }
 
     #[test]
+    fn four_counters_use_two_chart_rows_but_fit_in_a_short_window() {
+        let mut readings = sample();
+        readings.readings.truncate(3);
+        readings
+            .readings
+            .push(reading("Windows", "VRAM", "GiB", 4.0));
+        for (height, rows) in [(540.0, 2), (260.0, 1)] {
+            let mut app = window(
+                Preferences::default(),
+                readings.clone(),
+                vec2(780.0, height),
+            );
+            let first = app.get_by_label("CPU load: 37 %").rect();
+            let last = app.get_by_label("VRAM: 4.0 GiB").rect();
+            if rows == 2 {
+                assert!(last.top() > first.bottom());
+                picture(&mut app, "native-four");
+            } else {
+                assert_eq!(first.top(), last.top());
+            }
+            assert!(last.bottom() <= height);
+        }
+    }
+
+    #[test]
     fn the_windows_sources_fill_the_window_with_or_without_options() {
         let mut readings = sample();
         readings.readings.truncate(3);

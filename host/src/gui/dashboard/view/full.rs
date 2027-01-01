@@ -178,11 +178,13 @@ impl View {
         let room = height - used - 2.0 * f32::from(EDGE);
         let least = if wide { ui.available_width() } else { 158.0 };
         let columns = tiles::columns(ui.available_width(), shown.len(), least, 12.0);
-        let columns = if shown.len() == 4 && columns == 3 {
-            2
-        } else {
-            columns
-        };
+        // Spread the last row across the space, e.g. 3+3 instead of 4+2.
+        // Give the four Windows readings two full chart rows when they fit.
+        let mut rows = shown.len().div_ceil(columns);
+        if prefs.graphs && shown.len() == 4 && room >= 2.0 * size.0 + 12.0 {
+            rows = rows.max(2);
+        }
+        let columns = shown.len().div_ceil(rows);
         tiles::grid(
             ui,
             shown.len(),
