@@ -72,8 +72,16 @@ enum ConnectionHelp: String, Equatable {
     case usb = "usb_no_reply"
     case localNetwork = "local_network_denied"
     case noPicture = "no_picture"
-    /// The PC sent video, and none of it arrived whole.
+    /// No complete starting picture arrived, even if smaller delta frames did.
     case videoLost = "video_lost"
+    case videoNotDecoded = "video_not_decoded"
+
+    static func missingPicture(_ frames: FrameAssembler.Counters, isUSB: Bool,
+                               sentVideo: Bool, assembledFrames: Int) -> Self {
+        if frames.keyframesComplete > 0 { return .videoNotDecoded }
+        if !isUSB, frames.missingKeyframe || (sentVideo && assembledFrames == 0) { return .videoLost }
+        return .noPicture
+    }
 
     static func timeout(watch: PCReturn?, host: String, port: UInt16, path: MovedPC.Path?,
                         homeAddress: (String) -> Bool = MovedPC.isHomeAddress) -> Self? {
@@ -115,7 +123,8 @@ enum ConnectionHelp: String, Equatable {
         case .usb: return "USB connection failed."
         case .localNetwork: return "\(DeviceNoun.system) denied Local Network access."
         case .noPicture: return "No complete picture reached the \(DeviceNoun.current)."
-        case .videoLost: return "The PC sent video. No complete frame reached the \(DeviceNoun.current)."
+        case .videoLost: return "The PC sent video. No complete keyframe reached the \(DeviceNoun.current)."
+        case .videoNotDecoded: return "A complete keyframe arrived, but no picture was decoded."
         }
     }
 }

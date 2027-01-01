@@ -290,6 +290,15 @@ final class TroubleTests: XCTestCase {
         }
     }
 
+    func testACompletePictureThatCouldNotPlayOffersARestartOnBothDevices() {
+        for again in [false, true] {
+            let card = Trouble(.noPicture, help: .videoNotDecoded, pc: Computer(name: "Studio", kind: .windows), again: again)
+            XCTAssertEqual(card.shownTitle, "Studio answered, but no picture came")
+            XCTAssertEqual(card.detail.english, "Video arrived but couldn’t play. Restart EternalMonitor on both devices, then try again.")
+            XCTAssertEqual(card.action, .retry)
+        }
+    }
+
     /// The PC leaves the cable alone after Disconnect, so Try again on this
     /// iPad alone doesn't bring it back.
     func testDisconnectOnThePCOverTheCableSaysHowToCarryOn() {

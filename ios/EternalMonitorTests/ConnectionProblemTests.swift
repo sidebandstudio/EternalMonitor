@@ -151,6 +151,18 @@ final class ConnectionProblemTests: XCTestCase {
         XCTAssertTrue(debug.timeoutSummary(handshakeDone: false).contains("no datagrams came back"))
     }
 
+    func testADeltaAloneDoesNotProveThatTheDecoderFailed() {
+        let debug = ConnectionDebugState(listenerReadyPort: 9877, helloAttempts: 1, datagramsReceived: 10,
+                                         assembledFrames: 2, decodePackets: 2)
+        var frames = FrameAssembler.Counters(keyframesIncomplete: 1)
+        XCTAssertTrue(debug.timeoutSummary(handshakeDone: true, frames: frames).contains("no complete keyframe"))
+        XCTAssertEqual(ConnectionHelp.missingPicture(frames, isUSB: true, sentVideo: true, assembledFrames: 2), .noPicture)
+        XCTAssertEqual(ConnectionHelp.missingPicture(.init(), isUSB: false, sentVideo: true, assembledFrames: 2), .noPicture)
+        frames.keyframesComplete = 1
+        XCTAssertTrue(debug.timeoutSummary(handshakeDone: true, frames: frames).contains("VideoToolbox"))
+        XCTAssertEqual(ConnectionHelp.missingPicture(frames, isUSB: true, sentVideo: true, assembledFrames: 2), .videoNotDecoded)
+    }
+
     func testLinkFailuresBecomePlainProblemsForTheirTransport() {
         let wifi = { (error: LinkError) in ConnectionProblem.linkFailure(error, isUSB: false, host: "studio-pc") }
         // DNS: a name that doesn't resolve, through either socket backend.

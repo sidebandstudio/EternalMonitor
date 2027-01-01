@@ -572,6 +572,44 @@ final class NoVideoFallbackTests: XCTestCase {
         XCTAssertTrue(all.contains { $0.hasPrefix("Session accepted by 127.0.0.1:") && $0.contains("no video datagrams arrived") })
     }
 
+    /// Small predicted frames make it through a lossy connection while the
+    /// first independently decodable frame is missing its last fragment.
+    func testMissingKeyframeWithCompleteDeltasOffersNetworkHelp() async throws {
+        let pc = FakeUDPHost()
+        let (manager, _) = try manager(pairedAt: pc, connectTimeout: 3)
+        defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: pc.port)
+        let accepted = await Task.detached { pc.acceptSession() }.value
+        XCTAssertTrue(accepted)
+        try await until("accepted", seconds: 6) { manager.hostInfo != nil }
+        let keyframe = try FakeUDPHost.keyframe()
+        XCTAssertGreaterThan(keyframe.count, 600)
+        pc.sendKeyframeMissingLastPiece(keyframe, seq: 1)
+        pc.sendFrame(Data([0, 0, 0, 1, 0x41, 0x9a, 0x21]), seq: 2, isKeyframe: false)
+        try await until("a delta reached the decoder", seconds: 5) { manager.debugState.decodePackets > 0 }
+        try await until("timed out", seconds: 15) { manager.state == .disconnected }
+        XCTAssertEqual(manager.problem, .noPicture)
+        XCTAssertEqual(manager.connectionHelp, .videoLost)
+    }
+
+    /// A complete keyframe with no usable video data is a different failure.
+    /// It must not blame the route, even if an earlier frame was incomplete.
+    func testAnUndecodableKeyframeDoesNotBlameWiFi() async throws {
+        let pc = FakeUDPHost()
+        let (manager, _) = try manager(pairedAt: pc, connectTimeout: 3)
+        defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: pc.port)
+        let accepted = await Task.detached { pc.acceptSession() }.value
+        XCTAssertTrue(accepted)
+        try await until("accepted", seconds: 6) { manager.hostInfo != nil }
+        pc.sendKeyframeMissingLastPiece(try FakeUDPHost.keyframe(), seq: 1)
+        pc.sendFrame(Data([0, 0, 0, 1, 0x65, 0x88]), seq: 2, isKeyframe: true)
+        try await until("a keyframe reached the decoder", seconds: 5) { manager.debugState.decodePackets > 0 }
+        try await until("timed out", seconds: 15) { manager.state == .disconnected }
+        XCTAssertEqual(manager.problem, .noPicture)
+        XCTAssertEqual(manager.connectionHelp, .videoNotDecoded)
+    }
+
     /// Only the short last piece of each frame arrives, also in the smallest
     /// datagrams: the card says the picture got lost, not to open an app that
     /// answered. An older PC, which takes no smaller datagrams, gets the same.
