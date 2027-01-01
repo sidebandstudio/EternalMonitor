@@ -561,6 +561,8 @@ pub fn set_display_mode(
     device: &str,
     mode: crate::vdd_settings::VddMode,
     corner: Option<(i32, i32)>,
+    keep: bool,
+    still_ours: impl Fn() -> bool,
 ) -> bool {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::POINTL;
@@ -597,12 +599,19 @@ pub fn set_display_mode(
             dmDisplayFrequency: mode.refresh_hz,
             ..Default::default()
         };
+        if !still_ours() {
+            return false;
+        }
         (unsafe {
             ChangeDisplaySettingsExW(
                 PCWSTR(name.as_ptr()),
                 Some(&devmode),
                 None,
-                CDS_UPDATEREGISTRY,
+                if crate::vdd::save_display_change(keep) {
+                    CDS_UPDATEREGISTRY
+                } else {
+                    Default::default()
+                },
                 None,
             )
         }) == DISP_CHANGE_SUCCESSFUL

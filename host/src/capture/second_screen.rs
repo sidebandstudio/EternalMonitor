@@ -42,7 +42,9 @@ use tracing::warn;
 use crate::arrangement::Side;
 #[cfg(any(windows, test, debug_assertions))]
 use crate::arrangement::{NotMoved, Screen};
-use crate::control::{CaptureTarget, Presence, SharedControl, VddStatus};
+#[cfg(any(windows, test, debug_assertions))]
+use crate::control::CaptureTarget;
+use crate::control::{Presence, SharedControl, VddStatus};
 #[cfg(any(windows, test, debug_assertions))]
 use crate::display_scale::Scales;
 use crate::gpu_preference::AdapterId;
@@ -289,6 +291,10 @@ const LATE_AWAY_WINDOW: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Default)]
 pub(crate) struct State {
+    /// We corrected the primary for this attachment only. Saving a later
+    /// automatic move or resize would also persist the temporary layout.
+    #[cfg(any(windows, test, debug_assertions))]
+    pub(super) temporary_primary: bool,
     /// The display attached; the stream has not moved onto it yet.
     switch_pending: bool,
     /// When the attached display was last seen without a viewer.
@@ -1910,6 +1916,38 @@ pub(super) fn reusable_output(shared: &SharedControl) -> Option<String> {
     owned.clone()
 }
 
+/// The display [`reusable_output`] names among `outputs`, for capture to
+/// reuse: only on the virtual display's own active path, paired one-to-one
+/// with the outputs and no copy. Windows can give its old name to a PC's
+/// monitor.
+#[cfg(any(windows, test, debug_assertions))]
+pub(super) fn owned_output(
+    shared: &SharedControl,
+    outputs: &[OutputInfo],
+    name: &str,
+) -> Option<OutputInfo> {
+    identified_output(outputs, &capture_paths(shared)?).filter(|output| output.device_name == name)
+}
+
+/// The desktop's active paths, as capture reads them: the installed fake
+/// display's in a debug build, else Windows'.
+#[cfg(any(windows, test, debug_assertions))]
+fn capture_paths(shared: &SharedControl) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
+    #[cfg(debug_assertions)]
+    if let Some(display) = fake::installed(shared) {
+        return display.active_paths();
+    }
+    let _ = shared;
+    #[cfg(windows)]
+    {
+        crate::vdd_snapshot::active_paths(&mut None)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// A mode change or Stop can race an Enable before it reports a timeout
 /// or publishes an output. The worker rechecks ownership after it finishes.
 pub(super) fn request_release(shared: &SharedControl) {
@@ -2027,7 +2065,6 @@ fn spawn_worker(shared: &SharedControl) -> std::io::Result<()> {
                         &WindowsDriver {
                             shared: &worker,
                             request: Default::default(),
-                            previous: Default::default(),
                             windows_10: Default::default(),
                         },
                         super::vdd_attach_timeout(),
@@ -2233,6 +2270,15 @@ fn retry_saving_at(shared: &SharedControl, now: Instant) {
     }
 }
 
+/// An immutable record of the one desktop before Enable. Windows may
+/// drop the physical path during any later identification poll.
+#[cfg(any(windows, test, debug_assertions))]
+pub(crate) struct BeforeEnable {
+    paths: Option<Vec<crate::vdd_snapshot::ActivePath>>,
+    #[cfg(windows)]
+    config: Option<crate::vdd::extend::Config>,
+}
+
 /// What turning the display on needs from Windows, so tests can supply a
 /// clock and a driver that attaches late or never.
 #[cfg(any(windows, test, debug_assertions))]
@@ -2240,6 +2286,14 @@ pub(crate) trait Driver {
     fn outputs(&self) -> Vec<OutputInfo>;
     fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
         None
+    }
+
+    fn before_enable(&self) -> BeforeEnable {
+        BeforeEnable {
+            paths: self.active_paths(),
+            #[cfg(windows)]
+            config: None,
+        }
     }
 
     /// Prepare the driver's settings for the connected iPad, just before the
@@ -2259,7 +2313,12 @@ pub(crate) trait Driver {
     fn uptime(&self) -> Option<Duration> {
         None
     }
-    fn extension(&self, _pc: &Monitor, _current: &[Monitor]) -> Option<Extension<'_>> {
+    fn extension(
+        &self,
+        _pc: &Monitor,
+        _current: &[Monitor],
+        _before: &BeforeEnable,
+    ) -> Option<Extension<'_>> {
         None
     }
     /// None when this host could not claim the display.
@@ -2280,12 +2339,13 @@ pub(crate) trait Driver {
     }
     /// Turn the display on. On failure, what the Enable task found wrong
     /// with the device, or why it could not say.
-    fn enable(&self) -> Result<(), EnableReport> {
-        if self.set_enabled(true) {
+    /// None when the request ended before the task was submitted.
+    fn enable(&self) -> Option<Result<(), EnableReport>> {
+        Some(if self.set_enabled(true) {
             Ok(())
         } else {
             Err(Err("display task failed"))
-        }
+        })
     }
     /// Bring a display that just attached to `wanted`, the mode asked for
     /// now, and return it as it ends up. None leaves the mode to Windows.
@@ -2312,6 +2372,11 @@ pub(crate) trait Driver {
     fn move_to(&self, _side: Side) -> Result<Vec<Screen>, NotMoved> {
         Err(NotMoved::NotExtended)
     }
+    /// [`Driver::move_to`], not saved
+    /// ([`crate::arrangement::move_for_now`]).
+    fn move_for_now(&self, _side: Side) -> Result<Vec<Screen>, NotMoved> {
+        Err(NotMoved::NotExtended)
+    }
     /// The PC's monitors with their refresh rates, read just before the
     /// Enable. `None` when Windows can't say.
     fn monitors(&self) -> Option<Vec<Monitor>> {
@@ -2320,6 +2385,18 @@ pub(crate) trait Driver {
     /// The display attached: give the PC's monitors the refresh rates they
     /// had in `before` ([`crate::refresh_rates::put_back`]).
     fn keep_refresh_rates(&self, _before: &[Monitor]) {}
+    /// The screens on the desktop, read just before the Enable. `None` when
+    /// Windows can't say.
+    fn arrangement(&self) -> Option<Vec<Screen>> {
+        None
+    }
+    /// Windows made the display that is coming on the primary one: give the
+    /// corner back to the primary display of `before`, for now, unless `go`
+    /// says otherwise once Windows checked it
+    /// ([`crate::arrangement::keep_primary`]).
+    fn keep_primary(&self, _before: &[Screen], _go: &dyn Fn() -> bool) -> Result<bool, NotMoved> {
+        Err(NotMoved::NotExtended)
+    }
     /// After an Enable that worked: whether Windows put the desktop on the
     /// display alone, so it will not attach beside the PC's screens. The
     /// display guard has already tried to bring them back, unless the
@@ -2457,10 +2534,90 @@ fn identified_output(
     chosen.cloned()
 }
 
-// A validated request is applied at most once, while the same viewer
-// still wants the screen. Windows keeps the supplied layout temporary.
+/// The display recorded as ours, `name`, among `outputs`: only on the
+/// virtual display's own active path, one to one with the outputs and no
+/// copy. Windows may have given the name to a PC's monitor since.
 #[cfg(any(windows, test, debug_assertions))]
-pub(crate) type Extension<'a> = Box<dyn FnOnce(&dyn Fn() -> bool) -> bool + 'a>;
+fn own_output(driver: &impl Driver, outputs: &[OutputInfo], name: &str) -> Option<OutputInfo> {
+    identified_output(outputs, &driver.active_paths()?).filter(|output| output.device_name == name)
+}
+
+/// The active paths a fake driver's `outputs` stand for, each at its
+/// output's corner: the output named "virtual" is the virtual display's.
+#[cfg(any(test, debug_assertions))]
+pub(crate) fn fake_paths(outputs: &[OutputInfo]) -> Vec<crate::vdd_snapshot::ActivePath> {
+    outputs
+        .iter()
+        .map(|o| crate::vdd_snapshot::ActivePath {
+            source: o.device_name.to_ascii_uppercase(),
+            virtual_display: o.device_name == "virtual",
+            position: (o.left, o.top),
+        })
+        .collect()
+}
+
+/// Whether Windows put the desktop's corner, which makes the primary
+/// display, on the virtual display's one path.
+#[cfg(any(windows, test, debug_assertions))]
+fn virtual_made_primary(paths: &[crate::vdd_snapshot::ActivePath]) -> bool {
+    let mut virtual_paths = paths.iter().filter(|path| path.virtual_display);
+    virtual_paths
+        .next()
+        .is_some_and(|path| path.position == (0, 0))
+        && virtual_paths.next().is_none()
+}
+
+/// The display coming on was made the primary one, by Windows as the
+/// Enable added it: `before`, the screens read before the Enable, get
+/// their primary display back, once, while `go` says so. Nothing changes
+/// while the screens are not yet those with the display beside them; after
+/// a change that didn't hold, or one Windows refused, nothing more is
+/// tried, and the wait ends as for a display that did not attach, with the
+/// display turned off. Whether the screens moved.
+#[cfg(any(windows, test, debug_assertions))]
+fn keep_pc_primary(
+    shared: &SharedControl,
+    driver: &impl Driver,
+    before: &mut Option<Vec<Screen>>,
+    go: &dyn Fn() -> bool,
+) -> bool {
+    let Some(screens) = before.as_deref() else {
+        return false;
+    };
+    let result = driver.keep_primary(screens, go);
+    // OtherScreens here means Apply succeeded, but the readback could
+    // not verify it. A later poll can still find the new arrangement.
+    if matches!(result, Ok(true) | Err(NotMoved::OtherScreens)) {
+        shared.second_screen.lock().temporary_primary = true;
+    }
+    match result {
+        Ok(true) => {
+            info!(
+                "Windows made the second screen the main display as it came on — the PC's \
+                 main display is the main one again, every screen as it was beside the others"
+            );
+            *before = None;
+            return true;
+        }
+        Ok(false) | Err(NotMoved::NotExtended) => {}
+        Err(error) => {
+            warn!(
+                ?error,
+                "Windows made the second screen the main display as it came on, and the PC's \
+                 main display could not be made the main one again — leaving the screens as \
+                 they are"
+            );
+            *before = None;
+        }
+    }
+    false
+}
+
+// A validated request is applied at most once, while the same viewer
+// still wants the screen. None if no write succeeded. After a temporary
+// write the result says whether the first read already confirmed it.
+#[cfg(any(windows, test, debug_assertions))]
+pub(crate) type Extension<'a> = Box<dyn FnOnce(&dyn Fn() -> bool) -> Option<bool> + 'a>;
 
 // Even a single layout query can delay a screen that's waking up. Give
 // Windows the first ten seconds, and keep polling throughout the check.
@@ -2473,6 +2630,7 @@ fn extend_if_stuck(
     driver: &impl Driver,
     session: u32,
     pc: &Monitor,
+    before: &BeforeEnable,
     mut still_waiting: impl FnMut() -> bool,
 ) -> Option<OutputInfo> {
     let selected = || {
@@ -2509,7 +2667,7 @@ fn extend_if_stuck(
     if !(pair || alone) {
         return None;
     }
-    let apply = driver.extension(pc, &current)?;
+    let apply = driver.extension(pc, &current, before)?;
     // Give Windows time to finish restoring the desktop. A change during
     // this check ends the attempt, even if the copy comes back.
     let stable = driver.now() + Duration::from_secs(3);
@@ -2518,7 +2676,14 @@ fn extend_if_stuck(
             return None;
         }
     }
-    if !selected() || !apply(&selected) {
+    if !selected() {
+        return None;
+    }
+    let confirmed = apply(&selected)?;
+    // The write was temporary, even when the first readback was too
+    // early to confirm the new layout. Let later polls identify it.
+    shared.second_screen.lock().temporary_primary = true;
+    if !confirmed {
         return None;
     }
     // A new desktop can reuse the PC's old name. Take it immediately
@@ -2535,13 +2700,18 @@ fn extend_if_stuck(
     output.filter(|_| selected())
 }
 
+#[cfg(any(windows, test, debug_assertions))]
+fn attachment_wanted(shared: &SharedControl) -> bool {
+    shared.second_screen_chosen() && !quitting(shared) && !ending_queued(shared)
+}
+
 /// Turn the display on, wait for it to attach, and record the result. A
 /// viewer leaving does not cancel it. Stop, a mode change or quitting does.
 /// Capture keeps mirroring throughout.
 #[cfg(any(windows, test, debug_assertions))]
 pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Duration) {
     let _exit = AttachExit(shared);
-    let selected = || shared.second_screen_chosen() && !quitting(shared) && !ending_queued(shared);
+    let selected = || attachment_wanted(shared);
     if !selected() {
         return;
     }
@@ -2549,15 +2719,9 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     let cleanup = shared.vdd_worker.queue.lock().cleanup;
     let owned = shared.vdd_output.lock().clone();
     let fresh = owned.is_none() && cleanup.is_none();
+    // A finished task cannot remove the monitor later.
     let retained = owned.and_then(|name| match cleanup {
-        None => outputs
-            .iter()
-            .find(|output| !output.is_primary && output.device_name == name)
-            .cloned(),
-        // A finished task cannot remove the monitor later, but Windows may
-        // have reassigned the old name since Stop. Verify it on this Start.
-        Some(TaskFailure::Rejected) => identified_output(&outputs, &driver.active_paths()?)
-            .filter(|output| output.device_name == name),
+        None | Some(TaskFailure::Rejected) => own_output(driver, &outputs, &name),
         Some(TaskFailure::Unknown) => None,
     });
     if let Some(output) = retained {
@@ -2641,7 +2805,12 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             .active_paths()
             .and_then(|paths| identified_output(outputs, &paths))
     };
-    let was_on = identify(&outputs).is_some();
+    let before = driver.before_enable();
+    let was_on = before
+        .paths
+        .as_deref()
+        .and_then(|paths| identified_output(&outputs, paths))
+        .is_some();
     // Windows 10 with the driver, read with the claim: its own log, and its
     // lines once the start is done. Windows 11 and the tester's override as
     // before.
@@ -2666,10 +2835,6 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     if !selected() {
         return;
     }
-    let before: Vec<String> = outputs
-        .into_iter()
-        .map(|output| output.device_name)
-        .collect();
     // After "kept your desktop off it" the user switches Windows to Extend
     // while this attempt waits, so give them time to.
     let timeout = match shared.vdd_problem.lock().take() {
@@ -2678,15 +2843,17 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     };
     // On already, it has changed them.
     let monitors = (!was_on).then(|| driver.monitors()).flatten();
+    // The PC's own screens, should Windows make the display the primary one.
+    let arrangement = (!was_on).then(|| driver.arrangement()).flatten();
     let session = shared.session.lock().session_id();
+    let Some(enabled) = enable(shared, driver, selected) else {
+        info!("The request ended before Enable — leaving the virtual display off");
+        return;
+    };
     let first = session.filter(|&id| {
         let previous = shared.vdd_worker.queue.lock().started_session.replace(id);
         fresh && previous != Some(id)
     });
-    let Some(enabled) = enable(shared, driver) else {
-        info!("Quitting before the virtual display was turned on — leaving it off");
-        return;
-    };
     if on_windows_10 {
         shared
             .vdd_worker
@@ -2763,23 +2930,46 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         result
     } else {
         let mut watch = NoMonitorWatch::default();
-        let deadline = driver.now() + timeout;
-        let mut poll = |until: Instant, checking: bool| {
-            let result = wait_for_virtual_output(
-                &before,
-                until.min(deadline).saturating_duration_since(driver.now()),
-                || {
-                    let outputs = selected().then(|| listed(shared, driver))?;
-                    // A dock can arrive during a layout query. With more
-                    // than one extra output, a new name cannot identify it.
-                    if checking
-                        && outputs.len() > 2
-                        && super::pick_new_virtual_output(&before, &outputs).is_some()
-                    {
-                        return Some(identify(&outputs).into_iter().collect());
+        let mut primary_before = arrangement;
+        // Only the virtual display's own path, extended beside the PC's
+        // screens and paired with one capture output: Windows may give a
+        // PC's monitor a new name as the display comes on.
+        let look = || {
+            let outputs = listed(shared, driver);
+            let paths = driver.active_paths();
+            let found = paths
+                .as_deref()
+                .and_then(|paths| identified_output(&outputs, paths));
+            (found, paths)
+        };
+        let mut check_paths = || {
+            if !selected() {
+                return None;
+            }
+            let (mut found, paths) = look();
+            if found.is_none()
+                && paths.as_deref().is_some_and(virtual_made_primary)
+                && selected()
+                && keep_pc_primary(shared, driver, &mut primary_before, &selected)
+            {
+                // The move can happen at the attach deadline. Allow DXGI
+                // one bounded interval to catch up with DisplayConfig.
+                let until = driver.now() + Duration::from_secs(3);
+                while selected() {
+                    found = look().0;
+                    if found.is_some() || driver.now() >= until {
+                        break;
                     }
-                    Some(outputs)
-                },
+                    driver.sleep(super::VDD_POLL_INTERVAL);
+                }
+            }
+            selected().then_some(found)
+        };
+        let deadline = driver.now() + timeout;
+        let mut poll = |until: Instant| {
+            let result = wait_for_virtual_output(
+                until.min(deadline).saturating_duration_since(driver.now()),
+                &mut check_paths,
                 || driver.now(),
                 |duration| driver.sleep(duration),
                 || watch.gave_up(driver.now(), || driver.device()),
@@ -2795,7 +2985,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             }
         };
         let check_at = candidate.map_or(deadline, |_| waiting_since + EXTEND_AFTER);
-        let mut result = poll(check_at, false);
+        let mut result = poll(check_at);
         if let Some((id, pc)) = candidate
             .filter(|_| matches!(result, AttachResult::TimedOut) && driver.now() < deadline)
         {
@@ -2807,18 +2997,19 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
                 if let Some(wait) = next.checked_duration_since(driver.now()) {
                     driver.sleep(wait);
                 }
-                result = poll(next + 2 * super::VDD_POLL_INTERVAL, true);
+                result = poll(next + 2 * super::VDD_POLL_INTERVAL);
                 last_poll = driver.now();
                 matches!(result, AttachResult::TimedOut) && driver.now() < deadline
             };
-            if let Some(extended) = extend_if_stuck(shared, driver, id, pc, still_waiting) {
+            if let Some(extended) = extend_if_stuck(shared, driver, id, pc, &before, still_waiting)
+            {
                 preserve_layout = true;
                 result = AttachResult::Attached(extended);
             } else if matches!(result, AttachResult::TimedOut) && driver.now() < deadline {
                 // The layout may have changed during the check, or Windows
                 // declined Extend. Keep waiting on the original deadline.
                 preserve_layout = true;
-                result = poll(deadline, true);
+                result = poll(deadline);
             }
         }
         result
@@ -3227,13 +3418,20 @@ fn arrange(shared: &SharedControl, driver: &impl Driver) {
 
 /// The display came up for the connected iPad: put it on the side the user
 /// gave that iPad, if they ever moved it. Otherwise it stays where Windows
-/// has it.
+/// has it. Saved with `keep`; not while the screens stand as they do for
+/// now only, which saving would keep.
 #[cfg(any(windows, test, debug_assertions))]
 fn stand_as_before(shared: &SharedControl, driver: &impl Driver) {
     let Some(side) = connected_ipad(shared).and_then(|ipad| shared.desk.remembered(ipad)) else {
         return;
     };
-    if let Err(error) = driver.move_to(side) {
+    let keep = !shared.second_screen.lock().temporary_primary;
+    let moved = if keep {
+        driver.move_to(side)
+    } else {
+        driver.move_for_now(side)
+    };
+    if let Err(error) = moved {
         warn!(
             ?side,
             ?error,
@@ -3284,11 +3482,8 @@ fn settle_attached(shared: &SharedControl, driver: &impl Driver, attach_timeout:
         return;
     }
     let owned = shared.vdd_output.lock().clone();
-    let Some(output) = owned.and_then(|name| {
-        listed(shared, driver)
-            .into_iter()
-            .find(|output| !output.is_primary && output.device_name == name)
-    }) else {
+    let Some(output) = owned.and_then(|name| own_output(driver, &listed(shared, driver), &name))
+    else {
         return;
     };
     // Modes left to the driver: nothing to set, the request waits.
@@ -3436,11 +3631,8 @@ fn check_kept(shared: &SharedControl, driver: &impl Driver, attach_timeout: Dura
         return;
     }
     let owned = shared.vdd_output.lock().clone();
-    let Some(output) = owned.and_then(|name| {
-        listed(shared, driver)
-            .into_iter()
-            .find(|output| !output.is_primary && output.device_name == name)
-    }) else {
+    let Some(output) = owned.and_then(|name| own_output(driver, &listed(shared, driver), &name))
+    else {
         return;
     };
     match reuse(shared, driver, &output) {
@@ -3617,15 +3809,20 @@ pub(crate) fn windows_10_start_failed(shared: &SharedControl, reason: &'static s
     assert_eq!(state.windows, Windows::Failed(reason));
 }
 
-/// The only Enable: never once quitting has begun, and quitting waits for
-/// one in flight. None when quitting.
+/// Monitor reads and acquiring the lock can outlast the request. Recheck
+/// Stop, the selected mode and Quit at the last point before the call.
+/// Quitting waits for an Enable already in flight.
 #[cfg(any(windows, test, debug_assertions))]
-fn enable(shared: &SharedControl, driver: &impl Driver) -> Option<Result<(), EnableReport>> {
+fn enable(
+    shared: &SharedControl,
+    driver: &impl Driver,
+    selected: impl FnOnce() -> bool,
+) -> Option<Result<(), EnableReport>> {
     let _enable = shared.vdd_worker.enable.lock();
-    if quitting(shared) {
+    if !selected() {
         return None;
     }
-    let enabled = driver.enable();
+    let enabled = driver.enable()?;
     shared.second_screen.lock().note_toggle(driver.now());
     match enabled {
         Err(report) if crate::vdd::enable_may_finish(report) => {
@@ -3667,6 +3864,7 @@ fn try_disable(shared: &SharedControl, driver: &impl Driver) -> bool {
         return false;
     }
     *shared.vdd_output.lock() = None;
+    shared.second_screen.lock().temporary_primary = false;
     shared.vdd_worker.queue.lock().clear_cleanup();
     true
 }
@@ -3782,9 +3980,6 @@ fn wait_for_toggle_gap(
 #[cfg(windows)]
 struct WindowsDriver<'a> {
     shared: &'a SharedControl,
-    // Keep the modes from the identification read before Enable in case
-    // Windows takes the PC screen off the desktop.
-    previous: std::cell::RefCell<Option<crate::vdd::extend::Config>>,
     /// What the last `prepare` asked of the driver, for the snapshots.
     request: std::cell::RefCell<Option<super::VddRequest>>,
     /// Windows 10: the mark sent before the Enable, or why nothing will be
@@ -3905,10 +4100,21 @@ impl Driver for WindowsDriver<'_> {
     }
 
     fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
-        crate::vdd_snapshot::active_paths(&mut self.previous.borrow_mut())
+        crate::vdd_snapshot::active_paths(&mut None)
     }
 
-    fn extension(&self, pc: &Monitor, current: &[Monitor]) -> Option<Extension<'_>> {
+    fn before_enable(&self) -> BeforeEnable {
+        let mut config = None;
+        let paths = crate::vdd_snapshot::active_paths(&mut config);
+        BeforeEnable { paths, config }
+    }
+
+    fn extension(
+        &self,
+        pc: &Monitor,
+        current: &[Monitor],
+        before: &BeforeEnable,
+    ) -> Option<Extension<'_>> {
         let request = self.request.borrow();
         if !matches!(
             request.as_ref()?.instance,
@@ -3916,7 +4122,7 @@ impl Driver for WindowsDriver<'_> {
         ) {
             return None;
         }
-        crate::vdd::extend::plan(pc, current, self.previous.borrow().as_ref())
+        crate::vdd::extend::plan(pc, current, before.config.as_ref())
     }
 
     fn confirm_enable(&self) -> bool {
@@ -3927,12 +4133,13 @@ impl Driver for WindowsDriver<'_> {
         self.note_start();
     }
 
-    fn enable(&self) -> Result<(), EnableReport> {
-        let result = crate::vdd::enable(|| {});
+    fn enable(&self) -> Option<Result<(), EnableReport>> {
+        let shared = self.shared.clone();
+        let result = crate::vdd::enable(move || attachment_wanted(&shared))?;
         if result.is_ok() {
             self.note_start();
         }
-        result
+        Some(result)
     }
 
     fn settle(&self, chosen: OutputInfo, wanted: Option<VddMode>) -> (OutputInfo, bool, bool) {
@@ -3970,6 +4177,10 @@ impl Driver for WindowsDriver<'_> {
         crate::arrangement::move_to(&mut crate::arrangement::Windows, side)
     }
 
+    fn move_for_now(&self, side: Side) -> Result<Vec<Screen>, NotMoved> {
+        crate::arrangement::move_for_now(&mut crate::arrangement::Windows, side)
+    }
+
     fn monitors(&self) -> Option<Vec<Monitor>> {
         crate::refresh_rates::read_now()
     }
@@ -3977,6 +4188,17 @@ impl Driver for WindowsDriver<'_> {
     fn keep_refresh_rates(&self, before: &[Monitor]) {
         let rates = &self.shared.refresh_rates;
         crate::refresh_rates::put_back(&mut crate::refresh_rates::Windows, rates, before);
+    }
+
+    fn arrangement(&self) -> Option<Vec<Screen>> {
+        use crate::arrangement::Displays;
+        crate::arrangement::Windows
+            .read()
+            .map(|(screens, _)| screens)
+    }
+
+    fn keep_primary(&self, before: &[Screen], go: &dyn Fn() -> bool) -> Result<bool, NotMoved> {
+        crate::arrangement::keep_primary(&mut crate::arrangement::Windows, before, go)
     }
 
     fn device(&self) -> Option<DeviceState> {
@@ -4193,10 +4415,15 @@ mod tests {
         Disable,
         Settle,
         MoveTo(Side),
+        /// Moved, not saved.
+        MoveForNow(Side),
         Report(Failure),
     }
 
     type IdentityRead<'a> = &'a dyn Fn(Duration) -> Option<Vec<crate::vdd_snapshot::ActivePath>>;
+    /// Given the screens read before the Enable and whether to go on once
+    /// Windows checked the change.
+    type KeepPrimary<'a> = &'a dyn Fn(&[Screen], &dyn Fn() -> bool) -> Result<bool, NotMoved>;
 
     /// A driver on a paused clock. Enable takes `enable_takes`, and the
     /// display attaches `attach_after` later, or never. `on_sleep` sees the
@@ -4266,6 +4493,14 @@ mod tests {
         /// Runs once, at the next listing: what happens elsewhere while the
         /// worker lists the displays.
         on_outputs: Cell<Option<&'a dyn Fn()>>,
+        on_arrangement: Option<&'a dyn Fn()>,
+        /// The screens read before the Enable.
+        arranged: Option<Vec<Screen>>,
+        /// What putting the PC's primary display back does, given the
+        /// screens read before the Enable; by default the screens are not
+        /// those. Each time it was asked, and with what.
+        keeps_primary: Option<KeepPrimary<'a>>,
+        primary_kept: RefCell<Vec<(Duration, Vec<Screen>)>>,
         /// Windows 10: the driver log's mark stalls on its helper until this
         /// channel's sender is dropped.
         stalled_mark: Option<std::sync::Arc<Mutex<std::sync::mpsc::Receiver<()>>>>,
@@ -4316,6 +4551,10 @@ mod tests {
                 rates_kept: RefCell::new(Vec::new()),
                 sets: RefCell::new(Vec::new()),
                 on_outputs: Cell::new(None),
+                on_arrangement: None,
+                arranged: None,
+                keeps_primary: None,
+                primary_kept: RefCell::new(Vec::new()),
                 stalled_mark: None,
                 mark: RefCell::new(None),
             }
@@ -4323,6 +4562,27 @@ mod tests {
 
         fn calls(&self) -> Vec<Call> {
             self.calls.borrow().clone()
+        }
+
+        /// The displays as Windows lists them now.
+        fn listing(&self) -> Vec<OutputInfo> {
+            if let Some(screens) = self.screens {
+                return screens(self.elapsed.get());
+            }
+            let mut outputs = vec![output("primary", true)];
+            let attached = self
+                .on_since
+                .get()
+                .zip(self.attach_after)
+                .is_some_and(|(on, after)| self.elapsed.get() >= on + after);
+            if attached {
+                let mut display = output("virtual", false);
+                if let Some((width, height)) = self.size.get() {
+                    (display.width, display.height) = (width, height);
+                }
+                outputs.push(display);
+            }
+            outputs
         }
     }
 
@@ -4332,7 +4592,25 @@ mod tests {
         }
 
         fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
-            self.paths.and_then(|read| read(self.elapsed.get()))
+            match self.paths {
+                Some(read) => read(self.elapsed.get()),
+                None => Some(fake_paths(&self.listing())),
+            }
+        }
+
+        fn arrangement(&self) -> Option<Vec<Screen>> {
+            if let Some(on_read) = self.on_arrangement {
+                on_read();
+            }
+            self.arranged.clone()
+        }
+
+        fn keep_primary(&self, before: &[Screen], go: &dyn Fn() -> bool) -> Result<bool, NotMoved> {
+            self.primary_kept
+                .borrow_mut()
+                .push((self.elapsed.get(), before.to_vec()));
+            self.keeps_primary
+                .map_or(Err(NotMoved::NotExtended), |keep| keep(before, go))
         }
 
         fn device(&self) -> Option<DeviceState> {
@@ -4359,23 +4637,7 @@ mod tests {
             if let Some(hook) = self.on_outputs.take() {
                 hook();
             }
-            if let Some(screens) = self.screens {
-                return screens(self.elapsed.get());
-            }
-            let mut outputs = vec![output("primary", true)];
-            let attached = self
-                .on_since
-                .get()
-                .zip(self.attach_after)
-                .is_some_and(|(on, after)| self.elapsed.get() >= on + after);
-            if attached {
-                let mut display = output("virtual", false);
-                if let Some((width, height)) = self.size.get() {
-                    (display.width, display.height) = (width, height);
-                }
-                outputs.push(display);
-            }
-            outputs
+            self.listing()
         }
 
         fn prepare(&self, outputs: &[OutputInfo]) {
@@ -4420,11 +4682,11 @@ mod tests {
             Some(Duration::from_secs(600) + self.elapsed.get())
         }
 
-        fn enable(&self) -> Result<(), EnableReport> {
+        fn enable(&self) -> Option<Result<(), EnableReport>> {
             if self.enable_already_done {
-                return Ok(());
+                return Some(Ok(()));
             }
-            match self.enable_fails {
+            Some(match self.enable_fails {
                 Some(report) => {
                     self.sleep(self.enable_takes);
                     self.calls.borrow_mut().push(Call::Enable);
@@ -4433,7 +4695,7 @@ mod tests {
                 }
                 None if self.set_enabled(true) => Ok(()),
                 None => Err(Err("display task failed")),
-            }
+            })
         }
 
         fn settle(
@@ -4499,6 +4761,11 @@ mod tests {
 
         fn move_to(&self, side: Side) -> Result<Vec<Screen>, NotMoved> {
             self.calls.borrow_mut().push(Call::MoveTo(side));
+            Ok(Vec::new())
+        }
+
+        fn move_for_now(&self, side: Side) -> Result<Vec<Screen>, NotMoved> {
+            self.calls.borrow_mut().push(Call::MoveForNow(side));
             Ok(Vec::new())
         }
 
@@ -6509,6 +6776,30 @@ mod tests {
         // Nothing asked for after the quit reaches the driver.
         send(&shared, Command::Attach);
         assert!(shared.vdd_worker.queue.lock().commands.is_empty());
+    }
+
+    #[test]
+    fn a_stop_or_mode_change_during_the_last_desktop_read_prevents_enable() {
+        for stop in [true, false] {
+            let shared = second_screen_selected();
+            connect_viewer(&shared);
+            let cancel = || {
+                if stop {
+                    stream_stopped(&shared);
+                } else {
+                    *shared.capture_target.lock() = CaptureTarget::PrimaryAuto;
+                }
+            };
+            let driver = FakeDriver {
+                on_arrangement: Some(&cancel),
+                ..FakeDriver::new(secs(1.), None, &|_| {})
+            };
+            assert_eq!(next_step(&shared, driver.now()), Step::Attach);
+            attach(&shared, &driver, ATTACH_TIMEOUT);
+            assert_eq!(driver.calls(), [Call::Prepare]);
+            assert!(driver.toggles.borrow().is_empty());
+            assert!(shared.vdd_worker.queue.lock().started_session.is_none());
+        }
     }
 
     /// The other half of defect 3: an Enable already running when the app
@@ -8674,14 +8965,7 @@ mod tests {
     }
 
     fn paths(outputs: &[OutputInfo]) -> Vec<crate::vdd_snapshot::ActivePath> {
-        outputs
-            .iter()
-            .map(|o| crate::vdd_snapshot::ActivePath {
-                source: o.device_name.to_ascii_uppercase(),
-                virtual_display: o.device_name == "virtual",
-                position: (o.left, o.top),
-            })
-            .collect()
+        fake_paths(outputs)
     }
 
     fn connect_and_attach(shared: &SharedControl, driver: &FakeDriver) {
@@ -8695,6 +8979,55 @@ mod tests {
         assert_eq!(*shared.vdd_status.lock(), VddStatus::Active);
         assert_eq!(remembered_failure(shared), None);
         assert_eq!(tick(shared, driver), Step::Switch);
+    }
+
+    // The dock's monitor is missing in the snapshot taken before Enable.
+    // Windows lists it again while the tablet's display is still starting.
+    // Both outputs have a new name. Only one has the virtual target.
+    #[test]
+    fn a_returning_physical_monitor_is_never_used_as_the_tablets_display() {
+        let desk = |name, primary, left, width, height| OutputInfo {
+            left,
+            width,
+            height,
+            ..output(name, primary)
+        };
+        for virtual_name in [r"\\.\DISPLAY10", r"\\.\DISPLAY15"] {
+            let shared = second_screen_selected();
+            let screens = |elapsed: Duration| {
+                if elapsed < secs(1.0) {
+                    return vec![
+                        desk(r"\\.\DISPLAY1", true, 0, 2560, 1600),
+                        desk(r"\\.\DISPLAY3", false, 2560, 3840, 2160),
+                    ];
+                }
+                let mut listed = vec![
+                    desk(r"\\.\DISPLAY3", true, 0, 3840, 2160),
+                    desk(r"\\.\DISPLAY1", false, -2560, 2560, 1600),
+                    desk(r"\\.\DISPLAY2", false, 3840, 1920, 1080),
+                ];
+                if elapsed >= secs(2.0) {
+                    listed.push(desk(virtual_name, false, 5760, 1640, 2360));
+                }
+                listed
+            };
+            let read = |elapsed| {
+                let mut active = paths(&screens(elapsed));
+                for path in &mut active {
+                    path.virtual_display = path.source == virtual_name;
+                }
+                Some(active)
+            };
+            let driver = FakeDriver {
+                screens: Some(&screens),
+                paths: Some(&read),
+                ..FakeDriver::new(secs(1.0), None, &|_| {})
+            };
+            connect_and_attach(&shared, &driver);
+            assert_streams(&shared, &driver, virtual_name);
+            assert!(driver.elapsed.get() >= secs(2.0));
+            assert_eq!(driver.calls(), [Call::Prepare, Call::Enable, Call::Settle]);
+        }
     }
 
     #[test]
@@ -8719,10 +9052,11 @@ mod tests {
             assert_streams(&shared, &driver, "virtual");
             let finished = if cached { Duration::ZERO } else { secs(1.0) };
             assert_eq!(driver.elapsed.get(), finished);
-            assert_eq!(*reads.borrow(), [Duration::ZERO, finished]);
             if cached {
+                assert_eq!(*reads.borrow(), [Duration::ZERO; 3]);
                 assert_eq!(driver.calls(), [Call::Prepare, Call::Settle]);
             } else {
+                assert_eq!(*reads.borrow(), [Duration::ZERO, finished]);
                 assert_eq!(driver.calls(), [Call::Prepare, Call::Enable, Call::Settle]);
             }
             // The PC's monitors have the rates this display left them.
@@ -8759,65 +9093,459 @@ mod tests {
         assert_eq!(driver.elapsed.get(), secs(1.0));
     }
 
+    /// The attach failed for good: the display is off again, and capture
+    /// stays on the PC's own screen.
+    fn assert_timed_out(shared: &SharedControl, driver: &FakeDriver) {
+        assert!(shared.vdd_output.lock().is_none());
+        assert_eq!(*shared.vdd_status.lock(), VddStatus::Failed);
+        assert_eq!(remembered_failure(shared), Some("attach_timeout"));
+        assert_eq!(driver.calls().last(), Some(&Call::Disable));
+    }
+
+    /// A clean start takes the display only once Windows lists the virtual
+    /// display's own path with it, never by a name that is new.
     #[test]
-    fn recognized_display_clean_start_uses_only_the_original_name_wait() {
-        for inventory in [
-            None,
-            Some(Vec::new()),
-            Some(paths(&[output("panel", true)])),
-        ] {
+    fn recognized_display_clean_start_waits_for_the_virtual_displays_own_path() {
+        let screens = |elapsed| {
+            if elapsed < secs(2.0) {
+                vec![output("panel", true)]
+            } else {
+                extended(elapsed)
+            }
+        };
+        let stale = |_: Duration| Some(paths(&[output("panel", true)]));
+        let unread = |_: Duration| None;
+        let empty = |_: Duration| Some(Vec::new());
+        let not_virtual = |elapsed: Duration| {
+            let mut active = paths(&screens(elapsed));
+            active.iter_mut().for_each(|p| p.virtual_display = false);
+            Some(active)
+        };
+        let reads: [IdentityRead; 4] = [&unread, &empty, &stale, &not_virtual];
+        for read in reads {
             let shared = second_screen_selected();
-            let reads = RefCell::new(Vec::new());
-            let read = |elapsed: Duration| {
-                reads.borrow_mut().push(elapsed);
-                inventory.clone()
-            };
-            let screens = |elapsed| {
-                if elapsed < secs(2.0) {
-                    vec![output("panel", true)]
-                } else {
-                    extended(elapsed)
-                }
-            };
             let driver = FakeDriver {
                 screens: Some(&screens),
-                paths: Some(&read),
+                paths: Some(read),
                 ..FakeDriver::new(secs(1.0), None, &|_| {})
             };
             connect_and_attach(&shared, &driver);
-            assert_streams(&shared, &driver, "virtual");
-            assert_eq!(*reads.borrow(), [Duration::ZERO]);
+            assert_timed_out(&shared, &driver);
         }
+        let read = |elapsed| Some(paths(&screens(elapsed)));
+        let shared = second_screen_selected();
+        let driver = FakeDriver {
+            screens: Some(&screens),
+            paths: Some(&read),
+            ..FakeDriver::new(secs(1.0), None, &|_| {})
+        };
+        connect_and_attach(&shared, &driver);
+        assert_streams(&shared, &driver, "virtual");
+        assert!(driver.elapsed.get() >= secs(2.0));
+        assert_eq!(driver.calls(), [Call::Prepare, Call::Enable, Call::Settle]);
     }
 
     #[test]
-    fn recognized_display_failed_confirmation_returns_to_the_new_name_wait() {
+    fn recognized_display_failed_confirmation_waits_for_the_virtual_displays_own_path() {
         let mut cloned = output("virtual", false);
         cloned.left = 0;
-        for after in [
-            vec![output("panel", true)],
-            vec![output("virtual", true), output("panel", false)],
-            vec![output("panel", true), cloned],
-            vec![
-                output("panel", true),
-                output("virtual", false),
-                output("virtual", false),
-            ],
-        ] {
-            let screens = |elapsed: Duration| {
-                if elapsed.is_zero() {
-                    return extended(elapsed);
+        for virtual_path in [true, false] {
+            for after in [
+                vec![output("panel", true)],
+                vec![output("virtual", true), output("panel", false)],
+                vec![output("panel", true), cloned.clone()],
+                vec![
+                    output("panel", true),
+                    output("virtual", false),
+                    output("virtual", false),
+                ],
+            ] {
+                // From 2 s the display is back under another name.
+                let screens = |elapsed: Duration| {
+                    if elapsed.is_zero() {
+                        extended(elapsed)
+                    } else if elapsed < secs(2.0) {
+                        after.clone()
+                    } else {
+                        vec![output("panel", true), output("new-name", false)]
+                    }
+                };
+                let read = |elapsed: Duration| {
+                    let mut active = paths(&screens(elapsed));
+                    if elapsed >= secs(2.0) {
+                        active[1].virtual_display = virtual_path;
+                    }
+                    Some(active)
+                };
+                let driver = FakeDriver {
+                    screens: Some(&screens),
+                    paths: Some(&read),
+                    ..FakeDriver::new(secs(1.0), None, &|_| {})
+                };
+                let shared = second_screen_selected();
+                connect_and_attach(&shared, &driver);
+                if virtual_path {
+                    assert_streams(&shared, &driver, "new-name");
+                    assert!(driver.elapsed.get() >= secs(2.0));
+                } else {
+                    assert_timed_out(&shared, &driver);
                 }
-                let mut outputs = after.clone();
-                if elapsed >= secs(2.0) {
-                    outputs.push(output("new-name", false));
+            }
+        }
+    }
+
+    /// A display as `DXGI` lists it.
+    fn listed_at(name: &str, primary: bool, left: i32, (width, height): (u32, u32)) -> OutputInfo {
+        OutputInfo {
+            left,
+            width,
+            height,
+            ..output(name, primary)
+        }
+    }
+
+    /// The virtual display's GDI name on the PC in the field.
+    const VDD_NAME: &str = r"\\.\DISPLAY89";
+    const IPAD_SIZE: (u32, u32) = (2420, 1668);
+    const MONITOR_SIZE: (u32, u32) = (1920, 1080);
+
+    /// The paths behind `outputs`, the one named [`VDD_NAME`] the virtual
+    /// display's.
+    fn field_paths(outputs: &[OutputInfo]) -> Vec<crate::vdd_snapshot::ActivePath> {
+        let mut active = paths(outputs);
+        for (path, output) in active.iter_mut().zip(outputs) {
+            path.virtual_display = output.device_name == VDD_NAME;
+        }
+        active
+    }
+
+    /// The PC in the field with `monitors` side by side: before the Enable,
+    /// once Windows made the virtual display primary and renamed every
+    /// monitor, and once the PC's primary display is back.
+    struct Field {
+        monitors: usize,
+        /// When the primary display was put back, and how long `DXGI`
+        /// lists the displays as they were after that.
+        kept_at: Cell<Option<Duration>>,
+        lag: Duration,
+    }
+
+    impl Field {
+        fn new(monitors: usize, lag: Duration) -> Self {
+            Self {
+                monitors,
+                kept_at: Cell::new(None),
+                lag,
+            }
+        }
+
+        /// Before the Enable: `\\.\DISPLAY2`, ... with the first primary.
+        fn before(&self) -> Vec<OutputInfo> {
+            (0..self.monitors)
+                .map(|i| {
+                    let name = format!(r"\\.\DISPLAY{}", i + 2);
+                    listed_at(&name, i == 0, 1920 * i as i32, MONITOR_SIZE)
+                })
+                .collect()
+        }
+
+        /// What the read before the Enable gives: by adapter and target.
+        fn arranged(&self) -> Vec<Screen> {
+            (0..self.monitors)
+                .map(|i| Screen {
+                    id: (7, 100 + i as u32),
+                    ipad: false,
+                    left: 1920 * i as i32,
+                    top: 0,
+                    width: 1920,
+                    height: 1080,
+                })
+                .collect()
+        }
+
+        /// The virtual display at the corner, the monitors now
+        /// `\\.\DISPLAY1`, ... to its right.
+        fn made_primary(&self) -> Vec<OutputInfo> {
+            let mut outputs = vec![listed_at(VDD_NAME, true, 0, IPAD_SIZE)];
+            outputs.extend((0..self.monitors).map(|i| {
+                let name = format!(r"\\.\DISPLAY{}", i + 1);
+                listed_at(&name, false, 2420 + 1920 * i as i32, MONITOR_SIZE)
+            }));
+            outputs
+        }
+
+        /// Every screen moved together: the first monitor at the corner.
+        fn kept(&self) -> Vec<OutputInfo> {
+            let mut outputs = self.made_primary();
+            for output in &mut outputs {
+                output.left -= 2420;
+                output.is_primary = output.left == 0;
+            }
+            outputs
+        }
+
+        fn outputs(&self, elapsed: Duration, paths: bool) -> Vec<OutputInfo> {
+            match self.kept_at.get() {
+                _ if elapsed < secs(1.0) => self.before(),
+                Some(at) if paths || elapsed >= at + self.lag => self.kept(),
+                _ => self.made_primary(),
+            }
+        }
+    }
+
+    /// Field data (mainpc): one 500 Hz monitor, `\\.\DISPLAY2`. As the
+    /// Enable added the virtual display for the iPad, Windows made it the
+    /// primary display, `\\.\DISPLAY89` at the corner, and renamed the
+    /// monitor `\\.\DISPLAY1`, beside it. A name not there before isn't the
+    /// virtual display: the monitor was captured as the second screen. Now
+    /// only the virtual display's own path is, once the monitor is the
+    /// primary display again, however long `DXGI` takes to show that, with
+    /// one or more monitors.
+    #[test]
+    fn a_monitor_windows_renames_as_it_makes_the_virtual_display_primary_is_never_taken() {
+        for monitors in [1, 2, 3] {
+            for lag in [Duration::ZERO, secs(0.5), secs(3.0)] {
+                let field = Field::new(monitors, lag);
+                let clock = Cell::new(Duration::ZERO);
+                let on_sleep = |elapsed| clock.set(elapsed);
+                let screens = |elapsed| field.outputs(elapsed, false);
+                let read = |elapsed| Some(field_paths(&field.outputs(elapsed, true)));
+                let keep = |before: &[Screen], _: &dyn Fn() -> bool| {
+                    assert_eq!(before, field.arranged());
+                    field.kept_at.set(Some(clock.get()));
+                    Ok(true)
+                };
+                let driver = FakeDriver {
+                    screens: Some(&screens),
+                    paths: Some(&read),
+                    arranged: Some(field.arranged()),
+                    keeps_primary: Some(&keep),
+                    ..FakeDriver::new(secs(1.0), None, &on_sleep)
+                };
+                let shared = second_screen_selected();
+                connect_and_attach(&shared, &driver);
+                assert_streams(&shared, &driver, VDD_NAME);
+                let kept = driver.primary_kept.borrow();
+                assert_eq!(kept.len(), 1, "once");
+                assert_eq!(kept[0].1, field.arranged());
+                assert!(driver.elapsed.get() >= kept[0].0 + lag);
+                assert_eq!(driver.calls(), [Call::Prepare, Call::Enable, Call::Settle]);
+            }
+        }
+    }
+
+    /// Windows lists the renamed monitor before the virtual display's path:
+    /// the monitor is not taken meanwhile.
+    #[test]
+    fn a_renamed_monitor_listed_before_the_virtual_displays_path_is_not_taken() {
+        let screens = |elapsed| {
+            if elapsed < secs(1.0) {
+                vec![listed_at(r"\\.\DISPLAY2", true, 0, MONITOR_SIZE)]
+            } else {
+                vec![
+                    listed_at(r"\\.\DISPLAY1", true, 0, MONITOR_SIZE),
+                    listed_at(VDD_NAME, false, 1920, IPAD_SIZE),
+                ]
+            }
+        };
+        let read = |elapsed: Duration| {
+            let mut active = field_paths(&screens(elapsed));
+            if elapsed < secs(4.0) {
+                // The virtual display isn't on yet; the monitor's renamed.
+                active.retain(|path| !path.virtual_display);
+            }
+            Some(active)
+        };
+        let driver = FakeDriver {
+            screens: Some(&screens),
+            paths: Some(&read),
+            ..FakeDriver::new(secs(1.0), None, &|_| {})
+        };
+        let shared = second_screen_selected();
+        connect_and_attach(&shared, &driver);
+        assert_streams(&shared, &driver, VDD_NAME);
+        assert!(driver.elapsed.get() >= secs(4.0));
+        assert!(driver.primary_kept.borrow().is_empty());
+    }
+
+    /// Windows made the virtual display primary and the PC's primary display
+    /// can't be put back, or the desktop is a copy: the renamed monitor is
+    /// never taken. After a change refused or not held nothing more is
+    /// tried; while the screens are not the PC's as before and the display
+    /// beside them, nothing is changed and the read is tried again. The
+    /// display goes off once the wait is out, as for one that never came.
+    #[test]
+    fn a_primary_that_is_not_put_back_ends_as_a_display_that_never_came() {
+        let field = Field::new(1, Duration::ZERO);
+        let made_primary = |elapsed| field.outputs(elapsed, false);
+        let mut cloned = field.made_primary();
+        cloned[1].left = 0;
+        let cloned = |elapsed| {
+            if elapsed < secs(1.0) {
+                field.before()
+            } else {
+                cloned.clone()
+            }
+        };
+        type Screens<'a> = &'a dyn Fn(Duration) -> Vec<OutputInfo>;
+        let layouts: [Screens; 2] = [&made_primary, &cloned];
+        for screens in layouts {
+            for (answer, once) in [
+                (Err(NotMoved::Refused(1610)), true),
+                (Err(NotMoved::PutBack), true),
+                (Err(NotMoved::Stuck(87)), true),
+                (Err(NotMoved::OtherScreens), true),
+                (Err(NotMoved::NotExtended), false),
+                (Ok(false), false),
+            ] {
+                let read = |elapsed| Some(field_paths(&screens(elapsed)));
+                let keep = |_: &[Screen], _: &dyn Fn() -> bool| answer;
+                let driver = FakeDriver {
+                    screens: Some(screens),
+                    paths: Some(&read),
+                    arranged: Some(field.arranged()),
+                    keeps_primary: Some(&keep),
+                    ..FakeDriver::new(secs(1.0), None, &|_| {})
+                };
+                let shared = second_screen_selected();
+                connect_and_attach(&shared, &driver);
+                assert_timed_out(&shared, &driver);
+                let tries = driver.primary_kept.borrow().len();
+                if once {
+                    assert_eq!(tries, 1, "{answer:?}");
+                } else {
+                    assert!(tries > 1, "{answer:?}");
                 }
-                outputs
+            }
+        }
+        // Without the screens from before the Enable, nothing is tried.
+        let read = |elapsed| Some(field_paths(&made_primary(elapsed)));
+        let driver = FakeDriver {
+            screens: Some(&made_primary),
+            paths: Some(&read),
+            keeps_primary: Some(&|_, _| Ok(true)),
+            ..FakeDriver::new(secs(1.0), None, &|_| {})
+        };
+        let shared = second_screen_selected();
+        connect_and_attach(&shared, &driver);
+        assert_timed_out(&shared, &driver);
+        assert!(driver.primary_kept.borrow().is_empty());
+    }
+
+    /// The virtual display was on before this Enable: the screens read then
+    /// had it, so its place is not changed, whatever Windows does.
+    #[test]
+    fn a_display_on_before_the_enable_is_never_moved_for_the_primary() {
+        let field = Field::new(1, Duration::ZERO);
+        let screens = |elapsed| {
+            if elapsed < secs(1.0) {
+                field.kept()
+            } else {
+                field.made_primary()
+            }
+        };
+        let read = |elapsed| Some(field_paths(&screens(elapsed)));
+        let driver = FakeDriver {
+            screens: Some(&screens),
+            paths: Some(&read),
+            arranged: Some(field.arranged()),
+            keeps_primary: Some(&|_, _| Ok(true)),
+            ..FakeDriver::new(secs(1.0), None, &|_| {})
+        };
+        let shared = second_screen_selected();
+        connect_and_attach(&shared, &driver);
+        assert_timed_out(&shared, &driver);
+        assert!(driver.primary_kept.borrow().is_empty());
+    }
+
+    /// A Stop or mode change while the virtual display is primary ends the
+    /// wait before anything else is read or changed, even between the
+    /// listing and the change.
+    #[test]
+    fn a_mode_change_while_the_display_is_primary_changes_nothing_more() {
+        for between in [false, true] {
+            let field = Field::new(1, Duration::ZERO);
+            let shared = second_screen_selected();
+            let switched_at = Cell::new(None);
+            let switch = |elapsed: Duration| {
+                if switched_at.get().is_none() {
+                    *shared.capture_target.lock() = CaptureTarget::PrimaryAuto;
+                    switched_at.set(Some(elapsed));
+                }
             };
-            let reads = RefCell::new(Vec::new());
+            let on_sleep = |elapsed| {
+                if !between && elapsed >= secs(3.0) {
+                    switch(elapsed);
+                }
+            };
+            let screens = |elapsed| field.outputs(elapsed, false);
             let read = |elapsed: Duration| {
-                reads.borrow_mut().push(elapsed);
-                Some(paths(&screens(elapsed)))
+                if between && elapsed >= secs(1.0) {
+                    switch(elapsed);
+                }
+                Some(field_paths(&screens(elapsed)))
+            };
+            let keep = |_: &[Screen], _: &dyn Fn() -> bool| Err(NotMoved::NotExtended);
+            let driver = FakeDriver {
+                screens: Some(&screens),
+                paths: Some(&read),
+                arranged: Some(field.arranged()),
+                keeps_primary: Some(&keep),
+                ..FakeDriver::new(secs(1.0), None, &on_sleep)
+            };
+            connect_and_attach(&shared, &driver);
+            assert!(shared.vdd_output.lock().is_none());
+            assert_eq!(remembered_failure(&shared), None);
+            let switched_at = switched_at.get().expect("switched");
+            let kept = driver.primary_kept.borrow();
+            assert!(kept.iter().all(|(at, _)| *at < switched_at), "{kept:?}");
+            assert_eq!(kept.is_empty(), between);
+            let calls = driver.calls();
+            assert_eq!(calls[..2], [Call::Prepare, Call::Enable]);
+            assert_eq!(calls.last(), Some(&Call::Disable));
+            assert!(!calls.contains(&Call::Settle));
+        }
+    }
+
+    /// Review of #488: Windows gave the name the virtual display had to a
+    /// PC's monitor, as it does when it makes the display the primary one.
+    /// The display is gone, back under another name, or a copy. A new Start
+    /// never takes the monitor by the old name, still listed: only the
+    /// virtual display's own path, one to one with the outputs and no copy,
+    /// as the first attach does.
+    #[test]
+    fn a_reassigned_old_name_still_listed_is_never_retained() {
+        let panel = output("panel", true);
+        let at = |name: &str, left| OutputInfo {
+            left,
+            ..output(name, false)
+        };
+        for (outputs, vdd, streams) in [
+            // Gone: the monitor has the name.
+            (vec![panel.clone(), at("virtual", -1920)], None, None),
+            // Back under another name.
+            (
+                vec![panel.clone(), at("virtual", -1920), at("new-name", 1920)],
+                Some("new-name"),
+                Some("new-name"),
+            ),
+            // A copy of the PC's screen.
+            (vec![panel.clone(), at("virtual", 0)], Some("virtual"), None),
+            // Still its own.
+            (
+                vec![panel.clone(), at("virtual", -1920)],
+                Some("virtual"),
+                Some("virtual"),
+            ),
+        ] {
+            let screens = |_: Duration| outputs.clone();
+            let read = |_: Duration| {
+                let mut active = paths(&outputs);
+                for path in &mut active {
+                    path.virtual_display =
+                        vdd.is_some_and(|vdd| path.source.eq_ignore_ascii_case(vdd));
+                }
+                Some(active)
             };
             let driver = FakeDriver {
                 screens: Some(&screens),
@@ -8825,10 +9553,165 @@ mod tests {
                 ..FakeDriver::new(secs(1.0), None, &|_| {})
             };
             let shared = second_screen_selected();
+            *shared.vdd_output.lock() = Some("virtual".into());
             connect_and_attach(&shared, &driver);
-            assert_streams(&shared, &driver, "new-name");
-            assert_eq!(*reads.borrow(), [Duration::ZERO, secs(1.0)]);
-            assert!(driver.elapsed.get() >= secs(2.0));
+            let retained = !driver.calls().contains(&Call::Enable);
+            assert_eq!(retained, streams == Some("virtual"), "{outputs:?}");
+            match streams {
+                Some(name) => assert_streams(&shared, &driver, name),
+                None => assert_timed_out(&shared, &driver),
+            }
+        }
+    }
+
+    /// Review of #488: a capture restart reuses the display kept from
+    /// before only on its own path. Windows gave its name to a PC's
+    /// monitor: the monitor is not captured, and the second screen is
+    /// started again beside the mirror.
+    #[test]
+    fn a_capture_restart_never_reuses_a_name_windows_gave_to_a_monitor() {
+        let shared = second_screen_selected();
+        let (display, dir, generation) = proven_fake_second_screen(&shared, "name-on-a-monitor");
+        display.give_name_to_a_monitor(true);
+        assert_eq!(
+            reconcile_virtual_display(&CaptureTarget::VirtualExtended, &shared, generation),
+            Some(CaptureTarget::PrimaryAuto)
+        );
+        assert_eq!(*shared.vdd_status.lock(), VddStatus::WaitingForClient);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Review of #488: a mode change while Windows checks the move that
+    /// gives the PC's primary display back. The move is not made, and the
+    /// start ends as a cancelled one.
+    #[test]
+    fn a_mode_change_while_windows_checks_the_primary_move_moves_nothing() {
+        let field = Field::new(1, Duration::ZERO);
+        let shared = second_screen_selected();
+        let screens = |elapsed| field.outputs(elapsed, false);
+        let read = |elapsed| Some(field_paths(&field.outputs(elapsed, true)));
+        let went_on = Cell::new(None);
+        let keep = |_: &[Screen], go: &dyn Fn() -> bool| {
+            // While Windows checks the move.
+            *shared.capture_target.lock() = CaptureTarget::PrimaryAuto;
+            went_on.set(Some(go()));
+            Err(NotMoved::NotExtended)
+        };
+        let driver = FakeDriver {
+            screens: Some(&screens),
+            paths: Some(&read),
+            arranged: Some(field.arranged()),
+            keeps_primary: Some(&keep),
+            ..FakeDriver::new(secs(1.0), None, &|_| {})
+        };
+        connect_and_attach(&shared, &driver);
+        assert_eq!(went_on.get(), Some(false), "told not to go on");
+        assert_eq!(driver.primary_kept.borrow().len(), 1);
+        assert!(field.kept_at.get().is_none(), "never moved");
+        assert!(shared.vdd_output.lock().is_none());
+        assert_eq!(remembered_failure(&shared), None);
+        assert_eq!(driver.calls().last(), Some(&Call::Disable));
+    }
+
+    /// Review of #488: Windows makes the display primary only by the wait's
+    /// last look. The look that gives the PC's primary display back looks
+    /// again at once and takes the display, instead of ending the wait.
+    #[test]
+    fn a_primary_given_back_at_the_last_look_is_looked_at_again() {
+        for lag in [Duration::ZERO, secs(0.7), secs(3.0)] {
+            let field = Field::new(1, lag);
+            let last = secs(1.0) + ATTACH_TIMEOUT;
+            let screens = |elapsed| {
+                if elapsed < last {
+                    field.before()
+                } else {
+                    field.outputs(elapsed, false)
+                }
+            };
+            let read = |elapsed| {
+                Some(field_paths(&if elapsed < last {
+                    field.before()
+                } else {
+                    field.outputs(elapsed, true)
+                }))
+            };
+            let keep = |_: &[Screen], go: &dyn Fn() -> bool| {
+                assert!(go());
+                field.kept_at.set(Some(last));
+                Ok(true)
+            };
+            let driver = FakeDriver {
+                screens: Some(&screens),
+                paths: Some(&read),
+                arranged: Some(field.arranged()),
+                keeps_primary: Some(&keep),
+                ..FakeDriver::new(secs(1.0), None, &|_| {})
+            };
+            let shared = second_screen_selected();
+            connect_and_attach(&shared, &driver);
+            assert_streams(&shared, &driver, VDD_NAME);
+            let kept = driver.primary_kept.borrow();
+            assert_eq!(kept.len(), 1);
+            assert!(kept[0].0 >= last, "{kept:?}");
+            assert!(driver.elapsed.get() >= last + lag);
+        }
+    }
+
+    /// Review of #488: once the PC's primary display has the corner back,
+    /// for now only, the iPad goes to its side unsaved: saving it would
+    /// keep the corner too. Otherwise its side is saved as before.
+    #[test]
+    fn the_ipads_side_is_not_saved_over_a_primary_given_back_for_now() {
+        for (made_primary, readback) in [(true, true), (true, false), (false, true)] {
+            let field = Field::new(1, Duration::ZERO);
+            let screens = |elapsed| {
+                if elapsed < secs(1.0) || made_primary {
+                    field.outputs(elapsed, false)
+                } else {
+                    field.kept()
+                }
+            };
+            let read = |elapsed| Some(field_paths(&screens(elapsed)));
+            let keep = |_: &[Screen], _: &dyn Fn() -> bool| {
+                field.kept_at.set(Some(Duration::ZERO));
+                if readback {
+                    Ok(true)
+                } else {
+                    Err(NotMoved::OtherScreens)
+                }
+            };
+            let driver = FakeDriver {
+                screens: Some(&screens),
+                paths: Some(&read),
+                arranged: Some(field.arranged()),
+                keeps_primary: Some(&keep),
+                ..FakeDriver::new(secs(1.0), None, &|_| {})
+            };
+            let shared = second_screen_selected();
+            shared.desk.ask(Side::Left);
+            shared.desk.done(Some(1), Side::Left, &Ok(Vec::new()));
+            connect_ipad(&shared, 1, (2420, 1668));
+            note_connected(&shared, driver.now());
+            assert_eq!(tick(&shared, &driver), Step::Attach);
+            let side = if made_primary {
+                Call::MoveForNow(Side::Left)
+            } else {
+                Call::MoveTo(Side::Left)
+            };
+            assert_eq!(
+                driver.calls(),
+                [Call::Prepare, Call::Enable, Call::Settle, side]
+            );
+            assert_eq!(
+                driver.primary_kept.borrow().len(),
+                usize::from(made_primary)
+            );
+            assert_streams(&shared, &driver, VDD_NAME);
+            assert_eq!(shared.second_screen.lock().temporary_primary, made_primary);
+            stand_as_before(&shared, &driver);
+            assert_eq!(driver.calls().last(), Some(&side));
+            assert!(try_disable(&shared, &driver));
+            assert!(!shared.second_screen.lock().temporary_primary);
         }
     }
 
@@ -10099,12 +10982,27 @@ mod tests {
 
     impl Driver for Startup<'_> {
         fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
-            if self.layout == "renaming" && self.fixed() {
+            if self.fixed()
+                && (self.layout == "unidentified"
+                    || self.layout == "renaming"
+                        && self
+                            .writes
+                            .borrow()
+                            .first()
+                            .is_some_and(|at| self.clock.elapsed.get() < *at + secs(0.5)))
+            {
+                // The new name can become visible before DisplayConfig binds it.
                 return None;
             }
             Some(paths(&self.outputs()))
         }
         fn outputs(&self) -> Vec<OutputInfo> {
+            if self.layout == "lost after enable"
+                && !self.fixed()
+                && self.clock.elapsed.get() >= secs(3.)
+            {
+                return vec![output("virtual", true)];
+            }
             if self.layout == "renaming"
                 && self
                     .writes
@@ -10172,7 +11070,7 @@ mod tests {
             let mut all = vec![pc.clone(), vdd];
             match self.layout {
                 "primary" => all[0].place = (1920, 0),
-                "alone" | "alone declined" | "panel lost" => {
+                "alone" | "alone declined" | "panel lost" | "lost after enable" => {
                     all.remove(0);
                 }
                 "third" => all.push(pc),
@@ -10186,12 +11084,46 @@ mod tests {
             }
             Some(all)
         }
-        fn extension(&self, _: &Monitor, _: &[Monitor]) -> Option<Extension<'_>> {
+        fn extension(
+            &self,
+            _: &Monitor,
+            current: &[Monitor],
+            before: &BeforeEnable,
+        ) -> Option<Extension<'_>> {
+            if self.layout == "lost after enable" {
+                assert!(matches!(current, [m] if m.ipad));
+                let original = before.paths.as_deref().unwrap();
+                assert!(matches!(original, [m] if !m.virtual_display && m.source == "PANEL"));
+                assert!(matches!(self.active_paths().as_deref(), Some([m]) if m.virtual_display));
+            }
             Some(Box::new(|selected| {
                 assert!(selected());
                 self.writes.borrow_mut().push(self.clock.elapsed.get());
-                self.fixed()
+                self.fixed().then_some(self.layout != "late readback")
             }))
+        }
+    }
+
+    #[test]
+    fn a_lost_panel_and_a_late_readback_keep_the_original_desktop_for_the_whole_attach() {
+        for layout in ["lost after enable", "late readback"] {
+            let shared = second_screen_selected();
+            let driver = Startup {
+                clock: FakeDriver::new(secs(1.), None, &|_| {}),
+                layout,
+                resolves: None,
+                writes: RefCell::default(),
+            };
+            connect_viewer(&shared);
+            assert_eq!(next_step(&shared, driver.now()), Step::Attach);
+            attach(&shared, &driver, ATTACH_TIMEOUT);
+            assert_eq!(driver.writes.borrow().len(), 1, "{layout}");
+            assert_eq!(
+                shared.vdd_output.lock().as_deref(),
+                Some("virtual"),
+                "{layout}"
+            );
+            assert!(shared.second_screen.lock().temporary_primary, "{layout}");
         }
     }
 
@@ -10207,6 +11139,7 @@ mod tests {
             "restored during check",
             "dock wakes",
             "renaming",
+            "unidentified",
             "changed during check",
             "third",
             "moved",
@@ -10268,13 +11201,22 @@ mod tests {
             }
             if matches!(
                 layout,
-                "one source" | "two sources" | "declined" | "wakes near timeout" | "renaming"
+                "one source"
+                    | "two sources"
+                    | "declined"
+                    | "wakes near timeout"
+                    | "renaming"
+                    | "unidentified"
             ) {
                 assert_eq!(d.writes.borrow().len(), 1, "{layout}");
                 assert!((secs(13.0)..secs(14.0))
                     .contains(&(d.writes.borrow()[0] - d.clock.enable_takes)));
             } else {
                 assert!(d.writes.borrow().is_empty(), "{layout}");
+            }
+            if layout == "unidentified" {
+                assert!(s.vdd_output.lock().is_none());
+                assert!(d.clock.calls().contains(&Call::Disable));
             }
             if layout == "declined" {
                 assert!(d.clock.elapsed.get() >= d.clock.enable_takes + ATTACH_TIMEOUT);

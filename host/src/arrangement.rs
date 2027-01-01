@@ -7,7 +7,10 @@
 //! until the user moves the iPad: from then on that iPad's side is
 //! remembered, and applied when it connects again. One thing follows: where
 //! Windows had put the second screen between two of the PC's, those stand
-//! side by side again once it leaves, as Windows leaves no gap.
+//! side by side again once it leaves, as Windows leaves no gap. And where
+//! Windows made the second screen the primary display as it came on, the
+//! PC's primary display gets the corner back ([`keep_primary`]), every
+//! screen moved by the same amount, for now only.
 //!
 //! A move is checked by Windows, applied, and read back. Windows changes the
 //! arrangement in one step and keeps it only once the read shows the screens
@@ -370,6 +373,12 @@ pub trait Displays {
     /// `layout` with every screen's corner where `screens` has it, and
     /// nothing else changed.
     fn moved(&self, layout: &Self::Layout, screens: &[Screen]) -> Self::Layout;
+    /// Whether two arrangements it read have the same screens on the same
+    /// paths, each with the same modes and positions. Where it
+    /// can't tell, the screens read with them decide.
+    fn alike(&self, _a: &Self::Layout, _b: &Self::Layout) -> bool {
+        true
+    }
     /// Whether Windows would take `layout`. Changes nothing.
     fn check(&mut self, layout: &Self::Layout) -> Result<(), i32>;
     /// Change to `layout`, for now or, with `keep`, as the arrangement
@@ -401,9 +410,11 @@ fn own(screens: &[Screen]) -> Vec<Screen> {
     own
 }
 
-/// Every change Windows is asked for goes through here: an arrangement for
-/// `screens` turns off a screen it leaves out, and with `keep` for good. So
-/// it is never applied while one is on that it doesn't have.
+/// Every change Windows is asked for goes through here, but
+/// [`keep_primary`]'s, which asks for the very screens it read: an
+/// arrangement for `screens` turns off a screen it leaves out, and with
+/// `keep` for good. So it is never applied while one is on that it doesn't
+/// have.
 fn apply<D: Displays>(
     displays: &mut D,
     screens: &[Screen],
@@ -473,6 +484,7 @@ fn extended(screens: &[Screen]) -> bool {
 pub fn keep_own<D: Displays>(
     displays: &mut D,
     before: &(Vec<Screen>, D::Layout),
+    keep: bool,
 ) -> Result<bool, NotMoved> {
     let (screens, layout) = before;
     if !extended(screens) {
@@ -503,12 +515,14 @@ pub fn keep_own<D: Displays>(
                     .read()
                     .is_some_and(|(now, _)| same(&now) && own(&now) == pc);
             if stands {
-                let _ = apply(displays, screens, &after, true);
+                if keep {
+                    let _ = apply(displays, screens, &after, true);
+                }
                 return Ok(true);
             }
         }
         if displays.read().is_some_and(|(now, _)| same(&now)) {
-            return match put_back(displays, screens, layout, true) {
+            return match put_back(displays, screens, layout, keep) {
                 NotMoved::OtherScreens => Ok(false),
                 error => Err(error),
             };
@@ -524,6 +538,21 @@ pub fn keep_own<D: Displays>(
 /// unless it stands between two of the PC's screens.
 /// The screens as they are afterwards.
 pub fn move_to<D: Displays>(displays: &mut D, side: Side) -> Result<Vec<Screen>, NotMoved> {
+    move_saved(displays, side, true)
+}
+
+/// As [`move_to`], and not saved: for screens Windows has as they are for
+/// now only, as after [`keep_primary`]. Saving would keep that too.
+pub fn move_for_now<D: Displays>(displays: &mut D, side: Side) -> Result<Vec<Screen>, NotMoved> {
+    move_saved(displays, side, false)
+}
+
+/// [`move_to`], saved with `keep`.
+fn move_saved<D: Displays>(
+    displays: &mut D,
+    side: Side,
+    keep: bool,
+) -> Result<Vec<Screen>, NotMoved> {
     let (screens, before) = displays.read().ok_or(NotMoved::NotExtended)?;
     if !extended(&screens) {
         return Err(NotMoved::NotExtended);
@@ -549,10 +578,100 @@ pub fn move_to<D: Displays>(displays: &mut D, side: Side) -> Result<Vec<Screen>,
     {
         // Windows shows it already; refusing to save it only means it starts
         // from its old place next time, when this puts it back.
-        let _ = apply(displays, &screens, &after, true);
+        if keep {
+            let _ = apply(displays, &screens, &after, true);
+        }
         return Ok(now);
     }
     Err(put_back(displays, &screens, &before, false))
+}
+
+/// No two screens with one corner: none is a copy of another.
+fn apart(screens: &[Screen]) -> bool {
+    screens.iter().enumerate().all(|(at, a)| {
+        screens[..at]
+            .iter()
+            .all(|b| (a.left, a.top) != (b.left, b.top))
+    })
+}
+
+/// Whether the screens and their arrangement are still `screens` and
+/// `layout`, as read: nothing came, went, moved or changed its mode since.
+fn unchanged<D: Displays>(displays: &mut D, screens: &[Screen], layout: &D::Layout) -> bool {
+    displays
+        .read()
+        .is_some_and(|(now, current)| now == screens && displays.alike(&current, layout))
+}
+
+/// Windows made the second screen the primary display as it came on:
+/// `before`, the PC's own screens read just before, had another. Put that
+/// one back at the corner by moving every screen by the same amount, so
+/// nothing else changes: each screen's size, mode and place beside the
+/// others stay as they are. Only for the screens of `before` exactly, each
+/// where it was beside the others, and one second screen more. Not saved:
+/// Windows keeps its own arrangement for these screens, and the user's.
+/// Nothing is written unless `go` still says so once Windows has checked
+/// the change, and the screens are still as read, modes included. If
+/// something else moved after the write, leave the newer layout alone.
+/// Whether it moved them; `NotExtended` when the screens are not those, or
+/// not yet, and nothing changed.
+pub fn keep_primary<D: Displays>(
+    displays: &mut D,
+    before: &[Screen],
+    go: impl Fn() -> bool,
+) -> Result<bool, NotMoved> {
+    let primaries: Vec<&Screen> = before.iter().filter(|s| s.primary()).collect();
+    if before.is_empty() || before.iter().any(|s| s.ipad) || primaries.len() != 1 {
+        return Err(NotMoved::NotExtended);
+    }
+    if !apart(before) {
+        return Err(NotMoved::NotExtended);
+    }
+    let main = *primaries[0];
+    let (now, layout) = displays.read().ok_or(NotMoved::NotExtended)?;
+    let ipads: Vec<&Screen> = now.iter().filter(|s| s.ipad).collect();
+    if ipads.len() != 1 || !same_sizes(&own(before), &own(&now)) || !apart(&now) {
+        return Err(NotMoved::NotExtended);
+    }
+    if !ipads[0].primary() {
+        return Ok(false);
+    }
+    let at = own(&now)
+        .into_iter()
+        .find(|s| s.id == main.id)
+        .ok_or(NotMoved::NotExtended)?;
+    let mut wanted = now.clone();
+    for screen in &mut wanted {
+        screen.left -= at.left;
+        screen.top -= at.top;
+    }
+    // The PC's screens stand beside each other as before.
+    if own(&wanted) != own(before) {
+        return Err(NotMoved::NotExtended);
+    }
+    let after = displays.moved(&layout, &wanted);
+    displays.check(&after).map_err(NotMoved::Refused)?;
+    // Checking takes time: a Stop, a mode change or another change of the
+    // screens meanwhile wins.
+    if !unchanged(displays, &now, &layout) || !go() {
+        return Err(NotMoved::NotExtended);
+    }
+    displays.apply(&after, false).map_err(NotMoved::Refused)?;
+    let read = displays.read();
+    let stands = read.as_ref().is_some_and(|(read, _)| {
+        same_screens(&now, read)
+            && own(read) == own(before)
+            && read
+                .iter()
+                .filter(|s| s.ipad)
+                .eq(wanted.iter().filter(|s| s.ipad))
+    });
+    if stands {
+        return Ok(true);
+    }
+    // Even with identical modes, a different position can be a fresh
+    // user arrangement. There is no safe rollback to a stale snapshot.
+    Err(NotMoved::OtherScreens)
 }
 
 /// The side each iPad was put on, by the id it sends when it connects.
@@ -1032,7 +1151,8 @@ pub(crate) use windows_impl::Windows;
 mod windows_impl {
     use super::Screen;
     use windows::Win32::Devices::Display::{
-        SetDisplayConfig, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE,
+        SetDisplayConfig, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_MODE_INFO_TYPE_DESKTOP_IMAGE,
+        DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, DISPLAYCONFIG_MODE_INFO_TYPE_TARGET,
         DISPLAYCONFIG_PATH_INFO, QDC_ONLY_ACTIVE_PATHS, SDC_APPLY, SDC_SAVE_TO_DATABASE,
         SDC_USE_SUPPLIED_DISPLAY_CONFIG, SDC_VALIDATE, SET_DISPLAY_CONFIG_FLAGS,
     };
@@ -1071,6 +1191,98 @@ mod windows_impl {
                 })
                 .collect()
         }
+    }
+
+    fn same_path(a: &DISPLAYCONFIG_PATH_INFO, b: &DISPLAYCONFIG_PATH_INFO) -> bool {
+        let (s, t) = (&a.sourceInfo, &a.targetInfo);
+        let (x, y) = (&b.sourceInfo, &b.targetInfo);
+        // QueryDisplayConfig uses the entire index without VIRTUAL_MODE_AWARE.
+        a.flags == b.flags
+            && s.adapterId == x.adapterId
+            && s.id == x.id
+            && s.statusFlags == x.statusFlags
+            && unsafe { s.Anonymous.modeInfoIdx == x.Anonymous.modeInfoIdx }
+            && t.adapterId == y.adapterId
+            && t.id == y.id
+            && t.statusFlags == y.statusFlags
+            && unsafe { t.Anonymous.modeInfoIdx == y.Anonymous.modeInfoIdx }
+            && t.outputTechnology == y.outputTechnology
+            && t.rotation == y.rotation
+            && t.scaling == y.scaling
+            && t.refreshRate == y.refreshRate
+            && t.scanLineOrdering == y.scanLineOrdering
+            && t.targetAvailable == y.targetAvailable
+    }
+
+    fn same_mode(a: &DISPLAYCONFIG_MODE_INFO, b: &DISPLAYCONFIG_MODE_INFO) -> bool {
+        if a.infoType != b.infoType || a.adapterId != b.adapterId || a.id != b.id {
+            return false;
+        }
+        // SAFETY: both discriminants agree. Read only the fields of the
+        // reported member. The rest of the union need not be initialized.
+        unsafe {
+            match a.infoType {
+                DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE => {
+                    a.Anonymous.sourceMode == b.Anonymous.sourceMode
+                }
+                DISPLAYCONFIG_MODE_INFO_TYPE_DESKTOP_IMAGE => {
+                    a.Anonymous.desktopImageInfo == b.Anonymous.desktopImageInfo
+                }
+                DISPLAYCONFIG_MODE_INFO_TYPE_TARGET => {
+                    let x = &a.Anonymous.targetMode.targetVideoSignalInfo;
+                    let y = &b.Anonymous.targetMode.targetVideoSignalInfo;
+                    x.pixelRate == y.pixelRate
+                        && x.hSyncFreq == y.hSyncFreq
+                        && x.vSyncFreq == y.vSyncFreq
+                        && x.activeSize == y.activeSize
+                        && x.totalSize == y.totalSize
+                        && x.Anonymous.videoStandard == y.Anonymous.videoStandard
+                        && x.scanLineOrdering == y.scanLineOrdering
+                }
+                _ => false,
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_active_mode_member_and_the_real_paths_must_match() {
+        let path = DISPLAYCONFIG_PATH_INFO::default();
+        let mut other = path;
+        other.targetInfo.refreshRate.Numerator = 120;
+        assert!(!same_path(&path, &other));
+        let mut other = path;
+        other.sourceInfo.Anonymous.modeInfoIdx = 17;
+        assert!(!same_path(&path, &other));
+        let mode = DISPLAYCONFIG_MODE_INFO {
+            infoType: DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE,
+            ..Default::default()
+        };
+        let mut other = mode;
+        // Leave a different value in the unused tail of the union.
+        other
+            .Anonymous
+            .targetMode
+            .targetVideoSignalInfo
+            .scanLineOrdering =
+            windows::Win32::Devices::Display::DISPLAYCONFIG_SCANLINE_ORDERING_PROGRESSIVE;
+        other.Anonymous.sourceMode = Default::default();
+        assert!(same_mode(&mode, &other));
+        other.Anonymous.sourceMode.position.x = 10;
+        assert!(!same_mode(&mode, &other));
+        let target = DISPLAYCONFIG_MODE_INFO {
+            infoType: DISPLAYCONFIG_MODE_INFO_TYPE_TARGET,
+            ..Default::default()
+        };
+        let mut other = target;
+        other
+            .Anonymous
+            .targetMode
+            .targetVideoSignalInfo
+            .vSyncFreq
+            .Numerator = 120;
+        assert!(!same_mode(&target, &other));
+        assert!(!same_mode(&target, &mode));
+        assert!(!same_mode(&Default::default(), &Default::default()));
     }
 
     /// A path's source mode. Without QDC_VIRTUAL_MODE_AWARE the index is the
@@ -1172,13 +1384,21 @@ mod windows_impl {
             }
         }
 
+        fn alike(&self, a: &Layout, b: &Layout) -> bool {
+            a.sources == b.sources
+                && a.paths.len() == b.paths.len()
+                && a.paths.iter().zip(&b.paths).all(|(a, b)| same_path(a, b))
+                && a.modes.len() == b.modes.len()
+                && a.modes.iter().zip(&b.modes).all(|(a, b)| same_mode(a, b))
+        }
+
         fn check(&mut self, layout: &Layout) -> Result<(), i32> {
             set(layout, SDC_VALIDATE)
         }
 
         fn apply(&mut self, layout: &Layout, keep: bool) -> Result<(), i32> {
             let mut flags = SDC_APPLY;
-            if keep {
+            if crate::vdd::save_display_change(keep) {
                 flags |= SDC_SAVE_TO_DATABASE;
             }
             let result = set(layout, flags);
@@ -1191,6 +1411,8 @@ mod windows_impl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
 
     fn screen(id: u32, left: i32, top: i32, width: i32, height: i32) -> Screen {
         Screen {
@@ -1564,7 +1786,7 @@ mod tests {
             let there = now[1] == screen(2, belongs, 0, 1920, 1080);
             let stood = (before.to_vec(), before.to_vec());
             let mut fake = Fake::new(&now);
-            assert_eq!(keep_own(&mut fake, &stood), Ok(!there), "{now:?}");
+            assert_eq!(keep_own(&mut fake, &stood, true), Ok(!there), "{now:?}");
             assert_eq!(fake.applied, if there { 0 } else { 2 });
             let right = [main, screen(2, belongs, 0, 1920, 1080), upright(1920, 0)];
             assert_eq!((&fake.now[..], &fake.saved[..]), (&right[..], &right[..]));
@@ -1572,10 +1794,15 @@ mod tests {
             if there {
                 continue;
             }
+            let mut temporary = Fake::new(&now);
+            assert_eq!(keep_own(&mut temporary, &stood, false), Ok(true));
+            assert_eq!(temporary.now, right);
+            assert_eq!(temporary.saved, now);
+            assert_eq!(temporary.applied, 1);
             // Refused, or it moves them all the same: undone.
             let mut fake = Fake::new(&now);
             fake.refuses = true;
-            assert_eq!(keep_own(&mut fake, &stood), Err(NotMoved::PutBack));
+            assert_eq!(keep_own(&mut fake, &stood, true), Err(NotMoved::PutBack));
             assert_eq!((&fake.now, &fake.saved), (&stood.0, &stood.0));
             let mut fake = Fake::new(&now);
             fake.twist = Some(|now| {
@@ -1583,20 +1810,20 @@ mod tests {
                     now[1].top += 40;
                 }
             });
-            assert_eq!(keep_own(&mut fake, &stood), Err(NotMoved::PutBack));
+            assert_eq!(keep_own(&mut fake, &stood, true), Err(NotMoved::PutBack));
             assert_eq!((&fake.now, &fake.saved), (&stood.0, &stood.0));
         }
         // One of them gone: nothing is tried.
         let mut fake = Fake::new(&[main, upright(1920, 0)]);
         let stood = (beside.to_vec(), beside.to_vec());
-        assert_eq!(keep_own(&mut fake, &stood), Ok(false));
+        assert_eq!(keep_own(&mut fake, &stood, true), Ok(false));
         assert_eq!(fake.applied, 0);
         // One of them goes while it is put back: nothing more is tried.
         let mut fake = Fake::new(&[main, screen(2, 3688, 0, 1920, 1080), upright(1920, 0)]);
         fake.twist = Some(|now| {
             now.remove(1);
         });
-        assert_eq!(keep_own(&mut fake, &stood), Ok(false));
+        assert_eq!(keep_own(&mut fake, &stood, true), Ok(false));
         assert_eq!((fake.applied, fake.now.len()), (1, 2));
     }
 
@@ -1639,7 +1866,7 @@ mod tests {
                 fake.refuses = case == 2;
                 fake.twist = (case == 3).then_some(STUBBORN);
                 fake.wakes = Some((reads, WAKES));
-                let _ = keep_own(&mut fake, &(before.clone(), before.clone()));
+                let _ = keep_own(&mut fake, &(before.clone(), before.clone()), true);
                 stays_on(&fake, &format!("case {case}, {reads} reads"));
                 assert!(reads > 0 || fake.applied == 0, "left alone");
             }
@@ -1647,7 +1874,7 @@ mod tests {
             let mut fake = Fake::new(&[main, right(3688), upright]);
             fake.blind = Some(reads);
             fake.twist = Some(STUBBORN);
-            let _ = keep_own(&mut fake, &(before.clone(), before.clone()));
+            let _ = keep_own(&mut fake, &(before.clone(), before.clone()), true);
             assert!(fake.applied < reads.max(1), "{reads}: not without looking");
         }
     }
@@ -1687,6 +1914,335 @@ mod tests {
         fake.refuses = true;
         assert_eq!(move_to(&mut fake, Side::Left), Err(NotMoved::Refused(1610)));
         assert_eq!((fake.applied, &fake.now[..]), (0, &desk[..]));
+    }
+
+    /// Nothing stops a change to the primary display.
+    fn go() -> bool {
+        true
+    }
+
+    /// `screens` moved together so that the one at `id` stands at `corner`.
+    fn shifted(screens: &[Screen], corner: (i32, i32)) -> Vec<Screen> {
+        screens
+            .iter()
+            .map(|s| Screen {
+                left: s.left + corner.0,
+                top: s.top + corner.1,
+                ..*s
+            })
+            .collect()
+    }
+
+    /// Field data: one 1920x1080 monitor, then Windows made the iPad's new
+    /// screen the primary display at the corner and put the monitor to its
+    /// right. The monitor is the primary display again, the iPad's screen
+    /// on its left as Windows had it, and nothing is saved.
+    #[test]
+    fn a_second_screen_windows_made_primary_gives_the_corner_back() {
+        let monitor = Screen {
+            id: (7, 2),
+            ..screen(0, 0, 0, 1920, 1080)
+        };
+        let windows = [
+            ipad(0, 0),
+            Screen {
+                left: 2420,
+                ..monitor
+            },
+        ];
+        let mut fake = Fake::new(&windows);
+        assert_eq!(keep_primary(&mut fake, &[monitor], go), Ok(true));
+        assert_eq!(fake.now, [ipad(-2420, 0), monitor]);
+        assert_eq!(fake.saved, windows, "never saved");
+        assert!(!fake.left_out);
+        // Done: a second call changes nothing.
+        assert_eq!(keep_primary(&mut fake, &[monitor], go), Ok(false));
+        assert_eq!(fake.applied, 1);
+    }
+
+    #[test]
+    fn every_pc_screen_keeps_its_place_beside_the_others() {
+        for desk in desks() {
+            let pc: Vec<Screen> = desk.iter().filter(|s| !s.ipad).copied().collect();
+            let ipad_at = desk.iter().find(|s| s.ipad).unwrap();
+            let windows = shifted(&desk, (-ipad_at.left, -ipad_at.top));
+            let mut fake = Fake::new(&windows);
+            assert_eq!(keep_primary(&mut fake, &pc, go), Ok(true), "{desk:?}");
+            assert_eq!(fake.now, desk);
+            assert_eq!(fake.saved, windows);
+        }
+    }
+
+    #[test]
+    fn a_primary_left_alone_is_not_touched() {
+        for desk in desks() {
+            let pc: Vec<Screen> = desk.iter().filter(|s| !s.ipad).copied().collect();
+            let mut fake = Fake::new(&desk);
+            assert_eq!(keep_primary(&mut fake, &pc, go), Ok(false));
+            assert_eq!((fake.applied, &fake.now), (0, &desk));
+        }
+    }
+
+    /// Anything but the PC's screens as they were and one second screen
+    /// more is Windows' or the user's, and stays as it is.
+    #[test]
+    fn other_screens_or_another_arrangement_are_left_alone() {
+        let main = screen(1, 0, 0, 1920, 1080);
+        let left = screen(2, -1920, 0, 1920, 1080);
+        let before = [main, left];
+        let windows = shifted(&[main, left, ipad(1920, 0)], (-1920, 0));
+        let mut moved_apart = windows.clone();
+        moved_apart[1].top += 40;
+        let mut resized = windows.clone();
+        resized[0].width = 1280;
+        let mut cloned = windows.clone();
+        cloned[0].left = 0;
+        let two_ipads = [windows.clone(), vec![ipad(-4000, 0)]].concat();
+        let one_more = [windows.clone(), vec![screen(3, 0, 1080, 1920, 1080)]].concat();
+        let lost = vec![windows[0], windows[2]];
+        for now in [
+            moved_apart,
+            resized,
+            cloned,
+            two_ipads,
+            one_more,
+            lost,
+            before.to_vec(),
+        ] {
+            let mut fake = Fake::new(&now);
+            assert_eq!(
+                keep_primary(&mut fake, &before, go),
+                Err(NotMoved::NotExtended),
+                "{now:?}"
+            );
+            assert_eq!((fake.applied, &fake.now), (0, &now));
+        }
+        // What was read before must be the PC's own screens, with one
+        // primary display, none a copy.
+        let mut fake = Fake::new(&windows);
+        for before in [
+            vec![],
+            vec![main, ipad(1920, 0)],
+            vec![left],
+            vec![main, Screen { id: (1, 3), ..main }],
+        ] {
+            assert_eq!(
+                keep_primary(&mut fake, &before, go),
+                Err(NotMoved::NotExtended)
+            );
+        }
+        assert_eq!((fake.applied, &fake.now), (0, &windows));
+        // Windows can't say.
+        fake.blind = Some(0);
+        assert_eq!(
+            keep_primary(&mut fake, &before, go),
+            Err(NotMoved::NotExtended)
+        );
+        assert_eq!(fake.applied, 0);
+    }
+
+    #[test]
+    fn a_primary_windows_refuses_or_spoils_is_left_as_windows_has_it() {
+        let main = screen(1, 0, 0, 1920, 1080);
+        let windows = shifted(&[main, ipad(1920, 0)], (-1920, 0));
+        let mut fake = Fake::new(&windows);
+        fake.refuses = true;
+        assert_eq!(
+            keep_primary(&mut fake, &[main], go),
+            Err(NotMoved::Refused(1610))
+        );
+        assert_eq!((fake.applied, &fake.now[..]), (0, &windows[..]));
+
+        let twists: [fn(&mut Vec<Screen>); 2] = [|now| now[0].top += 40, |now| now[1].left += 10];
+        for twist in twists {
+            let mut fake = Fake::new(&windows);
+            fake.twist = Some(twist);
+            assert_eq!(
+                keep_primary(&mut fake, &[main], go),
+                Err(NotMoved::OtherScreens)
+            );
+            let mut newer = shifted(&windows, (1920, 0));
+            twist(&mut newer);
+            assert_eq!(fake.now, newer);
+            assert_eq!(fake.saved, windows);
+            assert_eq!(fake.applied, 1);
+        }
+
+        // Another monitor comes on just before the change: nothing changes.
+        let mut fake = Fake::new(&windows);
+        let monitor = screen(3, 0, 1080, 1920, 1080);
+        fake.wakes = Some((1, monitor));
+        assert_eq!(
+            keep_primary(&mut fake, &[main], go),
+            Err(NotMoved::NotExtended)
+        );
+        assert_eq!(fake.applied, 0);
+        assert_eq!(fake.now, [windows.clone(), vec![monitor]].concat());
+    }
+
+    /// Review of #488: what came after the change is Windows' or the
+    /// user's. A target gone, a copy made or another monitor on since is
+    /// never undone: the iPad that went is not brought back.
+    #[test]
+    fn a_primary_change_is_not_undone_over_a_newer_one() {
+        let main = screen(1, 0, 0, 1920, 1080);
+        let windows = shifted(&[main, ipad(1920, 0)], (-1920, 0));
+        let kept = [main, ipad(1920, 0)];
+        let twists: [fn(&mut Vec<Screen>); 4] = [
+            |now| now.retain(|screen| !screen.ipad),
+            |now| now.retain(|screen| screen.ipad),
+            |now| now[1].left = now[0].left,
+            |now| now.push(screen(3, 0, 1080, 1920, 1080)),
+        ];
+        for twist in twists {
+            let mut fake = Fake::new(&windows);
+            fake.twist = Some(twist);
+            assert_eq!(
+                keep_primary(&mut fake, &[main], go),
+                Err(NotMoved::OtherScreens)
+            );
+            let mut twisted = kept.to_vec();
+            twist(&mut twisted);
+            assert_eq!(fake.now, twisted, "left as it came");
+            assert_eq!((fake.applied, &fake.saved), (1, &windows));
+        }
+    }
+
+    /// [`Fake`] whose screens have a refresh rate as well, which the
+    /// screens read don't show, as Windows' modes. It changes after
+    /// `changes` more reads, and with an arrangement applied.
+    struct Refresh {
+        fake: Fake,
+        rate: u32,
+        changes: Option<usize>,
+        /// Set while Windows checks an arrangement.
+        checking: Rc<Cell<bool>>,
+        rechecked: Rc<Cell<bool>>,
+    }
+
+    impl Refresh {
+        fn new(screens: &[Screen], changes: Option<usize>) -> Self {
+            Self {
+                fake: Fake::new(screens),
+                rate: 60,
+                changes,
+                checking: Rc::default(),
+                rechecked: Rc::default(),
+            }
+        }
+    }
+
+    impl Displays for Refresh {
+        type Layout = (Vec<Screen>, u32);
+
+        fn read(&mut self) -> Option<(Vec<Screen>, Self::Layout)> {
+            if let Some(left) = self.changes.take() {
+                match left.checked_sub(1) {
+                    Some(left) => self.changes = Some(left),
+                    None => self.rate = 144,
+                }
+            }
+            let (screens, layout) = self.fake.read()?;
+            Some((screens, (layout, self.rate)))
+        }
+
+        fn moved(&self, (layout, rate): &Self::Layout, screens: &[Screen]) -> Self::Layout {
+            (self.fake.moved(layout, screens), *rate)
+        }
+
+        fn alike(&self, a: &Self::Layout, b: &Self::Layout) -> bool {
+            self.rechecked.set(true);
+            self.fake.alike(&a.0, &b.0) && a.1 == b.1
+        }
+
+        fn check(&mut self, (layout, _): &Self::Layout) -> Result<(), i32> {
+            self.checking.set(true);
+            self.fake.check(layout)
+        }
+
+        fn apply(&mut self, (layout, rate): &Self::Layout, keep: bool) -> Result<(), i32> {
+            self.rate = *rate;
+            self.fake.apply(layout, keep)
+        }
+    }
+
+    /// Review of #488: a refresh rate changed while Windows checked the
+    /// change, or after it, is never written over with the one read
+    /// before.
+    #[test]
+    fn a_primary_change_never_writes_over_a_newer_mode() {
+        let main = screen(1, 0, 0, 1920, 1080);
+        let windows = shifted(&[main, ipad(1920, 0)], (-1920, 0));
+        // While Windows checks it: nothing is written.
+        let mut refresh = Refresh::new(&windows, Some(1));
+        assert_eq!(
+            keep_primary(&mut refresh, &[main], go),
+            Err(NotMoved::NotExtended)
+        );
+        assert_eq!((refresh.fake.applied, refresh.rate), (0, 144));
+        assert_eq!(refresh.fake.now, windows);
+        // After the change, which didn't hold: not put back.
+        let mut refresh = Refresh::new(&windows, Some(2));
+        refresh.fake.twist = Some(|now| now[0].top += 40);
+        assert_eq!(
+            keep_primary(&mut refresh, &[main], go),
+            Err(NotMoved::OtherScreens)
+        );
+        assert_eq!((refresh.fake.applied, refresh.rate), (1, 144));
+        // The user can change position alone, keeping the rate.
+        let mut refresh = Refresh::new(&windows, None);
+        refresh.fake.twist = Some(|now| now[0].top += 40);
+        assert_eq!(
+            keep_primary(&mut refresh, &[main], go),
+            Err(NotMoved::OtherScreens)
+        );
+        assert_eq!((refresh.fake.applied, refresh.rate), (1, 60));
+        assert_eq!(refresh.fake.now[0].top, 40);
+        assert_eq!(refresh.fake.saved, windows);
+    }
+
+    /// Review of #488: a Stop or mode change while Windows checks the
+    /// change moves nothing.
+    #[test]
+    fn a_stop_while_windows_checks_the_primary_change_moves_nothing() {
+        let main = screen(1, 0, 0, 1920, 1080);
+        let windows = shifted(&[main, ipad(1920, 0)], (-1920, 0));
+        let mut refresh = Refresh::new(&windows, None);
+        let checking = refresh.checking.clone();
+        let asked = Cell::new(0);
+        let go = || {
+            asked.set(asked.get() + 1);
+            !checking.get()
+        };
+        assert_eq!(
+            keep_primary(&mut refresh, &[main], go),
+            Err(NotMoved::NotExtended)
+        );
+        assert_eq!(asked.get(), 1, "asked once checked");
+        assert_eq!((refresh.fake.applied, &refresh.fake.now), (0, &windows));
+        let mut refresh = Refresh::new(&windows, None);
+        let rechecked = refresh.rechecked.clone();
+        assert_eq!(
+            keep_primary(&mut refresh, &[main], || !rechecked.get()),
+            Err(NotMoved::NotExtended)
+        );
+        assert!(rechecked.get());
+        assert_eq!((refresh.fake.applied, &refresh.fake.now), (0, &windows));
+    }
+
+    /// After the PC's primary display got its corner back, for now only, the
+    /// iPad's side is not saved either: that would save the corner too.
+    #[test]
+    fn a_move_for_now_is_never_saved() {
+        let desk = desks()[0].clone();
+        let mut fake = Fake::new(&desk);
+        let now = move_for_now(&mut fake, Side::Left).unwrap();
+        assert_eq!(side_now(&now), Some(Side::Left));
+        assert_eq!(fake.now, now);
+        assert_eq!((fake.applied, &fake.saved), (1, &desk));
+        let mut fake = Fake::new(&desk);
+        move_to(&mut fake, Side::Left).unwrap();
+        assert_eq!((fake.applied, &fake.saved), (2, &fake.now));
     }
 
     /// A lost screen, another primary display, or a PC screen pushed along:

@@ -171,7 +171,7 @@ pub fn put_back<M: Monitors>(monitors: &mut M, rates: &Rates, before: &[Monitor]
                 }
                 Err(error) => {
                     warn!(%device, from, to = hz, ?error, "Could not give a monitor its refresh rate back");
-                    if matches!(error, NotChanged::Refused(_)) {
+                    if matches!(error, NotChanged::Refused(_) | NotChanged::Moved) {
                         continue;
                     }
                     // The monitor went dark for it. Not at every start.
@@ -290,11 +290,29 @@ pub(crate) fn after_disable<M: Monitors>(
 enum NotChanged {
     /// Windows refused, with this code. Nothing changed.
     Refused(i32),
+    /// The monitors were no longer as read, or Windows' name for the monitor
+    /// was not its own alone. Nothing was asked.
+    Moved,
     /// The monitors were not as they should be after it, so the rate from
     /// before was put back.
     PutBack,
     /// As [`Self::PutBack`], and Windows refused the old rate too.
     Stuck(i32),
+    /// As [`Self::PutBack`], but the monitor could not be found by its path
+    /// on a screen of its own, or has another size or rate since: someone
+    /// else's, left as it is.
+    LeftAlone,
+}
+
+/// The PC's monitor with the path `id` in `monitors`, on a screen of its
+/// own. Windows can give its name for a screen to another monitor at any
+/// change, so a change goes to the name of the latest read.
+fn found<'a>(monitors: &'a [Monitor], id: &str) -> Option<&'a Monitor> {
+    let named = |device: &str| monitors.iter().filter(|m| m.device == device).count();
+    let mut with_id = monitors.iter().filter(|m| m.id == id);
+    let own = |m: &&Monitor| !m.ipad && !m.id.is_empty() && !m.device.is_empty();
+    let monitor = with_id.next().filter(own)?;
+    (with_id.next().is_none() && named(monitor.device.as_str()) == 1).then_some(monitor)
 }
 
 /// Run `monitor`, one of `now`, at `hz`. The monitors as they are afterwards,
@@ -306,30 +324,53 @@ fn change<M: Monitors>(
     hz: u32,
     keep: bool,
 ) -> Result<(Vec<Monitor>, bool), NotChanged> {
-    monitors.check(monitor, hz).map_err(NotChanged::Refused)?;
+    let fresh = monitors
+        .read()
+        .filter(|fresh| alike(fresh, now))
+        .ok_or(NotChanged::Moved)?;
+    let target = found(&fresh, &monitor.id).ok_or(NotChanged::Moved)?;
+    monitors.check(target, hz).map_err(NotChanged::Refused)?;
+    // Validation may have waited for a driver. Resolve the monitor again
+    // before changing anything, even if the name still exists.
+    let fresh = monitors
+        .read()
+        .filter(|after| alike(after, &fresh))
+        .ok_or(NotChanged::Moved)?;
+    let target = found(&fresh, &monitor.id).ok_or(NotChanged::Moved)?;
     monitors
-        .apply(monitor, hz, false)
+        .apply(target, hz, false)
         .map_err(NotChanged::Refused)?;
-    let mut wanted = now.to_vec();
+    let mut wanted = fresh.clone();
     for changed in wanted.iter_mut().filter(|m| m.id == monitor.id) {
         changed.hz = hz;
     }
     let mut left = SETTLES;
-    loop {
-        if let Some(after) = monitors.read().filter(|after| alike(after, &wanted)) {
-            let saved = keep && monitors.apply(monitor, hz, true).is_ok();
-            return Ok((after, saved));
-        }
-        if left.is_zero() {
-            break;
+    let last = loop {
+        match monitors.read() {
+            Some(after) if alike(&after, &wanted) => {
+                let saved = keep
+                    && found(&after, &monitor.id)
+                        .is_some_and(|now| monitors.apply(now, hz, true).is_ok());
+                return Ok((after, saved));
+            }
+            after if left.is_zero() => break after,
+            _ => {}
         }
         monitors.sleep(LOOK_EVERY);
         left = left.saturating_sub(LOOK_EVERY);
+    };
+    // Only the rate given, on the monitor of that path as Windows names it now.
+    let last = last.as_deref().and_then(|last| found(last, &monitor.id));
+    match last.filter(|now| now.size == target.size) {
+        Some(now) if same(now.hz, hz) => {
+            monitors
+                .apply(now, target.hz, false)
+                .map_err(NotChanged::Stuck)?;
+            Err(NotChanged::PutBack)
+        }
+        Some(now) if same(now.hz, target.hz) => Err(NotChanged::PutBack),
+        _ => Err(NotChanged::LeftAlone),
     }
-    monitors
-        .apply(monitor, monitor.hz, false)
-        .map_err(NotChanged::Stuck)?;
-    Err(NotChanged::PutBack)
 }
 
 /// The same monitors, each at its place, size and rate.
@@ -419,7 +460,7 @@ mod windows_impl {
         }
 
         fn apply(&mut self, monitor: &Monitor, hz: u32, keep: bool) -> Result<(), i32> {
-            let flags = if keep {
+            let flags = if crate::vdd::save_display_change(keep) {
                 CDS_UPDATEREGISTRY
             } else {
                 CDS_TYPE(0)
@@ -470,6 +511,7 @@ mod tests {
         highest: u32,
         /// Every change asked for, and whether it was to be kept.
         changes: Vec<(String, u32, bool)>,
+        during_check: fn(&mut Vec<Monitor>),
         /// What else Windows does with a change.
         side_effect: fn(&mut Vec<Monitor>),
         keeps: bool,
@@ -491,6 +533,7 @@ mod tests {
                 saved: BTreeMap::new(),
                 highest: 500,
                 changes: Vec::new(),
+                during_check: |_| {},
                 side_effect: |_| {},
                 keeps: true,
                 blind: 0,
@@ -579,6 +622,7 @@ mod tests {
         }
 
         fn check(&mut self, _monitor: &Monitor, hz: u32) -> Result<(), i32> {
+            (self.during_check)(&mut self.now);
             if hz <= self.highest {
                 Ok(())
             } else {
@@ -586,8 +630,12 @@ mod tests {
             }
         }
 
+        /// Windows goes by the name: the change is the monitor's that has
+        /// it now, whatever the app took it for.
         fn apply(&mut self, monitor: &Monitor, hz: u32, keep: bool) -> Result<(), i32> {
-            self.changes.push((monitor.id.clone(), hz, keep));
+            let named = self.now.iter().filter(|m| m.device == monitor.device);
+            let named: Vec<&str> = named.map(|m| m.id.as_str()).collect();
+            self.changes.push((named.join("+"), hz, keep));
             if keep && !self.keeps {
                 return Err(-3);
             }
@@ -742,6 +790,149 @@ mod tests {
             [(LEFT.into(), 144, false), (LEFT.into(), 59, false)]
         );
         assert_eq!(windows.hz(LEFT), 59);
+    }
+
+    /// Windows' names for the screens, which it can give out anew.
+    const ONE: &str = r"\\.\DISPLAY1";
+    const TWO: &str = r"\\.\DISPLAY2";
+
+    /// [`Desktop::new`], its monitors named as Windows names them.
+    fn named() -> Desktop {
+        let mut windows = Desktop::new();
+        windows.now[0].device = ONE.into();
+        windows.now[1].device = TWO.into();
+        windows.save();
+        windows
+    }
+
+    /// Windows enumerates the screens again: the two monitors swap names.
+    fn swap(now: &mut [Monitor]) {
+        if let [left, right, ..] = now {
+            if left.device == ONE {
+                std::mem::swap(&mut left.device, &mut right.device);
+            }
+        }
+    }
+
+    /// The monitor's name went to the other one with the temporary rate:
+    /// Windows saves the rate for the monitor it was given to, and the
+    /// other keeps its own.
+    #[test]
+    fn a_rate_is_saved_on_the_monitor_by_its_path_when_the_names_change() {
+        let (mut windows, rates) = (named(), Rates::default());
+        windows.side_effect = |now| swap(now);
+        assert_eq!(windows.turn_on(&rates, "ipad"), given(500));
+        assert_eq!((windows.hz(LEFT), windows.hz(RIGHT)), (240, 500));
+        let saved = windows.saved[&windows.set()].iter().map(|m| m.hz);
+        assert_eq!(saved.collect::<Vec<_>>(), [240, 500, 60]);
+
+        let (mut windows, before, extended) = cycle(144, 144);
+        windows.now[0].device = ONE.into();
+        windows.now[1].device = TWO.into();
+        windows.side_effect = |now| swap(now);
+        after_disable(&mut windows, &before, &extended, || false);
+        assert_eq!(
+            windows.changes,
+            [(LEFT.into(), 144, false), (LEFT.into(), 144, true)]
+        );
+        assert_eq!((windows.hz(LEFT), windows.hz(RIGHT)), (144, 500));
+        assert_eq!(windows.read().unwrap()[0].saved, Some(144));
+    }
+
+    /// The names change and another screen moves with the rate: the rate
+    /// from before goes back to the monitor that had the change.
+    #[test]
+    fn a_rate_is_put_back_on_the_monitor_by_its_path_when_the_names_change() {
+        let (mut windows, rates) = (named(), Rates::default());
+        windows.side_effect = |now| {
+            swap(now);
+            now[2].place.0 += 1;
+        };
+        let undone = [(RIGHT.into(), 500, false), (RIGHT.into(), 60, false)];
+        assert_eq!(windows.turn_on(&rates, "ipad"), undone);
+        assert_eq!((windows.hz(LEFT), windows.hz(RIGHT)), (240, 60));
+    }
+
+    /// Nothing is put back on a monitor that shares its screen with another
+    /// since, or that someone gave another rate meanwhile.
+    #[test]
+    fn a_rate_is_put_back_only_where_the_monitor_still_has_it_alone() {
+        let changes = |side_effect: fn(&mut Vec<Monitor>)| {
+            let (mut windows, rates) = (named(), Rates::default());
+            windows.side_effect = side_effect;
+            let changes = windows.turn_on(&rates, "ipad");
+            (changes, windows.hz(LEFT), windows.hz(RIGHT))
+        };
+        let first = vec![(RIGHT.to_string(), 500, false)];
+        // The left one shows the right one's screen now.
+        let copy = changes(|now| {
+            now[0].device = now[1].device.clone();
+            now[0].place = now[1].place;
+        });
+        assert_eq!(copy, (first.clone(), 240, 500));
+        let picked = changes(|now| {
+            now[1].hz = 144;
+            now[2].place.0 += 1;
+        });
+        assert_eq!(picked, (first.clone(), 240, 144));
+        let resized = changes(|now| {
+            now[1].size = (1280, 720);
+        });
+        assert_eq!(resized, (first, 240, 500));
+    }
+
+    /// The monitors change between the read and the change: Windows' names
+    /// from the latest read, and nothing on screens that came or went.
+    #[test]
+    fn a_change_goes_by_the_monitors_as_they_are_just_before_it() {
+        let mut windows = named();
+        let now = windows.read().unwrap();
+        swap(&mut windows.now);
+        let changed = change(&mut windows, &now, &now[1], 144, true);
+        assert_eq!(changed.map(|(_, saved)| saved), Ok(true));
+        assert_eq!(
+            windows.changes,
+            [(RIGHT.into(), 144, false), (RIGHT.into(), 144, true)]
+        );
+        assert_eq!((windows.hz(LEFT), windows.hz(RIGHT)), (240, 144));
+
+        for unplug in [false, true] {
+            let mut windows = named();
+            let now = windows.read().unwrap();
+            if unplug {
+                windows.now.retain(|m| m.id == RIGHT);
+            } else {
+                windows.now.push(monitor("third", -1920, (1920, 1080), 60));
+            }
+            let changed = change(&mut windows, &now, &now[1], 144, true);
+            assert_eq!(changed.err(), Some(NotChanged::Moved));
+            assert_eq!(windows.changes, []);
+        }
+        // Two monitors that show one screen now.
+        let mut windows = named();
+        let now = windows.read().unwrap();
+        windows.now[0].device = TWO.into();
+        let changed = change(&mut windows, &now, &now[1], 144, true);
+        assert_eq!(changed.err(), Some(NotChanged::Moved));
+        assert_eq!(windows.changes, []);
+    }
+
+    #[test]
+    fn a_name_or_rate_changed_during_validation_is_read_before_the_write() {
+        let mut windows = named();
+        let now = windows.read().unwrap();
+        windows.during_check = |screens| swap(screens);
+        assert!(change(&mut windows, &now, &now[1], 144, true).is_ok());
+        assert_eq!(windows.changes, given(144));
+        assert_eq!(windows.hz(LEFT), 240);
+
+        let mut windows = named();
+        let now = windows.read().unwrap();
+        windows.during_check = |screens| screens[1].hz = 120;
+        let changed = change(&mut windows, &now, &now[1], 144, true);
+        assert_eq!(changed.err(), Some(NotChanged::Moved));
+        assert!(windows.changes.is_empty());
+        assert_eq!(windows.hz(RIGHT), 120);
     }
 
     fn given(hz: u32) -> Vec<(String, u32, bool)> {
@@ -940,10 +1131,14 @@ mod tests {
         windows.blind = 10;
         assert_eq!(windows.turn_on(&rates, "ipad"), given(500));
         assert_eq!(windows.hz(RIGHT), 500);
+        // Never back: without a read, no name is known to be its own.
         let (mut windows, rates) = (Desktop::new(), Rates::default());
         windows.blind = 100;
-        let undone = [(RIGHT.into(), 500, false), (RIGHT.into(), 60, false)];
-        assert_eq!(windows.turn_on(&rates, "ipad"), undone);
+        assert_eq!(
+            windows.turn_on(&rates, "ipad"),
+            [(RIGHT.into(), 500, false)]
+        );
+        assert_eq!(windows.hz(LEFT), 240);
     }
 
     /// Not saved, it starts at 60 Hz again, and gets its rate again.
