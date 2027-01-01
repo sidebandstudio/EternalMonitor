@@ -132,6 +132,12 @@ jobs:
           cargo test --locked -p eternal-host --features developer,hardware-dashboard
           --config profile.test.package.eternal-host.debug-assertions=false
           --lib -- gui::dashboard::
+      - name: Exercise the dashboard invitation on the smallest Home window
+        if: ${{ !matrix.lint }}
+        run: >-
+          cargo test --locked -p eternal-host --features hardware-dashboard
+          --test gui_home -- the_dashboard_is_offered_after_setup_only_once
+          --ignored --exact --test-threads=1
       - name: Check EM Dev identity, storage and USB defaults
         if: matrix.lint
         # Compile all host unit tests with the app's assertion settings.

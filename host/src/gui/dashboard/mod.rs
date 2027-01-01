@@ -174,27 +174,46 @@ impl Dashboard {
     pub(super) fn home(&mut self, ui: &mut Ui, can_offer: bool) -> bool {
         let visible = !super::star_ask::out_of_sight(ui.ctx()) && ui.is_visible();
         self.offer_once(can_offer && visible);
-        if self.offer == Offer::Showing {
-            super::home::raised_card(ui, "hardware-offer", |ui| {
-                widgets::wrapped(ui, tr(TITLE), strong);
-                widgets::wrapped(ui, tr("See CPU and memory use in a window or overlay. Move it to your second screen."), muted);
-                ui.horizontal_wrapped(|ui| {
-                    if widgets::button(
-                        ui,
-                        Tone::Primary,
-                        Some(Icon::Activity),
-                        tr("Open dashboard"),
-                    )
-                    .clicked()
-                    {
+        self.offer == Offer::Showing || self.save_failed
+    }
+
+    /// Occupy the same slot as the tour and start-up question. Return true
+    /// on the frame it is answered so Home protects the controls below.
+    pub(super) fn question(&mut self, ui: &mut Ui) -> bool {
+        if self.offer != Offer::Showing {
+            return false;
+        }
+        super::home::raised_card(ui, "hardware-offer", |ui| {
+            let open = tr("Open dashboard");
+            let decline = tr("No thanks");
+            let width = widgets::button_width(ui, Some(Icon::Activity), open)
+                + widgets::button_width(ui, None, decline)
+                + 7.0;
+            super::home::split(
+                ui,
+                width,
+                |ui| {
+                    widgets::wrapped(ui, tr(TITLE), strong);
+                    widgets::wrapped(ui, tr("See CPU and memory use in a window or overlay. Move it to your second screen."), muted);
+                },
+                |ui| {
+                    if widgets::button(ui, Tone::Primary, Some(Icon::Activity), open).clicked() {
                         self.choose(true);
                     }
-                    if widgets::button(ui, Tone::Ghost, None, tr("No thanks")).clicked() {
+                    if widgets::button(ui, Tone::Ghost, None, decline).clicked() {
                         self.choose(false);
                     }
-                });
-            });
-        } else {
+                },
+            );
+        });
+        ui.add_space(12.0);
+        self.offer != Offer::Showing
+    }
+
+    pub(super) fn controls(&mut self, ui: &mut Ui, busy: bool) {
+        // An active overlay must always have an escape even during setup.
+        if self.saved.enabled || (!busy && self.offer != Offer::Showing) {
+            ui.add_space(10.0);
             widgets::list_card().show(ui, |ui| {
                 let title = tr(TITLE);
                 widgets::icon_row(
@@ -244,7 +263,6 @@ impl Dashboard {
         if self.save_failed {
             widgets::row_note(ui, tr("Could not save dashboard settings."), WARNING);
         }
-        self.offer == Offer::Showing || self.save_failed
     }
 
     fn sample(&mut self, now: Instant, ctx: &egui::Context) {

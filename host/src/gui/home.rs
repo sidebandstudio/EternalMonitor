@@ -415,16 +415,21 @@ impl AnalyzerApp {
         #[cfg(feature = "hardware-dashboard")]
         if !first {
             // The tour and the Windows startup question already take turns
-            // after the first picture. Keep the switch available throughout.
+            // after the first picture. Use the same space, including the
+            // delay which protects the next button from a double-click.
             let can_offer = stage == Stage::Live
                 && !client.on_browser()
                 && client.permission.is_none()
                 && !warns
                 && !self.star.notice
                 && !self.tour_comes_first()
-                && !self.ask_start_on_boot;
+                && !self.ask_start_on_boot
+                && self.home.room.is_none();
             if let Some(hardware) = &mut self.hardware {
                 self.star.notice |= hardware.home(ui, can_offer);
+                if stage != Stage::Live {
+                    hardware.controls(ui, false);
+                }
             }
         }
         let cards = ui.cursor().top() - top;
@@ -1478,6 +1483,8 @@ impl AnalyzerApp {
         // One thing at a time.
         let later = self.tour_comes_first();
         answered |= self.ask_about_start(ui, later, now);
+        #[cfg(feature = "hardware-dashboard")]
+        let answered = answered || self.hardware.as_mut().is_some_and(|hw| hw.question(ui));
         let card = ui.cursor().top() - top;
         self.home.keep_room(ui, card, answered, now);
         let silent = silence(snap, self.stream_audio(mode)).is_some();
@@ -1506,6 +1513,8 @@ impl AnalyzerApp {
         let later = self.welcome.is_some() || self.tour_is_on();
         let top = ui.cursor().top();
         let answered = self.ask_about_start(ui, later, now);
+        #[cfg(feature = "hardware-dashboard")]
+        let answered = answered || self.hardware.as_mut().is_some_and(|hw| hw.question(ui));
         let card = ui.cursor().top() - top;
         self.home.keep_room(ui, card, answered, now);
         self.beside_disconnect(ui, |app, ui| {
@@ -1629,6 +1638,15 @@ impl AnalyzerApp {
         });
         if leave {
             self.control.shared.disconnect_ipad();
+        }
+        // Keep the main controls reachable even in the shortest window.
+        #[cfg(feature = "hardware-dashboard")]
+        if self.welcome.is_none() {
+            let busy =
+                self.home.room.is_some() || self.ask_start_on_boot || self.tour_comes_first();
+            if let Some(hardware) = &mut self.hardware {
+                hardware.controls(ui, busy);
+            }
         }
     }
 
