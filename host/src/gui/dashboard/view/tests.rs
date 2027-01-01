@@ -291,6 +291,132 @@ fn numbers_fit_their_units() {
     assert_eq!(number(123.4, "A"), "123");
 }
 
+#[test]
+fn presets_select_only_available_metrics_and_separate_stream_and_game_frames() {
+    use style::Preset;
+    let mut sample = sample();
+    let mut extra = |id: &str, label: &str, source, unit: &str| {
+        let mut r = reading(source, label, unit, 16.0);
+        r.id = id.into();
+        sample.readings.push(r);
+    };
+    extra("stream/fps", "Stream FPS", "EternalMonitor", "FPS");
+    extra("stream/bandwidth", "Bandwidth", "EternalMonitor", "Mbps");
+    extra("stream/encode-ms", "Encode time", "EternalMonitor", "ms");
+    extra("rtss/frame-ms", "Avg frame time", "RTSS", "ms");
+    extra("windows/ram-used", "RAM used", "Windows", "GiB");
+    extra("windows/vram", "VRAM used", "Windows", "GiB");
+    sample.readings[1].id = "windows/memory".into();
+    sample.readings[8].id = "rtss/fps".into();
+    sample.readings.reverse();
+    let mut prefs = everything_on();
+    prefs.sources.stream = true;
+    let sources = prefs.sources;
+    let dashboard = prefs.suggested(&sample, false);
+    assert!(!dashboard.iter().any(|p| p.id == "windows/ram-used"));
+    assert_eq!(dashboard[0].id, "rtss/fps");
+    prefs.style.preset = Preset::Gaming;
+    let game = prefs.suggested(&sample, true);
+    assert_eq!(game.len(), 8);
+    assert_eq!(labels(&game)[..2], ["Frame rate", "Avg frame time"]);
+    assert!(!game.iter().any(|p| p.id.starts_with("stream/")));
+    assert!(game.iter().any(|p| p.id == "windows/ram-used"));
+    prefs.style.preset = Preset::Streaming;
+    let stream = prefs.suggested(&sample, true);
+    assert_eq!(
+        labels(&stream)[..3],
+        ["Stream FPS", "Bandwidth", "Encode time"]
+    );
+    assert!(!stream.iter().any(|p| p.id.starts_with("rtss/")));
+    prefs.style.preset = Preset::Thermals;
+    let cooling = prefs.suggested(&sample, true);
+    assert_eq!(cooling.len(), 4);
+    assert!(cooling.iter().all(|p| p.source == "HWiNFO"));
+    assert_eq!(prefs.suggested(&sample, false), dashboard);
+    assert_eq!(prefs.sources, sources);
+    for preset in Preset::ALL {
+        assert!(preset.picks(&[]).is_empty());
+    }
+}
+
+#[test]
+fn a_unit_change_starts_a_new_chart_and_never_triggers_the_old_limit() {
+    let mut sample = sample();
+    let mut prefs = everything_on();
+    let mut view = View::default();
+    view.ingest(&sample);
+    let id = sample.readings[3].id.clone();
+    let mut limit = style::Limit {
+        below: false,
+        value: 65.0,
+        unit: "°C".into(),
+    };
+    assert!(limit.reached(Some(68.0), "°C"));
+    assert!(!limit.reached(None, "°C"));
+    assert!(!limit.reached(Some(65.0), "°C"));
+    assert!(!limit.reached(Some(150.0), "°F"));
+    limit.below = true;
+    assert!(limit.reached(Some(60.0), "°C"));
+    sample.readings[3].unit = "°F".into();
+    sample.readings[3].value = 150.0;
+    view.ingest(&sample);
+    assert_eq!(view.series[&id].points.len(), 1);
+    prefs.style.details.insert(
+        id.clone(),
+        style::Detail {
+            alias: "Package".into(),
+            hide_graph: true,
+            limit: Some(limit),
+        },
+    );
+    prefs.style.columns = 2;
+    prefs.style.rows = true;
+    prefs.style.graphs = Some(false);
+    let saved = serde_json::to_string(&prefs).unwrap();
+    let mut prefs: Preferences = serde_json::from_str(&saved).unwrap();
+    prefs.sanitize();
+    assert_eq!(prefs.style.columns, 2);
+    assert!(prefs.style.rows && !prefs.overlay_graphs() && prefs.graphs);
+    assert!(prefs.style.details[&id].hide_graph);
+    let name = |overlay| {
+        view.tiles(&prefs, &sample, overlay)
+            .into_iter()
+            .find(|t| t.id == id)
+            .unwrap()
+            .label
+    };
+    assert_eq!(name(true), "Package");
+    assert_eq!(name(false), "CPU Package");
+}
+
+#[test]
+fn compact_rows_and_column_caps_get_room_at_each_scale() {
+    let mut prefs = Preferences::default();
+    assert_eq!(prefs.overlay_size(), eframe::egui::vec2(420.0, 175.0));
+    prefs.style.rows = true;
+    prefs.style.columns = 1;
+    let size = prefs.overlay_size();
+    assert!(size.x < 420.0 && size.y >= 6.0 * 33.0 + 46.0);
+    prefs.style.columns = 250;
+    let mut detail = style::Detail {
+        alias: "a\n".repeat(90),
+        ..Default::default()
+    };
+    detail.limit = Some(style::Limit {
+        below: false,
+        value: f64::NAN,
+        unit: "W".into(),
+    });
+    prefs.style.details.insert("test".into(), detail);
+    prefs.sanitize();
+    assert!(prefs.style.columns <= 4);
+    let clean = &prefs.style.details["test"];
+    assert_eq!(clean.alias, "a".repeat(32));
+    assert!(clean.limit.is_none());
+    prefs.reset();
+    assert_eq!(prefs.style, style::Style::default());
+}
+
 // The native UI harness is a macOS dev dependency. Keep the model tests on Windows too.
 #[cfg(target_os = "macos")]
 mod interaction {
@@ -425,6 +551,60 @@ mod interaction {
         window.state_mut().view = View::default();
         window.run_steps(2);
         window.get_by_label("Close the options");
+    }
+
+    #[test]
+    fn the_gear_opens_a_live_overlay_preview_and_changes_only_the_overlay() {
+        let prefs = Preferences {
+            overlay: true,
+            ..everything_on()
+        };
+        let mut app = window(prefs, sample(), vec2(780.0, 1080.0));
+        press(&mut app, "Overlay options");
+        assert!(!app.state().prefs.overlay);
+        app.get_by_label("Overlay preview");
+        picture(&mut app, "overlay-options");
+        switch(&mut app, "Compact rows");
+        switch(&mut app, "Show graphs");
+        assert!(app.state().prefs.style.rows);
+        assert!(app.state().prefs.graphs && !app.state().prefs.overlay_graphs());
+        press(&mut app, "Edit reading: CPU load");
+        picture(&mut app, "overlay-edit");
+        press(&mut app, "Hide: Frame rate");
+        let prefs = &app.state().prefs;
+        assert!(prefs.window_readings.is_none());
+        assert!(!labels(prefs.overlay_readings.as_ref().unwrap()).contains(&"Frame rate"));
+    }
+
+    #[test]
+    fn limits_change_the_reading_visually_and_for_a_screen_reader() {
+        let mut prefs = Preferences {
+            overlay: true,
+            ..everything_on()
+        };
+        prefs.style.color = style::Color::Cyan;
+        prefs.style.rows = true;
+        prefs.style.details.insert(
+            "Windows/GPU load".into(),
+            style::Detail {
+                alias: "Graphics".into(),
+                hide_graph: false,
+                limit: Some(style::Limit {
+                    below: false,
+                    value: 80.0,
+                    unit: "%".into(),
+                }),
+            },
+        );
+        let mut app = window(prefs, sample(), vec2(420.0, 156.0));
+        app.get_by_label("Graphics · Outside limit: 82 %");
+        picture(&mut app, "overlay-rows");
+        app.state_mut().view.last = Some(Instant::now() - Duration::from_secs(60));
+        app.run_steps(4);
+        app.get_by_label("Graphics: 82 %");
+        assert!(app
+            .query_by_label("Graphics · Outside limit: 82 %")
+            .is_none());
     }
 
     #[test]

@@ -417,7 +417,7 @@ fn window_spec(prefs: &Preferences) -> egui::ViewportBuilder {
         .with_resizable(true);
     if prefs.overlay {
         base.with_always_on_top()
-            .with_inner_size(vec2(420.0, 175.0) * prefs.scale)
+            .with_inner_size(prefs.overlay_size() * prefs.scale)
             .with_min_inner_size(vec2(260.0, 100.0) * prefs.scale)
     } else {
         base.with_window_level(egui::WindowLevel::Normal)

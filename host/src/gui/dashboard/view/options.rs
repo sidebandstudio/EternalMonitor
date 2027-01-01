@@ -9,11 +9,12 @@ use eframe::egui::{
 };
 
 use super::super::super::{
-    icons::Icon,
+    icons::{self, Icon},
     theme::*,
     widgets::{self, Tone},
 };
-use super::{automatic, display_name, pick, seconds, Pick, Preferences, Sample, OPACITY};
+use super::style::{Color, Limit, Preset};
+use super::{display_name, pick, seconds, Pick, Preferences, Reading, Sample, OPACITY};
 use crate::i18n::{tr, trf};
 
 /// Which options are open. The parent starts a new [`super::View`] when the
@@ -24,6 +25,7 @@ pub(super) struct Panel {
     /// Whose readings are being chosen: the overlay's, or the window's.
     pub overlay: bool,
     search: String,
+    editing: Option<String>,
 }
 
 impl Panel {
@@ -41,17 +43,38 @@ impl Panel {
     }
 }
 
-pub(super) fn show(ui: &mut Ui, prefs: &mut Preferences, sample: &Sample, panel: &mut Panel) {
-    widgets::group(ui, tr("Sources"), |ui| sources(ui, prefs));
-    ui.add_space(8.0);
+pub(super) fn show(
+    ui: &mut Ui,
+    prefs: &mut Preferences,
+    sample: &Sample,
+    panel: &mut Panel,
+    beside: bool,
+) {
+    widgets::card_header(ui, tr("Readings"), |ui| {
+        let modes = [(false, tr("Window")), (true, tr("Overlay"))];
+        widgets::segmented(ui, "readings-of", &mut panel.overlay, &modes);
+    });
+    if panel.overlay {
+        overlay_controls(ui, prefs);
+    } else {
+        widgets::group(ui, tr("Sources"), |ui| sources(ui, prefs));
+    }
     readings(ui, prefs, sample, panel);
+    if panel.overlay {
+        widgets::group(ui, tr("Sources"), |ui| sources(ui, prefs));
+    }
     ui.add_space(8.0);
     widgets::group(ui, tr("Trends"), |ui| {
-        let title = tr("Show graphs");
-        widgets::setting_row(ui, title, "", widgets::SWITCH.x, |ui| {
-            widgets::toggle(ui, &mut prefs.graphs, title);
-        });
-        widgets::rule(ui);
+        if !panel.overlay {
+            let title = tr("Show graphs");
+            widgets::setting_row(ui, title, "", widgets::SWITCH.x, |ui| {
+                let old = prefs.graphs;
+                if widgets::toggle(ui, &mut prefs.graphs, title).changed() {
+                    prefs.style.graphs.get_or_insert(old);
+                }
+            });
+            widgets::rule(ui);
+        }
         let title = tr("Time shown");
         choice(ui, title, &mut prefs.minutes, &[1, 5], |minutes| {
             trf("{number} min", &[("number", &minutes.to_string())])
@@ -63,6 +86,20 @@ pub(super) fn show(ui: &mut Ui, prefs: &mut Preferences, sample: &Sample, panel:
         });
     });
     ui.add_space(8.0);
+    if !panel.overlay || !beside {
+        overlay_window(ui, prefs);
+    }
+    ui.add_space(14.0);
+    let again = tr("Reset the dashboard");
+    if widgets::button(ui, Tone::Secondary, Some(Icon::Undo), again).clicked() {
+        prefs.reset();
+        panel.search.clear();
+        panel.editing = None;
+    }
+    widgets::wrapped(ui, tr("Your sources stay as they are."), faint);
+}
+
+pub(super) fn overlay_window(ui: &mut Ui, prefs: &mut Preferences) {
     widgets::group(ui, tr("Overlay"), |ui| {
         let title = tr("Show as overlay");
         let what = tr("Small, and on top of other windows.");
@@ -82,13 +119,160 @@ pub(super) fn show(ui: &mut Ui, prefs: &mut Preferences, sample: &Sample, panel:
         widgets::rule(ui);
         slider(ui, tr("Opacity"), &mut prefs.opacity, OPACITY);
     });
-    ui.add_space(14.0);
-    let again = tr("Reset the dashboard");
-    if widgets::button(ui, Tone::Secondary, Some(Icon::Undo), again).clicked() {
-        prefs.reset();
-        panel.search.clear();
+}
+
+fn overlay_controls(ui: &mut Ui, prefs: &mut Preferences) {
+    widgets::group(ui, tr("Overlay options"), |ui| {
+        if prefs.overlay_readings.is_none() {
+            choice(
+                ui,
+                tr("Preset"),
+                &mut prefs.style.preset,
+                &Preset::ALL,
+                |p| p.name().to_owned(),
+            );
+            widgets::rule(ui);
+        }
+        let rows = tr("Compact rows");
+        widgets::setting_row(ui, rows, "", widgets::SWITCH.x, |ui| {
+            widgets::toggle(ui, &mut prefs.style.rows, rows);
+        });
+        widgets::rule(ui);
+        let columns: &[u8] = if prefs.style.rows {
+            &[0, 1, 2]
+        } else {
+            &[0, 1, 2, 3, 4]
+        };
+        if prefs.style.rows && prefs.style.columns > 2 {
+            prefs.style.columns = 2;
+        }
+        choice(ui, tr("Columns"), &mut prefs.style.columns, columns, |c| {
+            if c == 0 {
+                tr("Automatic").to_owned()
+            } else {
+                c.to_string()
+            }
+        });
+        widgets::rule(ui);
+        let mut graphs = prefs.overlay_graphs();
+        let title = tr("Show graphs");
+        widgets::setting_row(ui, title, "", widgets::SWITCH.x, |ui| {
+            if widgets::toggle(ui, &mut graphs, title).changed() {
+                prefs.style.graphs = Some(graphs);
+            }
+        });
+        widgets::rule(ui);
+        choice(
+            ui,
+            tr("Value color"),
+            &mut prefs.style.color,
+            &Color::ALL,
+            |c| c.name().to_owned(),
+        );
+    });
+    if prefs.overlay_readings.is_none() {
+        let hint = match prefs.style.preset {
+            Preset::Gaming if !prefs.sources.rtss => {
+                Some(tr("Turn on RTSS in Sources for game FPS and frame times."))
+            }
+            Preset::Streaming if !prefs.sources.stream => Some(tr(
+                "Turn on EternalMonitor in Sources to see stream readings.",
+            )),
+            Preset::Thermals if !prefs.sources.hwinfo => {
+                Some(tr("Choose temperature, power or fan sensors in HWiNFO."))
+            }
+            _ => None,
+        };
+        if let Some(hint) = hint {
+            widgets::wrapped(ui, hint, muted);
+        }
     }
-    widgets::wrapped(ui, tr("Your sources stay as they are."), faint);
+}
+
+/// Only the overlay gets a nickname and a visual limit. Keep the original
+/// reading and its units intact for the dashboard, sampling and history.
+fn details(ui: &mut Ui, prefs: &mut Preferences, pick: &Pick, live: Option<&Reading>) {
+    let default_graphs = prefs.overlay_graphs();
+    let mut edit = prefs
+        .style
+        .details
+        .get(&pick.id)
+        .cloned()
+        .unwrap_or_default();
+    ui.add_space(6.0);
+    let label = tr("Short name");
+    let field = ui.add(
+        TextEdit::singleline(&mut edit.alias)
+            .hint_text(label)
+            .margin(Margin::symmetric(8, 6))
+            .desired_width(f32::INFINITY)
+            .char_limit(32),
+    );
+    widgets::automation_id_as(&field, "overlay-alias", label);
+    if default_graphs {
+        let mut show = !edit.hide_graph;
+        let graph = tr("Show graph");
+        widgets::setting_row(ui, graph, "", widgets::SWITCH.x, |ui| {
+            widgets::toggle(ui, &mut show, graph);
+        });
+        edit.hide_graph = !show;
+    }
+    let mut mode = edit.limit.as_ref().map(|limit| limit.below);
+    let before = mode;
+    let unit = live.map(|r| r.unit.as_str());
+    ui.add_enabled_ui(unit.is_some() || mode.is_some(), |ui| {
+        choice(
+            ui,
+            tr("Highlight"),
+            &mut mode,
+            &[None, Some(false), Some(true)],
+            |mode| {
+                match mode {
+                    None => tr("Off"),
+                    Some(false) => tr("Above"),
+                    Some(true) => tr("Below"),
+                }
+                .to_owned()
+            },
+        );
+    });
+    if mode != before {
+        edit.limit = mode.map(|below| Limit {
+            below,
+            value: edit
+                .limit
+                .as_ref()
+                .map(|l| l.value)
+                .or_else(|| live.map(|r| r.value))
+                .filter(|v| v.is_finite())
+                .unwrap_or_default(),
+            unit: unit
+                .or_else(|| edit.limit.as_ref().map(|l| l.unit.as_str()))
+                .unwrap_or_default()
+                .to_owned(),
+        });
+    }
+    if let Some(limit) = &mut edit.limit {
+        let label = tr("Limit");
+        widgets::setting_row(ui, label, "", 112.0, |ui| {
+            let value = egui::DragValue::new(&mut limit.value)
+                .speed(0.25)
+                .range(-1e9..=1e9)
+                .max_decimals(3)
+                .suffix(format!(" {}", limit.unit));
+            let response = ui.add(value);
+            widgets::automation_id(&response, label);
+        });
+        if unit.is_some_and(|unit| unit != limit.unit) {
+            widgets::wrapped(ui, tr("Unit changed. Set a new limit."), muted);
+        }
+    }
+    ui.add_space(6.0);
+    if edit == Default::default() {
+        prefs.style.details.remove(&pick.id);
+    } else if prefs.style.details.get(&pick.id) != Some(&edit) {
+        prefs.style.details.insert(pick.id.clone(), edit);
+    }
 }
 
 fn percent(part: f32) -> String {
@@ -199,15 +383,11 @@ enum Edit {
 /// The chosen readings in their order, then all others there are.
 fn readings(ui: &mut Ui, prefs: &mut Preferences, sample: &Sample, panel: &mut Panel) {
     ui.add_space(8.0);
-    widgets::card_header(ui, tr("Readings"), |ui| {
-        let modes = [(false, tr("Window")), (true, tr("Overlay"))];
-        widgets::segmented(ui, "readings-of", &mut panel.overlay, &modes);
-    });
     let overlay = panel.overlay;
     let chosen = prefs.picks(overlay).is_some();
     let picks = match prefs.picks(overlay) {
         Some(picks) => picks.clone(),
-        None => automatic(&sample.readings, overlay),
+        None => prefs.suggested(sample, overlay),
     };
     let mut edit = None;
     if chosen {
@@ -237,7 +417,14 @@ fn readings(ui: &mut Ui, prefs: &mut Preferences, sample: &Sample, panel: &mut P
                         if act(ui, Mark::Up, tr("Move up"), name, at > 0) {
                             edit = Some(Edit::Swap(at - 1, at));
                         }
+                        if overlay && act(ui, Mark::Edit, tr("Edit reading"), name, true) {
+                            panel.editing =
+                                (panel.editing.as_ref() != Some(&pick.id)).then(|| pick.id.clone());
+                        }
                     });
+                    if overlay && panel.editing.as_ref() == Some(&pick.id) {
+                        details(ui, prefs, pick, live);
+                    }
                 });
             }
         });
@@ -316,6 +503,7 @@ fn row(ui: &mut Ui, name: &str, source: &str, here: bool, buttons: impl FnOnce(&
 #[derive(Clone, Copy, PartialEq)]
 enum Mark {
     Up,
+    Edit,
     Down,
     Add,
     Remove,
@@ -340,6 +528,15 @@ fn act(ui: &mut Ui, mark: Mark, label: &str, name: &str, enabled: bool) -> bool 
         (true, true) => TEXT,
     };
     let lines: &[[(f32, f32); 3]] = match mark {
+        Mark::Edit => {
+            icons::paint(
+                ui.painter(),
+                rect.shrink2(vec2(5.0, 7.0)),
+                Icon::Pencil,
+                color,
+            );
+            &[]
+        }
         Mark::Up => &[[(-4.0, 2.0), (0.0, -2.0), (4.0, 2.0)]],
         Mark::Down => &[[(-4.0, -2.0), (0.0, 2.0), (4.0, -2.0)]],
         Mark::Add => &[

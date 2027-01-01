@@ -105,19 +105,38 @@ Closing the app with the invitation open counts as dismissing it. Opening
 the dashboard starts sampling. Closing it or turning it off stops sampling.
 
 Drag the window to an extended display or choose **Show as overlay**.
-The window and overlay can each show different readings in a different
-order. Drag the overlay’s top bar to move it. If the readings don’t fit,
-swipe through them or use the mouse wheel. A locked overlay passes clicks
-through. Use **Unlock overlay** or **Restore dashboard window** on Home
-to get the controls back.
+Open the gear in the overlay, or choose **Overlay** in the dashboard options,
+to preview your changes. Choose **Balanced**, **Gaming**, **Streaming** or
+**Cooling** to prioritize different readings from the sources you enabled.
 
-Windows supplies CPU, memory and available GPU counters. HWiNFO and RTSS are
-optional and start off. For HWiNFO, select **Report value in Gadget** for
-each sensor you want to share in [HWiNFO's sensor settings](https://docs.rainmeter.net/tips/hwinfo/).
-For game frame rates, enable RTSS in the dashboard while RTSS is monitoring
-the game. Missing readings stay unavailable. The dashboard saves its choices
-in `hardware-dashboard.json` next to the host settings. It keeps the readings
-and trends in memory only.
+- Use the arrows and the plus and minus buttons to build your own list.
+  **Choose for me** returns to preset selection. The window has its own list.
+- Choose compact rows or tiles, the number of columns, the value color and
+  whether to draw graphs. The layout uses fewer columns in narrow windows.
+  Scale and opacity apply to the overlay. Sampling and history length apply to both views.
+- Use the pencil beside a reading to give it a short name, hide its graph
+  or highlight values above or below a limit. A red value and an exclamation
+  mark flag a live reading outside the limit. If the sensor changes units,
+  set the limit again in the new unit.
+- Drag the overlay’s top bar to move it. Swipe or scroll to see more readings.
+  A locked overlay passes clicks through. Use **Unlock overlay** or
+  **Restore dashboard window** on Home to get the controls back.
+
+Windows provides CPU load, memory use as a percentage or in GiB and, where
+available, GPU load and dedicated graphics memory in use across adapters.
+Three optional sources start off.
+
+- **EternalMonitor** shows the host’s outgoing frame rate, bandwidth and
+  encode time during an active stream. A stopped stream leaves no live reading.
+- **RTSS** supplies the game frame rate and average milliseconds per frame
+  over the same measurement period. Enable it while RTSS is monitoring the
+  game. These averages cannot measure individual stalls or 1% lows.
+- **HWiNFO** supplies the temperatures, fans, power and other sensors you
+  select under **Report value in Gadget** in
+  [HWiNFO’s sensor settings](https://docs.rainmeter.net/tips/hwinfo/).
+
+The dashboard keeps its choices in `hardware-dashboard.json` next to the
+host settings. Samples and graphs stay in memory. Missing readings show a dash.
 
 ### A quick check anyone can repeat
 

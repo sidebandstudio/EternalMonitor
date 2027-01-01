@@ -40,11 +40,16 @@ fn line(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> Arc<Ga
 }
 
 fn value_line(ui: &Ui, tile: &Tile, size: f32, width: f32) -> Arc<Galley> {
+    colored_value(ui, tile, size, width, TEXT)
+}
+
+fn colored_value(ui: &Ui, tile: &Tile, size: f32, width: f32, ink: Color32) -> Arc<Galley> {
     let layout = |size: f32| {
         let mut job = match tile.value {
             Some(value) => widgets::value_with_unit(&number(value, &tile.unit), &tile.unit, size),
             None => widgets::value_with_unit(NONE, "", size),
         };
+        job.sections[0].format.color = ink;
         job.wrap = TextWrapping::truncate_at_width(width.max(1.0));
         ui.painter().layout_job(job)
     };
@@ -71,12 +76,12 @@ pub(super) fn columns(width: f32, count: usize, least: f32, gap: f32) -> usize {
     (((width + gap) / (least + gap)) as usize).clamp(1, count)
 }
 
-/// Rows of equal tiles, `least` wide or wider, over the width there is. They
+/// Rows of equal tiles over the width there is. They
 /// grow from `low` to `high` to use up `room`.
 pub(super) fn grid(
     ui: &mut Ui,
     count: usize,
-    least: f32,
+    columns: usize,
     gap: f32,
     (low, high): (f32, f32),
     room: f32,
@@ -86,7 +91,7 @@ pub(super) fn grid(
         return;
     }
     let width = ui.available_width();
-    let columns = columns(width, count, least, gap);
+    let columns = columns.clamp(1, count);
     let rows = count.div_ceil(columns);
     let height = ((room + gap) / rows as f32 - gap).clamp(low, high);
     let tile = vec2((width + gap) / columns as f32 - gap, height);
@@ -294,33 +299,101 @@ pub(super) fn card(ui: &mut Ui, rect: Rect, tile: &Tile, drawn: &Drawn) {
 /// The overlay's tile: no card of its own, and nothing faint, as anything can
 /// be behind it.
 pub(super) fn compact(ui: &mut Ui, rect: Rect, tile: &Tile, drawn: &Drawn) {
+    let style = &drawn.prefs.style;
+    let detail = style.details.get(&tile.id);
+    let alarm = drawn.fresh
+        && detail
+            .and_then(|d| d.limit.as_ref())
+            .is_some_and(|limit| limit.reached(tile.value, &tile.unit));
     let response = describe(ui, rect, tile);
+    if alarm {
+        let label = format!("{} · {}", tile.label, crate::i18n::tr("Outside limit"));
+        let value = tile
+            .value
+            .map(|v| number(v, &tile.unit))
+            .unwrap_or_default();
+        let said = format!("{label}: {value} {}", tile.unit);
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &said));
+    }
     if !ui.is_rect_visible(rect) {
         return;
     }
     let inside = rect.shrink2(vec2(6.0, 2.0));
-    let font = FontId::new(11.0, medium());
-    let label = line(ui, &tile.label, font, TEXT_MUTED, inside.width());
-    let cut = label.elided;
-    let value = value_line(ui, tile, 19.0, inside.width());
-    let y = inside.top() + label.size().y;
-    let below = y + value.size().y + 1.0;
     let painter = ui.painter();
-    painter.galley(inside.min, label, TEXT_MUTED);
+    let ink = if alarm { DANGER } else { style.color.ink() };
+    let name = if alarm {
+        format!("! {}", tile.label)
+    } else {
+        tile.label.clone()
+    };
+    let label_color = if alarm { DANGER } else { TEXT_MUTED };
+    let show_plot = drawn.prefs.overlay_graphs() && !detail.is_some_and(|d| d.hide_graph);
     let faded = if drawn.fresh && tile.value.is_some() {
         1.0
     } else {
         0.55
     };
-    painter.galley_at_opacity(faded, pos2(inside.left(), y), value);
-    let plot = Rect::from_min_max(pos2(inside.left(), below), inside.max);
-    if drawn.prefs.graphs && plot.height() >= 8.0 {
+    let (cut, plot) = if style.rows {
+        let value = colored_value(ui, tile, 15.0, inside.width() * 0.49, ink);
+        let at = pos2(
+            inside.right() - value.size().x,
+            inside.center().y - value.size().y / 2.0,
+        );
+        let available = (at.x - inside.left() - 6.0).max(1.0);
+        let label_width = if show_plot {
+            (available - 46.0).max(68.0).min(available)
+        } else {
+            available
+        };
+        let label = line(
+            ui,
+            &name,
+            FontId::new(12.5, medium()),
+            label_color,
+            label_width,
+        );
+        let cut = label.elided;
+        let left = pos2(inside.left(), inside.center().y - label.size().y / 2.0);
+        painter.galley(left, label, label_color);
+        painter.galley_at_opacity(faded, at, value);
+        let plot = Rect::from_min_max(
+            pos2(inside.left() + label_width + 4.0, inside.top() + 4.0),
+            pos2(at.x - 7.0, inside.bottom() - 4.0),
+        );
+        (cut, plot)
+    } else {
+        let label = line(
+            ui,
+            &name,
+            FontId::new(11.5, medium()),
+            label_color,
+            inside.width(),
+        );
+        let cut = label.elided;
+        let value = colored_value(ui, tile, 19.0, inside.width(), ink);
+        let y = inside.top() + label.size().y;
+        let below = y + value.size().y + 1.0;
+        painter.galley(inside.min, label, label_color);
+        painter.galley_at_opacity(faded, pos2(inside.left(), y), value);
+        (
+            cut,
+            Rect::from_min_max(pos2(inside.left(), below), inside.max),
+        )
+    };
+    if show_plot && plot.height() >= 8.0 && plot.width() >= 22.0 {
         if let Some(trend) = drawn.trend(tile) {
-            trend.paint(painter, plot, drawn.color(tile), None);
+            let color = if alarm {
+                DANGER
+            } else if !drawn.fresh || ink == TEXT {
+                drawn.color(tile)
+            } else {
+                ink
+            };
+            trend.paint(painter, plot, color, None);
         }
     }
-    if cut {
-        response.on_hover_text(&tile.label);
+    if cut || alarm {
+        response.on_hover_text(&name);
     }
 }
 

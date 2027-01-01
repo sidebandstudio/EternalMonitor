@@ -14,12 +14,15 @@ use super::super::super::{
     widgets,
 };
 use super::full::{status, warnings};
+use super::options::Panel;
+use super::style::Preset;
 use super::tiles::{self, Drawn};
 use super::{Preferences, Sample, View};
 use crate::i18n::tr;
 
 const BAR: f32 = 30.0;
 const EDGE: f32 = 8.0;
+const GAP: f32 = 5.0;
 
 impl View {
     pub(super) fn compact(
@@ -56,6 +59,13 @@ impl View {
             if widgets::icon_button(&mut end, Icon::Lock, lock).clicked() {
                 prefs.locked = true;
             }
+            if widgets::icon_button(&mut end, Icon::Gear, tr("Overlay options")).clicked() {
+                let mut panel = Panel::of(ui.ctx());
+                panel.open = true;
+                panel.overlay = true;
+                panel.keep(ui.ctx());
+                prefs.overlay = false;
+            }
         }
         let warnings = warnings(sample);
         if !warnings.is_empty() {
@@ -73,14 +83,47 @@ impl View {
         start.painter().circle_filled(dot.center(), 3.0, color);
         widgets::truncated(&mut start, said, muted);
 
+        self.overlay_body(ui, body, prefs, sample, now);
+    }
+
+    pub(super) fn preview(&self, ui: &mut Ui, prefs: &Preferences, sample: &Sample, now: Instant) {
+        widgets::wrapped(ui, tr("Overlay preview"), strong);
+        let width = ui.available_width();
+        let cols = prefs.overlay_columns(width - EDGE * 2.0);
+        let count = self.tiles(prefs, sample, true).len().max(1);
+        let height = (count.div_ceil(cols) as f32 * (prefs.row_height() + GAP) + 2.0 * EDGE)
+            .clamp(98.0, 360.0);
+        let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+        ui.painter().rect_filled(area, 12.0, SURFACE);
+        self.overlay_body(ui, area.shrink(EDGE), prefs, sample, now);
+        for text in warnings(sample) {
+            widgets::wrapped(ui, text, |s| muted(s).color(WARNING));
+        }
+        ui.add_space(8.0);
+    }
+
+    fn overlay_body(
+        &self,
+        ui: &mut Ui,
+        body: Rect,
+        prefs: &Preferences,
+        sample: &Sample,
+        now: Instant,
+    ) {
         let shown = self.tiles(prefs, sample, true);
         let mut part = ui.new_child(UiBuilder::new().max_rect(body));
         part.set_clip_rect(body.intersect(ui.clip_rect()));
         if shown.is_empty() {
+            let warnings = warnings(sample);
             let text = match warnings.first() {
                 Some(warning) => warning,
                 None if prefs.reads_nothing() => tr("Nothing is being read"),
                 None if self.last.is_none() => return,
+                None if prefs.style.preset == Preset::Thermals
+                    && prefs.overlay_readings.is_none() =>
+                {
+                    tr("Choose temperature, power or fan sensors in HWiNFO.")
+                }
                 None if sample.readings.is_empty() => tr("No readings"),
                 None => tr("No readings chosen"),
             };
@@ -88,11 +131,13 @@ impl View {
             return;
         }
         let fresh = self.fresh(now, prefs);
-        let low = if prefs.graphs { 54.0 } else { 40.0 };
-        const LEAST: f32 = 116.0;
-        // Two 54 pt rows fit even with the host panel's 8 pt margins.
-        const GAP: f32 = 5.0;
-        let columns = tiles::columns(body.width(), shown.len(), LEAST, GAP);
+        let low = prefs.row_height();
+        let columns = prefs.overlay_columns(body.width()).min(shown.len());
+        let columns = if prefs.style.columns == 0 && shown.len() == 4 && columns == 3 {
+            2
+        } else {
+            columns
+        };
         let rows = shown.len().div_ceil(columns);
         // A scroll area can report an extra fraction of a point. Only
         // give it drags if the rows really don't fit at minimum height.
@@ -100,7 +145,7 @@ impl View {
         ScrollArea::vertical()
             .auto_shrink(false)
             .scroll_source(ScrollSource {
-                drag: if overflows && !prefs.locked {
+                drag: if overflows && (!prefs.overlay || !prefs.locked) {
                     DragScroll::Always
                 } else {
                     DragScroll::Never
@@ -108,11 +153,12 @@ impl View {
                 ..Default::default()
             })
             .show(&mut part, |ui| {
-                let (count, size) = (shown.len(), (low, 120.0));
+                let high = if prefs.style.rows { 55.0 } else { 120.0 };
+                let (count, size) = (shown.len(), (low, high));
                 tiles::grid(
                     ui,
                     count,
-                    LEAST,
+                    columns,
                     GAP,
                     size,
                     body.height(),
@@ -128,5 +174,50 @@ impl View {
                     },
                 );
             });
+    }
+}
+
+impl Preferences {
+    fn row_height(&self) -> f32 {
+        match (self.style.rows, self.overlay_graphs()) {
+            (true, _) => 28.0,
+            (false, true) => 54.0,
+            (false, false) => 40.0,
+        }
+    }
+
+    fn overlay_columns(&self, width: f32) -> usize {
+        let maximum = if self.style.columns == 0 {
+            usize::MAX
+        } else {
+            self.style.columns.into()
+        };
+        let least = if self.style.rows { 188.0 } else { 116.0 };
+        tiles::columns(width, maximum, least, GAP)
+    }
+
+    /// Keep common selections visible without scrolling, including after
+    /// locking. A change in the live sensor count never moves the window.
+    pub(crate) fn overlay_size(&self) -> eframe::egui::Vec2 {
+        let max = if self.style.preset == Preset::Gaming {
+            8
+        } else {
+            6
+        };
+        let count = self
+            .overlay_readings
+            .as_ref()
+            .map_or(max, |items| items.len().max(1));
+        let width = match (self.style.rows, self.style.columns) {
+            (true, 1) => 290.0,
+            (false, 1) => 260.0,
+            (false, 2) => 310.0,
+            (false, 4) => 520.0,
+            _ => 420.0,
+        };
+        let columns = self.overlay_columns(width - 2.0 * EDGE);
+        let rows = count.div_ceil(columns);
+        let height = (self.row_height() + GAP) * rows as f32 + 2.0 * EDGE + BAR - GAP + 16.0;
+        vec2(width, height.clamp(100.0, 510.0))
     }
 }

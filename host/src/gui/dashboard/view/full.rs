@@ -75,12 +75,20 @@ impl View {
         };
         if let Some(rect) = readings {
             within(ui, rect, "readings", |ui| {
-                self.readings(ui, rect.height(), prefs, sample, &mut panel, now);
+                if panel.open && panel.overlay {
+                    self.preview(ui, prefs, sample, now);
+                    options::overlay_window(ui, prefs);
+                } else {
+                    self.readings(ui, rect.height(), prefs, sample, &mut panel, now);
+                }
             });
         }
         if let Some(rect) = options {
             within(ui, rect, "options", |ui| {
-                options::show(ui, prefs, sample, &mut panel);
+                if !beside && panel.overlay {
+                    self.preview(ui, prefs, sample, now);
+                }
+                options::show(ui, prefs, sample, &mut panel, beside);
             });
         }
         panel.keep(ui.ctx());
@@ -150,7 +158,7 @@ impl View {
             return;
         }
         let used = ui.cursor().top() - top;
-        // The default Windows sources have three readings. On a wide screen
+        // With only a few readings on a wide screen,
         // give each a full timeline next to its number. Denser selections
         // retain the grid, as do narrow views and the numbers-only mode.
         let wide = prefs.graphs && shown.len() <= 3 && ui.available_width() >= 360.0;
@@ -169,14 +177,28 @@ impl View {
         };
         let room = height - used - 2.0 * f32::from(EDGE);
         let least = if wide { ui.available_width() } else { 158.0 };
-        tiles::grid(ui, shown.len(), least, 12.0, size, room, |ui, rect, at| {
-            let tile = &shown[at];
-            if wide {
-                tiles::wide_card(ui, rect, tile, &drawn(&tile.id));
-            } else {
-                tiles::card(ui, rect, tile, &drawn(&tile.id));
-            }
-        });
+        let columns = tiles::columns(ui.available_width(), shown.len(), least, 12.0);
+        let columns = if shown.len() == 4 && columns == 3 {
+            2
+        } else {
+            columns
+        };
+        tiles::grid(
+            ui,
+            shown.len(),
+            columns,
+            12.0,
+            size,
+            room,
+            |ui, rect, at| {
+                let tile = &shown[at];
+                if wide {
+                    tiles::wide_card(ui, rect, tile, &drawn(&tile.id));
+                } else {
+                    tiles::card(ui, rect, tile, &drawn(&tile.id));
+                }
+            },
+        );
     }
 
     fn nothing(&self, ui: &mut Ui, prefs: &mut Preferences, sample: &Sample, panel: &mut Panel) {

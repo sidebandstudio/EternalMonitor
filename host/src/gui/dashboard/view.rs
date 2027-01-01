@@ -4,6 +4,7 @@
 mod compact;
 mod full;
 mod options;
+mod style;
 #[cfg(test)]
 mod tests;
 mod tiles;
@@ -57,6 +58,7 @@ pub(crate) struct Preferences {
     pub window_readings: Option<Vec<Pick>>,
     /// The same for the overlay.
     pub overlay_readings: Option<Vec<Pick>>,
+    pub(super) style: style::Style,
 }
 
 impl Default for Preferences {
@@ -72,6 +74,7 @@ impl Default for Preferences {
             minutes: 1,
             window_readings: None,
             overlay_readings: None,
+            style: style::Style::default(),
         }
     }
 }
@@ -86,6 +89,7 @@ impl Preferences {
                 otherwise
             }
         };
+        self.style.sanitize();
         let usual = Self::default();
         self.interval_ms = self
             .interval_ms
@@ -127,6 +131,18 @@ impl Preferences {
         } else {
             &mut self.window_readings
         }
+    }
+
+    fn suggested(&self, sample: &Sample, overlay: bool) -> Vec<Pick> {
+        if overlay {
+            self.style.preset.picks(&sample.readings)
+        } else {
+            automatic(&sample.readings, false)
+        }
+    }
+
+    fn overlay_graphs(&self) -> bool {
+        self.style.graphs.unwrap_or(self.graphs)
     }
 
     fn reads(&self, source: &str) -> bool {
@@ -187,7 +203,11 @@ impl View {
                 self.new_names = true;
             }
             let series = self.series.entry(reading.id.clone()).or_default();
-            series.unit.clone_from(&reading.unit);
+            if series.unit != reading.unit {
+                // A provider can change units (for example °C to °F).
+                series.points.clear();
+                series.unit.clone_from(&reading.unit);
+            }
             let value = if reading.value.is_finite() {
                 self.has_value = true;
                 reading.value
@@ -224,17 +244,23 @@ impl View {
     fn tiles(&self, prefs: &Preferences, sample: &Sample, overlay: bool) -> Vec<Tile> {
         let picks = match prefs.picks(overlay) {
             Some(picks) => Cow::Borrowed(picks),
-            None => Cow::Owned(automatic(&sample.readings, overlay)),
+            None => Cow::Owned(prefs.suggested(sample, overlay)),
         };
         picks
             .iter()
             .filter(|pick| prefs.reads(&pick.source))
             .map(|pick| {
                 let reading = sample.readings.iter().find(|r| r.id == pick.id);
+                let alias = prefs
+                    .style
+                    .details
+                    .get(&pick.id)
+                    .map(|detail| detail.alias.trim())
+                    .filter(|name| overlay && !name.is_empty());
+                let label = display_name(&pick.id, reading.map_or(&pick.label, |r| &r.label));
                 Tile {
                     id: pick.id.clone(),
-                    label: display_name(&pick.id, reading.map_or(&pick.label, |r| &r.label))
-                        .to_owned(),
+                    label: alias.unwrap_or(label).to_owned(),
                     unit: reading
                         .map(|r| &r.unit)
                         .or_else(|| self.series.get(&pick.id).map(|series| &series.unit))
@@ -295,18 +321,31 @@ fn pick(reading: &Reading) -> Pick {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Kind {
+    Fps,
+    Cpu,
+    Gpu,
+    CpuHeat,
+    GpuHeat,
+    Memory,
+}
+
 /// What most people look for first, by what the sensor's name and unit say.
-fn first_looked_for(reading: &Reading) -> Option<usize> {
+fn first_looked_for(reading: &Reading) -> Option<Kind> {
+    if reading.id.starts_with("stream/") {
+        return None;
+    }
     let label = reading.label.to_lowercase();
     let (cpu, gpu) = (label.contains("cpu"), label.contains("gpu"));
     let memory = label.contains("memory") || label.contains("ram");
     match reading.unit.trim() {
-        "FPS" | "fps" => Some(0),
-        "%" if cpu && !memory => Some(1),
-        "%" if gpu && !memory => Some(2),
-        "°C" | "°F" if cpu => Some(3),
-        "°C" | "°F" if gpu => Some(4),
-        "%" if memory && !gpu => Some(5),
+        "FPS" | "fps" => Some(Kind::Fps),
+        "%" if cpu && !memory => Some(Kind::Cpu),
+        "%" if gpu && !memory => Some(Kind::Gpu),
+        "°C" | "°F" if cpu => Some(Kind::CpuHeat),
+        "°C" | "°F" if gpu => Some(Kind::GpuHeat),
+        "%" if memory && !gpu => Some(Kind::Memory),
         _ => None,
     }
 }
@@ -314,13 +353,25 @@ fn first_looked_for(reading: &Reading) -> Option<usize> {
 /// The readings until someone chooses: one of each kind people look for, then
 /// Windows' and RTSS's own, then HWiNFO's, which can be hundreds.
 fn automatic(readings: &[Reading], overlay: bool) -> Vec<Pick> {
+    let has_load = readings.iter().any(|r| r.id == "windows/memory");
     let mut kinds = HashSet::new();
     let mut ranked: Vec<_> = readings
         .iter()
         .enumerate()
         .map(|(at, reading)| {
             let kind = first_looked_for(reading).filter(|kind| kinds.insert(*kind));
-            let rank = kind.unwrap_or(if reading.source == "HWiNFO" { 11 } else { 10 });
+            let rank = kind.map_or_else(
+                || match reading.id.as_str() {
+                    "rtss/frame-ms" => 6,
+                    "windows/vram" => 7,
+                    "stream/fps" => 8,
+                    "stream/bandwidth" => 9,
+                    "stream/encode-ms" => 10,
+                    "windows/ram-used" => 11,
+                    _ => 12,
+                },
+                |kind| kind as usize,
+            );
             (rank, at, reading)
         })
         .collect();
@@ -328,6 +379,7 @@ fn automatic(readings: &[Reading], overlay: bool) -> Vec<Pick> {
     let mut seen = HashSet::new();
     ranked
         .into_iter()
+        .filter(|(_, _, reading)| !(has_load && reading.id == "windows/ram-used"))
         .filter(|(_, _, reading)| seen.insert(reading.id.as_str()))
         .take(if overlay { 6 } else { 12 })
         .map(|(_, _, reading)| pick(reading))
