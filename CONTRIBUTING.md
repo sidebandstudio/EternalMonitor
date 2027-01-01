@@ -134,8 +134,11 @@ placement, scale, opacity and lock stay the same.
 
 Windows provides CPU load, memory use as a percentage or in GiB and, where
 available, the busiest GPU engine and dedicated graphics memory in use
-across adapters. **GPU sensors** adds temperature, fan RPM, power and
-memory clock for each supported card. [Windows reports GPU power as a
+across adapters. **GPU sensors** adds individual cards’ load, dedicated
+memory use, temperature, fan RPM, power and memory clock where available.
+Search for a card by name in the picker to pin just its readings. The
+automatic layouts keep the system-wide load and memory readings.
+[Windows reports GPU power as a
 percentage](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/ns-d3dkmthk-_d3dkmt_adapter_perfdata).
 For watts, select the corresponding HWiNFO sensor. Turn off **GPU sensors**
 to keep just the basic Windows counters.

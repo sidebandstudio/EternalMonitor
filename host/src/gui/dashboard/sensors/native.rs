@@ -84,9 +84,57 @@ pub(super) fn card_name(model: &str, slot: u32) -> String {
     name
 }
 
+/// The system reading and each adapter's contribution, from one PDH query.
+/// The LUID only joins this sample to DXGI. Never persist a boot-local ID.
+#[derive(Default)]
+pub(super) struct AdapterValues {
+    pub overall: Option<f64>,
+    pub by_luid: HashMap<(u32, u32), f64>,
+}
+
+impl AdapterValues {
+    fn record(&mut self, name: &str, value: f64, combine: fn(f64, f64) -> f64) {
+        self.overall = Some(
+            self.overall
+                .map_or(value, |previous| combine(previous, value)),
+        );
+        // Keep the aggregate on systems with a different counter naming
+        // scheme, but do not guess which card an unknown name refers to.
+        if let Some(luid) = adapter_luid(name) {
+            self.by_luid
+                .entry(luid)
+                .and_modify(|prev| *prev = combine(*prev, value))
+                .or_insert(value);
+        }
+    }
+}
+
+fn adapter_luid(name: &str) -> Option<(u32, u32)> {
+    // e.g. luid_0x00000000_0x0001322e_phys_0_eng_1. Width and case vary.
+    let (pair, suffix) = name.strip_prefix("luid_")?.split_once("_phys_")?;
+    let (high, low) = pair.split_once('_')?;
+    let parse = |part: &str| {
+        let part = part
+            .strip_prefix("0x")
+            .or_else(|| part.strip_prefix("0X"))?;
+        if part.len() > 8 || !part.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        u32::from_str_radix(part, 16).ok()
+    };
+    let physical = if let Some((id, engine)) = suffix.split_once("_eng_") {
+        engine.parse::<u32>().ok()?;
+        id
+    } else {
+        suffix
+    };
+    physical.parse::<u32>().ok()?;
+    Some((parse(high)?, parse(low)?))
+}
+
 /// Adapter memory is already summed over processes. Exclude any totals
 /// and count each physical adapter once, including on hybrid laptops.
-pub(super) fn dedicated_memory<'a>(values: impl Iterator<Item = (&'a str, f64)>) -> Option<f64> {
+pub(super) fn dedicated_memory<'a>(values: impl Iterator<Item = (&'a str, f64)>) -> AdapterValues {
     let mut adapters = HashMap::new();
     for (name, bytes) in values {
         if name.starts_with("luid_") && name.contains("_phys_") && bytes.is_finite() && bytes >= 0.0
@@ -94,8 +142,13 @@ pub(super) fn dedicated_memory<'a>(values: impl Iterator<Item = (&'a str, f64)>)
             adapters.insert(name, bytes);
         }
     }
-    let total = adapters.values().sum::<f64>();
-    (!adapters.is_empty() && total.is_finite()).then_some(total)
+    let mut result = AdapterValues::default();
+    for (name, bytes) in adapters {
+        result.record(name, bytes, |a, b| a + b);
+    }
+    result.overall = result.overall.filter(|n| n.is_finite());
+    result.by_luid.retain(|_, n| n.is_finite());
+    result
 }
 
 /// GetSystemTimes' totals since startup, in 100 ns. Kernel time includes idle.
@@ -121,17 +174,18 @@ pub(super) fn memory_percent(total: u64, available: u64) -> Option<f64> {
 /// The busiest engine of any GPU, which is how Task Manager sums up a GPU.
 /// `engines` are the "GPU Engine" counter's instances, one per process and
 /// engine: `pid_1_luid_0x0_0xC2F0_phys_0_eng_0_engtype_3D`.
-pub(super) fn gpu_percent<'a>(engines: impl Iterator<Item = (&'a str, f64)>) -> Option<f64> {
+pub(super) fn gpu_percent<'a>(engines: impl Iterator<Item = (&'a str, f64)>) -> AdapterValues {
     let mut by_engine = HashMap::<&str, f64>::new();
     for (instance, value) in engines {
         if let Some(engine) = engine(instance).filter(|_| value.is_finite() && value >= 0.0) {
             *by_engine.entry(engine).or_default() += value;
         }
     }
-    by_engine
-        .into_values()
-        .reduce(f64::max)
-        .map(|v| v.min(100.0))
+    let mut result = AdapterValues::default();
+    for (name, value) in by_engine {
+        result.record(name, value.min(100.0), f64::max);
+    }
+    result
 }
 
 /// The instance name without its process and engine type.
@@ -223,14 +277,69 @@ mod tests {
         let b = "luid_0x0_0xB_phys_0";
         let gib = 1_073_741_824.0;
         let values = [(a, gib), (b, gib * 0.5), (a, gib), ("_Total", gib * 1.5)];
-        let bytes = dedicated_memory(values.into_iter()).unwrap();
+        let counters = dedicated_memory(values.into_iter());
+        assert_eq!(counters.by_luid[&(0, 10)], gib);
+        assert_eq!(counters.by_luid[&(0, 11)], gib * 0.5);
+        let bytes = counters.overall.unwrap();
         let reading = used_memory("vram", "VRAM", bytes);
         assert_eq!(reading.value, 1.5);
         assert_eq!(reading.unit, "GiB");
-        assert_eq!(dedicated_memory([(a, 0.0)].into_iter()), Some(0.0));
+        assert_eq!(dedicated_memory([(a, 0.0)].into_iter()).overall, Some(0.0));
         assert!(
-            dedicated_memory([(a, f64::NAN), (b, -1.0), ("_Total", 4.0)].into_iter()).is_none()
+            dedicated_memory([(a, f64::NAN), (b, -1.0), ("_Total", 4.0)].into_iter())
+                .overall
+                .is_none()
         );
+    }
+
+    #[test]
+    fn per_card_counters_follow_both_halves_of_the_luid_not_the_adapter_index() {
+        let first = (0x80000001, 0x1322e);
+        let second = (0, 0x1322e);
+        let engines = gpu_percent(
+            [
+                (
+                    "pid_1_luid_0x80000001_0x0001322E_phys_0_eng_0_engtype_3D",
+                    20.0,
+                ),
+                (
+                    "pid_2_luid_0x80000001_0x0001322E_phys_0_eng_0_engtype_3D",
+                    10.0,
+                ),
+                (
+                    "pid_2_luid_0x80000001_0x0001322E_phys_1_eng_1_engtype_Copy",
+                    25.0,
+                ),
+                (
+                    "pid_3_luid_0x00000000_0x0001322e_phys_0_eng_1_engtype_Copy",
+                    85.0,
+                ),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(engines.overall, Some(85.0));
+        assert_eq!(engines.by_luid[&first], 30.0);
+        assert_eq!(engines.by_luid[&second], 85.0);
+        let bytes = dedicated_memory(
+            [
+                ("luid_0x0_0x1322e_phys_0", 15.0),
+                ("luid_0x80000001_0x1322e_phys_1", 4.0),
+                ("luid_0x80000001_0x1322e_phys_0", 1.0),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(bytes.overall, Some(20.0));
+        assert_eq!(bytes.by_luid[&first], 5.0);
+        assert_eq!(bytes.by_luid[&second], 15.0);
+        for invalid in [
+            "_Total",
+            "luid_0x0_0x_phys_0",
+            "luid_0x0_0x000000000_phys_0",
+            "luid_0x0_0x01_phys_0_eng_BAD",
+            "luid_0x0_0x01_phys_0_extra",
+        ] {
+            assert_eq!(adapter_luid(invalid), None);
+        }
     }
 
     #[test]
@@ -249,20 +358,23 @@ mod tests {
             // Another GPU's engine 0 is a different engine.
             ("pid_1_luid_0x0_0xB_phys_0_eng_0_engtype_3D", 50.0),
         ];
-        assert_eq!(gpu_percent(engines.into_iter()), Some(55.0));
+        let counters = gpu_percent(engines.into_iter());
+        assert_eq!(counters.overall, Some(55.0));
+        assert_eq!(counters.by_luid[&(0, 10)], 55.0);
+        assert_eq!(counters.by_luid[&(0, 11)], 50.0);
     }
 
     #[test]
     fn gpu_ignores_what_it_cannot_read() {
         let engine = "pid_1_luid_0x0_0xA_phys_0_eng_0_engtype_3D";
-        assert_eq!(gpu_percent([].into_iter()), None);
+        assert_eq!(gpu_percent([].into_iter()).overall, None);
         assert_eq!(
-            gpu_percent([("_Total", 9.0), (engine, f64::NAN), (engine, -1.0)].into_iter()),
+            gpu_percent([("_Total", 9.0), (engine, f64::NAN), (engine, -1.0)].into_iter()).overall,
             None
         );
-        assert_eq!(gpu_percent([(engine, 0.0)].into_iter()), Some(0.0));
+        assert_eq!(gpu_percent([(engine, 0.0)].into_iter()).overall, Some(0.0));
         assert_eq!(
-            gpu_percent([(engine, 70.0), (engine, 70.0)].into_iter()),
+            gpu_percent([(engine, 70.0), (engine, 70.0)].into_iter()).overall,
             Some(100.0)
         );
     }

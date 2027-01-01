@@ -407,6 +407,8 @@ impl View {
 fn display_name<'a>(id: &str, label: &'a str) -> Cow<'a, str> {
     if id.starts_with("windows/card/") {
         let metric = match id.rsplit('/').next() {
+            Some("load") => "GPU",
+            Some("vram") => tr("VRAM used"),
             Some("temp") => tr("GPU temp"),
             Some("clock") => tr("VRAM clock"),
             Some("power") => tr("Power"),
@@ -503,6 +505,12 @@ fn automatic(readings: &[Reading], overlay: bool) -> Vec<Pick> {
     let mut seen = HashSet::new();
     ranked
         .into_iter()
+        // Keep the system totals in the automatic list. Per-card breakdowns
+        // are available by name, even if just one GPU is installed.
+        .filter(|(_, _, reading)| {
+            !(reading.id.starts_with("windows/card/")
+                && (reading.id.ends_with("/load") || reading.id.ends_with("/vram")))
+        })
         .filter(|(_, _, reading)| !(has_load && reading.id == "windows/ram-used"))
         .filter(|(_, _, reading)| seen.insert(reading.id.as_str()))
         .take(if overlay { 6 } else { 12 })

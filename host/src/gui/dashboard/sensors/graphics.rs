@@ -2,7 +2,10 @@
 //! never creates a graphics device or holds an open kernel handle between
 //! samples. An unsupported query should not take away the CPU/GPU counters.
 
-use super::{native::AdapterData, Sample};
+use super::{
+    native::{self, AdapterData, AdapterValues},
+    Sample,
+};
 use ::windows::{
     Wdk::Graphics::Direct3D::{
         D3DKMTCloseAdapter, D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo, D3DKMT_ADAPTERTYPE,
@@ -88,6 +91,28 @@ impl Cards {
     pub(super) fn current(&self) -> bool {
         // SAFETY: the sampler owns the factory until it drops this snapshot.
         unsafe { self.factory.IsCurrent().as_bool() }
+    }
+
+    /// The same PDH samples as the aggregate counters, joined to physical
+    /// graphics cards only. A temperature query can fail independently.
+    pub(super) fn usage(&self, sample: &mut Sample, loads: &AdapterValues, memory: &AdapterValues) {
+        for card in &self.cards {
+            let luid = (card.luid.HighPart as u32, card.luid.LowPart);
+            if let Some(&value) = loads.by_luid.get(&luid) {
+                sample.readings.push(native::percent(
+                    &format!("card/{}/load", card.key),
+                    &card.name,
+                    value,
+                ));
+            }
+            if let Some(&bytes) = memory.by_luid.get(&luid) {
+                sample.readings.push(native::used_memory(
+                    &format!("card/{}/vram", card.key),
+                    &card.name,
+                    bytes,
+                ));
+            }
+        }
     }
 
     pub(super) fn sample(&mut self, sample: &mut Sample) {

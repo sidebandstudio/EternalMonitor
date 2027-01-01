@@ -32,19 +32,21 @@ pub(super) struct Sampler {
 
 impl Sampler {
     pub(super) fn sample(&mut self, sources: Sources, sample: &mut Sample) {
-        if sources.native {
-            self.native(sample);
+        let (loads, memory) = if sources.native {
+            self.native(sample)
         } else {
             // The next difference must not span the time it was off.
             self.cpu = None;
             self.gpu = None;
-        }
+            Default::default()
+        };
         if sources.native && sources.gpu_sensors {
             if self.cards.as_ref().is_none_or(|cards| !cards.current()) {
                 self.cards = super::graphics::Cards::open();
             }
             if let Some(cards) = &mut self.cards {
                 cards.sample(sample);
+                cards.usage(sample, &loads, &memory);
             }
         } else {
             self.cards = None;
@@ -68,7 +70,7 @@ impl Sampler {
         }
     }
 
-    fn native(&mut self, sample: &mut Sample) {
+    fn native(&mut self, sample: &mut Sample) -> (native::AdapterValues, native::AdapterValues) {
         let times = cpu_times();
         if let (Some(before), Some(after)) = (self.cpu, times) {
             let value = native::cpu_percent(before, after);
@@ -102,18 +104,30 @@ impl Sampler {
         }
         // Dedicated memory is an absolute value. A machine without this
         // counter can still report engine load.
-        if let Some(bytes) = self.gpu.as_ref().and_then(GpuQuery::dedicated_memory) {
+        let memory = self
+            .gpu
+            .as_ref()
+            .and_then(GpuQuery::dedicated_memory)
+            .unwrap_or_default();
+        if let Some(bytes) = memory.overall {
             sample
                 .readings
                 .push(native::used_memory("vram", "VRAM used", bytes));
         }
         // A rate needs two collections.
+        let mut loads = native::AdapterValues::default();
         if !(collected && first) {
-            match self.gpu.as_ref().and_then(GpuQuery::percent) {
+            loads = self
+                .gpu
+                .as_ref()
+                .and_then(GpuQuery::percent)
+                .unwrap_or_default();
+            match loads.overall {
                 Some(value) => sample.readings.push(native::percent("gpu", "GPU", value)),
                 None => sample.warnings.push(Warning::Gpu),
             }
         }
+        (loads, memory)
     }
 }
 
@@ -175,14 +189,18 @@ impl GpuQuery {
         unsafe { PdhCollectQueryData(self.query) == 0 }
     }
 
-    fn percent(&self) -> Option<f64> {
+    fn percent(&self) -> Option<native::AdapterValues> {
         let values = self.values(self.counter)?;
-        native::gpu_percent(values.iter().map(|(name, value)| (name.as_str(), *value)))
+        Some(native::gpu_percent(
+            values.iter().map(|(name, value)| (name.as_str(), *value)),
+        ))
     }
 
-    fn dedicated_memory(&self) -> Option<f64> {
+    fn dedicated_memory(&self) -> Option<native::AdapterValues> {
         let values = self.values(self.memory)?;
-        native::dedicated_memory(values.iter().map(|(name, value)| (name.as_str(), *value)))
+        Some(native::dedicated_memory(
+            values.iter().map(|(name, value)| (name.as_str(), *value)),
+        ))
     }
 
     fn values(&self, counter: isize) -> Option<Vec<(String, f64)>> {

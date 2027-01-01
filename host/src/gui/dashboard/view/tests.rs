@@ -426,6 +426,39 @@ fn presets_select_only_available_metrics_and_separate_stream_and_game_frames() {
 }
 
 #[test]
+fn per_card_load_and_vram_are_selectable_without_repeating_the_system_totals() {
+    let mut sample = Sample::default();
+    for (id, name, unit) in [
+        ("card/a/load", "First", "%"),
+        ("card/a/vram", "First", "GiB"),
+        ("card/b/load", "Second", "%"),
+        ("gpu", "GPU", "%"),
+        ("vram", "VRAM used", "GiB"),
+    ] {
+        let mut r = reading("Windows", name, unit, 3.0);
+        r.id = format!("windows/{id}");
+        sample.readings.push(r);
+    }
+    for overlay in [false, true] {
+        let shown = automatic(&sample.readings, overlay);
+        assert_eq!(shown.len(), 2);
+        assert_eq!(shown[0].id, "windows/gpu");
+        assert_eq!(shown[1].id, "windows/vram");
+    }
+    let mut prefs = Preferences {
+        overlay_readings: Some(sample.readings.iter().take(3).map(pick).collect()),
+        ..Preferences::default()
+    };
+    let view = View::default();
+    let shown = view.tiles(&prefs, &sample, true);
+    assert_eq!(shown[0].label, "GPU · First");
+    assert_eq!(shown[1].label, format!("{} · First", tr("VRAM used")));
+    assert_eq!(shown[2].label, "GPU · Second");
+    prefs.sources.gpu_sensors = false;
+    assert!(view.tiles(&prefs, &sample, true).is_empty());
+}
+
+#[test]
 fn the_windows_thermal_controls_do_not_confuse_power_with_load() {
     use style::Preset;
     let mut sample = sample();
