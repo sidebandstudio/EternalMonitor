@@ -19,7 +19,7 @@ pub(super) fn number(value: f64, unit: &str) -> String {
         "%" | "°C" | "°F" | "FPS" | "fps" | "RPM" | "MHz" | "MB" | "MT/s" => 0,
         "V" => 3,
         "GHz" => 2,
-        "GB" | "W" | "ms" => 1,
+        "GB" | "GiB" | "W" | "ms" | "Mbps" => 1,
         _ if value.abs() < 10.0 => 2,
         _ if value.abs() < 100.0 => 1,
         _ => 0,

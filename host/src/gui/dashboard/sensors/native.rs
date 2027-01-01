@@ -13,6 +13,30 @@ pub(super) fn percent(id: &str, label: &str, value: f64) -> Reading {
     }
 }
 
+pub(super) fn used_memory(id: &str, label: &str, bytes: f64) -> Reading {
+    Reading {
+        id: format!("windows/{id}"),
+        label: label.into(),
+        unit: "GiB".into(),
+        value: bytes / 1_073_741_824.0,
+        source: "Windows",
+    }
+}
+
+/// Adapter memory is already summed over processes. Exclude any totals
+/// and count each physical adapter once, including on hybrid laptops.
+pub(super) fn dedicated_memory<'a>(values: impl Iterator<Item = (&'a str, f64)>) -> Option<f64> {
+    let mut adapters = HashMap::new();
+    for (name, bytes) in values {
+        if name.starts_with("luid_") && name.contains("_phys_") && bytes.is_finite() && bytes >= 0.0
+        {
+            adapters.insert(name, bytes);
+        }
+    }
+    let total = adapters.values().sum::<f64>();
+    (!adapters.is_empty() && total.is_finite()).then_some(total)
+}
+
 /// GetSystemTimes' totals since startup, in 100 ns. Kernel time includes idle.
 #[derive(Clone, Copy)]
 pub(super) struct CpuTimes {
@@ -86,6 +110,22 @@ mod tests {
         assert_eq!(cpu_percent(before, before), None);
         assert_eq!(cpu_percent(before, times(90, 300, 60)), None);
         assert_eq!(cpu_percent(before, times(300, 210, 50)), None);
+    }
+
+    #[test]
+    fn memory_uses_binary_units_and_counts_each_adapter_once() {
+        let a = "luid_0x0_0xA_phys_0";
+        let b = "luid_0x0_0xB_phys_0";
+        let gib = 1_073_741_824.0;
+        let values = [(a, gib), (b, gib * 0.5), (a, gib), ("_Total", gib * 1.5)];
+        let bytes = dedicated_memory(values.into_iter()).unwrap();
+        let reading = used_memory("vram", "VRAM", bytes);
+        assert_eq!(reading.value, 1.5);
+        assert_eq!(reading.unit, "GiB");
+        assert_eq!(dedicated_memory([(a, 0.0)].into_iter()), Some(0.0));
+        assert!(
+            dedicated_memory([(a, f64::NAN), (b, -1.0), ("_Total", 4.0)].into_iter()).is_none()
+        );
     }
 
     #[test]

@@ -98,7 +98,7 @@ fn percent(part: f32) -> String {
     )
 }
 
-/// The three places readings come from, as rows of a card.
+/// Sources of readings, as rows of a card.
 pub(super) fn sources(ui: &mut Ui, prefs: &mut Preferences) {
     let on = &mut prefs.sources;
     let rows = [
@@ -116,6 +116,11 @@ pub(super) fn sources(ui: &mut Ui, prefs: &mut Preferences) {
             "RTSS",
             tr("Frame rates, while RivaTuner Statistics Server is running."),
             &mut on.rtss,
+        ),
+        (
+            "EternalMonitor",
+            tr("Frame rate, bandwidth and encode time while streaming."),
+            &mut on.stream,
         ),
     ];
     for (at, (name, what, on)) in rows.into_iter().enumerate() {

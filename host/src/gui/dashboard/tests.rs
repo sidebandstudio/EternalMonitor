@@ -149,6 +149,7 @@ fn turning_it_off_discards_the_worker_and_live_data() {
             native: false,
             hwinfo: false,
             rtss: false,
+            stream: false,
         };
         app.choose(true);
         app.sample(Instant::now(), &egui::Context::default());

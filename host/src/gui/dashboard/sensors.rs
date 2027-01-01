@@ -20,6 +20,7 @@ pub(crate) struct Sources {
     pub native: bool,
     pub hwinfo: bool,
     pub rtss: bool,
+    pub stream: bool,
 }
 
 impl Default for Sources {
@@ -28,6 +29,7 @@ impl Default for Sources {
             native: true,
             hwinfo: false,
             rtss: false,
+            stream: false,
         }
     }
 }
@@ -39,7 +41,7 @@ pub(crate) struct Reading {
     pub label: String,
     pub unit: String,
     pub value: f64,
-    /// "Windows", "HWiNFO" or "RTSS".
+    /// "Windows", "HWiNFO", "RTSS" or "EternalMonitor".
     pub source: &'static str,
 }
 
@@ -113,7 +115,36 @@ impl Sampler {
         if sources.native || sources.hwinfo || sources.rtss {
             sample.warnings.push(Warning::WindowsOnly);
         }
+        if sources.stream {
+            let values = crate::stats::PIPELINE_STATS
+                .try_lock()
+                .and_then(|stats| stats.dashboard_stream(std::time::Instant::now()));
+            if let Some((fps, mbps, ms)) = values {
+                sample.stream(fps, mbps, ms);
+            }
+        }
         sample
+    }
+}
+
+impl Sample {
+    fn stream(&mut self, fps: f64, mbps: f64, ms: Option<f64>) {
+        let mut add = |id: &str, label: &str, unit: &str, value: f64| {
+            if value.is_finite() && value >= 0.0 {
+                self.readings.push(Reading {
+                    id: format!("stream/{id}"),
+                    label: label.into(),
+                    unit: unit.into(),
+                    value,
+                    source: "EternalMonitor",
+                });
+            }
+        };
+        add("fps", "Stream FPS", "FPS", fps);
+        add("bandwidth", "Bandwidth", "Mbps", mbps);
+        if let Some(ms) = ms {
+            add("encode-ms", "Encode time", "ms", ms);
+        }
     }
 }
 
@@ -133,11 +164,39 @@ mod tests {
     }
 
     #[test]
+    fn only_a_live_stream_supplies_recent_local_metrics() {
+        use std::time::{Duration, Instant};
+        let mut stats = crate::stats::PipelineStats::new();
+        stats.mark_pipeline_started();
+        stats.record_transport(125_000, 1, 0.0, "private".to_owned());
+        assert!(stats.dashboard_stream(Instant::now()).is_none());
+        stats.record_encode(2750, Duration::ZERO, 10, 0);
+        stats.record_transport(125_000, 1, 0.0, "private".to_owned());
+        let now = Instant::now();
+        let (fps, mbps, ms) = stats.dashboard_stream(now).unwrap();
+        assert_eq!((mbps, ms), (2.0, Some(2.75)));
+        let mut sample = Sample::default();
+        sample.stream(fps, mbps, ms);
+        assert_eq!(sample.readings.len(), 3);
+        assert_eq!(sample.readings[0].id, "stream/fps");
+        assert!(sample.readings.iter().all(|r| r.source == "EternalMonitor"));
+        assert!(stats
+            .dashboard_stream(now + Duration::from_secs(3))
+            .is_none());
+        stats.mark_pipeline_stopped();
+        assert!(stats.dashboard_stream(now).is_none());
+        stats.reset_connection_stats();
+        stats.mark_pipeline_started();
+        assert!(stats.dashboard_stream(Instant::now()).is_none());
+    }
+
+    #[test]
     fn nothing_is_read_with_every_source_off() {
         let sample = Sampler::default().sample(Sources {
             native: false,
             hwinfo: false,
             rtss: false,
+            stream: false,
         });
         assert!(sample.readings.is_empty() && sample.warnings.is_empty());
     }

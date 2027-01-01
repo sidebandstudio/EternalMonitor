@@ -389,6 +389,28 @@ impl PipelineStats {
             .unwrap_or(0.0)
     }
 
+    /// Numbers only for the optional local dashboard. A stalled or stopped
+    /// stream must not leave the last send rate looking live.
+    #[cfg(feature = "hardware-dashboard")]
+    pub(crate) fn dashboard_stream(&self, now: Instant) -> Option<(f64, f64, Option<f64>)> {
+        let recent = |at: &Instant| {
+            self.start_time.is_some_and(|started| *at >= started)
+                && now.saturating_duration_since(*at) <= Duration::from_secs(2)
+        };
+        if !self.pipeline_running
+            || self.transport_timestamps.len() < 2
+            || !self.transport_timestamps.back().is_some_and(recent)
+        {
+            return None;
+        }
+        let encode = self
+            .encode_timestamps
+            .back()
+            .filter(|at| recent(at))
+            .map(|_| self.encode_time_us as f64 / 1000.0);
+        Some((self.transport_fps, self.bandwidth_mbps, encode))
+    }
+
     fn calc_fps(timestamps: &mut VecDeque<Instant>, now: Instant) -> f64 {
         let cutoff = now - std::time::Duration::from_secs_f64(FPS_WINDOW_SECS);
         while timestamps.front().is_some_and(|t| *t < cutoff) {

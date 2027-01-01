@@ -39,6 +39,7 @@ fn everything_on() -> Preferences {
             native: true,
             hwinfo: true,
             rtss: true,
+            stream: false,
         },
         ..Default::default()
     }
@@ -509,6 +510,7 @@ mod interaction {
                 native: false,
                 hwinfo: false,
                 rtss: false,
+                stream: false,
             },
             ..Default::default()
         };

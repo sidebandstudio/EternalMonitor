@@ -134,12 +134,13 @@ impl Preferences {
             "Windows" => self.sources.native,
             "HWiNFO" => self.sources.hwinfo,
             "RTSS" => self.sources.rtss,
+            "EternalMonitor" => self.sources.stream,
             _ => true,
         }
     }
 
     fn reads_nothing(&self) -> bool {
-        !(self.sources.native || self.sources.hwinfo || self.sources.rtss)
+        !(self.sources.native || self.sources.hwinfo || self.sources.rtss || self.sources.stream)
     }
 }
 
@@ -270,7 +271,13 @@ impl View {
 fn display_name<'a>(id: &str, label: &'a str) -> &'a str {
     match id {
         "windows/memory" => tr("Memory"),
+        "windows/ram-used" => tr("RAM used"),
+        "windows/vram" => tr("VRAM used"),
         "rtss/fps" => tr("Frame rate"),
+        "rtss/frame-ms" => tr("Avg frame time"),
+        "stream/fps" => tr("Stream FPS"),
+        "stream/bandwidth" => tr("Bandwidth"),
+        "stream/encode-ms" => tr("Encode time"),
         _ if id.starts_with("hwinfo/") && label == "HWiNFO sensor" => tr("HWiNFO sensor"),
         _ => label,
     }

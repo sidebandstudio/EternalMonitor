@@ -42,13 +42,24 @@ pub(super) struct Tracker {
 impl Tracker {
     pub(super) fn read(&mut self, memory: Read, now: Instant, sample: &mut Sample) {
         match self.fps(memory, now) {
-            Ok(Some(value)) => sample.readings.push(Reading {
-                id: "rtss/fps".into(),
-                label: "Frame rate".into(),
-                unit: "FPS".into(),
-                value,
-                source: "RTSS",
-            }),
+            Ok(Some(value)) => sample.readings.extend([
+                Reading {
+                    id: "rtss/fps".into(),
+                    label: "Frame rate".into(),
+                    unit: "FPS".into(),
+                    value,
+                    source: "RTSS",
+                },
+                // The mean over RTSS's measurement period, not a per-frame
+                // trace. Short stalls and one-percent lows cannot be inferred.
+                Reading {
+                    id: "rtss/frame-ms".into(),
+                    label: "Avg frame time".into(),
+                    unit: "ms".into(),
+                    value: 1000.0 / value,
+                    source: "RTSS",
+                },
+            ]),
             Ok(None) => {}
             Err(warning) => {
                 sample.warnings.push(warning);
@@ -240,6 +251,9 @@ mod tests {
         tracker.read(&|at, out| copy(&memory, at, out), now, &mut sample);
         assert_eq!(sample.readings[0].value, 120.0);
         assert_eq!(sample.readings[0].id, "rtss/fps");
+        assert_eq!(sample.readings[1].id, "rtss/frame-ms");
+        assert_eq!(sample.readings[1].unit, "ms");
+        assert!((sample.readings[1].value - 8.33333).abs() < 0.00001);
         assert!(!format!("{sample:?}").contains("secret"));
     }
 

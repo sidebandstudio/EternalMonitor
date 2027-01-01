@@ -70,10 +70,15 @@ impl Sampler {
         }
         self.cpu = times;
 
-        match memory_percent() {
-            Some(value) => sample
-                .readings
-                .push(native::percent("memory", "Memory", value)),
+        match memory_usage() {
+            Some((value, bytes)) => {
+                sample
+                    .readings
+                    .push(native::percent("memory", "Memory", value));
+                sample
+                    .readings
+                    .push(native::used_memory("ram-used", "RAM used", bytes as f64));
+            }
             None => sample.warnings.push(Warning::Memory),
         }
 
@@ -83,6 +88,13 @@ impl Sampler {
         if !collected {
             // Opened again next time.
             self.gpu = None;
+        }
+        // Dedicated memory is an absolute value. A machine without this
+        // counter can still report engine load.
+        if let Some(bytes) = self.gpu.as_ref().and_then(GpuQuery::dedicated_memory) {
+            sample
+                .readings
+                .push(native::used_memory("vram", "VRAM used", bytes));
         }
         // A rate needs two collections.
         if !(collected && first) {
@@ -108,19 +120,21 @@ fn cpu_times() -> Option<native::CpuTimes> {
     })
 }
 
-fn memory_percent() -> Option<f64> {
+fn memory_usage() -> Option<(f64, u64)> {
     let mut memory = MEMORYSTATUSEX {
         dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
     };
     unsafe { GlobalMemoryStatusEx(&mut memory) }.ok()?;
-    native::memory_percent(memory.ullTotalPhys, memory.ullAvailPhys)
+    let percent = native::memory_percent(memory.ullTotalPhys, memory.ullAvailPhys)?;
+    Some((percent, memory.ullTotalPhys - memory.ullAvailPhys))
 }
 
 /// Windows' "GPU Engine" counters, from WDDM 2.0 drivers on.
 struct GpuQuery {
     query: isize,
     counter: isize,
+    memory: isize,
 }
 
 impl GpuQuery {
@@ -128,6 +142,7 @@ impl GpuQuery {
         let mut gpu = Self {
             query: 0,
             counter: 0,
+            memory: 0,
         };
         if unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut gpu.query) } != 0 {
             gpu.query = 0;
@@ -135,7 +150,14 @@ impl GpuQuery {
         }
         let path = w!("\\GPU Engine(*)\\Utilization Percentage");
         let added = unsafe { PdhAddEnglishCounterW(gpu.query, path, 0, &mut gpu.counter) };
-        (added == 0).then_some(gpu)
+        if added != 0 {
+            return None;
+        }
+        let path = w!("\\GPU Adapter Memory(*)\\Dedicated Usage");
+        if unsafe { PdhAddEnglishCounterW(gpu.query, path, 0, &mut gpu.memory) } != 0 {
+            gpu.memory = 0;
+        }
+        Some(gpu)
     }
 
     fn collect(&self) -> bool {
@@ -143,11 +165,24 @@ impl GpuQuery {
     }
 
     fn percent(&self) -> Option<f64> {
+        let values = self.values(self.counter)?;
+        native::gpu_percent(values.iter().map(|(name, value)| (name.as_str(), *value)))
+    }
+
+    fn dedicated_memory(&self) -> Option<f64> {
+        let values = self.values(self.memory)?;
+        native::dedicated_memory(values.iter().map(|(name, value)| (name.as_str(), *value)))
+    }
+
+    fn values(&self, counter: isize) -> Option<Vec<(String, f64)>> {
+        if counter == 0 {
+            return None;
+        }
         const ITEM: usize = std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
         const BYTES_MAX: usize = 8 << 20;
         let (mut bytes, mut count) = (0u32, 0u32);
         let status = unsafe {
-            PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, None)
+            PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, None)
         };
         if status != PDH_MORE_DATA || bytes as usize > BYTES_MAX {
             return None;
@@ -157,7 +192,7 @@ impl GpuQuery {
             vec![PDH_FMT_COUNTERVALUE_ITEM_W::default(); (bytes as usize).div_ceil(ITEM)];
         let status = unsafe {
             PdhGetFormattedCounterArrayW(
-                self.counter,
+                counter,
                 PDH_FMT_DOUBLE,
                 &mut bytes,
                 &mut count,
@@ -167,7 +202,7 @@ impl GpuQuery {
         if status != 0 {
             return None;
         }
-        let engines: Vec<(String, f64)> = items
+        let values = items
             .iter()
             .take(count as usize)
             .filter(|item| {
@@ -183,7 +218,7 @@ impl GpuQuery {
                 ))
             })
             .collect();
-        native::gpu_percent(engines.iter().map(|(name, value)| (name.as_str(), *value)))
+        Some(values)
     }
 }
 
@@ -344,7 +379,7 @@ mod tests {
     use windows::Win32::System::Memory::{CreateFileMappingW, PAGE_READWRITE};
 
     #[test]
-    fn windows_readings_are_percentages() {
+    fn windows_readings_have_valid_units_and_ranges() {
         let mut sampler = Sampler::default();
         let mut first = Sample::default();
         sampler.sample(Sources::default(), &mut first);
@@ -359,8 +394,16 @@ mod tests {
             second.readings.iter().any(|r| r.id == "windows/gpu")
                 || second.warnings.contains(&Warning::Gpu)
         );
+        assert!(second
+            .readings
+            .iter()
+            .any(|r| r.id == "windows/ram-used" && r.unit == "GiB"));
         for reading in second.readings {
-            assert!((0.0..=100.0).contains(&reading.value), "{reading:?}");
+            match reading.unit.as_str() {
+                "%" => assert!((0.0..=100.0).contains(&reading.value), "{reading:?}"),
+                "GiB" => assert!(reading.value.is_finite() && reading.value >= 0.0),
+                _ => panic!("unexpected reading: {reading:?}"),
+            }
         }
     }
 
@@ -506,9 +549,10 @@ mod tests {
                 &mut sample,
             );
             assert!(sample.warnings.is_empty());
-            assert_eq!(sample.readings.len(), step as usize);
+            assert_eq!(sample.readings.len(), 2 * step as usize);
         }
         assert_eq!(sample.readings[0].value, 72.0);
+        assert_eq!(sample.readings[1].value, 1000.0 / 72.0);
         assert_eq!(sample.readings[0].id, "rtss/fps");
     }
 }
