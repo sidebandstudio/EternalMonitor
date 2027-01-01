@@ -166,7 +166,13 @@ struct ConnectView: View {
             scanner.stopScan()
             oldPC.close()
         }
-        .onChange(of: didSeeOnboarding) { _, _ in search(); offerOldPC() }
+        .onChange(of: didSeeOnboarding) { _, _ in
+            // A connection can pass setup at the same time as Bonjour
+            // reports the computer. Starting a scan clears that listing
+            // before the pending attempt gets its single retry.
+            if connectionManager.state != .connecting || scanner.hosts.isEmpty { search() }
+            offerOldPC()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { search() } else if phase == .background {
                 appearedDuringAttempt = nil
