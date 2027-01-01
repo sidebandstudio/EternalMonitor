@@ -150,7 +150,13 @@ impl View {
             return;
         }
         let used = ui.cursor().top() - top;
-        let size = if prefs.graphs {
+        // The default Windows sources have three readings. On a wide screen
+        // give each a full timeline next to its number. Denser selections
+        // retain the grid, as do narrow views and the numbers-only mode.
+        let wide = prefs.graphs && shown.len() <= 3 && ui.available_width() >= 360.0;
+        let size = if wide {
+            (112.0, 240.0)
+        } else if prefs.graphs {
             (118.0, 210.0)
         } else {
             (84.0, 84.0)
@@ -162,8 +168,14 @@ impl View {
             fresh: self.fresh(now, prefs),
         };
         let room = height - used - 2.0 * f32::from(EDGE);
-        tiles::grid(ui, shown.len(), 158.0, 12.0, size, room, |ui, rect, at| {
-            tiles::card(ui, rect, &shown[at], &drawn(&shown[at].id));
+        let least = if wide { ui.available_width() } else { 158.0 };
+        tiles::grid(ui, shown.len(), least, 12.0, size, room, |ui, rect, at| {
+            let tile = &shown[at];
+            if wide {
+                tiles::wide_card(ui, rect, tile, &drawn(&tile.id));
+            } else {
+                tiles::card(ui, rect, tile, &drawn(&tile.id));
+            }
         });
     }
 

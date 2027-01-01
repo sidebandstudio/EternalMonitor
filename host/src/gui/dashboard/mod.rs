@@ -2,6 +2,8 @@
 //! The window is independent of the video stream. Move it onto an extended
 //! display like any other window, or leave a compact overlay on the PC.
 
+#[cfg(windows)]
+mod opacity;
 mod sensors;
 mod view;
 
@@ -81,6 +83,10 @@ pub(super) struct Dashboard {
     worker: Option<Worker>,
     sample: Sample,
     next: Instant,
+    last_overlay: Option<bool>,
+    window_size: Option<egui::Vec2>,
+    #[cfg(windows)]
+    opacity: opacity::Opacity,
 }
 
 impl Dashboard {
@@ -109,6 +115,10 @@ impl Dashboard {
             worker: None,
             sample: Sample::default(),
             next: Instant::now(),
+            last_overlay: None,
+            window_size: None,
+            #[cfg(windows)]
+            opacity: opacity::Opacity::default(),
         }
     }
 
@@ -147,6 +157,9 @@ impl Dashboard {
         self.offer = Offer::Done;
         self.saved.enabled = enabled;
         if !enabled {
+            self.last_overlay = None;
+            #[cfg(windows)]
+            self.opacity.reset();
             self.reset_readings();
         }
         self.persist();
@@ -279,9 +292,23 @@ impl Dashboard {
         self.sample(now, ctx);
         let before = self.saved.preferences.clone();
         let viewport = egui::ViewportId::from_hash_of("hardware-dashboard");
-        let close = ctx.show_viewport_immediate(viewport, window_spec(&before), |ui, _| {
+        let mut spec = window_spec(&before);
+        if !before.overlay {
+            if let Some(size) = self.window_size {
+                spec = spec.with_inner_size(size);
+            }
+        }
+        let resize = transition_size(self.last_overlay, &before, &spec);
+        self.last_overlay = Some(before.overlay);
+        let close = ctx.show_viewport_immediate(viewport, spec, |ui, _| {
             if ui.input(|input| input.viewport().close_requested()) {
                 return true;
+            }
+            if let Some(size) = resize {
+                // The builder changes size before it changes decorations.
+                // Reapply the client size once with the final frame in place.
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
             }
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
@@ -298,12 +325,18 @@ impl Dashboard {
                     let mut body =
                         ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(rect));
                     body.set_clip_rect(rect);
+                    // On Windows the compositor applies opacity to the whole
+                    // viewport. Fading the paint as well would dim it twice.
+                    #[cfg(not(windows))]
                     if before.overlay {
                         body.set_opacity(before.opacity);
                     }
                     body.painter().rect_filled(rect, 0, CANVAS);
                     self.view
                         .show(&mut body, &mut self.saved.preferences, &self.sample);
+                    if !before.overlay && self.saved.preferences.overlay {
+                        self.window_size = Some(ui.max_rect().size());
+                    }
                 });
             false
         });
@@ -312,6 +345,8 @@ impl Dashboard {
             self.choose(false);
             return;
         }
+        #[cfg(windows)]
+        self.opacity.apply(&before);
         if before != self.saved.preferences {
             if before.sources != self.saved.preferences.sources {
                 self.reset_readings();
@@ -337,9 +372,22 @@ impl Dashboard {
     }
 }
 
+fn transition_size(
+    last_overlay: Option<bool>,
+    prefs: &Preferences,
+    spec: &egui::ViewportBuilder,
+) -> Option<egui::Vec2> {
+    spec.inner_size
+        .filter(|_| last_overlay.is_some_and(|last| last != prefs.overlay))
+}
+
+fn window_title() -> String {
+    format!("EternalMonitor — {}", tr(TITLE))
+}
+
 fn window_spec(prefs: &Preferences) -> egui::ViewportBuilder {
     let base = egui::ViewportBuilder::default()
-        .with_title(format!("EternalMonitor — {}", tr(TITLE)))
+        .with_title(window_title())
         .with_active(false)
         .with_transparent(true)
         .with_mouse_passthrough(prefs.overlay && prefs.locked)

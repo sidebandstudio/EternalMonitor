@@ -212,6 +212,36 @@ fn old_numbers_do_not_pass_for_current_ones() {
 }
 
 #[test]
+fn a_trend_uses_the_time_collected_up_to_the_chosen_window() {
+    let mut view = View::default();
+    let now = Instant::now();
+    let minute = Duration::from_secs(60);
+    for (second, span) in [(0, 5), (2, 5), (9, 9), (54, 54), (60, 60), (62, 60)] {
+        let at = now + Duration::from_secs(second);
+        view.ingest_at(&sample(), at);
+        let trend = Trend::of(&view.series["Windows/CPU load"], "%", at, minute).unwrap();
+        assert_eq!(trend.span, Duration::from_secs(span));
+    }
+}
+
+#[test]
+fn a_reply_with_no_readable_values_is_not_live() {
+    let mut view = View::default();
+    let now = Instant::now();
+    let prefs = Preferences::default();
+    view.ingest_at(&sample(), now);
+    assert!(view.fresh(now, &prefs));
+    view.ingest_at(&Sample::default(), now);
+    assert!(!view.fresh(now, &prefs));
+    let mut broken = sample();
+    broken.readings.iter_mut().for_each(|r| r.value = f64::NAN);
+    view.ingest_at(&broken, now);
+    assert!(!view.fresh(now, &prefs));
+    view.ingest_at(&sample(), now);
+    assert!(view.fresh(now, &prefs));
+}
+
+#[test]
 fn numbers_fit_their_units() {
     assert_eq!(number(37.4, "%"), "37");
     assert_eq!(number(1.2361, "V"), "1.236");
@@ -291,6 +321,18 @@ mod interaction {
             let path = std::path::Path::new(&dir).join(format!("{name}.png"));
             window.render().unwrap().save(path).unwrap();
         }
+    }
+
+    #[test]
+    fn the_windows_sources_fill_the_window_with_or_without_options() {
+        let mut readings = sample();
+        readings.readings.truncate(3);
+        let mut app = window(Preferences::default(), readings, vec2(780.0, 540.0));
+        app.get_by_label("CPU load: 37 %");
+        picture(&mut app, "native");
+        press(&mut app, "Dashboard options");
+        app.get_by_label("GPU load: 82 %");
+        picture(&mut app, "native-options");
     }
 
     #[test]

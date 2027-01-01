@@ -120,6 +120,93 @@ impl Drawn<'_> {
     }
 }
 
+/// One reading per row. The plot and its time scale stay aligned even if
+/// the number to the left gains a digit.
+pub(super) fn wide_card(ui: &mut Ui, rect: Rect, tile: &Tile, drawn: &Drawn) {
+    let response = describe(ui, rect, tile);
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        12.0,
+        SURFACE,
+        Stroke::new(1.0, BORDER),
+        StrokeKind::Inside,
+    );
+    let pad = if rect.width() < 480.0 { 14.0 } else { 20.0 };
+    let inside = rect.shrink2(vec2(pad, 14.0));
+    let width = (inside.width() * 0.27).clamp(116.0, 230.0);
+    let label = line(ui, &tile.label, FontId::new(HEADING, medium()), TEXT, width);
+    let elided = label.elided;
+    painter.galley(inside.min, label, TEXT);
+    let foot = inside.bottom() - 14.0;
+    let source = line(
+        ui,
+        &tile.source,
+        FontId::proportional(CAPTION),
+        TEXT_MUTED,
+        width,
+    );
+    painter.galley(pos2(inside.left(), foot), source, TEXT_MUTED);
+    let text_size = (inside.height() * 0.37).clamp(26., 44.);
+    let value = value_line(ui, tile, text_size, width);
+    let value_y = inside.center().y - value.size().y * 0.5 + 1.0;
+    let opacity = if drawn.fresh && tile.value.is_some() {
+        1.0
+    } else {
+        0.55
+    };
+    painter.galley_at_opacity(opacity, pos2(inside.left(), value_y), value);
+
+    let plot = Rect::from_min_max(
+        pos2(inside.left() + width + 12.0, inside.top() + 4.0),
+        pos2(inside.right() - 3.0, foot - 10.0),
+    );
+    for fraction in [0.0, 0.5, 1.0] {
+        painter.hline(
+            plot.x_range(),
+            egui::lerp(plot.y_range(), fraction),
+            Stroke::new(1.0, BORDER),
+        );
+    }
+    if let Some(trend) = drawn.trend(tile) {
+        let point = trend.paint(painter, plot, drawn.color(tile), response.hover_pos());
+        let mono = FontId::new(CAPTION, FontFamily::Monospace);
+        let elapsed = format!("−{} s", trend.span.as_secs());
+        let time = line(ui, &elapsed, mono.clone(), TEXT_MUTED, plot.width() * 0.34);
+        let left = plot.left() + time.size().x + 8.0;
+        painter.galley(pos2(plot.left(), foot), time, TEXT_MUTED);
+        let (reading, color) = if let Some((value, ago)) = point {
+            (
+                format!(
+                    "{} {} · −{} s",
+                    number(value, &tile.unit),
+                    tile.unit,
+                    ago.as_secs()
+                ),
+                TEXT,
+            )
+        } else {
+            (
+                format!(
+                    "{} – {} {}",
+                    number(trend.low, &tile.unit),
+                    number(trend.high, &tile.unit),
+                    tile.unit
+                ),
+                TEXT_MUTED,
+            )
+        };
+        let range = line(ui, &reading, mono, color, plot.right() - left);
+        painter.galley(pos2(plot.right() - range.size().x, foot), range, color);
+    }
+    if elided {
+        response.on_hover_text(&tile.label);
+    }
+}
+
 pub(super) fn card(ui: &mut Ui, rect: Rect, tile: &Tile, drawn: &Drawn) {
     let response = describe(ui, rect, tile);
     if !ui.is_rect_visible(rect) {
@@ -250,7 +337,7 @@ pub(super) struct Trend {
     /// What the bottom and the top of the plot stand for.
     pub bounds: (f64, f64),
     filled: bool,
-    span: Duration,
+    pub(super) span: Duration,
 }
 
 impl Trend {
@@ -286,6 +373,10 @@ impl Trend {
             let half = ((high - low) / 2.0).max(high.abs() * 0.025).max(0.01) * 1.15;
             (middle - half, middle + half)
         };
+        // During startup show only the time we have actually collected,
+        // with a small initial scale. Never imply older readings exist.
+        let oldest = runs[0][0].0;
+        let span = span.min(oldest.max(Duration::from_secs(5)));
         Some(Self {
             runs,
             low,
@@ -339,6 +430,11 @@ impl Trend {
                 painter.add(Shape::mesh(mesh));
             }
             painter.add(Shape::line(points, Stroke::new(1.5, color)));
+        }
+        if let Some(&latest) = self.runs.last().and_then(|run| run.last()) {
+            if latest.0.is_zero() && plot.height() >= 24.0 {
+                painter.circle_filled(place(latest), 2.6, color);
+            }
         }
         let pointer = pointer.filter(|pointer| plot.contains(*pointer))?;
         let nearest = self.runs.iter().flatten().copied().min_by(|a, b| {

@@ -162,6 +162,7 @@ struct Series {
 pub(crate) struct View {
     series: HashMap<String, Series>,
     last: Option<Instant>,
+    has_value: bool,
     /// Names have come that may need another font.
     new_names: bool,
 }
@@ -174,6 +175,7 @@ impl View {
 
     fn ingest_at(&mut self, sample: &Sample, now: Instant) {
         self.last = Some(now);
+        self.has_value = false;
         let mut here = HashSet::new();
         for reading in &sample.readings {
             if !here.insert(reading.id.as_str()) {
@@ -185,6 +187,7 @@ impl View {
             let series = self.series.entry(reading.id.clone()).or_default();
             series.unit.clone_from(&reading.unit);
             let value = if reading.value.is_finite() {
+                self.has_value = true;
                 reading.value
             } else {
                 f64::NAN
@@ -210,8 +213,10 @@ impl View {
     /// Whether the numbers are still from now.
     fn fresh(&self, now: Instant, prefs: &Preferences) -> bool {
         let limit = Duration::from_millis(prefs.interval_ms * 3).max(Duration::from_secs(5));
-        self.last
-            .is_some_and(|last| now.duration_since(last) <= limit)
+        self.has_value
+            && self
+                .last
+                .is_some_and(|last| now.duration_since(last) <= limit)
     }
 
     fn tiles(&self, prefs: &Preferences, sample: &Sample, overlay: bool) -> Vec<Tile> {

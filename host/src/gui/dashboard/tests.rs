@@ -74,6 +74,29 @@ fn only_an_overlay_can_block_its_own_mouse_input() {
 }
 
 #[test]
+fn only_a_frame_change_reapplies_the_requested_client_size() {
+    for scale in [0.75, 1.0, 1.5, 2.0] {
+        let mut prefs = Preferences {
+            overlay: true,
+            scale,
+            ..Preferences::default()
+        };
+        let spec = window_spec(&prefs);
+        assert_eq!(
+            transition_size(Some(false), &prefs, &spec),
+            Some(vec2(420., 175.) * scale)
+        );
+        assert_eq!(transition_size(None, &prefs, &spec), None);
+        assert_eq!(transition_size(Some(true), &prefs, &spec), None);
+        prefs.overlay = false;
+        let size = vec2(624., 421.);
+        let spec = window_spec(&prefs).with_inner_size(size);
+        assert_eq!(transition_size(Some(true), &prefs, &spec), Some(size));
+        assert_eq!(transition_size(Some(false), &prefs, &spec), None);
+    }
+}
+
+#[test]
 fn a_bad_settings_file_leaves_the_host_alone_and_readings_off() {
     with_file(|path| {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
