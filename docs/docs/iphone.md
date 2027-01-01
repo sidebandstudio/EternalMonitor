@@ -16,6 +16,8 @@ The same app works on iPad, iPhone and iPhone Duo.
 
 ## Set it up
 
+Started on your iPhone? You also need EternalMonitor on your Windows PC or Mac. If you see a handwritten greeting, tap **Get started**. Tap **Get it on my computer** to copy or share the download link. If you already started searching, tap the back arrow to return to setup.
+
 <!-- stable -->
 
 **In Stable**
@@ -32,7 +34,7 @@ The same app works on iPad, iPhone and iPhone Duo.
 
 <!-- end -->
 
-Open EternalMonitor on your iPhone and tap **Find my computer**. Tap your computer and type the six digits it shows, or plug in a USB cable.
+Open EternalMonitor on both devices. On your iPhone, tap **Find my computer**. If iOS asks for local network access, tap **Allow**. Tap your computer and type the six digits it shows, or plug in a USB cable.
 
 In the picture of your desk on your computer, drag your iPhone to where it sits. Drag a window past that edge of your monitor.
 

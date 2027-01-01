@@ -58,14 +58,14 @@ final class DiagnosticsUpload: NSObject, URLSessionTaskDelegate, @unchecked Send
     private var dropped = 0
     private let lossLock = NSLock()
     static let enabledKey = "automaticallyShareDiagnostics"
+    static let identityKey = "diagnosticsInstallationID"
 
     init(directory: URL? = nil, configuration: Configuration? = Configuration.load(), defaults: UserDefaults = .standard, sessionConfiguration: URLSessionConfiguration? = nil, automaticallyFlush: Bool = true) {
         self.directory = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("DiagnosticsOutbox", isDirectory: true)
         self.configuration = configuration
         self.defaults = defaults
-        let identityKey = "diagnosticsInstallationID"
-        let installationID = defaults.string(forKey: identityKey) ?? UUID().uuidString
-        defaults.set(installationID, forKey: identityKey)
+        let installationID = defaults.string(forKey: Self.identityKey) ?? UUID().uuidString
+        defaults.set(installationID, forKey: Self.identityKey)
         self.installationID = installationID
         super.init()
         let config = sessionConfiguration ?? URLSessionConfiguration.ephemeral

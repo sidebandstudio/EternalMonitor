@@ -62,10 +62,11 @@ enum AppLanguage: String, CaseIterable, Identifiable {
 final class LanguageStore: ObservableObject, @unchecked Sendable {
     static let shared = LanguageStore()
     static let defaultsKey = "appLanguage"
+    private let defaults: UserDefaults
 
     @Published var choice: AppLanguage? {
         didSet {
-            UserDefaults.standard.set(choice?.rawValue ?? "", forKey: Self.defaultsKey)
+            defaults.set(choice?.rawValue ?? "", forKey: Self.defaultsKey)
             resolve()
         }
     }
@@ -82,14 +83,29 @@ final class LanguageStore: ObservableObject, @unchecked Sendable {
     var layoutDirection: LayoutDirection { current.isRightToLeft ? .rightToLeft : .leftToRight }
 
     init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         // The wrapper itself: assigning `choice` here would run didSet and
         // save a value that came from a launch argument.
         _choice = Published(initialValue: AppLanguage(rawValue: defaults.string(forKey: Self.defaultsKey) ?? ""))
         resolve()
     }
 
+    /// Recheck iOS preferences when returning from Settings. Following the
+    /// system never saves an inferred language as a picker selection.
+    @MainActor func refreshSystemLanguage(preferences: [String] = Locale.preferredLanguages) {
+        guard choice == nil else { return }
+        let language = AppLanguage.matching(preferences)
+        guard current != language else { return }
+        objectWillChange.send()
+        apply(language)
+    }
+
     private func resolve() {
-        current = choice ?? AppLanguage.matching(Locale.preferredLanguages)
+        apply(choice ?? AppLanguage.matching(Locale.preferredLanguages))
+    }
+
+    private func apply(_ language: AppLanguage) {
+        current = language
         locale = Locale(identifier: current.rawValue)
         bundle = Bundle.main.path(forResource: current.rawValue, ofType: "lproj").flatMap(Bundle.init(path:)) ?? .main
     }

@@ -381,7 +381,10 @@ final class ConnectScreenTests: UITestCase {
     /// Settings; "Not now" takes it away. On which days it comes are unit
     /// tests (StarAskTests).
     func testTheStarIsAskedForOverAPageThatGoesOn() {
-        var app = launchWithStar()
+        // A single full-size PC card leaves no space below the last button
+        // on a 390-point iPhone. Two computers use the shorter list rows.
+        let mode = UIDevice.current.userInterfaceIdiom == .phone ? "two" : "found"
+        var app = launchWithStar(mode: mode)
         let words = app.staticTexts["star.words"]
         // A small iPhone's page needs all the room: there it waits for another time.
         if app.frame.height < 700 {
@@ -402,7 +405,7 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertTrue(gone(words, within: 5), "Not now did not take it away")
 
         // Something else opens: it goes by itself.
-        app = launchWithStar()
+        app = launchWithStar(mode: mode)
         XCTAssertTrue(app.staticTexts["star.words"].waitForExistence(timeout: 15))
         app.buttons["settings.button"].tap()
         let row = app.buttons["settings.githubStar"].exists ? app.buttons["settings.githubStar"] : app.links["settings.githubStar"]
@@ -412,7 +415,7 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["star.words"].exists)
 
-        app = launchWithStar()
+        app = launchWithStar(mode: mode)
         XCTAssertTrue(app.buttons["star.yes"].waitForExistence(timeout: 15))
         app.buttons["star.yes"].tap()
         XCTAssertTrue(XCUIApplication(bundleIdentifier: "com.apple.mobilesafari").wait(for: .runningForeground, timeout: 15))
@@ -445,10 +448,10 @@ final class ConnectScreenTests: UITestCase {
         }
     }
 
-    private func launchWithStar(_ arguments: [String] = []) -> XCUIApplication {
+    private func launchWithStar(_ arguments: [String] = [], mode: String = "found") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-checkForUpdates", "<false/>"] + arguments
-        app.launchEnvironment["EM_UI_PREVIEW"] = "found"
+        app.launchEnvironment["EM_UI_PREVIEW"] = mode
         app.launchEnvironment["EM_UI_STAR"] = "1"
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
         launchCleanly(app)

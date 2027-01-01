@@ -492,7 +492,8 @@ jobs:
           - part: every screen
             device: iPad-Pro-11-inch-M4-8GB
             tests: >-
-              EternalMonitorUITests/WelcomeTests/testAFreshInstallStartsWithOneButton
+              EternalMonitorUITests/WelcomeTests/testAFreshInstallSaysTheComputerNeedsTheAppToo
+              EternalMonitorUITests/WelcomeTests/testHelloUsesPreferredLanguageAndDoesNotRepeatAfterAnInterruptedLaunch
               EternalMonitorUITests/WhatsNewUITests/testAfterAnUpdateThePageComesBeforeTheComputers
               EternalMonitorUITests/ConnectScreenTests/testThePCsAreTheButtons
               EternalMonitorUITests/ConnectScreenTests/testEachProblemHasItsOneAction
