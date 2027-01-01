@@ -33,6 +33,39 @@ fn no_sampling_before_opt_in_and_no_repeat_after_an_interrupted_offer() {
 }
 
 #[test]
+fn the_dashboard_waits_for_a_visible_home_with_no_other_question() {
+    with_file(|path| {
+        let mut app = Dashboard::from_path(Some(path.to_owned()));
+        let ctx = egui::Context::default();
+        crate::gui::theme::install(&ctx, crate::i18n::Lang::En);
+        let mut draw = |minimized, can_offer| {
+            let mut input = egui::RawInput::default();
+            input
+                .viewports
+                .entry(egui::ViewportId::ROOT)
+                .or_default()
+                .minimized = Some(minimized);
+            let mut offered = false;
+            ctx.run_ui(input, |ui| {
+                offered = app.home(ui, can_offer);
+            })
+            .drop_without_applying_deltas();
+            offered
+        };
+        assert!(!draw(true, true), "in the tray");
+        assert!(!draw(false, false), "the tour still has a question");
+        assert!(!path.exists());
+        assert!(draw(false, true), "the first clear opportunity");
+        assert!(draw(false, true), "still on screen");
+        assert!(path.exists());
+        assert!(!draw(false, false), "the device disconnected");
+        assert!(!draw(false, true), "no second invitation");
+        assert!(!app.saved.enabled);
+        assert!(app.worker.is_none());
+    });
+}
+
+#[test]
 fn changes_from_home_persist_and_reset_does_not_ask_again() {
     with_file(|path| {
         let open = || Dashboard::from_path(Some(path.to_owned()));

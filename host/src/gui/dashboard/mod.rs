@@ -137,8 +137,13 @@ impl Dashboard {
         });
     }
 
-    fn offer_once(&mut self, live: bool) {
-        if live && self.offer == Offer::Waiting {
+    fn offer_once(&mut self, can_offer: bool) {
+        if !can_offer && self.offer == Offer::Showing {
+            // A disconnect or a more important card ends this invitation.
+            // It has already been counted, so it must not come back later.
+            self.offer = Offer::Done;
+        }
+        if can_offer && self.offer == Offer::Waiting {
             // Count the offer when shown. Closing the host before choosing
             // is still a dismissal, with all readings off.
             self.offer = Offer::Showing;
@@ -166,8 +171,9 @@ impl Dashboard {
     }
 
     /// Only the invitation, not the permanent switch, counts as a notice.
-    pub(super) fn home(&mut self, ui: &mut Ui, live: bool) -> bool {
-        self.offer_once(live);
+    pub(super) fn home(&mut self, ui: &mut Ui, can_offer: bool) -> bool {
+        let visible = !super::star_ask::out_of_sight(ui.ctx()) && ui.is_visible();
+        self.offer_once(can_offer && visible);
         if self.offer == Offer::Showing {
             super::home::raised_card(ui, "hardware-offer", |ui| {
                 widgets::wrapped(ui, tr(TITLE), strong);

@@ -380,7 +380,8 @@ impl AnalyzerApp {
         client: &ClientSnapshot,
         window: egui::Vec2,
     ) {
-        if self.home_warns(snap, client) {
+        let warns = self.home_warns(snap, client);
+        if warns {
             widgets::note_warning(ui.ctx());
         }
         let now = ui.input(|input| input.time);
@@ -413,8 +414,17 @@ impl AnalyzerApp {
         self.star.notice |= ui.cursor().top() > top;
         #[cfg(feature = "hardware-dashboard")]
         if !first {
+            // The tour and the Windows startup question already take turns
+            // after the first picture. Keep the switch available throughout.
+            let can_offer = stage == Stage::Live
+                && !client.on_browser()
+                && client.permission.is_none()
+                && !warns
+                && !self.star.notice
+                && !self.tour_comes_first()
+                && !self.ask_start_on_boot;
             if let Some(hardware) = &mut self.hardware {
-                self.star.notice |= hardware.home(ui, stage == Stage::Live && !client.on_browser());
+                self.star.notice |= hardware.home(ui, can_offer);
             }
         }
         let cards = ui.cursor().top() - top;
