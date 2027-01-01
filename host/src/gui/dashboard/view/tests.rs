@@ -634,8 +634,10 @@ mod interaction {
 
     #[test]
     fn the_overlay_moves_locks_and_goes_back() {
+        use crate::gui::dashboard::position::Position;
         let prefs = Preferences {
             overlay: true,
+            position: Position::BottomRight,
             ..everything_on()
         };
         let mut window = window(prefs, sample(), vec2(420.0, 175.0));
@@ -650,6 +652,7 @@ mod interaction {
             output.commands.contains(&egui::ViewportCommand::StartDrag)
         };
         assert!(moved(&window));
+        assert_eq!(window.state().prefs.position, Position::Free);
         window.drop_at(start);
         window.run_steps(2);
 
@@ -672,8 +675,10 @@ mod interaction {
 
     #[test]
     fn dragging_a_small_overlay_scrolls_the_readings_and_the_bar_still_moves_it() {
+        use crate::gui::dashboard::position::Position;
         let prefs = Preferences {
             overlay: true,
+            position: Position::TopLeft,
             ..everything_on()
         };
         let mut window = window(prefs, sample(), vec2(260.0, 112.0));
@@ -690,6 +695,7 @@ mod interaction {
         window.drag_at(start);
         window.step();
         assert!(!moved(&window));
+        assert_eq!(window.state().prefs.position, Position::TopLeft);
         window.hover_at(end);
         window.step();
         assert!(!moved(&window));

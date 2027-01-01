@@ -386,6 +386,34 @@ fn the_dashboard_is_offered_after_setup_only_once() {
     assert!(!enabled());
     assert!(!shows(&home, OPEN));
     drop(home);
+
+    // Translation length and the extra row for sound can change the fit.
+    // The invitation should stay usable with the least space and no motion.
+    std::env::set_var("ETERNAL_REDUCED_MOTION", "1");
+    let mut clipped = Vec::new();
+    for lang in eternal_host::i18n::Lang::ALL {
+        std::fs::remove_file(&prefs).unwrap();
+        pc.save(SettingsFile {
+            language: Some(lang.code().into()),
+            ..second_screen()
+        });
+        let control = shared();
+        live(&control, wifi());
+        let (mut home, _commands) = window(&control, SMALLEST, 1.0);
+        home.run_steps(8);
+        save_view(&mut home, &format!("offer-{}", lang.code()));
+        let viewport = home.ctx.content_rect();
+        for key in [OPEN, "No thanks", "Disconnect"] {
+            let text = eternal_host::i18n::tr(key);
+            let label = eternal_host::i18n::logical(text).unwrap_or(text);
+            let rect = home.get_by_role_and_label(Role::Button, label).rect();
+            if !viewport.contains_rect(rect) {
+                clipped.push((lang, key, rect));
+            }
+        }
+    }
+    std::env::remove_var("ETERNAL_REDUCED_MOTION");
+    assert!(clipped.is_empty(), "buttons outside Home: {clipped:?}");
     std::fs::remove_dir_all(&pc.dir).unwrap();
 }
 

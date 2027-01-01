@@ -58,7 +58,7 @@ impl Opacity {
 
 /// eframe only hands out the main window handle. Look up the immediate
 /// viewport on its own UI thread when the mode, lock or opacity changes.
-fn dashboard_window() -> Option<HWND> {
+pub(super) fn dashboard_window() -> Option<HWND> {
     struct Search {
         title: Vec<u16>,
         found: Option<HWND>,

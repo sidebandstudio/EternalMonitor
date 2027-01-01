@@ -37,6 +37,7 @@ impl View {
         if !prefs.locked {
             let held = ui.interact(room, ui.id().with("move"), Sense::drag());
             if held.drag_started_by(PointerButton::Primary) {
+                prefs.position = super::super::position::Position::Free;
                 ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
             }
         }

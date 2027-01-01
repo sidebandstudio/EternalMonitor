@@ -118,7 +118,9 @@ to preview your changes. Choose **Balanced**, **Gaming**, **Streaming** or
   or highlight values above or below a limit. A red value and an exclamation
   mark flag a live reading outside the limit. If the sensor changes units,
   set the limit again in the new unit.
-- Drag the overlay’s top bar to move it. Swipe or scroll to see more readings.
+- Choose a corner under **Placement**, or drag the top bar to use a custom
+  position. The overlay remembers its display and position. If a display is
+  gone, the overlay comes back on an available one. Swipe or scroll for more.
   A locked overlay passes clicks through. Use **Unlock overlay** or
   **Restore dashboard window** on Home to get the controls back.
 

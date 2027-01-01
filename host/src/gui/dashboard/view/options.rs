@@ -13,6 +13,7 @@ use super::super::super::{
     theme::*,
     widgets::{self, Tone},
 };
+use super::super::position::Position;
 use super::style::{Color, Limit, Preset};
 use super::{display_name, pick, seconds, Pick, Preferences, Reading, Sample, OPACITY};
 use crate::i18n::{tr, trf};
@@ -112,6 +113,14 @@ pub(super) fn overlay_window(ui: &mut Ui, prefs: &mut Preferences) {
         widgets::setting_row(ui, title, what, widgets::SWITCH.x, |ui| {
             widgets::toggle(ui, &mut prefs.locked, title);
         });
+        widgets::rule(ui);
+        choice(
+            ui,
+            tr("Placement"),
+            &mut prefs.position,
+            &Position::ALL,
+            |p| p.name().to_owned(),
+        );
         widgets::rule(ui);
         // In steps: a slider would move from under the pointer as it scales.
         let scales = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];

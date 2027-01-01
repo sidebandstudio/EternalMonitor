@@ -4,6 +4,7 @@
 
 #[cfg(windows)]
 mod opacity;
+mod position;
 mod sensors;
 mod view;
 
@@ -87,6 +88,8 @@ pub(super) struct Dashboard {
     window_size: Option<egui::Vec2>,
     #[cfg(windows)]
     opacity: opacity::Opacity,
+    #[cfg(windows)]
+    placement: position::Placement,
 }
 
 impl Dashboard {
@@ -119,6 +122,8 @@ impl Dashboard {
             window_size: None,
             #[cfg(windows)]
             opacity: opacity::Opacity::default(),
+            #[cfg(windows)]
+            placement: position::Placement::default(),
         }
     }
 
@@ -164,7 +169,10 @@ impl Dashboard {
         if !enabled {
             self.last_overlay = None;
             #[cfg(windows)]
-            self.opacity.reset();
+            {
+                self.opacity.reset();
+                self.placement = position::Placement::default();
+            }
             self.reset_readings();
         }
         self.persist();
@@ -332,6 +340,8 @@ impl Dashboard {
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
             }
+            #[cfg(windows)]
+            self.placement.update(ui, &mut self.saved.preferences);
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {

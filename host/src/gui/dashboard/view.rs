@@ -51,6 +51,8 @@ pub(crate) struct Preferences {
     pub locked: bool,
     pub opacity: f32,
     pub scale: f32,
+    pub(super) position: super::position::Position,
+    pub(super) last_position: Option<[i32; 2]>,
     pub graphs: bool,
     /// How far back the trends go.
     pub minutes: u64,
@@ -70,6 +72,8 @@ impl Default for Preferences {
             locked: false,
             opacity: 0.9,
             scale: 1.0,
+            position: super::position::Position::default(),
+            last_position: None,
             graphs: true,
             minutes: 1,
             window_readings: None,
