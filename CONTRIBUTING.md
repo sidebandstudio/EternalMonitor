@@ -98,12 +98,18 @@ To try the dashboard, add the feature flag to the Windows build.
 cargo run --locked -p eternal-host --profile developer --features developer,hardware-dashboard
 ```
 
-After setup, turn on **Hardware dashboard** on Home. The first time a device
-connects, you can also accept or dismiss a one-time invitation. Opening the
-dashboard starts local sampling. Closing it or turning it off stops sampling.
-Drag the window to an extended display or switch to the overlay. A locked
-overlay passes clicks through. Use **Unlock overlay** or **Restore dashboard
-window** on Home to get the controls back.
+After setup, turn on **Hardware dashboard** on Home. You can also wait for
+the one-time invitation. It appears while an iPhone or iPad is connected,
+once Home is visible and the other setup questions are out of the way.
+Closing the app with the invitation open counts as dismissing it. Opening
+the dashboard starts sampling. Closing it or turning it off stops sampling.
+
+Drag the window to an extended display or choose **Show as overlay**.
+The window and overlay can each show different readings in a different
+order. Drag the overlay’s top bar to move it. If the readings don’t fit,
+swipe through them or use the mouse wheel. A locked overlay passes clicks
+through. Use **Unlock overlay** or **Restore dashboard window** on Home
+to get the controls back.
 
 Windows supplies CPU, memory and available GPU counters. HWiNFO and RTSS are
 optional and start off. For HWiNFO, select **Report value in Gadget** for

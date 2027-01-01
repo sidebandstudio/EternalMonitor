@@ -89,11 +89,22 @@ impl View {
         }
         let fresh = self.fresh(now, prefs);
         let low = if prefs.graphs { 54.0 } else { 40.0 };
+        const LEAST: f32 = 116.0;
+        // Two 54 pt rows fit even with the host panel's 8 pt margins.
+        const GAP: f32 = 5.0;
+        let columns = tiles::columns(body.width(), shown.len(), LEAST, GAP);
+        let rows = shown.len().div_ceil(columns);
+        // A scroll area can report an extra fraction of a point. Only
+        // give it drags if the rows really don't fit at minimum height.
+        let overflows = rows as f32 * (low + GAP) - GAP > body.height();
         ScrollArea::vertical()
             .auto_shrink(false)
-            // A finger moves the overlay, as the mouse does.
             .scroll_source(ScrollSource {
-                drag: DragScroll::Never,
+                drag: if overflows && !prefs.locked {
+                    DragScroll::Always
+                } else {
+                    DragScroll::Never
+                },
                 ..Default::default()
             })
             .show(&mut part, |ui| {
@@ -101,8 +112,8 @@ impl View {
                 tiles::grid(
                     ui,
                     count,
-                    116.0,
-                    6.0,
+                    LEAST,
+                    GAP,
                     size,
                     body.height(),
                     |ui, rect, at| {

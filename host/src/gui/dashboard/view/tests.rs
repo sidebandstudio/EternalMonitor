@@ -465,6 +465,44 @@ mod interaction {
     }
 
     #[test]
+    fn dragging_a_small_overlay_scrolls_the_readings_and_the_bar_still_moves_it() {
+        let prefs = Preferences {
+            overlay: true,
+            ..everything_on()
+        };
+        let mut window = window(prefs, sample(), vec2(260.0, 112.0));
+        let moved = |window: &Harness<'_, State>| {
+            let output = &window.output().viewport_output[&egui::ViewportId::ROOT];
+            output.commands.contains(&egui::ViewportCommand::StartDrag)
+        };
+        let title = "Frame rate: 144 FPS";
+        let top = window.get_by_label(title).rect().top();
+        let start = egui::pos2(80.0, 85.0);
+        let end = egui::pos2(80.0, 55.0);
+        window.hover_at(start);
+        window.step();
+        window.drag_at(start);
+        window.step();
+        assert!(!moved(&window));
+        window.hover_at(end);
+        window.step();
+        assert!(!moved(&window));
+        window.step();
+        assert!(window.get_by_label(title).rect().top() < top - 10.0);
+        window.drop_at(end);
+        window.run_steps(2);
+
+        let bar = egui::pos2(100.0, 18.0);
+        window.hover_at(bar);
+        window.step();
+        window.drag_at(bar);
+        window.step();
+        assert!(moved(&window));
+        window.drop_at(bar);
+        window.step();
+    }
+
+    #[test]
     fn nothing_to_show_says_why() {
         let nothing = Preferences {
             sources: Sources {

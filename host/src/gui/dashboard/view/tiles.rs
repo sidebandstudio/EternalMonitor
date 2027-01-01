@@ -67,6 +67,10 @@ fn describe(ui: &Ui, rect: Rect, tile: &Tile) -> egui::Response {
     response
 }
 
+pub(super) fn columns(width: f32, count: usize, least: f32, gap: f32) -> usize {
+    (((width + gap) / (least + gap)) as usize).clamp(1, count)
+}
+
 /// Rows of equal tiles, `least` wide or wider, over the width there is. They
 /// grow from `low` to `high` to use up `room`.
 pub(super) fn grid(
@@ -82,7 +86,7 @@ pub(super) fn grid(
         return;
     }
     let width = ui.available_width();
-    let columns = (((width + gap) / (least + gap)) as usize).clamp(1, count);
+    let columns = columns(width, count, least, gap);
     let rows = count.div_ceil(columns);
     let height = ((room + gap) / rows as f32 - gap).clamp(low, high);
     let tile = vec2((width + gap) / columns as f32 - gap, height);
