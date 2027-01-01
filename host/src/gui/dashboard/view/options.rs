@@ -15,7 +15,9 @@ use super::super::super::{
 };
 use super::super::position::Position;
 use super::style::{Color, Limit, Preset, Statistic};
-use super::{display_name, pick, seconds, Pick, Preferences, Reading, Sample, OPACITY};
+use super::{
+    display_name, pick, seconds, Pick, Preferences, Reading, Sample, Temperature, OPACITY,
+};
 use crate::i18n::{tr, trf};
 
 /// Which options are open. The parent starts a new [`super::View`] when the
@@ -83,6 +85,25 @@ pub(super) fn show(
         choice(ui, title, &mut prefs.minutes, &[1, 5], |minutes| {
             trf("{number} min", &[("number", &minutes.to_string())])
         });
+        widgets::rule(ui);
+        choice(
+            ui,
+            tr("Temperature unit"),
+            &mut prefs.temperature,
+            &[
+                Temperature::Automatic,
+                Temperature::Celsius,
+                Temperature::Fahrenheit,
+            ],
+            |unit| {
+                match unit {
+                    Temperature::Automatic => tr("Automatic"),
+                    Temperature::Celsius => "°C",
+                    Temperature::Fahrenheit => "°F",
+                }
+                .to_owned()
+            },
+        );
         widgets::rule(ui);
         let rates = [500, 1000, 2000, 5000];
         choice(ui, tr("Read every"), &mut prefs.interval_ms, &rates, |ms| {
@@ -323,12 +344,16 @@ fn details(ui: &mut Ui, prefs: &mut Preferences, pick: &Pick, live: Option<&Read
     } else if let Some(limit) = &mut edit.limit {
         let label = tr("Limit");
         widgets::setting_row(ui, label, "", 112.0, |ui| {
-            let value = egui::DragValue::new(&mut limit.value)
+            let mut shown = prefs.temperature.display(&limit.unit, limit.value);
+            let value = egui::DragValue::new(&mut shown)
                 .speed(0.25)
                 .range(-1e9..=1e9)
                 .max_decimals(3)
-                .suffix(format!(" {}", limit.unit));
+                .suffix(format!(" {}", prefs.temperature.unit(&limit.unit)));
             let response = ui.add(value);
+            if response.changed() {
+                limit.value = prefs.temperature.to_source(&limit.unit, shown);
+            }
             widgets::automation_id(&response, label);
         });
     }

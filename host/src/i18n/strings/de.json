@@ -1554,6 +1554,7 @@
   "Decimal places": "Nachkommastellen",
   "Reset this preset": "Diese Voreinstellung zurücksetzen",
   "Each preset remembers which readings to show and where.": "Jede Voreinstellung merkt sich die Auswahl und Anordnung der Messwerte.",
+  "Temperature unit": "Temperatureinheit",
   "What Windows itself measures.": "Von Windows bereitgestellte Messwerte.",
   "Your sources aren’t reporting any readings yet.": "Die aktiven Quellen liefern gerade keine Daten.",
   "Window": "Fenster",

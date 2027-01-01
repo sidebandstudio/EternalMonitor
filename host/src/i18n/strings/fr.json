@@ -1554,6 +1554,7 @@
   "Decimal places": "Décimales",
   "Reset this preset": "Réinitialiser ce préréglage",
   "Each preset remembers which readings to show and where.": "Chaque préréglage retient les mesures choisies et leur disposition.",
+  "Temperature unit": "Unité de température",
   "What Windows itself measures.": "Mesures fournies par Windows.",
   "Your sources aren’t reporting any readings yet.": "Les sources actives ne transmettent rien pour le moment.",
   "Window": "Fenêtre",

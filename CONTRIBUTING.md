@@ -118,6 +118,8 @@ placement, scale, opacity and lock stay the same.
 - Choose compact rows or tiles, the number of columns, the value color and
   whether to draw graphs. The layout uses fewer columns in narrow windows.
   Scale and opacity apply to the overlay. Sampling and history length apply to both views.
+- **Temperature unit** follows the source by default. Choose °C or °F for both
+  views. Existing limits keep the same temperature when you switch units.
 - Use the pencil beside a reading to set a short name, color, graph and
   number of decimal places.
   **Value shown** can display the latest sample or the minimum, average or
@@ -125,7 +127,7 @@ placement, scale, opacity and lock stay the same.
   once. The chart still shows individual samples. A missing sensor shows a dash.
 - **Highlight** compares the selected statistic before rounding to a limit you choose. A red
   value and an exclamation mark flag readings outside the limit. If the sensor
-  changes units, set the limit again in the new unit.
+  itself changes units, set the limit again in the new unit.
 - Choose a corner under **Placement**, or drag the top bar to use a custom
   position. The overlay remembers its display and position. If a display is
   gone, the overlay comes back on an available one. Swipe or scroll for more.

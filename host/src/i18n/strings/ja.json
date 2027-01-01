@@ -1554,6 +1554,7 @@
   "Decimal places": "小数点以下の桁数",
   "Reset this preset": "このプリセットをリセット",
   "Each preset remembers which readings to show and where.": "項目の選択と配置はプリセットごとに保存されます。",
+  "Temperature unit": "温度の単位",
   "What Windows itself measures.": "Windows が提供する測定値です。",
   "Your sources aren’t reporting any readings yet.": "有効なデータソースから現在取得できる測定値はありません。",
   "Window": "ウインドウ",

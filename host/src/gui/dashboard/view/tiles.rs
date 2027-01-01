@@ -38,10 +38,15 @@ impl Tile {
         }
     }
 
+    fn display_unit(&self) -> &str {
+        self.temperature.unit(&self.unit)
+    }
+
     fn formatted(&self, value: f64) -> String {
+        let value = self.temperature.display(&self.unit, value);
         match self.decimals {
             Some(precision) => decimal_number(value, usize::from(precision.min(3))),
-            None => number(value, &self.unit),
+            None => number(value, self.display_unit()),
         }
     }
 }
@@ -69,7 +74,9 @@ fn value_line(ui: &Ui, tile: &Tile, size: f32, width: f32) -> Arc<Galley> {
 fn colored_value(ui: &Ui, tile: &Tile, size: f32, width: f32, ink: Color32) -> Arc<Galley> {
     let layout = |size: f32| {
         let mut job = match tile.value {
-            Some(value) => widgets::value_with_unit(&tile.formatted(value), &tile.unit, size),
+            Some(value) => {
+                widgets::value_with_unit(&tile.formatted(value), tile.display_unit(), size)
+            }
             None => widgets::value_with_unit(NONE, "", size),
         };
         job.sections[0].format.color = ink;
@@ -88,7 +95,7 @@ fn colored_value(ui: &Ui, tile: &Tile, size: f32, width: f32, ink: Color32) -> A
 fn describe(ui: &Ui, rect: Rect, tile: &Tile) -> egui::Response {
     let response = ui.interact(rect, ui.id().with(("reading", &tile.id)), Sense::hover());
     let value = tile.value.map_or(NONE.to_string(), |value| {
-        format!("{} {}", tile.formatted(value), tile.unit)
+        format!("{} {}", tile.formatted(value), tile.display_unit())
     });
     let said = format!("{}: {}", tile.label, value.trim());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &said));
@@ -214,13 +221,16 @@ pub(super) fn wide_card(ui: &mut Ui, rect: Rect, tile: &Tile, drawn: &Drawn) {
                 format!(
                     "{} {} · −{}",
                     tile.formatted(value),
-                    tile.unit,
+                    tile.display_unit(),
                     seconds(ago.as_secs())
                 ),
                 TEXT,
             )
         } else {
-            (format!("{} {}", tile.range(&trend), tile.unit), TEXT_MUTED)
+            (
+                format!("{} {}", tile.range(&trend), tile.display_unit()),
+                TEXT_MUTED,
+            )
         };
         let range = line(ui, &reading, mono, color, plot.right() - left);
         painter.galley(pos2(plot.right() - range.size().x, foot), range, color);
@@ -315,7 +325,7 @@ pub(super) fn compact(ui: &mut Ui, rect: Rect, tile: &Tile, drawn: &Drawn) {
     if alarm {
         let label = format!("{} · {}", tile.label, crate::i18n::tr("Outside limit"));
         let value = tile.value.map(|v| tile.formatted(v)).unwrap_or_default();
-        let said = format!("{label}: {value} {}", tile.unit);
+        let said = format!("{label}: {value} {}", tile.display_unit());
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &said));
     }
     if !ui.is_rect_visible(rect) {
@@ -492,7 +502,14 @@ impl Trend {
             (0.0, 100.0)
         } else {
             let middle = (low + high) / 2.0;
-            let half = ((high - low) / 2.0).max(high.abs() * 0.025).max(0.01) * 1.15;
+            // A one-degree change at idle should not fill a tiny graph.
+            // These floors are equivalent in both temperature units.
+            let minimum = match unit.trim() {
+                "°C" => 5.0,
+                "°F" => 9.0,
+                _ => (high.abs() * 0.025).max(0.01),
+            };
+            let half = ((high - low) / 2.0).max(minimum) * 1.15;
             (middle - half, middle + half)
         };
         // During startup show only the time we have actually collected,

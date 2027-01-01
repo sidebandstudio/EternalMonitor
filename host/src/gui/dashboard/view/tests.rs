@@ -283,6 +283,51 @@ fn a_steady_value_is_a_level_line_with_room_around_it() {
 }
 
 #[test]
+fn temperature_display_round_trips_limits_and_preserves_non_temperature_values() {
+    use Temperature::*;
+    for (c, f) in [
+        (-40.0, -40.0),
+        (0.0, 32.0),
+        (37.0, 98.6),
+        (80.0, 176.0),
+        (100.0, 212.0),
+    ] {
+        assert!((Fahrenheit.display("°C", c) - f).abs() < 1e-9);
+        assert!((Celsius.display("°F", f) - c).abs() < 1e-9);
+        assert_eq!(Fahrenheit.to_source("°C", f), c);
+        assert_eq!(Celsius.to_source("°F", c), f);
+    }
+    for units in [Automatic, Celsius, Fahrenheit] {
+        assert_eq!(units.display("MHz", 100.0), 100.0);
+        assert_eq!(units.unit("MHz"), "MHz");
+        assert_eq!(units.to_source("V", 1.235), 1.235);
+    }
+    assert_eq!(Automatic.unit("°F"), "°F");
+    assert_eq!(Automatic.unit("°C"), "°C");
+    assert_eq!(Celsius.unit("°F"), "°C");
+    assert_eq!(Fahrenheit.unit("°C"), "°F");
+}
+
+#[test]
+fn temperature_charts_do_not_exaggerate_small_changes_or_hide_large_ones() {
+    let now = Instant::now();
+    let span = Duration::from_secs(60);
+    for (unit, change) in [("°C", 1.0), ("°F", 1.8)] {
+        let mut series = Series {
+            unit: unit.into(),
+            points: VecDeque::from([(now - Duration::from_secs(1), 30.0), (now, 30.0 + change)]),
+        };
+        let small = Trend::of(&series, unit, now, span).unwrap();
+        assert!(small.bounds.1 - small.bounds.0 >= 10.0 * change);
+        assert_eq!(small.low, 30.0);
+        assert_eq!(small.high, 30.0 + change);
+        series.points.push_back((now, 30.0 + 100.0 * change));
+        let large = Trend::of(&series, unit, now, span).unwrap();
+        assert!(large.bounds.0 < large.low && large.bounds.1 > large.high);
+    }
+}
+
+#[test]
 fn old_numbers_do_not_pass_for_current_ones() {
     let mut view = View::default();
     let now = Instant::now();
@@ -885,6 +930,47 @@ mod interaction {
         assert_eq!(chosen.decimals, Some(1));
         app.get_by_label("Max · CPU load: 39.3 %");
         picture(&mut app, "overlay-statistic");
+    }
+
+    #[test]
+    fn switching_to_fahrenheit_keeps_the_limit_history_and_accessible_warning() {
+        let mut prefs = everything_on();
+        prefs.overlay = true;
+        let data = sample();
+        let id = data.readings[3].id.clone();
+        let limit = style::Limit {
+            below: false,
+            value: 65.0,
+            unit: "°C".into(),
+        };
+        prefs.style.details.insert(
+            id.clone(),
+            style::Detail {
+                limit: Some(limit.clone()),
+                decimals: Some(1),
+                ..Default::default()
+            },
+        );
+        let mut app = window(prefs, data, vec2(860.0, 2050.0));
+        app.get_by_label("CPU Package · Outside limit: 68.0 °C");
+        press(&mut app, "Overlay options");
+        app.get_by_role_and_label(Role::ComboBox, "Temperature unit")
+            .click();
+        app.run_steps(5);
+        press(&mut app, "°F");
+        app.get_by_label("CPU Package · Outside limit: 154.4 °F");
+        press(&mut app, "Edit reading: CPU Package");
+        app.get_by_label("CPU Package · Outside limit: 154.4 °F");
+        assert!(app
+            .query_by_label("Unit changed. Set a new limit.")
+            .is_none());
+        assert_eq!(app.state().view.series[&id].unit, "°C");
+        assert_eq!(
+            app.state().prefs.style.details[&id].limit.as_ref(),
+            Some(&limit)
+        );
+        assert_eq!(app.state().prefs.temperature, Temperature::Fahrenheit);
+        picture(&mut app, "overlay-fahrenheit");
     }
 
     #[test]

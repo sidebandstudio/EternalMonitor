@@ -1554,6 +1554,7 @@
   "Decimal places": "Знаков после запятой",
   "Reset this preset": "Сбросить этот профиль",
   "Each preset remembers which readings to show and where.": "В каждом профиле сохраняются выбранные показатели и их расположение.",
+  "Temperature unit": "Единица температуры",
   "What Windows itself measures.": "Показатели, доступные в Windows.",
   "Your sources aren’t reporting any readings yet.": "Активные источники пока не передают данные.",
   "Window": "Окно",

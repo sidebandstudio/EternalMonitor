@@ -40,6 +40,45 @@ pub(crate) struct Pick {
     source: String,
 }
 
+/// Convert only for display and for editing limits. History, comparisons
+/// and stored limits always use the unit the provider actually reported.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Temperature {
+    #[default]
+    Automatic,
+    Celsius,
+    Fahrenheit,
+}
+
+impl Temperature {
+    fn unit(self, source: &str) -> &str {
+        match (source.trim(), self) {
+            ("°C" | "°F", Self::Celsius) => "°C",
+            ("°C" | "°F", Self::Fahrenheit) => "°F",
+            _ => source,
+        }
+    }
+
+    fn display(self, source: &str, value: f64) -> f64 {
+        match (source.trim(), self) {
+            ("°C", Self::Fahrenheit) => value * 1.8 + 32.0,
+            ("°F", Self::Celsius) => (value - 32.0) / 1.8,
+            _ => value,
+        }
+    }
+
+    fn to_source(self, source: &str, entered: f64) -> f64 {
+        let raw = match (source.trim(), self) {
+            ("°C", Self::Fahrenheit) => (entered - 32.0) / 1.8,
+            ("°F", Self::Celsius) => entered * 1.8 + 32.0,
+            _ => return entered,
+        };
+        // Keep equality at a threshold such as 37 °C / 98.6 °F.
+        (raw * 1e9).round() / 1e9
+    }
+}
+
 /// The active layout stays in the original fields so older choices survive
 /// the upgrade. An inactive layout contains selections and styling only.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -84,6 +123,7 @@ pub(crate) struct Preferences {
     pub graphs: bool,
     /// How far back the trends go.
     pub minutes: u64,
+    pub(super) temperature: Temperature,
     /// The window's readings in their order. `None` chooses for them.
     pub window_readings: Option<Vec<Pick>>,
     /// The same for the overlay.
@@ -106,6 +146,7 @@ impl Default for Preferences {
             last_position: None,
             graphs: true,
             minutes: 1,
+            temperature: Temperature::Automatic,
             window_readings: None,
             overlay_readings: None,
             style: style::Style::default(),
@@ -236,6 +277,7 @@ struct Tile {
     source: String,
     value: Option<f64>,
     decimals: Option<u8>,
+    temperature: Temperature,
 }
 
 /// What one sensor said. NaN is where it said nothing.
@@ -350,6 +392,7 @@ impl View {
                         .cloned()
                         .unwrap_or_default(),
                     source: pick.source.clone(),
+                    temperature: prefs.temperature,
                     value,
                     decimals: detail.and_then(|d| d.decimals).or_else(|| {
                         (pick.id.starts_with("windows/card/")
