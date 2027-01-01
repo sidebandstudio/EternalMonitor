@@ -569,8 +569,11 @@ QR codes.
 
 If Second screen failed on **Windows 10**, copy the logs before closing the app.
 Look near the top for **Second screen on Windows 10 (latest attempt)**. If you
-see `vdd_log=pending`, wait a few seconds and copy again. Share just the two
-lines starting with `win10_start=` and `vdd_log=` in your
+see `vdd_log=pending`, wait a few seconds and copy again. If you see
+`vdd_log=found` and `vdd_log_adapter=pending`, the report is ready.
+`win10_package` identifies the driver Windows used, which can differ from
+the version on the installer. Share just the two lines starting with
+`win10_start=` and `vdd_log=` in your
 [bug report](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose).
 If you need to send a full log, email [hello@sideband.studio](mailto:hello@sideband.studio).
 

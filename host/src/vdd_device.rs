@@ -366,7 +366,42 @@ pub(crate) fn run_from(
 /// The driver as Configuration Manager reads it now (`run_from`).
 #[cfg(windows)]
 pub fn run_state() -> crate::vdd_settings::DriverRun {
-    run_from(root_devnodes().as_deref(), driver_start)
+    run_snapshot(false).0
+}
+
+/// Use the same device list for both facts. Only a Windows 10 start asks
+/// for a package number, and only a single, unambiguous device can give it.
+#[cfg(windows)]
+pub(crate) fn run_snapshot(
+    include_package: bool,
+) -> (crate::vdd_settings::DriverRun, Option<[u16; 4]>) {
+    let nodes = root_devnodes();
+    let state = run_from(nodes.as_deref(), driver_start);
+    let package = if include_package {
+        nodes
+            .as_deref()
+            .and_then(only_driver)
+            .and_then(package_on)
+            .and_then(|version| package_number(&version))
+    } else {
+        None
+    };
+    (state, package)
+}
+
+/// Only the four numeric components of a DriverVer can reach Copy logs.
+#[cfg(any(windows, test))]
+fn package_number(version: &str) -> Option<[u16; 4]> {
+    let mut parts = version.split('.');
+    let mut number = [0; 4];
+    for part in &mut number {
+        let digits = parts.next()?;
+        if digits.len() > 5 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        *part = digits.parse().ok()?;
+    }
+    parts.next().is_none().then_some(number)
 }
 
 /// Only attribute a package version to the display if exactly one device
@@ -387,13 +422,17 @@ fn only_driver(devices: &[Devnode]) -> Option<u32> {
 /// The version of the driver package on the driver's device, on or off.
 #[cfg(windows)]
 pub fn package_version() -> Option<String> {
+    package_on(only_driver(&root_devnodes()?)?)
+}
+
+#[cfg(windows)]
+fn package_on(devinst: u32) -> Option<String> {
     use windows::Win32::Devices::DeviceAndDriverInstallation::{
         CM_Get_DevNode_PropertyW, CR_SUCCESS,
     };
     use windows::Win32::Devices::Properties::{
         DEVPKEY_Device_DriverVersion, DEVPROPTYPE, DEVPROP_TYPE_STRING,
     };
-    let devinst = only_driver(&root_devnodes()?)?;
     let mut text = [0u16; 64];
     let (mut kind, mut size) = (DEVPROPTYPE(0), std::mem::size_of_val(&text) as u32);
     let result = unsafe {
@@ -663,6 +702,27 @@ pub fn query() -> DeviceState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_logs_takes_only_a_four_part_windows_package_version() {
+        assert_eq!(package_number("23.40.36.27"), Some([23, 40, 36, 27]));
+        assert_eq!(package_number("26.12.3.103"), Some([26, 12, 3, 103]));
+        assert_eq!(package_number("01.0.65535.1"), Some([1, 0, 65535, 1]));
+        for value in [
+            "",
+            "25.05.03",
+            "0.1..3",
+            "1.2.3.4.5",
+            "1.2.3.65536",
+            "1.+2.3.4",
+            "1.2.3.4\nname=private",
+            "26.12.3.103 ",
+            r"C:\Users\private",
+            "1.2.3.４",
+        ] {
+            assert_eq!(package_number(value), None, "{value:?}");
+        }
+    }
 
     #[test]
     fn a_package_can_be_read_while_off_but_ambiguous_devices_have_no_one_version() {
@@ -1032,6 +1092,7 @@ mod tests {
 
     /// Reads this PC's driver device through Configuration Manager:
     /// `EM_EXPECT_VDD=problem_22 cargo test -p eternal-host --lib native_device_state -- --ignored`
+    /// Set `EM_EXPECT_VDD_PACKAGE` to the four-part version shown in Device Manager.
     #[cfg(windows)]
     #[test]
     #[ignore = "reads the virtual display device of this PC"]
@@ -1052,6 +1113,11 @@ mod tests {
         }
         if let Ok(expected) = std::env::var("EM_EXPECT_VDD") {
             assert_eq!(state.to_string(), expected);
+        }
+        if let Ok(expected) = std::env::var("EM_EXPECT_VDD_PACKAGE") {
+            let number = package_number(&expected).expect("expected a four-part driver version");
+            assert_eq!(run_snapshot(true).1, Some(number));
+            assert_eq!(run_snapshot(false).1, None);
         }
     }
 
