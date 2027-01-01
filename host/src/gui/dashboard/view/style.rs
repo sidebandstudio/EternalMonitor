@@ -9,7 +9,7 @@ use super::{automatic, first_looked_for, pick, Kind, Pick, Reading, MOST_PICKS};
 use crate::gui::theme::{ACCENT, TEXT};
 use crate::i18n::tr;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Preset {
     #[default]

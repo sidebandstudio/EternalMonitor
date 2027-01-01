@@ -108,9 +108,13 @@ Drag the window to an extended display or choose **Show as overlay**.
 Open the gear in the overlay, or choose **Overlay** in the dashboard options,
 to preview your changes. Choose **Balanced**, **Gaming**, **Streaming** or
 **Cooling** to prioritize different readings from the sources you enabled.
+Each preset remembers its own readings, order, layout, graphs, colors and
+limits. Switch presets at any time. **Reset this preset** clears just those
+choices for the current preset. The sources, refresh rate, chart period,
+placement, scale, opacity and lock stay the same.
 
 - Use the arrows and the plus and minus buttons to build your own list.
-  **Choose for me** returns to preset selection. The window has its own list.
+  **Choose for me** restores automatic selection. The window has its own list.
 - Choose compact rows or tiles, the number of columns, the value color and
   whether to draw graphs. The layout uses fewer columns in narrow windows.
   Scale and opacity apply to the overlay. Sampling and history length apply to both views.

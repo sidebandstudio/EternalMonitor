@@ -1552,6 +1552,8 @@
   "Temperature, fan speed, power and memory clock when available.": "Temperature, fan speed, power and memory clock when available.",
   "Power": "Power",
   "Decimal places": "Decimal places",
+  "Reset this preset": "Reset this preset",
+  "Each preset remembers which readings to show and where.": "Each preset remembers which readings to show and where.",
   "What Windows itself measures.": "What Windows itself measures.",
   "Your sources aren’t reporting any readings yet.": "Your sources aren’t reporting any readings yet.",
   "Window": "Window",

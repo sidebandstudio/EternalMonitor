@@ -66,6 +66,91 @@ fn preferences_come_back_as_saved_and_take_older_files() {
 }
 
 #[test]
+fn preset_choices_survive_restarts_without_saving_samples_or_changing_sources() {
+    use style::{Color, Detail, Limit, Preset, Statistic};
+    let first = pick(&sample().readings[0]);
+    let mut prefs = Preferences {
+        window_readings: Some(vec![first.clone()]),
+        overlay_readings: Some(vec![first.clone()]),
+        ..Default::default()
+    };
+    prefs.style.color = Color::Cyan;
+    prefs.style.details.insert(
+        first.id.clone(),
+        Detail {
+            alias: "Main".into(),
+            statistic: Statistic::Maximum,
+            limit: Some(Limit::new(false, "%")),
+            ..Default::default()
+        },
+    );
+    let balanced = prefs.style.clone();
+    for preset in [Preset::Thermals, Preset::Gaming, Preset::Streaming] {
+        prefs.select_preset(preset);
+        assert!(prefs.style.details.is_empty());
+        assert!(prefs.overlay_readings.is_none());
+        assert_eq!(prefs.sources, Sources::default());
+        assert_eq!(
+            prefs.window_readings.as_deref(),
+            Some(std::slice::from_ref(&first))
+        );
+        prefs.style.rows = preset == Preset::Gaming;
+        prefs.style.columns = if preset == Preset::Streaming { 3 } else { 2 };
+        if preset == Preset::Thermals {
+            prefs.overlay_readings = Some(Vec::new());
+        }
+    }
+    let json = serde_json::to_string(&prefs).unwrap();
+    assert!(!json.contains("37.4"));
+    let mut restored: Preferences = serde_json::from_str(&json).unwrap();
+    restored.sanitize();
+    assert_eq!(restored, prefs);
+    restored.select_preset(Preset::Balanced);
+    assert_eq!(restored.style, balanced);
+    assert_eq!(
+        restored.overlay_readings.as_deref(),
+        Some(std::slice::from_ref(&first))
+    );
+    restored.select_preset(Preset::Streaming);
+    assert_eq!(restored.style.columns, 3);
+    restored.select_preset(Preset::Thermals);
+    assert_eq!(restored.overlay_readings, Some(Vec::new()));
+    restored.select_preset(Preset::Gaming);
+    assert!(restored.style.rows);
+    restored.select_preset(Preset::Gaming);
+    assert!(restored.style.rows);
+    assert_eq!(restored.other_presets.len(), 3);
+    restored.reset();
+    assert_eq!(restored, Preferences::default());
+}
+
+#[test]
+fn older_picks_migrate_and_damaged_inactive_presets_cannot_override_an_active_one() {
+    use style::Preset;
+    let mut prefs: Preferences = serde_json::from_str(
+        r#"{
+        "style": {"preset":"gaming","rows":true},
+        "overlay_readings":[{"id":"windows/cpu","label":"CPU","source":"Windows"}]
+    }"#,
+    )
+    .unwrap();
+    assert!(prefs.other_presets.is_empty());
+    let mut extra = OverlayLayout::fresh(Preset::Balanced);
+    extra.style.columns = 250;
+    let item = pick(&sample().readings[0]);
+    extra.readings = Some(vec![item.clone(), item.clone()]);
+    prefs.other_presets = vec![extra.clone(), extra, OverlayLayout::fresh(Preset::Gaming)];
+    prefs.sanitize();
+    assert_eq!(prefs.other_presets.len(), 1);
+    prefs.select_preset(Preset::Balanced);
+    assert_eq!(prefs.style.columns, 4);
+    assert_eq!(prefs.overlay_readings, Some(vec![item]));
+    prefs.select_preset(Preset::Gaming);
+    assert!(prefs.style.rows);
+    assert_eq!(prefs.overlay_readings.unwrap()[0].id, "windows/cpu");
+}
+
+#[test]
 fn sanitize_brings_everything_into_range() {
     let one = pick(&sample().readings[0]);
     let nameless = Pick {
@@ -688,6 +773,45 @@ mod interaction {
         let prefs = &app.state().prefs;
         assert!(prefs.window_readings.is_none());
         assert!(!labels(prefs.overlay_readings.as_ref().unwrap()).contains(&"Frame rate"));
+    }
+
+    #[test]
+    fn the_preset_picker_stays_after_edits_and_reset_only_affects_this_preset() {
+        use style::Preset;
+
+        let mut prefs = everything_on();
+        prefs.overlay = true;
+        let mut app = window(prefs, sample(), vec2(780.0, 1550.0));
+        let choose = |app: &mut Harness<'_, State>, name: &str| {
+            app.get_by_role_and_label(Role::ComboBox, "Preset").click();
+            app.run_steps(5);
+            press(app, name);
+        };
+        press(&mut app, "Overlay options");
+        switch(&mut app, "Compact rows");
+        press(&mut app, "Hide: CPU load");
+        let balanced = app.state().prefs.overlay_readings.clone().unwrap();
+        choose(&mut app, "Cooling");
+        assert_eq!(app.state().prefs.style.preset, Preset::Thermals);
+        assert!(app.state().prefs.overlay_readings.is_none());
+        assert!(!app.state().prefs.style.rows);
+        switch(&mut app, "Show graphs");
+        press(&mut app, "Hide: CPU Package");
+        let cooling = app.state().prefs.overlay_readings.clone().unwrap();
+        choose(&mut app, "Balanced");
+        let prefs = &app.state().prefs;
+        assert_eq!(prefs.overlay_readings.as_ref(), Some(&balanced));
+        assert!(prefs.style.rows && prefs.overlay_graphs());
+        press(&mut app, "Reset this preset");
+        assert!(app.state().prefs.overlay_readings.is_none());
+        assert!(!app.state().prefs.style.rows);
+        choose(&mut app, "Cooling");
+        let prefs = &app.state().prefs;
+        assert_eq!(prefs.overlay_readings.as_ref(), Some(&cooling));
+        assert!(!prefs.overlay_graphs());
+        assert!(prefs.window_readings.is_none() && prefs.graphs);
+        assert_eq!(prefs.sources, everything_on().sources);
+        picture(&mut app, "overlay-custom-preset");
     }
 
     #[test]

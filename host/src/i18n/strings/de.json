@@ -1552,6 +1552,8 @@
   "Temperature, fan speed, power and memory clock when available.": "Temperatur, Lüfterdrehzahl, Leistung und Speichertakt, falls verfügbar.",
   "Power": "GPU-Leistung",
   "Decimal places": "Nachkommastellen",
+  "Reset this preset": "Diese Voreinstellung zurücksetzen",
+  "Each preset remembers which readings to show and where.": "Jede Voreinstellung merkt sich die Auswahl und Anordnung der Messwerte.",
   "What Windows itself measures.": "Von Windows bereitgestellte Messwerte.",
   "Your sources aren’t reporting any readings yet.": "Die aktiven Quellen liefern gerade keine Daten.",
   "Window": "Fenster",

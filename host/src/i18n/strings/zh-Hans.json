@@ -1552,6 +1552,8 @@
   "Temperature, fan speed, power and memory clock when available.": "显示可用的温度、风扇转速、功耗和显存频率。",
   "Power": "功耗",
   "Decimal places": "小数位数",
+  "Reset this preset": "重置当前预设",
+  "Each preset remembers which readings to show and where.": "每个预设会保存所选指标和布局。",
   "What Windows itself measures.": "由 Windows 提供的测量数据。",
   "Your sources aren’t reporting any readings yet.": "已启用的数据源暂时没有提供读数。",
   "Window": "窗口",

@@ -40,6 +40,34 @@ pub(crate) struct Pick {
     source: String,
 }
 
+/// The active layout stays in the original fields so older choices survive
+/// the upgrade. An inactive layout contains selections and styling only.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct OverlayLayout {
+    style: style::Style,
+    readings: Option<Vec<Pick>>,
+}
+
+impl OverlayLayout {
+    fn fresh(preset: style::Preset) -> Self {
+        Self {
+            style: style::Style {
+                preset,
+                ..Default::default()
+            },
+            readings: None,
+        }
+    }
+}
+
+fn tidy_picks(picks: &mut Option<Vec<Pick>>) {
+    if let Some(picks) = picks {
+        let mut seen = HashSet::new();
+        picks.retain(|pick| !pick.id.is_empty() && seen.insert(pick.id.clone()));
+        picks.truncate(MOST_PICKS);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Preferences {
@@ -61,6 +89,8 @@ pub(crate) struct Preferences {
     /// The same for the overlay.
     pub overlay_readings: Option<Vec<Pick>>,
     pub(super) style: style::Style,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) other_presets: Vec<OverlayLayout>,
 }
 
 impl Default for Preferences {
@@ -79,6 +109,7 @@ impl Default for Preferences {
             window_readings: None,
             overlay_readings: None,
             style: style::Style::default(),
+            other_presets: Vec::new(),
         }
     }
 }
@@ -101,14 +132,40 @@ impl Preferences {
         self.opacity = within(self.opacity, OPACITY, usual.opacity);
         self.scale = within(self.scale, SCALE, usual.scale);
         self.minutes = if self.minutes > 1 { 5 } else { 1 };
-        for picks in [&mut self.window_readings, &mut self.overlay_readings]
-            .into_iter()
-            .flatten()
-        {
-            let mut seen = HashSet::new();
-            picks.retain(|pick| !pick.id.is_empty() && seen.insert(pick.id.clone()));
-            picks.truncate(MOST_PICKS);
+        tidy_picks(&mut self.window_readings);
+        tidy_picks(&mut self.overlay_readings);
+        let mut saved = HashSet::new();
+        self.other_presets.retain_mut(|layout| {
+            if layout.style.preset == self.style.preset || !saved.insert(layout.style.preset) {
+                return false;
+            }
+            layout.style.sanitize();
+            tidy_picks(&mut layout.readings);
+            true
+        });
+    }
+
+    /// Keep the same permission choices, history and window position. Only
+    /// replace the readings, their presentation and their visual limits.
+    fn select_preset(&mut self, preset: style::Preset) {
+        if self.style.preset == preset {
+            return;
         }
+        let next = self
+            .other_presets
+            .iter()
+            .position(|item| item.style.preset == preset)
+            .map(|at| self.other_presets.swap_remove(at))
+            .unwrap_or_else(|| OverlayLayout::fresh(preset));
+        self.other_presets.push(OverlayLayout {
+            style: std::mem::replace(&mut self.style, next.style),
+            readings: std::mem::replace(&mut self.overlay_readings, next.readings),
+        });
+    }
+
+    fn reset_preset(&mut self) {
+        self.style = OverlayLayout::fresh(self.style.preset).style;
+        self.overlay_readings = None;
     }
 
     /// Everything as it was at first, but for what may be read and where the
@@ -337,7 +394,10 @@ impl View {
         if prefs.overlay {
             self.compact(ui, prefs, sample, now);
         } else {
+            let previous = prefs.style.preset;
             self.full(ui, prefs, sample, now);
+            // An inactive preset can have aliases in a different script.
+            self.new_names |= previous != prefs.style.preset;
         }
     }
 }

@@ -1552,6 +1552,8 @@
   "Temperature, fan speed, power and memory clock when available.": "지원되는 경우 온도, 팬 속도, 전력과 메모리 클럭을 표시합니다.",
   "Power": "전력",
   "Decimal places": "소수 자릿수",
+  "Reset this preset": "이 프리셋 초기화",
+  "Each preset remembers which readings to show and where.": "프리셋마다 표시할 항목과 배치가 저장됩니다.",
   "What Windows itself measures.": "Windows가 측정하는 값입니다.",
   "Your sources aren’t reporting any readings yet.": "현재 활성화된 소스에서 제공하는 데이터가 없습니다.",
   "Window": "창",

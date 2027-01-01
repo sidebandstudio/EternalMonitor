@@ -56,7 +56,7 @@ pub(super) fn show(
         widgets::segmented(ui, "readings-of", &mut panel.overlay, &modes);
     });
     if panel.overlay {
-        overlay_controls(ui, prefs);
+        overlay_controls(ui, prefs, panel);
     } else {
         widgets::group(ui, tr("Sources"), |ui| sources(ui, prefs));
     }
@@ -72,6 +72,9 @@ pub(super) fn show(
                 let old = prefs.graphs;
                 if widgets::toggle(ui, &mut prefs.graphs, title).changed() {
                     prefs.style.graphs.get_or_insert(old);
+                    for layout in &mut prefs.other_presets {
+                        layout.style.graphs.get_or_insert(old);
+                    }
                 }
             });
             widgets::rule(ui);
@@ -91,9 +94,17 @@ pub(super) fn show(
         overlay_window(ui, prefs);
     }
     ui.add_space(14.0);
-    let again = tr("Reset the dashboard");
+    let again = if panel.overlay {
+        tr("Reset this preset")
+    } else {
+        tr("Reset the dashboard")
+    };
     if widgets::button(ui, Tone::Secondary, Some(Icon::Undo), again).clicked() {
-        prefs.reset();
+        if panel.overlay {
+            prefs.reset_preset();
+        } else {
+            prefs.reset();
+        }
         panel.search.clear();
         panel.editing = None;
     }
@@ -130,18 +141,18 @@ pub(super) fn overlay_window(ui: &mut Ui, prefs: &mut Preferences) {
     });
 }
 
-fn overlay_controls(ui: &mut Ui, prefs: &mut Preferences) {
+fn overlay_controls(ui: &mut Ui, prefs: &mut Preferences, panel: &mut Panel) {
     widgets::group(ui, tr("Overlay options"), |ui| {
-        if prefs.overlay_readings.is_none() {
-            choice(
-                ui,
-                tr("Preset"),
-                &mut prefs.style.preset,
-                &Preset::ALL,
-                |p| p.name().to_owned(),
-            );
-            widgets::rule(ui);
+        let mut preset = prefs.style.preset;
+        choice(ui, tr("Preset"), &mut preset, &Preset::ALL, |p| {
+            p.name().to_owned()
+        });
+        if preset != prefs.style.preset {
+            prefs.select_preset(preset);
+            panel.search.clear();
+            panel.editing = None;
         }
+        widgets::rule(ui);
         let rows = tr("Compact rows");
         widgets::setting_row(ui, rows, "", widgets::SWITCH.x, |ui| {
             widgets::toggle(ui, &mut prefs.style.rows, rows);
@@ -458,8 +469,16 @@ fn readings(ui: &mut Ui, prefs: &mut Preferences, sample: &Sample, panel: &mut P
     if chosen {
         if widgets::button(ui, Tone::Ghost, Some(Icon::Undo), tr("Choose for me")).clicked() {
             *prefs.picks_mut(overlay) = None;
+            panel.search.clear();
+            panel.editing = None;
             return;
         }
+    } else if overlay {
+        widgets::wrapped(
+            ui,
+            tr("Each preset remembers which readings to show and where."),
+            muted,
+        );
     } else {
         widgets::wrapped(ui, tr("Chosen for you until you change them."), muted);
     }

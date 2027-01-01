@@ -372,7 +372,6 @@ impl Dashboard {
                 });
             false
         });
-        self.saved.preferences.sanitize();
         if close {
             self.choose(false);
             return;
@@ -380,6 +379,8 @@ impl Dashboard {
         #[cfg(windows)]
         self.opacity.apply(&before);
         if before != self.saved.preferences {
+            // Unchanged layouts were already checked on load or after an edit.
+            self.saved.preferences.sanitize();
             if before.sources != self.saved.preferences.sources {
                 self.reset_readings();
             } else if before.interval_ms != self.saved.preferences.interval_ms {

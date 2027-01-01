@@ -1552,6 +1552,8 @@
   "Temperature, fan speed, power and memory clock when available.": "Temperatura, velocidad del ventilador, potencia y frecuencia de memoria si están disponibles.",
   "Power": "Potencia",
   "Decimal places": "Decimales",
+  "Reset this preset": "Restablecer este preajuste",
+  "Each preset remembers which readings to show and where.": "Cada preajuste recuerda las lecturas elegidas y su distribución.",
   "What Windows itself measures.": "Datos que proporciona Windows.",
   "Your sources aren’t reporting any readings yet.": "Las fuentes activadas no ofrecen datos por ahora.",
   "Window": "Ventana",
