@@ -15,10 +15,10 @@ use super::super::super::{
 };
 use super::full::{status, warnings};
 use super::options::Panel;
-use super::style::Preset;
+use super::style::{Preset, Statistic};
 use super::tiles::{self, Drawn};
-use super::{Preferences, Sample, View};
-use crate::i18n::tr;
+use super::{Preferences, Sample, Tile, View};
+use crate::i18n::{tr, trf};
 
 const BAR: f32 = 30.0;
 const EDGE: f32 = 8.0;
@@ -82,21 +82,35 @@ impl View {
         let (said, color) = status(self, prefs, now);
         let (dot, _) = start.allocate_exact_size(vec2(12.0, 8.0), Sense::hover());
         start.painter().circle_filled(dot.center(), 3.0, color);
-        widgets::truncated(&mut start, said, muted);
+        let shown = self.tiles(prefs, sample, true);
+        let summarizes = shown.iter().any(|tile| {
+            prefs
+                .style
+                .details
+                .get(&tile.id)
+                .is_some_and(|d| d.statistic != Statistic::Latest)
+        });
+        if summarizes && self.fresh(now, prefs) {
+            let span = trf("{number} min", &[("number", &prefs.minutes.to_string())]);
+            widgets::truncated(&mut start, &format!("{said} · {span}"), muted);
+        } else {
+            widgets::truncated(&mut start, said, muted);
+        }
 
-        self.overlay_body(ui, body, prefs, sample, now);
+        self.overlay_body(ui, body, prefs, sample, now, &shown);
     }
 
     pub(super) fn preview(&self, ui: &mut Ui, prefs: &Preferences, sample: &Sample, now: Instant) {
         widgets::wrapped(ui, tr("Overlay preview"), strong);
         let width = ui.available_width();
         let cols = prefs.overlay_columns(width - EDGE * 2.0);
-        let count = self.tiles(prefs, sample, true).len().max(1);
+        let shown = self.tiles(prefs, sample, true);
+        let count = shown.len().max(1);
         let height = (count.div_ceil(cols) as f32 * (prefs.row_height() + GAP) + 2.0 * EDGE)
             .clamp(98.0, 360.0);
         let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         ui.painter().rect_filled(area, 12.0, SURFACE);
-        self.overlay_body(ui, area.shrink(EDGE), prefs, sample, now);
+        self.overlay_body(ui, area.shrink(EDGE), prefs, sample, now, &shown);
         for text in warnings(sample) {
             widgets::wrapped(ui, text, |s| muted(s).color(WARNING));
         }
@@ -110,8 +124,8 @@ impl View {
         prefs: &Preferences,
         sample: &Sample,
         now: Instant,
+        shown: &[Tile],
     ) {
-        let shown = self.tiles(prefs, sample, true);
         let mut part = ui.new_child(UiBuilder::new().max_rect(body));
         part.set_clip_rect(body.intersect(ui.clip_rect()));
         if shown.is_empty() {

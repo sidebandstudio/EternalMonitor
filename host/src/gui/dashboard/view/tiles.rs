@@ -116,8 +116,7 @@ pub(super) struct Drawn<'a> {
 
 impl Drawn<'_> {
     fn trend(&self, tile: &Tile) -> Option<Trend> {
-        let span = Duration::from_secs(self.prefs.minutes * 60);
-        Trend::of(self.series?, &tile.unit, self.until?, span)
+        Trend::of(self.series?, &tile.unit, self.until?, self.prefs.span())
     }
 
     fn color(&self, tile: &Tile) -> Color32 {
@@ -320,12 +319,18 @@ pub(super) fn compact(ui: &mut Ui, rect: Rect, tile: &Tile, drawn: &Drawn) {
     }
     let inside = rect.shrink2(vec2(6.0, 2.0));
     let painter = ui.painter();
-    let ink = if alarm { DANGER } else { style.color.ink() };
-    let name = if alarm {
-        format!("! {}", tile.label)
+    let color = detail.and_then(|d| d.color).unwrap_or(style.color);
+    let ink = if alarm { DANGER } else { color.ink() };
+    // Translated built-in labels already use the display order. User
+    // aliases stay in reading order for saving and for accessibility.
+    let mut name = if detail.is_some_and(|d| !d.alias.trim().is_empty()) {
+        crate::i18n::bidi::visual_name(&tile.label)
     } else {
         tile.label.clone()
     };
+    if alarm {
+        name.insert_str(0, "! ");
+    }
     let label_color = if alarm { DANGER } else { TEXT_MUTED };
     let show_plot = drawn.prefs.overlay_graphs() && !detail.is_some_and(|d| d.hide_graph);
     let faded = if drawn.fresh && tile.value.is_some() {

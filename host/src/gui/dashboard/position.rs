@@ -129,9 +129,16 @@ impl Placement {
             let bounds = [work.left, work.top, work.right, work.bottom];
             let margin = (GetDpiForWindow(hwnd).max(96) / 8) as i32;
             let at = corner.place(target.unwrap_or(here), size, bounds, margin);
-            // Dragging should be free to cross the edge of a display.
-            // Clamp a restored position once, never during the drag.
-            let place = (opening && saved.is_some()) || corner != Position::Free;
+            // When a small overlay opens the editor for the first time there
+            // is no previous window position, and the inherited corner may
+            // put its controls off screen. Fit either mode as it opens.
+            // winit can finish changing the frame and client size on the
+            // following frame. Fit again when the new size arrives. An
+            // ordinary drag changes only the origin and stays unrestricted.
+            let resized = self
+                .observed
+                .is_some_and(|(old, ..)| old.size() != rect.size());
+            let place = opening || resized || corner != Position::Free;
             if place && at != here {
                 if SetWindowPos(
                     hwnd,
@@ -171,6 +178,16 @@ mod tests {
         assert_eq!(place(TopRight), [-438, 66]);
         assert_eq!(place(BottomLeft), [-1902, 887]);
         assert_eq!(place(BottomRight), [-438, 887]);
+    }
+
+    #[test]
+    fn the_first_editor_fits_even_if_it_inherits_a_corner_overlay_position() {
+        let work = [0, 0, 1920, 1032];
+        for corner in [TopLeft, TopRight, BottomLeft, BottomRight] {
+            let start = corner.place([0, 0], [310, 175], work, 12);
+            let [x, y] = Free.place(start, [796, 579], work, 12);
+            assert!(x >= 0 && y >= 0 && x + 796 <= work[2] && y + 579 <= work[3]);
+        }
     }
 
     #[test]

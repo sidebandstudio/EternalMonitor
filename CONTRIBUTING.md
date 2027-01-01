@@ -114,10 +114,13 @@ to preview your changes. Choose **Balanced**, **Gaming**, **Streaming** or
 - Choose compact rows or tiles, the number of columns, the value color and
   whether to draw graphs. The layout uses fewer columns in narrow windows.
   Scale and opacity apply to the overlay. Sampling and history length apply to both views.
-- Use the pencil beside a reading to give it a short name, hide its graph
-  or highlight values above or below a limit. A red value and an exclamation
-  mark flag a live reading outside the limit. If the sensor changes units,
-  set the limit again in the new unit.
+- Use the pencil beside a reading to set a short name, color and graph.
+  **Value shown** can display the latest sample or the minimum, average or
+  maximum over the chart period. The average counts each available sample
+  once. The chart still shows individual samples. A missing sensor shows a dash.
+- **Highlight** compares the displayed value to a limit you choose. A red
+  value and an exclamation mark flag readings outside the limit. If the sensor
+  changes units, set the limit again in the new unit.
 - Choose a corner under **Placement**, or drag the top bar to use a custom
   position. The overlay remembers its display and position. If a display is
   gone, the overlay comes back on an available one. Swipe or scroll for more.

@@ -367,6 +367,7 @@ fn a_unit_change_starts_a_new_chart_and_never_triggers_the_old_limit() {
             alias: "Package".into(),
             hide_graph: true,
             limit: Some(limit),
+            ..Default::default()
         },
     );
     prefs.style.columns = 2;
@@ -387,6 +388,55 @@ fn a_unit_change_starts_a_new_chart_and_never_triggers_the_old_limit() {
     };
     assert_eq!(name(true), "Package");
     assert_eq!(name(false), "CPU Package");
+}
+
+#[test]
+fn overlay_summaries_use_the_chart_span_and_require_a_current_sample() {
+    use style::Statistic::*;
+    let mut view = View::default();
+    let start = Instant::now();
+    let mut now = sample();
+    now.readings.truncate(1);
+    let id = now.readings[0].id.clone();
+    let chosen = vec![pick(&now.readings[0])];
+    let mut prefs = Preferences {
+        window_readings: Some(chosen.clone()),
+        overlay_readings: Some(chosen),
+        ..Default::default()
+    };
+    for (s, value) in [
+        (0, 90.0),
+        (15, 10.0),
+        (27, f64::NAN),
+        (60, 40.0),
+        (75, 25.0),
+    ] {
+        now.readings[0].value = value;
+        view.ingest_at(&now, start + Duration::from_secs(s));
+    }
+    for (statistic, expected) in [
+        (Latest, 25.0),
+        (Minimum, 10.0),
+        (Average, 25.0),
+        (Maximum, 40.0),
+    ] {
+        prefs.style.details.entry(id.clone()).or_default().statistic = statistic;
+        let shown = view.tiles(&prefs, &now, true);
+        assert_eq!(shown[0].value, Some(expected));
+        assert_eq!(shown[0].label, statistic.label("CPU load"));
+        let live = view.tiles(&prefs, &now, false);
+        assert_eq!(live[0].value, Some(25.0));
+        assert_eq!(live[0].label, "CPU load");
+    }
+    prefs.minutes = 5;
+    assert_eq!(view.tiles(&prefs, &now, true)[0].value, Some(90.0));
+    now.readings.clear();
+    view.ingest_at(&now, start + Duration::from_secs(76));
+    assert!(view.tiles(&prefs, &now, true)[0].value.is_none());
+    assert_eq!(
+        Average.summarize([f64::NAN, f64::INFINITY].into_iter()),
+        None
+    );
 }
 
 #[test]
@@ -602,6 +652,41 @@ mod interaction {
     }
 
     #[test]
+    fn a_reading_can_show_its_own_statistic_and_replace_an_incompatible_limit() {
+        let mut prefs = Preferences {
+            overlay: true,
+            ..everything_on()
+        };
+        let id = "Windows/CPU load";
+        prefs.style.details.insert(
+            id.into(),
+            style::Detail {
+                limit: Some(style::Limit::new(false, "°C")),
+                ..Default::default()
+            },
+        );
+        let mut app = window(prefs, sample(), vec2(840.0, 1300.0));
+        press(&mut app, "Overlay options");
+        press(&mut app, "Edit reading: CPU load");
+        app.get_by_label("Unit changed. Set a new limit.");
+        for (label, option) in [("Value shown", "Maximum"), ("Highlight", "Above")] {
+            app.get_by_role_and_label(Role::ComboBox, label).click();
+            app.run_steps(5);
+            press(&mut app, option);
+        }
+        app.get_by_label("Last 1 min");
+        assert!(app
+            .query_by_label("Unit changed. Set a new limit.")
+            .is_none());
+        let chosen = &app.state().prefs.style.details[id];
+        assert_eq!(chosen.statistic, style::Statistic::Maximum);
+        assert_eq!(chosen.limit, Some(style::Limit::new(false, "%")));
+        assert_ne!(chosen.limit.as_ref().unwrap().value, 37.4);
+        app.get_by_label("Max · CPU load: 39 %");
+        picture(&mut app, "overlay-statistic");
+    }
+
+    #[test]
     fn limits_change_the_reading_visually_and_for_a_screen_reader() {
         let mut prefs = Preferences {
             overlay: true,
@@ -619,6 +704,7 @@ mod interaction {
                     value: 80.0,
                     unit: "%".into(),
                 }),
+                ..Default::default()
             },
         );
         let mut app = window(prefs, sample(), vec2(420.0, 156.0));

@@ -131,12 +131,72 @@ impl Color {
     }
 }
 
+/// The window always shows the latest value. An overlay reading may
+/// instead summarize the same samples as its one or five minute chart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Statistic {
+    #[default]
+    Latest,
+    Minimum,
+    Average,
+    Maximum,
+}
+
+impl Statistic {
+    pub(super) const ALL: [Self; 4] = [Self::Latest, Self::Minimum, Self::Average, Self::Maximum];
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Latest => tr("Latest"),
+            Self::Minimum => tr("Minimum"),
+            Self::Average => tr("Average"),
+            Self::Maximum => tr("Maximum"),
+        }
+    }
+
+    pub(super) fn label(self, name: &str) -> String {
+        let kind = match self {
+            Self::Latest => return name.to_owned(),
+            Self::Minimum => tr("Min"),
+            Self::Average => tr("Avg"),
+            Self::Maximum => tr("Max"),
+        };
+        if crate::i18n::is_rtl() {
+            format!("{name} · {kind}")
+        } else {
+            format!("{kind} · {name}")
+        }
+    }
+
+    /// Use actual samples only. A gap is neither zero nor a continuation
+    /// of the last sample. The caller requires a current reading too.
+    pub(super) fn summarize(self, values: impl Iterator<Item = f64>) -> Option<f64> {
+        let mut values = values.filter(|n| n.is_finite());
+        match self {
+            Self::Latest => values.last(),
+            Self::Minimum => values.reduce(f64::min),
+            Self::Maximum => values.reduce(f64::max),
+            Self::Average => {
+                let first = values.next()?;
+                Some(
+                    values
+                        .enumerate()
+                        .fold(first, |avg, (i, n)| avg + (n - avg) / (i + 2) as f64),
+                )
+            }
+        }
+    }
+}
+
 /// Overrides are keyed by the stable sensor ID. The same text can name
 /// several different sensors, or be translated on the next launch.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Detail {
     pub alias: String,
+    pub statistic: Statistic,
+    pub color: Option<Color>,
     pub hide_graph: bool,
     pub limit: Option<Limit>,
 }
@@ -149,6 +209,23 @@ pub(super) struct Limit {
 }
 
 impl Limit {
+    /// Start from an editable round number. Sample values stay in memory,
+    /// even if someone enables highlighting without setting a threshold.
+    pub(super) fn new(below: bool, unit: &str) -> Self {
+        let value = match unit.trim() {
+            "%" if below => 10.0,
+            "%" => 90.0,
+            "fps" | "FPS" => 60.0,
+            "ms" => 16.67,
+            _ => 0.0,
+        };
+        Self {
+            below,
+            value,
+            unit: unit.to_string(),
+        }
+    }
+
     pub(super) fn reached(&self, value: Option<f64>, unit: &str) -> bool {
         self.unit == unit
             && value.is_some_and(|n| {

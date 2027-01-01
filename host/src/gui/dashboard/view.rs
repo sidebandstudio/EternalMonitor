@@ -145,6 +145,10 @@ impl Preferences {
         }
     }
 
+    fn span(&self) -> Duration {
+        Duration::from_secs(self.minutes * 60)
+    }
+
     fn overlay_graphs(&self) -> bool {
         self.style.graphs.unwrap_or(self.graphs)
     }
@@ -196,6 +200,7 @@ impl View {
     }
 
     fn ingest_at(&mut self, sample: &Sample, now: Instant) {
+        self.new_names |= self.last.is_none();
         self.last = Some(now);
         self.has_value = false;
         let mut here = HashSet::new();
@@ -255,23 +260,36 @@ impl View {
             .filter(|pick| prefs.reads(&pick.source))
             .map(|pick| {
                 let reading = sample.readings.iter().find(|r| r.id == pick.id);
-                let alias = prefs
-                    .style
-                    .details
-                    .get(&pick.id)
-                    .map(|detail| detail.alias.trim())
-                    .filter(|name| overlay && !name.is_empty());
+                let detail = prefs.style.details.get(&pick.id).filter(|_| overlay);
+                let alias = detail.map(|d| d.alias.trim()).filter(|s| !s.is_empty());
                 let label = display_name(&pick.id, reading.map_or(&pick.label, |r| &r.label));
+                let name = alias.unwrap_or(label);
+                let statistic = detail.map(|d| d.statistic).unwrap_or_default();
+                let value = reading.filter(|r| r.value.is_finite()).and_then(|r| {
+                    if statistic == style::Statistic::Latest {
+                        return Some(r.value);
+                    }
+                    let until = self.last?;
+                    let series = self.series.get(&pick.id).filter(|s| s.unit == r.unit)?;
+                    let span = prefs.span();
+                    statistic.summarize(
+                        series
+                            .points
+                            .iter()
+                            .filter(|(at, _)| until.saturating_duration_since(*at) <= span)
+                            .map(|(_, value)| *value),
+                    )
+                });
                 Tile {
                     id: pick.id.clone(),
-                    label: alias.unwrap_or(label).to_owned(),
+                    label: statistic.label(name),
                     unit: reading
                         .map(|r| &r.unit)
                         .or_else(|| self.series.get(&pick.id).map(|series| &series.unit))
                         .cloned()
                         .unwrap_or_default(),
                     source: pick.source.clone(),
-                    value: reading.map(|r| r.value).filter(|value| value.is_finite()),
+                    value,
                 }
             })
             .collect()
@@ -280,7 +298,26 @@ impl View {
     /// Draws the window, or the overlay when `prefs` say so, over all of `ui`.
     pub(crate) fn show(&mut self, ui: &mut Ui, prefs: &mut Preferences, sample: &Sample) {
         if std::mem::take(&mut self.new_names) {
-            let names: Vec<&str> = sample.readings.iter().map(|r| r.label.as_str()).collect();
+            let names: Vec<&str> = sample
+                .readings
+                .iter()
+                .map(|r| r.label.as_str())
+                .chain(prefs.style.details.values().map(|d| d.alias.as_str()))
+                .chain(
+                    prefs
+                        .overlay_readings
+                        .iter()
+                        .flatten()
+                        .map(|p| p.label.as_str()),
+                )
+                .chain(
+                    prefs
+                        .window_readings
+                        .iter()
+                        .flatten()
+                        .map(|p| p.label.as_str()),
+                )
+                .collect();
             theme::draw_names(ui.ctx(), &names);
         }
         // A worker that hangs sends nothing that would repaint, and its last

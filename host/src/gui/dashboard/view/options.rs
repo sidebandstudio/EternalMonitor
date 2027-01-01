@@ -14,7 +14,7 @@ use super::super::super::{
     widgets::{self, Tone},
 };
 use super::super::position::Position;
-use super::style::{Color, Limit, Preset};
+use super::style::{Color, Limit, Preset, Statistic};
 use super::{display_name, pick, seconds, Pick, Preferences, Reading, Sample, OPACITY};
 use crate::i18n::{tr, trf};
 
@@ -218,6 +218,36 @@ fn details(ui: &mut Ui, prefs: &mut Preferences, pick: &Pick, live: Option<&Read
             .char_limit(32),
     );
     widgets::automation_id_as(&field, "overlay-alias", label);
+    if field.changed() {
+        draw_names(ui.ctx(), &[&edit.alias]);
+    }
+    choice(
+        ui,
+        tr("Value shown"),
+        &mut edit.statistic,
+        &Statistic::ALL,
+        |s| s.name().to_owned(),
+    );
+    if edit.statistic != Statistic::Latest {
+        widgets::wrapped(
+            ui,
+            &trf(
+                "Last {number} min",
+                &[("number", &prefs.minutes.to_string())],
+            ),
+            muted,
+        );
+    }
+    let colors = [
+        None,
+        Some(Color::White),
+        Some(Color::Lime),
+        Some(Color::Cyan),
+        Some(Color::Amber),
+    ];
+    choice(ui, tr("Value color"), &mut edit.color, &colors, |c| {
+        c.map_or_else(|| tr("Automatic"), Color::name).to_owned()
+    });
     if default_graphs {
         let mut show = !edit.hide_graph;
         let graph = tr("Show graph");
@@ -226,9 +256,19 @@ fn details(ui: &mut Ui, prefs: &mut Preferences, pick: &Pick, live: Option<&Read
         });
         edit.hide_graph = !show;
     }
-    let mut mode = edit.limit.as_ref().map(|limit| limit.below);
-    let before = mode;
     let unit = live.map(|r| r.unit.as_str());
+    // A threshold in a different unit is inactive. Leave the saved
+    // choice intact if this is a temporary change at the provider.
+    let mismatched = edit
+        .limit
+        .as_ref()
+        .is_some_and(|limit| unit.is_some_and(|u| u != limit.unit));
+    let mut mode = edit
+        .limit
+        .as_ref()
+        .filter(|_| !mismatched)
+        .map(|limit| limit.below);
+    let before = mode;
     ui.add_enabled_ui(unit.is_some() || mode.is_some(), |ui| {
         choice(
             ui,
@@ -246,22 +286,20 @@ fn details(ui: &mut Ui, prefs: &mut Preferences, pick: &Pick, live: Option<&Read
         );
     });
     if mode != before {
-        edit.limit = mode.map(|below| Limit {
-            below,
-            value: edit
-                .limit
-                .as_ref()
-                .map(|l| l.value)
-                .or_else(|| live.map(|r| r.value))
-                .filter(|v| v.is_finite())
-                .unwrap_or_default(),
-            unit: unit
-                .or_else(|| edit.limit.as_ref().map(|l| l.unit.as_str()))
-                .unwrap_or_default()
-                .to_owned(),
+        edit.limit = mode.map(|below| {
+            if let Some(old) = edit.limit.take().filter(|_| !mismatched) {
+                Limit { below, ..old }
+            } else {
+                Limit::new(below, unit.unwrap_or_default())
+            }
         });
     }
-    if let Some(limit) = &mut edit.limit {
+    if mismatched && mode.is_none() {
+        widgets::wrapped(ui, tr("Unit changed. Set a new limit."), muted);
+        if widgets::button(ui, Tone::Ghost, Some(Icon::Undo), tr("Reset")).clicked() {
+            edit.limit = None;
+        }
+    } else if let Some(limit) = &mut edit.limit {
         let label = tr("Limit");
         widgets::setting_row(ui, label, "", 112.0, |ui| {
             let value = egui::DragValue::new(&mut limit.value)
@@ -272,9 +310,6 @@ fn details(ui: &mut Ui, prefs: &mut Preferences, pick: &Pick, live: Option<&Read
             let response = ui.add(value);
             widgets::automation_id(&response, label);
         });
-        if unit.is_some_and(|unit| unit != limit.unit) {
-            widgets::wrapped(ui, tr("Unit changed. Set a new limit."), muted);
-        }
     }
     ui.add_space(6.0);
     if edit == Default::default() {
@@ -335,8 +370,10 @@ fn choice<T: Copy + PartialEq>(
     name: impl Fn(T) -> String,
 ) {
     let shown = name(*value);
-    widgets::setting_row(ui, title, "", 96.0, |ui| {
-        let combo = widgets::combo(title, &shown, 96.0).show_ui(ui, |ui| {
+    let available = (ui.available_width() - 160.0).clamp(96.0, 180.0);
+    let width = (widgets::text_width(ui, &shown, muted) + 42.0).clamp(96.0, available);
+    widgets::setting_row(ui, title, "", width, |ui| {
+        let combo = widgets::combo(title, &shown, width).show_ui(ui, |ui| {
             for option in options {
                 let item = egui::Button::selectable(*value == *option, name(*option));
                 if widgets::menu_item(ui, item).clicked() {
