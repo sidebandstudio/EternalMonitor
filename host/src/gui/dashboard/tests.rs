@@ -120,7 +120,7 @@ fn turning_it_off_discards_the_worker_and_live_data() {
         app.choose(true);
         app.sample(Instant::now(), &egui::Context::default());
         assert!(app.worker.is_some());
-        app.sample.warnings.push("old".into());
+        app.sample.warnings.push(sensors::Warning::Unavailable);
         app.choose(false);
         assert!(app.worker.is_none());
         assert!(app.sample.warnings.is_empty());

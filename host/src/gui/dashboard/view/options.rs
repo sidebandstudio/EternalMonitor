@@ -13,7 +13,7 @@ use super::super::super::{
     theme::*,
     widgets::{self, Tone},
 };
-use super::{automatic, pick, Pick, Preferences, Sample, OPACITY};
+use super::{automatic, display_name, pick, seconds, Pick, Preferences, Sample, OPACITY};
 use crate::i18n::{tr, trf};
 
 /// Which options are open. The parent starts a new [`super::View`] when the
@@ -54,12 +54,12 @@ pub(super) fn show(ui: &mut Ui, prefs: &mut Preferences, sample: &Sample, panel:
         widgets::rule(ui);
         let title = tr("Time shown");
         choice(ui, title, &mut prefs.minutes, &[1, 5], |minutes| {
-            format!("{minutes} min")
+            trf("{number} min", &[("number", &minutes.to_string())])
         });
         widgets::rule(ui);
         let rates = [500, 1000, 2000, 5000];
         choice(ui, tr("Read every"), &mut prefs.interval_ms, &rates, |ms| {
-            format!("{} s", ms as f32 / 1000.0)
+            seconds(ms as f32 / 1000.0)
         });
     });
     ui.add_space(8.0);
@@ -218,17 +218,18 @@ fn readings(ui: &mut Ui, prefs: &mut Preferences, sample: &Sample, panel: &mut P
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
             for (at, pick) in picks.iter().enumerate() {
-                let here = sample.readings.iter().any(|r| r.id == pick.id);
+                let live = sample.readings.iter().find(|r| r.id == pick.id);
+                let name = display_name(&pick.id, live.map_or(&pick.label, |r| &r.label));
                 ui.push_id(&pick.id, |ui| {
-                    row(ui, &pick.label, &pick.source, here, |ui| {
-                        if act(ui, Mark::Remove, tr("Hide"), &pick.label, true) {
+                    row(ui, name, &pick.source, live.is_some(), |ui| {
+                        if act(ui, Mark::Remove, tr("Hide"), name, true) {
                             edit = Some(Edit::Remove(at));
                         }
                         let last = at + 1 == picks.len();
-                        if act(ui, Mark::Down, tr("Move down"), &pick.label, !last) {
+                        if act(ui, Mark::Down, tr("Move down"), name, !last) {
                             edit = Some(Edit::Swap(at, at + 1));
                         }
-                        if act(ui, Mark::Up, tr("Move up"), &pick.label, at > 0) {
+                        if act(ui, Mark::Up, tr("Move up"), name, at > 0) {
                             edit = Some(Edit::Swap(at - 1, at));
                         }
                     });
@@ -255,7 +256,7 @@ fn readings(ui: &mut Ui, prefs: &mut Preferences, sample: &Sample, panel: &mut P
         let found: Vec<_> = others
             .into_iter()
             .filter(|r| {
-                format!("{} {}", r.label, r.source)
+                format!("{} {}", display_name(&r.id, &r.label), r.source)
                     .to_lowercase()
                     .contains(&wanted)
             })
@@ -268,8 +269,9 @@ fn readings(ui: &mut Ui, prefs: &mut Preferences, sample: &Sample, panel: &mut P
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (at, reading) in found.into_iter().enumerate() {
                     ui.push_id(("add", at, &reading.id), |ui| {
-                        row(ui, &reading.label, reading.source, true, |ui| {
-                            if act(ui, Mark::Add, tr("Show"), &reading.label, true) {
+                        let name = display_name(&reading.id, &reading.label);
+                        row(ui, name, reading.source, true, |ui| {
+                            if act(ui, Mark::Add, tr("Show"), name, true) {
                                 edit = Some(Edit::Add(pick(reading)));
                             }
                         });

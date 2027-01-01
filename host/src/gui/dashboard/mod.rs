@@ -278,9 +278,7 @@ impl Dashboard {
 
     fn unavailable(&mut self, now: Instant) {
         self.reset_readings();
-        self.sample
-            .warnings
-            .push(tr("Hardware readings are unavailable.").into());
+        self.sample.warnings.push(sensors::Warning::Unavailable);
         self.next = now + Duration::from_secs(5);
     }
 

@@ -43,10 +43,57 @@ pub(crate) struct Reading {
     pub source: &'static str,
 }
 
+/// The worker has no window language. Translate these on the UI thread,
+/// including any warning still on screen when the language changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))] // Most sources exist only on Windows.
+pub(crate) enum Warning {
+    Unavailable,
+    #[cfg(not(windows))]
+    WindowsOnly,
+    Cpu,
+    Gpu,
+    Memory,
+    Gadget,
+    Partial,
+    Stale,
+    Changed,
+    RtssClosed,
+    RtssFormat,
+    RtssAmbiguous,
+    RtssInvalid,
+    RtssIdle,
+}
+
+impl Warning {
+    pub(super) fn text(self) -> &'static str {
+        use crate::i18n::tr;
+        match self {
+            Self::Unavailable => tr("Hardware readings are unavailable."),
+            #[cfg(not(windows))]
+            Self::WindowsOnly => tr("PC sensors are available on Windows only."),
+            Self::Cpu => tr("CPU usage is unavailable."),
+            Self::Gpu => tr("GPU usage is unavailable."),
+            Self::Memory => tr("Memory usage is unavailable."),
+            Self::Gadget => tr(
+                "Open HWiNFO and enable “Report value in Gadget” for the sensors you want to see.",
+            ),
+            Self::Partial => tr("Some HWiNFO sensors could not be read."),
+            Self::Stale => tr("HWiNFO has stopped updating its sensors."),
+            Self::Changed => tr("HWiNFO readings changed during the check. Trying again."),
+            Self::RtssClosed => tr("Open RTSS to see the frame rate."),
+            Self::RtssFormat => tr("This RTSS data format is unsupported."),
+            Self::RtssAmbiguous => tr("RTSS can’t tell which app is in front."),
+            Self::RtssInvalid => tr("RTSS reported an invalid frame rate."),
+            Self::RtssIdle => tr("RTSS has no frame rate for the active app."),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Sample {
     pub readings: Vec<Reading>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
 }
 
 /// Reads the sources on the dashboard's worker. CPU, GPU and frame rate come
@@ -64,9 +111,7 @@ impl Sampler {
         self.inner.sample(sources, &mut sample);
         #[cfg(not(windows))]
         if sources.native || sources.hwinfo || sources.rtss {
-            sample
-                .warnings
-                .push("PC sensors are available on Windows only.".into());
+            sample.warnings.push(Warning::WindowsOnly);
         }
         sample
     }

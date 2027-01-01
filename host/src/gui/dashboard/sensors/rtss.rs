@@ -2,7 +2,7 @@
 //! RTSSSharedMemory.h in its SDK lays it out. Program names in there are
 //! never read.
 
-use super::{Reading, Sample};
+use super::{Reading, Sample, Warning};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -51,13 +51,13 @@ impl Tracker {
             }),
             Ok(None) => {}
             Err(warning) => {
-                sample.warnings.push(warning.into());
+                sample.warnings.push(warning);
             }
         }
     }
 
     /// `None` while waiting for a second measurement.
-    fn fps(&mut self, memory: Read, now: Instant) -> Result<Option<f64>, &'static str> {
+    fn fps(&mut self, memory: Read, now: Instant) -> Result<Option<f64>, Warning> {
         let (apps, foreground) = match apps(memory) {
             Ok(found) => found,
             Err(warning) => {
@@ -87,17 +87,13 @@ impl Tracker {
 
         let app = match foreground {
             Some(key) => live.into_iter().find(|app| (app.slot, app.pid) == key),
-            None if live.len() > 1 => {
-                return Err("RTSS sees several apps drawing and not which is in front.")
-            }
+            None if live.len() > 1 => return Err(Warning::RtssAmbiguous),
             None => live.pop(),
         };
         match app {
-            Some(app) => frame_rate(app.frames)
-                .map(Some)
-                .ok_or("RTSS gave a frame rate that makes no sense."),
+            Some(app) => frame_rate(app.frames).map(Some).ok_or(Warning::RtssInvalid),
             None if waiting => Ok(None),
-            None => Err("RTSS sees no app drawing in front."),
+            None => Err(Warning::RtssIdle),
         }
     }
 }
@@ -105,11 +101,11 @@ impl Tracker {
 type Found = (Vec<App>, Option<(u32, u32)>);
 
 /// The apps with a measurement, and the slot and process last in front.
-fn apps(memory: Read) -> Result<Found, &'static str> {
-    const MALFORMED: &str = "RTSS data is not in a known format.";
+fn apps(memory: Read) -> Result<Found, Warning> {
+    const MALFORMED: Warning = Warning::RtssFormat;
     let [signature, version, entry_size, offset, count] = words(memory, 0).ok_or(MALFORMED)?;
     if signature == SIGNATURE_CLOSING || signature == 0 {
-        return Err("RTSS is not running.");
+        return Err(Warning::RtssClosed);
     }
     let (entry_size, offset, count) = (entry_size as usize, offset as usize, count as usize);
     if signature != SIGNATURE
@@ -214,11 +210,7 @@ mod tests {
         put(memory, 68, pid);
     }
 
-    fn fps(
-        tracker: &mut Tracker,
-        memory: &[u8],
-        now: Instant,
-    ) -> Result<Option<f64>, &'static str> {
+    fn fps(tracker: &mut Tracker, memory: &[u8], now: Instant) -> Result<Option<f64>, Warning> {
         tracker.fps(&|at, out| copy(memory, at, out), now)
     }
 

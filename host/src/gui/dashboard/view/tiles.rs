@@ -9,7 +9,7 @@ use eframe::egui::{
 };
 
 use super::super::super::{theme::*, widgets};
-use super::{Preferences, Series, Tile, GAP};
+use super::{seconds, Preferences, Series, Tile, GAP};
 
 const NONE: &str = "—";
 
@@ -174,17 +174,17 @@ pub(super) fn wide_card(ui: &mut Ui, rect: Rect, tile: &Tile, drawn: &Drawn) {
     if let Some(trend) = drawn.trend(tile) {
         let point = trend.paint(painter, plot, drawn.color(tile), response.hover_pos());
         let mono = FontId::new(CAPTION, FontFamily::Monospace);
-        let elapsed = format!("−{} s", trend.span.as_secs());
+        let elapsed = format!("−{}", seconds(trend.span.as_secs()));
         let time = line(ui, &elapsed, mono.clone(), TEXT_MUTED, plot.width() * 0.34);
         let left = plot.left() + time.size().x + 8.0;
         painter.galley(pos2(plot.left(), foot), time, TEXT_MUTED);
         let (reading, color) = if let Some((value, ago)) = point {
             (
                 format!(
-                    "{} {} · −{} s",
+                    "{} {} · −{}",
                     number(value, &tile.unit),
                     tile.unit,
-                    ago.as_secs()
+                    seconds(ago.as_secs())
                 ),
                 TEXT,
             )
@@ -262,7 +262,11 @@ pub(super) fn card(ui: &mut Ui, rect: Rect, tile: &Tile, drawn: &Drawn) {
     let source_width = source.size().x;
     let range = match (pointed, &trend) {
         (Some((value, ago)), _) => {
-            format!("{} · −{} s", number(value, &tile.unit), ago.as_secs())
+            format!(
+                "{} · −{}",
+                number(value, &tile.unit),
+                seconds(ago.as_secs())
+            )
         }
         (None, Some(trend)) => format!(
             "{} – {}",

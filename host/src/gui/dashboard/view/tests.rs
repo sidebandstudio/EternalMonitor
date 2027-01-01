@@ -242,6 +242,45 @@ fn a_reply_with_no_readable_values_is_not_live() {
 }
 
 #[test]
+fn built_in_names_and_warnings_follow_the_window_language() {
+    use super::super::sensors::Warning;
+    use crate::i18n::{activate, active, Lang};
+
+    let before = active();
+    let mut sample = sample();
+    sample.readings[1].id = "windows/memory".into();
+    sample.warnings.push(Warning::RtssClosed);
+    let prefs = Preferences {
+        window_readings: Some(vec![pick(&sample.readings[1])]),
+        ..Preferences::default()
+    };
+    let view = View::default();
+    activate(Lang::De);
+    assert_eq!(
+        view.tiles(&prefs, &sample, false)[0].label,
+        "Arbeitsspeicher"
+    );
+    assert_eq!(display_name("rtss/fps", "Frame rate"), "Bildrate");
+    assert_eq!(display_name("hwinfo/42", "Memory"), "Memory");
+    assert_eq!(
+        full::warnings(&sample),
+        [tr("Open RTSS to see the frame rate.")]
+    );
+    assert_ne!(
+        Warning::RtssClosed.text(),
+        "Open RTSS to see the frame rate."
+    );
+    sample.readings.clear();
+    activate(Lang::Es);
+    assert_eq!(view.tiles(&prefs, &sample, false)[0].label, "Memoria");
+    assert_eq!(
+        full::warnings(&sample),
+        [tr("Open RTSS to see the frame rate.")]
+    );
+    activate(before);
+}
+
+#[test]
 fn numbers_fit_their_units() {
     assert_eq!(number(37.4, "%"), "37");
     assert_eq!(number(1.2361, "V"), "1.236");
@@ -445,9 +484,10 @@ mod interaction {
 
         let mut failed = sample();
         failed.readings.truncate(1);
-        failed.warnings = vec!["HWiNFO isn't running.".into(); 2];
+        let warning = super::super::super::sensors::Warning::Partial;
+        failed.warnings = vec![warning; 2];
         let mut one = window(everything_on(), failed, size);
-        assert_eq!(one.query_all_by_label("HWiNFO isn't running.").count(), 1);
+        assert_eq!(one.query_all_by_label(warning.text()).count(), 1);
         one.get_by_label("CPU load: 37 %");
         picture(&mut one, "warning");
 

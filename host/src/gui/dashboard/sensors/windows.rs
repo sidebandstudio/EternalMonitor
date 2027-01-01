@@ -1,6 +1,6 @@
 //! The Windows calls. Everything here only reads.
 
-use super::{hwinfo, native, rtss, Sample, Sources};
+use super::{hwinfo, native, rtss, Sample, Sources, Warning};
 use std::time::Instant;
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, FILETIME, HANDLE};
@@ -49,7 +49,7 @@ impl Sampler {
                 }
                 None => {
                     self.rtss = Default::default();
-                    sample.warnings.push("RTSS is not running.".into());
+                    sample.warnings.push(Warning::RtssClosed);
                 }
             }
         } else {
@@ -66,7 +66,7 @@ impl Sampler {
                 .extend(value.map(|value| native::percent("cpu", "CPU", value)));
         }
         if times.is_none() {
-            sample.warnings.push("CPU use is unavailable.".into());
+            sample.warnings.push(Warning::Cpu);
         }
         self.cpu = times;
 
@@ -74,7 +74,7 @@ impl Sampler {
             Some(value) => sample
                 .readings
                 .push(native::percent("memory", "Memory", value)),
-            None => sample.warnings.push("Memory use is unavailable.".into()),
+            None => sample.warnings.push(Warning::Memory),
         }
 
         let first = self.gpu.is_none();
@@ -88,7 +88,7 @@ impl Sampler {
         if !(collected && first) {
             match self.gpu.as_ref().and_then(GpuQuery::percent) {
                 Some(value) => sample.readings.push(native::percent("gpu", "GPU", value)),
-                None => sample.warnings.push("GPU use is unavailable.".into()),
+                None => sample.warnings.push(Warning::Gpu),
             }
         }
     }
@@ -202,18 +202,18 @@ fn read_hwinfo(sample: &mut Sample) {
         .filter_map(|root| Key::open(root, w!("Software\\HWiNFO64\\VSB")))
         .filter_map(|key| Some((key.written()?, key)))
         .max_by_key(|(written, _)| *written);
-    let Some((mut written, key)) = newest else {
-        sample
-            .warnings
-            .push("HWiNFO is not running, or reports no sensors to its gadget.".into());
+    let Some((written, key)) = newest else {
+        sample.warnings.push(Warning::Gadget);
         return;
     };
+    read_gadget(&key, written, sample);
+}
+
+fn read_gadget(key: &Key, mut written: u64, sample: &mut Sample) {
     // HWiNFO writes value by value; keep only rows no write came between.
     for _ in 0..3 {
         if !hwinfo::is_fresh(written, ticks(unsafe { GetSystemTimeAsFileTime() })) {
-            sample
-                .warnings
-                .push("HWiNFO has stopped updating its sensors.".into());
+            sample.warnings.push(Warning::Stale);
             return;
         }
         let rows = hwinfo::rows(|name| key.string(name));
@@ -223,9 +223,7 @@ fn read_hwinfo(sample: &mut Sample) {
             None => break,
         }
     }
-    sample
-        .warnings
-        .push("HWiNFO sensors were changing while being read.".into());
+    sample.warnings.push(Warning::Changed);
 }
 
 struct Key(HKEY);
@@ -359,11 +357,83 @@ mod tests {
         // A build machine may have no GPU counters; then it says so.
         assert!(
             second.readings.iter().any(|r| r.id == "windows/gpu")
-                || second.warnings.iter().any(|w| w.contains("GPU"))
+                || second.warnings.contains(&Warning::Gpu)
         );
         for reading in second.readings {
             assert!((0.0..=100.0).contains(&reading.value), "{reading:?}");
         }
+    }
+
+    /// Exercise the actual registry reader against a volatile key owned by
+    /// this test. Never open a writable handle to HWiNFO's settings.
+    #[test]
+    fn reads_windows_gadget_values_across_empty_slots() {
+        use windows::Win32::System::Registry::{
+            RegCreateKeyExW, RegDeleteKeyW, RegSetValueExW, KEY_SET_VALUE, REG_CREATED_NEW_KEY,
+            REG_CREATE_KEY_DISPOSITION, REG_OPTION_VOLATILE, REG_SZ,
+        };
+
+        struct Remove(Vec<u16>);
+        impl Drop for Remove {
+            fn drop(&mut self) {
+                let _ = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, PCWSTR(self.0.as_ptr())) };
+            }
+        }
+
+        let path = format!(
+            r"Software\EternalMonitor-Sensor-Test-{}-{}",
+            std::process::id(),
+            ticks(unsafe { GetSystemTimeAsFileTime() })
+        );
+        let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
+        let mut key = HKEY::default();
+        let mut disposition = REG_CREATE_KEY_DISPOSITION::default();
+        let status = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(path.as_ptr()),
+                0,
+                PCWSTR::null(),
+                REG_OPTION_VOLATILE,
+                KEY_SET_VALUE,
+                None,
+                &mut key,
+                Some(&mut disposition),
+            )
+        };
+        assert_eq!(status, ERROR_SUCCESS);
+        let writer = Key(key);
+        assert_eq!(disposition, REG_CREATED_NEW_KEY);
+        let remove = Remove(path);
+        for (name, value) in [
+            (w!("Sensor7"), "GPU"),
+            (w!("Label7"), "Temperatur °C"),
+            (w!("Value7"), "52,5 °C"),
+            (w!("ValueRaw7"), "52,5"),
+        ] {
+            let bytes: Vec<u8> = value
+                .encode_utf16()
+                .chain([0])
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            assert_eq!(
+                unsafe { RegSetValueExW(writer.0, name, 0, REG_SZ, Some(&bytes)) },
+                ERROR_SUCCESS
+            );
+        }
+        drop(writer);
+        let reader = Key::open(HKEY_CURRENT_USER, PCWSTR(remove.0.as_ptr())).unwrap();
+        let mut sample = Sample::default();
+        read_gadget(&reader, reader.written().unwrap(), &mut sample);
+        assert!(sample.warnings.is_empty());
+        assert_eq!(sample.readings.len(), 1);
+        let reading = &sample.readings[0];
+        assert_eq!(reading.label, "Temperatur °C");
+        assert_eq!(reading.unit, "°C");
+        assert_eq!(reading.value, 52.5);
+        read_gadget(&reader, 0, &mut sample);
+        assert_eq!(sample.warnings, [Warning::Stale]);
+        assert_eq!(sample.readings.len(), 1);
     }
 
     #[test]
@@ -382,7 +452,63 @@ mod tests {
         assert_eq!(bytes, [0; 4]);
         assert!(!mapping.read(mapping.len - 3, &mut bytes));
         assert!(!mapping.read(usize::MAX, &mut bytes));
-        drop(mapping);
-        let _ = unsafe { CloseHandle(section) };
+        // A producer writes two samples through another view of this
+        // mapping. Only the selected foreground entry should reach the UI.
+        let view = unsafe {
+            MapViewOfFile(
+                section,
+                windows::Win32::System::Memory::FILE_MAP_WRITE,
+                0,
+                0,
+                4096,
+            )
+        };
+        assert!(!view.Value.is_null());
+        let producer = Mapping {
+            handle: section,
+            view,
+            len: 4096,
+        };
+        let put = |offset: usize, value: u32| {
+            assert!(offset + 4 <= producer.len && offset.is_multiple_of(4));
+            // SAFETY: the mapped page is writable, in bounds and u32-aligned.
+            unsafe {
+                producer
+                    .view
+                    .Value
+                    .cast::<u8>()
+                    .add(offset)
+                    .cast::<u32>()
+                    .write_volatile(value)
+            };
+        };
+        for (i, n) in [0x5254_5353, 0x0002_0010, 400, 128, 2]
+            .into_iter()
+            .enumerate()
+        {
+            put(i * 4, n);
+        }
+        put(64, 1);
+        put(68, 51);
+        let mut tracker = rtss::Tracker::default();
+        let mut sample = Sample::default();
+        let now = Instant::now();
+        for step in 0..2 {
+            for (offset, pid, frames) in [(128, 47, 30), (528, 51, 72)] {
+                put(offset, pid);
+                put(offset + 268, 1000 + step * 1000);
+                put(offset + 272, 2000 + step * 1000);
+                put(offset + 276, frames);
+            }
+            tracker.read(
+                &|at, out| mapping.read(at, out),
+                now + std::time::Duration::from_secs(step.into()),
+                &mut sample,
+            );
+            assert!(sample.warnings.is_empty());
+            assert_eq!(sample.readings.len(), step as usize);
+        }
+        assert_eq!(sample.readings[0].value, 72.0);
+        assert_eq!(sample.readings[0].id, "rtss/fps");
     }
 }

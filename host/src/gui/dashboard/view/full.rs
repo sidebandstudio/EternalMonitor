@@ -37,11 +37,11 @@ pub(super) fn status(view: &View, prefs: &Preferences, now: Instant) -> (&'stati
 }
 
 /// The warnings, each once.
-pub(super) fn warnings(sample: &Sample) -> Vec<&str> {
+pub(super) fn warnings(sample: &Sample) -> Vec<&'static str> {
     let mut each: Vec<&str> = Vec::new();
     for warning in &sample.warnings {
-        let warning = warning.trim();
-        if !warning.is_empty() && !each.contains(&warning) {
+        let warning = warning.text();
+        if !each.contains(&warning) {
             each.push(warning);
         }
     }

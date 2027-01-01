@@ -12,6 +12,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
+use crate::i18n::{tr, trf};
 use eframe::egui::Ui;
 use serde::{Deserialize, Serialize};
 
@@ -231,7 +232,8 @@ impl View {
                 let reading = sample.readings.iter().find(|r| r.id == pick.id);
                 Tile {
                     id: pick.id.clone(),
-                    label: reading.map_or(&pick.label, |r| &r.label).clone(),
+                    label: display_name(&pick.id, reading.map_or(&pick.label, |r| &r.label))
+                        .to_owned(),
                     unit: reading
                         .map(|r| &r.unit)
                         .or_else(|| self.series.get(&pick.id).map(|series| &series.unit))
@@ -261,6 +263,21 @@ impl View {
             self.full(ui, prefs, sample, now);
         }
     }
+}
+
+// Use the stable source ID for built-ins, even if the sensor is away and
+// the stored pick was saved in a different language. Keep user labels intact.
+fn display_name<'a>(id: &str, label: &'a str) -> &'a str {
+    match id {
+        "windows/memory" => tr("Memory"),
+        "rtss/fps" => tr("Frame rate"),
+        _ if id.starts_with("hwinfo/") && label == "HWiNFO sensor" => tr("HWiNFO sensor"),
+        _ => label,
+    }
+}
+
+fn seconds(value: impl std::fmt::Display) -> String {
+    trf("{number} s", &[("number", &value.to_string())])
 }
 
 fn pick(reading: &Reading) -> Pick {

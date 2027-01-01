@@ -2,7 +2,7 @@
 //! there, as text values in the registry (`Sensor0`, `Label0`, `Value0`,
 //! `ValueRaw0`, ...). <https://docs.rainmeter.net/tips/hwinfo/>
 
-use super::{Reading, Sample};
+use super::{Reading, Sample, Warning};
 use std::collections::HashMap;
 
 /// Slots looked at. HWiNFO leaves gaps, so a missing one is not the end.
@@ -40,10 +40,7 @@ pub(super) fn rows(mut value: impl FnMut(&str) -> Option<String>) -> Vec<Row> {
 
 pub(super) fn read(rows: &[Row], sample: &mut Sample) {
     if rows.is_empty() {
-        sample.warnings.push(
-            "HWiNFO reports no sensors. Turn on \"Report value in Gadget\" for the ones to show."
-                .into(),
-        );
+        sample.warnings.push(Warning::Gadget);
         return;
     }
     let parsed: Vec<Reading> = rows.iter().filter_map(reading).collect();
@@ -68,9 +65,7 @@ pub(super) fn read(rows: &[Row], sample: &mut Sample) {
         shown += 1;
     }
     if shown < rows.len() {
-        sample
-            .warnings
-            .push("Some HWiNFO sensors could not be read.".into());
+        sample.warnings.push(Warning::Partial);
     }
 }
 
@@ -221,7 +216,7 @@ mod tests {
             sample(&[(SLOTS, "CPU", "Clock", "1 MHz", "1")]),
         ] {
             assert!(sample.readings.is_empty());
-            assert!(sample.warnings[0].contains("Report value in Gadget"));
+            assert_eq!(sample.warnings, [Warning::Gadget]);
         }
     }
 
