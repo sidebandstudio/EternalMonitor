@@ -197,6 +197,15 @@ struct DeckScreen: View {
             }
             Menu {
                 if editing {
+                    if seen.count == 1, let at = seen.first, pages.indices.contains(at) {
+                        gridChoices(pages[at])
+                    } else if seen.count > 1 {
+                        ForEach(seen, id: \.self) { at in
+                            if pages.indices.contains(at), pages[at].supportsGrid {
+                                Menu(L("Page \(at + 1)")) { gridChoices(pages[at]) }
+                            }
+                        }
+                    }
                     Button { model.change(.addPage) } label: { Label(L("Add a page"), systemImage: "plus.rectangle.on.rectangle") }
                     if pages.count > 1 { removePage }
                 }
@@ -218,6 +227,31 @@ struct DeckScreen: View {
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private func gridChoices(_ page: Deck.Page) -> some View {
+        if page.supportsGrid {
+            Toggle(isOn: Binding(get: { page.grid != nil }, set: { on in
+                model.change(.grid(page.id, on ? page.suggestedGrid : nil))
+            })) { Label(L("Fixed grid"), systemImage: "square.grid.3x3") }
+            .accessibilityIdentifier("deck.fixed")
+            if let current = page.grid {
+                Menu {
+                    ForEach(Deck.Grid.sizes.filter { page.resized(to: $0) != nil }, id: \.self) { grid in
+                        Button {
+                            if grid != current { model.change(.grid(page.id, grid)) }
+                        } label: {
+                            let size = "\(grid.columns) × \(grid.rows)"
+                            if grid == current { Label(size, systemImage: "checkmark") } else { Text(size) }
+                        }
+                        .accessibilityIdentifier("deck.grid.\(grid.columns)x\(grid.rows)")
+                    }
+                } label: {
+                    Label("\(L("Columns × rows"))  \(current.columns) × \(current.rows)", systemImage: "rectangle.split.3x3")
+                }
+                .accessibilityIdentifier("deck.grid")
+            }
+        }
     }
 
     private func edit(_ on: Bool) {
@@ -296,7 +330,8 @@ struct DeckScreen: View {
     private func layout(of pages: [Deck.Page], in room: CGSize, largeKeys: Bool) -> DeckLayout {
         // An iPhone's keys are never lower than what is on them.
         DeckLayout.best(for: pages.map { $0.buttons.map(\.form.width) }, in: room, lowest: DeviceNoun.isPhone ? 96 : 76,
-                        changing: editing, largeKeys: largeKeys || mover.held != nil && !together, stays: mover.held != nil && together)
+                        changing: editing, largeKeys: largeKeys || mover.held != nil && !together,
+                        stays: mover.held != nil && together, grids: pages.map(\.grid))
     }
 
     private func room(in size: CGSize) -> CGSize {
@@ -314,7 +349,7 @@ struct DeckScreen: View {
         let all = layouts(of: pages, in: size)
         func plan(_ at: Int, _ x: CGFloat, _ y: CGFloat) -> DeckPlan {
             let page = all.pages[at]
-            return DeckPlan(page: pages[at].id, widths: page.widths, columns: page.columns, cell: page.cell, spacing: DeckLayout.spacing,
+            return DeckPlan(page: pages[at].id, widths: page.widths, columns: page.columns, cell: page.cell, spacing: page.gutter,
                             origin: CGPoint(x: x, y: y))
         }
         guard all.isTogether else {
@@ -395,7 +430,7 @@ struct DeckScreen: View {
     }
 
     private func grid(_ page: Deck.Page, _ editor: DeckEditor, _ layout: DeckLayout.Page) -> some View {
-        DeckGrid(model: model, mover: mover, page: page, columns: layout.columns, cell: layout.cell, spacing: DeckLayout.spacing, keys: layout, editor: editor)
+        DeckGrid(model: model, mover: mover, page: page, columns: layout.columns, cell: layout.cell, spacing: layout.gutter, keys: layout, editor: editor)
             .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
     }
 
@@ -458,9 +493,10 @@ struct DeckPanel: View {
                 }
                 if let pages = model.deck.pages.map(mover.arranged), !pages.isEmpty {
                     let at = min(max(0, shown), pages.count - 1)
-                    DeckGrid(model: model, mover: mover, page: pages[at], columns: columns, cell: cell, editor: editor, focus: focus, frames: frames)
+                    let plan = plan(for: pages[at])
+                    DeckGrid(model: model, mover: mover, page: pages[at], columns: plan.columns, cell: plan.cell, spacing: plan.spacing, editor: editor, focus: focus, frames: frames)
                         .environment(\.panelPlace, .deck(pages[at].id))
-                        .background(alignment: .top) { DeckField(mover: mover, room: whereTheyAre(pages, at)).frame(height: cell.height) }
+                        .background(alignment: .top) { DeckField(mover: mover, room: whereTheyAre(pages, at)).frame(height: plan.cell.height) }
                     if pages.count > 1 { tabs(pages.count, at) }
                 } else {
                     ProgressView().tint(Theme.accent).frame(height: 202)
@@ -487,10 +523,10 @@ struct DeckPanel: View {
     }
 
     private func whereTheyAre(_ pages: [Deck.Page], _ at: Int) -> DeckMover.Room {
-        let (columns, cell) = (columns, cell)
+        let current = plan(for: pages[at])
         return .init(plans: { pages in
             pages.filter { $0.id == pages[min(at, pages.count - 1)].id }.map {
-                DeckPlan(page: $0.id, widths: $0.buttons.map(\.form.width), columns: columns, cell: cell, spacing: 10)
+                DeckPlan(page: $0.id, widths: $0.buttons.map(\.form.width), columns: current.columns, cell: current.cell, spacing: current.spacing)
             }
         }, seen: [pages[at].id], turn: { forward in
             let next = at + (forward ? 1 : -1)
@@ -498,9 +534,11 @@ struct DeckPanel: View {
         }, isMirrored: direction == .rightToLeft, isOff: controls.hasSheet)
     }
 
-    private var columns: Int { width < 484 || textSize.isAccessibilitySize ? Deck.columns : 2 * Deck.columns }
-    private var cell: CGSize {
-        CGSize(width: (width - CGFloat(columns - 1) * 10) / CGFloat(columns), height: textSize.isAccessibilitySize ? 116 : 96)
+    private func plan(for page: Deck.Page) -> DeckPlan {
+        let columns = page.grid?.columns ?? (width < 484 || textSize.isAccessibilitySize ? Deck.columns : 2 * Deck.columns)
+        let gap = page.grid?.gutter(in: width, upTo: 10) ?? 10
+        let cell = CGSize(width: max(1, (width - CGFloat(columns - 1) * gap) / CGFloat(columns)), height: textSize.isAccessibilitySize ? 116 : 96)
+        return DeckPlan(page: page.id, widths: page.buttons.map(\.form.width), columns: columns, cell: cell, spacing: gap)
     }
 
     private func tabs(_ count: Int, _ chosen: Int) -> some View {

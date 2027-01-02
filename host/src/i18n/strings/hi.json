@@ -1443,5 +1443,11 @@
   "Checks the stream for two seconds without starting the camera.": "कैमरा चालू किए बिना दो सेकंड तक स्ट्रीम की जाँच करता है।",
   "No new frames. Move a window and check again.": "नए फ़्रेम नहीं मिले। विंडो को खिसकाकर फिर से जाँचें।",
   "Software encoding in use. Check your graphics driver.": "सॉफ़्टवेयर एन्कोडिंग चालू है। ग्राफ़िक्स ड्राइवर की जाँच करें।",
-  "No device names, addresses or pairing codes.": "डिवाइस के नाम, पते और पेयरिंग कोड शामिल नहीं हैं।"
+  "No device names, addresses or pairing codes.": "डिवाइस के नाम, पते और पेयरिंग कोड शामिल नहीं हैं।",
+  "Fixed grid": "स्थिर ग्रिड",
+  "Columns × rows": "कॉलम × पंक्तियाँ",
+  "Move to slot": "खाने में ले जाएँ",
+  "Row {row}, column {column}": "पंक्ति {row}, कॉलम {column}",
+  "Drag to a slot, or select an empty slot and choose a button.": "किसी खाने में खींचें या खाली खाना चुनकर बटन चुनें।",
+  "There isn't enough space here. Choose another spot or grid size.": "यहाँ पर्याप्त जगह नहीं है। दूसरी जगह या ग्रिड का दूसरा आकार चुनें।"
 }

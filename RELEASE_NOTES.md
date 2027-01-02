@@ -1,5 +1,9 @@
 ## EternalMonitor unreleased
 
+- Keep Deck buttons in the same places when rotating the device. Turn on
+  **Fixed grid** for a page, choose its size and leave as many slots empty
+  as you like. Drag a button to a slot or choose **Move to slot** from its menu.
+
 - Experimental Windows builds with PortAudio and Steam Streaming Microphone
   can receive audio from a paired iPad during a screen session. Choose
   **Microphone** on the iPad to share once or automatically with that PC.

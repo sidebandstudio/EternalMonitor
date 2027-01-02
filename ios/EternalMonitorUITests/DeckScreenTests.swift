@@ -63,6 +63,77 @@ final class DeckScreenTests: UITestCase {
         XCTAssertTrue(app.buttons["deck.6"].waitForExistence(timeout: 5))
     }
 
+    func testSwitchToFixedGridAndKeepTheCornerOutsideEditing() {
+        let app = launch("deck", "one")
+        XCTAssertTrue(app.buttons["deck.change"].waitForExistence(timeout: 15))
+        app.buttons["deck.change"].tap()
+        let more = app.buttons["deck.more"]
+        more.tap()
+        let toggle = app.descendants(matching: .any)["deck.fixed"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.tap()
+        let slot = app.buttons["deck.slot.1.11"]
+        XCTAssertTrue(slot.waitForExistence(timeout: 5))
+        let tile = app.buttons["deck.edit.6"]
+        let centre = CGVector(dx: 0.5, dy: 0.5)
+        let last = slot.frame
+        let notes = app.buttons["deck.edit.5"].frame
+        tile.coordinate(withNormalizedOffset: centre).press(forDuration: 0.9, thenDragTo: slot.coordinate(withNormalizedOffset: centre))
+        XCTAssertTrue(slot.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["deck.slot.1.8"].waitForExistence(timeout: 5))
+        XCTAssertEqual(tile.frame.midX, last.midX, accuracy: 3)
+        XCTAssertEqual(tile.frame.midY, last.midY, accuracy: 3)
+        XCTAssertEqual(app.buttons["deck.edit.5"].frame.midX, notes.midX, accuracy: 3)
+        capture("fixed-editor")
+        app.buttons["deck.done"].tap()
+        XCTAssertTrue(app.buttons["deck.6"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["deck.add"].exists)
+        XCTAssertFalse(app.buttons["deck.slot.1.8"].exists)
+        XCTAssertEqual(app.buttons["deck.6"].frame.midY, last.midY, accuracy: 3)
+        capture("fixed-deck")
+    }
+
+    func testResizeAFixedPageAndKeepItsRowsWhenTurningTheDevice() {
+        let app = launch("deck", "fixed")
+        XCTAssertTrue(app.buttons["deck.change"].waitForExistence(timeout: 15))
+        app.buttons["deck.change"].tap()
+        XCTAssertTrue(app.buttons["deck.slot.1.8"].waitForExistence(timeout: 5))
+        app.buttons["deck.more"].tap()
+        let sizes = app.descendants(matching: .any)["deck.grid"].firstMatch
+        XCTAssertTrue(sizes.waitForExistence(timeout: 5))
+        sizes.tap()
+        // iOS can give the submenu's identifier to all its children.
+        let wide = app.buttons["4 × 3"].firstMatch
+        XCTAssertTrue(wide.waitForExistence(timeout: 5))
+        wide.tap()
+        let free = app.buttons["deck.slot.1.11"]
+        let paint = app.buttons["deck.edit.6"], notes = app.buttons["deck.edit.5"]
+        XCTAssertTrue(free.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitUntil { abs(paint.frame.midX - free.frame.midX) < 3 })
+        XCTAssertEqual(notes.frame.midY, free.frame.midY, accuracy: 3)
+        XCTAssertFalse(app.buttons["deck.slot.1.8"].exists)
+        capture("fixed-resized")
+
+        // Changing an empty cell opens the add sheet for that cell.
+        XCTAssertTrue(app.swipeUp(toReveal: free))
+        free.tap()
+        let offer = app.buttons["deck.offer.b"]
+        XCTAssertTrue(offer.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["deck.offer.c"].isEnabled, "Volume cannot start in the last column")
+        offer.tap()
+        XCTAssertTrue(offer.waitForNonExistence(timeout: 5))
+        app.buttons["deck.done"].tap()
+
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let final = app.buttons["deck.6"]
+        XCTAssertTrue(waitUntil { final.exists && final.frame.midX > app.windows.firstMatch.frame.width * 0.75 })
+        XCTAssertEqual(final.frame.midY, app.buttons["deck.2"].frame.midY, accuracy: 3)
+        XCTAssertGreaterThan(app.buttons["deck.5"].frame.midY, final.frame.maxY)
+        XCTAssertFalse(free.exists)
+        capture("fixed-rotated")
+    }
+
     /// From the panel to nothing but keys, and back to the screen.
     func testTheDeckFillsTheScreenAndGoesBack() {
         let app = launch("deck-panel")

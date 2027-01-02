@@ -1443,5 +1443,11 @@
   "Checks the stream for two seconds without starting the camera.": "카메라를 켜지 않고 2초 동안 스트림을 확인합니다.",
   "No new frames. Move a window and check again.": "새 프레임이 없습니다. 창을 움직인 후 다시 확인하세요.",
   "Software encoding in use. Check your graphics driver.": "소프트웨어 인코딩 중입니다. 그래픽 드라이버를 확인하세요.",
-  "No device names, addresses or pairing codes.": "기기 이름, 주소, 페어링 코드는 포함되지 않습니다."
+  "No device names, addresses or pairing codes.": "기기 이름, 주소, 페어링 코드는 포함되지 않습니다.",
+  "Fixed grid": "고정 격자",
+  "Columns × rows": "열 × 행",
+  "Move to slot": "칸으로 이동",
+  "Row {row}, column {column}": "{row}행 {column}열",
+  "Drag to a slot, or select an empty slot and choose a button.": "칸으로 드래그하거나 빈칸을 선택한 다음 버튼을 고르세요.",
+  "There isn't enough space here. Choose another spot or grid size.": "공간이 부족합니다. 다른 위치나 격자 크기를 선택하세요."
 }

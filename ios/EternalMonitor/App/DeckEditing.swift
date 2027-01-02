@@ -26,6 +26,7 @@ struct DeckEditing<Content: View>: View {
             .sheet(isPresented: shows { if case .name = $0 { false } else { true } }) {
                 switch controls.deckEdit {
                 case .add(let page): DeckAdd(model: model, page: page, isAway: isAway, change: change).appLanguage()
+                case .addAt(let page, let slot): DeckAdd(model: model, page: page, slot: slot, isAway: isAway, change: change).appLanguage()
                 case .picture(let button): DeckPictures(button: button) { change(.picture(button.id, $0)) }.appLanguage()
                 case .name, nil: EmptyView()
                 }
@@ -92,6 +93,7 @@ extension View {
 private struct DeckAdd: View {
     @ObservedObject var model: DeckModel
     let page: UInt32
+    var slot: Int?
     let isAway: Bool
     let change: (DeckSaid.Change) -> Void
 
@@ -100,9 +102,15 @@ private struct DeckAdd: View {
 
     private enum Own: Identifiable { case keys, web; var id: Self { self } }
 
+    private var available: Int {
+        guard let slot else { return .max }
+        guard let page = model.deck.pages?.first(where: { $0.id == page }), let grid = page.grid else { return 0 }
+        return grid.room(at: slot, among: page.buttons)
+    }
+
     var body: some View {
         NavigationStack {
-            DeckOffers(model: model, title: L("Add a button"), adds: true, isThere: { model.added.contains($0.id) }, take: put) {
+            DeckOffers(model: model, title: L("Add a button"), adds: true, room: available, isThere: { model.added.contains($0.id) }, take: put) {
                 DeckOwnRow(L("Web page"), "globe", "deck.own.web") { own = .web }
                 DeckOwnRow(L("Shortcut of your own"), "keyboard", "deck.own.keys") { own = .keys }
             }
@@ -132,8 +140,16 @@ private struct DeckAdd: View {
         .onAppear { model.find() }
     }
 
-    /// At the end of the page. The list stays open for the next one.
-    private func put(_ new: DeckSaid.New) { change(.add(new, page: page, at: 1_000)) }
+    /// An exact choice is for one slot only. On an automatic page the
+    /// list can stay open for another button.
+    private func put(_ new: DeckSaid.New) {
+        if let slot {
+            change(.addAt(new, page: page, slot: slot))
+            dismiss()
+        } else {
+            change(.add(new, page: page, at: 1_000))
+        }
+    }
 }
 
 /// The computer's list, to look through and choose from. `own` is above it.
@@ -142,6 +158,7 @@ struct DeckOffers<Own: View>: View {
     let title: String
     /// Each is one more. Otherwise one of them is chosen.
     let adds: Bool
+    var room = Int.max
     let isThere: (Deck.Offer) -> Bool
     let take: (DeckSaid.New) -> Void
     @ViewBuilder let own: Own
@@ -159,10 +176,14 @@ struct DeckOffers<Own: View>: View {
     var body: some View {
         List {
             if model.isFinding { ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear) }
-            if search.isEmpty { Section { own } }
+            if search.isEmpty { Section { own.disabled(room == 0) } }
             ForEach(groups) { group in
                 Section {
-                    ForEach(group.offers) { offer in OfferRow(model: model, offer: offer, adds: adds, isThere: isThere(offer)) { take(.offer(offer.id)) } }
+                    ForEach(group.offers) { offer in
+                        OfferRow(model: model, offer: offer, adds: adds, isThere: isThere(offer), fits: offer.form.width <= room) {
+                            take(.offer(offer.id))
+                        }
+                    }
                 } header: {
                     HStack {
                         Text(group.name)
@@ -221,7 +242,12 @@ private struct OfferRow: View {
     let offer: Deck.Offer
     let adds: Bool
     let isThere: Bool
+    let fits: Bool
     let take: () -> Void
+
+    private var description: String {
+        fits ? offer.does : L("There isn't enough space here. Choose another spot or grid size.")
+    }
 
     var body: some View {
         Button(action: take) {
@@ -229,12 +255,12 @@ private struct OfferRow: View {
                 DeckPicture(model: model, picture: offer.picture, symbol: offer.symbol, size: 19).frame(width: 34)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(offer.name).font(.app(16, relativeTo: .body)).foregroundStyle(Theme.text)
-                    if !offer.does.isEmpty {
-                        Text(offer.does).font(.app(13, relativeTo: .footnote)).foregroundStyle(Theme.textMuted)
+                    if !description.isEmpty {
+                        Text(description).font(.app(13, relativeTo: .footnote)).foregroundStyle(Theme.textMuted)
                     }
                 }
                 Spacer()
-                if adds || isThere {
+                if fits && (adds || isThere) {
                     Image(systemName: isThere ? "checkmark" : "plus")
                         .foregroundStyle(isThere ? Theme.accent : Theme.textMuted)
                 }
@@ -242,7 +268,8 @@ private struct OfferRow: View {
         }
         .listRowBackground(Theme.surface)
         .accessibilityLabel(offer.name)
-        .accessibilityHint(offer.does)
+        .disabled(!fits)
+        .accessibilityHint(description)
         .accessibilityValue(adds && isThere ? L("Added") : "")
         .accessibilityAddTraits(!adds && isThere ? .isSelected : [])
         .accessibilityIdentifier("deck.offer.\(offer.id)")

@@ -1443,5 +1443,11 @@
   "Checks the stream for two seconds without starting the camera.": "Comprueba la transmisión durante dos segundos sin activar la cámara.",
   "No new frames. Move a window and check again.": "No hay fotogramas nuevos. Mueve una ventana y vuelve a comprobarlo.",
   "Software encoding in use. Check your graphics driver.": "Se usa codificación por software. Revisa el controlador de gráficos.",
-  "No device names, addresses or pairing codes.": "Sin nombres de dispositivos, direcciones ni códigos de enlace."
+  "No device names, addresses or pairing codes.": "Sin nombres de dispositivos, direcciones ni códigos de enlace.",
+  "Fixed grid": "Cuadrícula fija",
+  "Columns × rows": "Columnas × filas",
+  "Move to slot": "Mover a una casilla",
+  "Row {row}, column {column}": "Fila {row}, columna {column}",
+  "Drag to a slot, or select an empty slot and choose a button.": "Arrastra a una casilla o selecciona una vacía y elige un botón.",
+  "There isn't enough space here. Choose another spot or grid size.": "No hay espacio suficiente. Elige otra posición o cambia el tamaño de la cuadrícula."
 }
