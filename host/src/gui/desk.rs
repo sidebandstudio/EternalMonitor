@@ -1562,6 +1562,10 @@ mod tests {
         // different edge should stay visible even before the mouse is up.
         let from = home.get_by_role(Role::Slider).rect().center();
         let monitor = home.get_by_role_and_label(Role::Button, "Monitor 1").rect();
+        assert!(
+            monitor.height() > 100.0,
+            "the saved desk should fill the diagram"
+        );
         let to = pos2(monitor.center().x, monitor.top() - monitor.height() / 3.0);
         home.drag_at(from);
         home.run_steps(2);

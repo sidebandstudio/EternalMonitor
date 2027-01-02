@@ -291,21 +291,38 @@ impl Editor {
                 paint.circle_filled(canvas.min + vec2(x as f32, y as f32), 0.85, BORDER_STRONG);
             }
         }
-        // Even in the compact view a drag can reach any edge. Reserve space
-        // ahead of time so the preview stays visible and the desk stays still.
+        // In the editor leave room for a tablet on every edge. In the small
+        // diagram, fit the saved desk and make room only as the user drags
+        // past its margins. Always measure the drag at the original scale.
         let bounds = around(&layout.monitors.iter().map(desktop).collect::<Vec<_>>());
-        let total = bounds.expand2(desktop(&layout.tablet).size());
+        let original = if self.expanded {
+            bounds.expand2(desktop(&layout.tablet).size())
+        } else {
+            bounds.union(desktop(&layout.tablet))
+        };
         let space = canvas.shrink(11.0);
-        let scale = (space.width() / total.width()).min(space.height() / total.height());
-        let rect = |screen: Screen| {
-            let raw = desktop(&screen);
-            Rect::from_center_size(
-                space.center() + (raw.center() - total.center()) * scale,
-                raw.size() * scale,
-            )
+        let fit = |r: Rect| (space.width() / r.width()).min(space.height() / r.height());
+        let scale = fit(original);
+        let visible = Rect::from_center_size(original.center(), space.size() / scale);
+        let projection = |ipad: Screen| {
+            let preview = desktop(&ipad);
+            let total = if visible.contains_rect(preview) {
+                original
+            } else {
+                visible.union(preview)
+            };
+            let zoom = fit(total);
+            move |screen: Screen| {
+                let raw = desktop(&screen);
+                Rect::from_center_size(
+                    space.center() + (raw.center() - total.center()) * zoom,
+                    raw.size() * zoom,
+                )
+            }
         };
         let id = ui.id().with("placement");
-        let hit = rect(self.at.tablet);
+        let current = projection(self.at.tablet);
+        let hit = current(self.at.tablet);
         let response = ui.interact(
             Rect::from_center_size(hit.center(), hit.size().max(Vec2::splat(24.0))),
             id,
@@ -314,6 +331,7 @@ impl Editor {
         let before = self.at;
         let dragging = self.drag.is_some();
         self.drag(ui, &response, layout, scale);
+        let rect = projection(self.at.tablet);
         for (i, &monitor) in layout.monitors.iter().enumerate() {
             let screen = rect(monitor);
             let active = monitor == self.at.monitor;
