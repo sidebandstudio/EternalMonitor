@@ -13,28 +13,20 @@ fn processes_running_the_app_are_found_by_file_identity() {
     let dir = std::env::temp_dir().join(format!("eternal-running-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let system = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap())
-        .join("System32")
-        .join("PING.EXE");
-    // Stands in for the installed app: a copy, so its file differs from the
-    // original that also runs below.
-    let app = dir.join("EternalMonitor-host.exe");
-    std::fs::copy(&system, &app).unwrap();
-    let pinging = |exe: &std::path::Path| {
-        Command::new(exe)
-            .args(["-n", "4", "127.0.0.1"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap()
-    };
-    let mut original = pinging(&system);
-    let mut copy = pinging(&app);
+    // On a busy desktop even one scan can outlast a short ping. Keep both
+    // processes alive on their input pipes until we finish checking them.
+    let system = std::path::PathBuf::from(std::env::var_os("ComSpec").unwrap());
+    let app = app(&dir);
+    let mut original = start(&system, &["/d", "/q"]);
+    let mut copy = start(&app, &["/d", "/q"]);
     let found = win::processes_running(&app).unwrap();
     assert_eq!(found.len(), 1, "only the copy runs the app's file");
+    assert_eq!(win::pid(&found[0]), copy.id());
     assert!(win::wait(&found[0], Some(Duration::from_millis(100))).is_none());
     drop(found);
-    let _ = copy.wait();
+    // Child::wait closes stdin first. Leave the original open for the
+    // second scan to prove that it cannot keep the update waiting.
+    assert!(copy.wait().unwrap().success());
     let start = Instant::now();
     while !win::processes_running(&app).unwrap().is_empty() {
         assert!(
@@ -43,8 +35,8 @@ fn processes_running_the_app_are_found_by_file_identity() {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-    let _ = original.kill();
-    let _ = original.wait();
+    assert!(original.try_wait().unwrap().is_none());
+    assert!(original.wait().unwrap().success());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
