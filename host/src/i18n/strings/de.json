@@ -1446,5 +1446,12 @@
   "No device names, addresses or pairing codes.": "Keine Gerätenamen, Adressen oder Kopplungscodes.",
   "Default mic": "Standardmikrofon",
   "Mutes or unmutes only the default microphone": "Schaltet nur das Standardmikrofon stumm oder wieder ein",
-  "Switch apps": "App wechseln"
+  "Switch apps": "App wechseln",
+  "Replay buffer": "Wiederholungspuffer",
+  "Save replay": "Replay speichern",
+  "Starts and stops the OBS replay buffer": "Startet und stoppt den Wiederholungspuffer in OBS",
+  "Saves the last moments from the OBS replay buffer": "Speichert die letzten Momente aus dem OBS-Wiederholungspuffer",
+  "Enable Replay Buffer in OBS": "Wiederholungspuffer in OBS aktivieren",
+  "Start the replay buffer first": "Zuerst den Wiederholungspuffer starten",
+  "Replay saved": "Wiederholung gespeichert"
 }

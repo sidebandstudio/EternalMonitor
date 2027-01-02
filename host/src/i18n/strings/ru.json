@@ -1446,5 +1446,12 @@
   "No device names, addresses or pairing codes.": "Без имён устройств, адресов и кодов сопряжения.",
   "Default mic": "Основной микрофон",
   "Mutes or unmutes only the default microphone": "Выключает или включает только микрофон по умолчанию",
-  "Switch apps": "Переключить приложение"
+  "Switch apps": "Переключить приложение",
+  "Replay buffer": "Буфер повтора",
+  "Save replay": "Сохранить повтор",
+  "Starts and stops the OBS replay buffer": "Запускает и останавливает буфер повтора OBS",
+  "Saves the last moments from the OBS replay buffer": "Сохраняет последние мгновения из буфера повтора OBS",
+  "Enable Replay Buffer in OBS": "Включите буфер повтора в OBS",
+  "Start the replay buffer first": "Сначала запустите буфер повтора",
+  "Replay saved": "Повтор сохранён"
 }

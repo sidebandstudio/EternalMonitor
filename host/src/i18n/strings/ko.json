@@ -1446,5 +1446,12 @@
   "No device names, addresses or pairing codes.": "기기 이름, 주소, 페어링 코드는 포함되지 않습니다.",
   "Default mic": "기본 마이크",
   "Mutes or unmutes only the default microphone": "기본 마이크만 음소거하거나 음소거를 해제합니다",
-  "Switch apps": "앱 전환"
+  "Switch apps": "앱 전환",
+  "Replay buffer": "리플레이 버퍼",
+  "Save replay": "리플레이 저장",
+  "Starts and stops the OBS replay buffer": "OBS 리플레이 버퍼를 시작하거나 중지합니다",
+  "Saves the last moments from the OBS replay buffer": "OBS 리플레이 버퍼에서 직전 장면을 저장합니다",
+  "Enable Replay Buffer in OBS": "OBS에서 리플레이 버퍼를 활성화하세요",
+  "Start the replay buffer first": "먼저 리플레이 버퍼를 시작하세요",
+  "Replay saved": "리플레이 저장됨"
 }

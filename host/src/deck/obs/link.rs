@@ -77,6 +77,10 @@ pub(crate) struct Seen {
     pub on_air: String,
     pub recording: Output,
     pub live: Output,
+    /// OBS gives the replay buffer no duration. None until we have an
+    /// answer, or if this OBS profile has no replay output.
+    pub replay: Option<bool>,
+    pub replay_saved: Option<Instant>,
     /// What makes sound, by name, and whether it is muted.
     pub inputs: Vec<(String, bool)>,
 }
@@ -98,6 +102,7 @@ struct State {
     /// The page for setting it up is open.
     setting_up: bool,
     looked: Option<Instant>,
+    replay_checked: Option<Instant>,
     /// Nobody answered: the next try isn't sooner.
     again: Option<Instant>,
     /// How often it was forgotten. A visit that began before keeps nothing.
@@ -125,6 +130,7 @@ impl Default for Link {
                 typed: None,
                 setting_up: false,
                 looked: None,
+                replay_checked: None,
                 again: None,
                 forgotten: 0,
                 seen: Seen::default(),
@@ -213,6 +219,18 @@ impl Link {
     pub fn look(self: &Arc<Self>) {
         let mut state = self.state.lock();
         state.looked = Some(Instant::now());
+        // Turning the output on in Settings needn't change profiles or
+        // produce an event. Only retry an unavailable output while in view.
+        if state.seen.replay.is_none()
+            && state
+                .replay_checked
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
+        {
+            if let Some(socket) = &state.socket {
+                let _ = send(socket, REPLAY.0, REPLAY.1, Value::Null);
+                state.replay_checked = state.looked;
+            }
+        }
         if state.password.is_some() {
             self.start(&mut state);
         }
@@ -404,12 +422,13 @@ impl Link {
                     socket.wait_for_ever()?;
                     state.keep(password.cloned().unwrap_or_default());
                     state.socket = Some(sender.clone());
+                    state.replay_checked = Some(Instant::now());
                     state.seen = Seen {
                         stage: Stage::Connected,
                         ..Seen::default()
                     };
                     drop(state);
-                    for (id, what) in [SCENES, RECORDING, LIVE, INPUTS] {
+                    for (id, what) in [SCENES, RECORDING, LIVE, REPLAY, INPUTS] {
                         send(&sender, id, what, Value::Null)?;
                     }
                 }
@@ -427,6 +446,15 @@ impl Link {
                             // Its comment can name a scene or a microphone.
                             let code = about["requestStatus"]["code"].as_u64();
                             info!(code, "OBS refused");
+                            if matches!(
+                                about["requestType"].as_str(),
+                                Some("StartReplayBuffer" | "StopReplayBuffer" | "SaveReplayBuffer")
+                            ) {
+                                state.seen.replay = None;
+                                state.seen.replay_saved = None;
+                                state.replay_checked = Some(Instant::now());
+                                send(&sender, REPLAY.0, REPLAY.1, Value::Null)?;
+                            }
                         }
                         let _ = tell.send(ok);
                     } else if ok {
@@ -456,6 +484,7 @@ type Ask = (&'static str, &'static str);
 const SCENES: Ask = ("scenes", "GetSceneList");
 const RECORDING: Ask = ("recording", "GetRecordStatus");
 const LIVE: Ask = ("live", "GetStreamStatus");
+const REPLAY: Ask = ("replay", "GetReplayBufferStatus");
 const INPUTS: Ask = ("inputs", "GetInputList");
 /// Before the name of an input. Those without sound have no answer.
 const MUTED: &str = "muted:";
@@ -522,6 +551,30 @@ impl Seen {
             }
             "RecordStateChanged" => self.recording.hear(about).then_some(RECORDING),
             "StreamStateChanged" => self.live.hear(about).then_some(LIVE),
+            "CurrentProfileChanged" => {
+                self.replay = None;
+                self.replay_saved = None;
+                Some(REPLAY)
+            }
+            "ReplayBufferStateChanged" => {
+                self.replay = match about["outputState"].as_str() {
+                    Some("OBS_WEBSOCKET_OUTPUT_STARTED") => Some(true),
+                    Some("OBS_WEBSOCKET_OUTPUT_STOPPED") => Some(false),
+                    Some("OBS_WEBSOCKET_OUTPUT_STARTING" | "OBS_WEBSOCKET_OUTPUT_STOPPING") => {
+                        return None
+                    }
+                    _ => about["outputActive"].as_bool(),
+                };
+                self.replay_saved = None;
+                self.replay.is_none().then_some(REPLAY)
+            }
+            "ReplayBufferSaved" => {
+                // Do not retain the recording path.
+                if self.replay == Some(true) {
+                    self.replay_saved = Some(Instant::now());
+                }
+                None
+            }
             "InputMuteStateChanged" => {
                 let name = about["inputName"].as_str()?;
                 let mut inputs = self.inputs.iter_mut();
@@ -565,6 +618,12 @@ impl Seen {
             }
             "recording" => self.recording.learn(output()),
             "live" => self.live.learn(output()),
+            "replay" => {
+                // A state event may already have overtaken this answer.
+                if self.replay.is_none() {
+                    self.replay = about["outputActive"].as_bool();
+                }
+            }
             "inputs" => {
                 let inputs: Vec<_> = list("inputs")
                     .filter_map(|input| text(&input["inputName"]))
@@ -588,5 +647,27 @@ impl Seen {
             }
         }
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_status_and_late_saves_do_not_overwrite_replay_events() {
+        let mut seen = Seen::default();
+        let changed = json!("ReplayBufferStateChanged");
+        seen.hear(&changed, &json!({"outputActive":true}));
+        seen.learn(REPLAY.0, &json!({"outputActive":false}));
+        assert_eq!(seen.replay, Some(true));
+        seen.hear(&json!("ReplayBufferSaved"), &Value::Null);
+        assert!(seen.replay_saved.is_some());
+        seen.hear(&changed, &json!({"outputActive":false}));
+        seen.hear(&json!("ReplayBufferSaved"), &Value::Null);
+        assert!(seen.replay_saved.is_none());
+        seen.hear(&json!("CurrentProfileChanged"), &Value::Null);
+        seen.learn(REPLAY.0, &json!({"outputActive":true}));
+        assert_eq!(seen.replay, Some(true));
     }
 }

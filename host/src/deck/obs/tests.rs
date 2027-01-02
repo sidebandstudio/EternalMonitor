@@ -19,6 +19,8 @@ struct Sample {
     /// The stream's service is gone.
     lost: AtomicBool,
     recording: AtomicBool,
+    replay: AtomicBool,
+    replay_disabled: AtomicBool,
     /// It hears everything and answers nothing.
     quiet: AtomicBool,
     connection: Mutex<Option<TcpStream>>,
@@ -33,6 +35,8 @@ impl Sample {
             live: AtomicBool::new(false),
             lost: AtomicBool::new(false),
             recording: AtomicBool::new(true),
+            replay: AtomicBool::new(false),
+            replay_disabled: AtomicBool::new(false),
             quiet: AtomicBool::new(false),
             connection: Mutex::default(),
         });
@@ -87,6 +91,33 @@ impl Sample {
                 "GetRecordStatus" => (
                     json!({"outputActive": recording, "outputPaused": false, "outputDuration": 62_000}),
                     None,
+                ),
+                "GetReplayBufferStatus" if self.replay_disabled.load(Ordering::SeqCst) => {
+                    (Value::Null, None)
+                }
+                "GetReplayBufferStatus" => (
+                    json!({"outputActive": self.replay.load(Ordering::SeqCst)}),
+                    None,
+                ),
+                "StartReplayBuffer" | "StopReplayBuffer" => {
+                    let on = what == "StartReplayBuffer";
+                    self.replay.store(on, Ordering::SeqCst);
+                    let state = if on {
+                        "OBS_WEBSOCKET_OUTPUT_STARTED"
+                    } else {
+                        "OBS_WEBSOCKET_OUTPUT_STOPPED"
+                    };
+                    (
+                        json!({}),
+                        Some((
+                            "ReplayBufferStateChanged",
+                            json!({"outputActive":on,"outputState":state}),
+                        )),
+                    )
+                }
+                "SaveReplayBuffer" => (
+                    json!({}),
+                    Some(("ReplayBufferSaved", json!({"savedReplayPath":"private"}))),
                 ),
                 "GetStreamStatus" => (
                     json!({"outputActive": live, "outputReconnecting": lost, "outputDuration": 0}),
@@ -230,7 +261,18 @@ fn its_scenes_sound_and_recording_become_buttons() {
         .map(|offer| offer.face.name.spoken(crate::i18n::Lang::En))
         .collect();
     // The picture makes no sound.
-    assert_eq!(names, ["Record", "Go live", "Talking", "Break", "Mic/Aux"]);
+    assert_eq!(
+        names,
+        [
+            "Record",
+            "Go live",
+            "Replay buffer",
+            "Save replay",
+            "Talking",
+            "Break",
+            "Mic/Aux"
+        ]
+    );
 
     let recording = looks(&mut obs, &action("record"), Look::Hot).says.unwrap();
     let recording = recording.spoken(crate::i18n::Lang::En);
@@ -279,6 +321,76 @@ fn pressed(obs: &mut Obs, what: &Do, at: Instant, saw: Option<String>) {
 fn orders(sample: &Sample) -> Vec<String> {
     let done = sample.done.lock();
     done.iter().map(|(what, _)| what.clone()).collect()
+}
+
+#[test]
+fn replay_only_saves_while_active_and_never_invents_a_timer() {
+    let sample = Sample::open();
+    let mut obs = connected(&sample);
+    let (buffer, save) = (action("replay_buffer"), action("save_replay"));
+    let now = looks(&mut obs, &buffer, Look::Plain);
+    assert_eq!((now.says, now.tap), (Some(say("Off")), Some("start")));
+    assert_eq!(obs.face(&save).now.look, Look::Gone);
+    assert!(obs.press(&save, &Press::on(Part::Middle)).is_err());
+    let start = Instant::now();
+    tap(&mut obs, &buffer, start, 0);
+    let now = looks(&mut obs, &buffer, Look::Hot);
+    assert_eq!((now.says, now.tap), (Some(say("On")), Some("end")));
+    tap(&mut obs, &save, start, 50);
+    assert_eq!(
+        looks(&mut obs, &save, Look::On).says,
+        Some(say("Replay saved"))
+    );
+    // Starting, saving, and another rapid press must not stop the buffer.
+    tap(&mut obs, &buffer, start, 300);
+    pressed(
+        &mut obs,
+        &buffer,
+        start + Duration::from_secs(2),
+        Some("start".into()),
+    );
+    assert_eq!(orders(&sample), ["StartReplayBuffer", "SaveReplayBuffer"]);
+    tap(&mut obs, &buffer, start, 3_000);
+    looks(&mut obs, &buffer, Look::Plain);
+    assert!(obs.press(&save, &Press::on(Part::Middle)).is_err());
+    assert_eq!(
+        orders(&sample),
+        ["StartReplayBuffer", "SaveReplayBuffer", "StopReplayBuffer"]
+    );
+}
+
+#[test]
+fn a_running_buffer_is_found_on_connect_and_outside_changes_win() {
+    let sample = Sample::open();
+    sample.replay.store(true, Ordering::SeqCst);
+    let mut obs = connected(&sample);
+    let buffer = action("replay_buffer");
+    assert_eq!(looks(&mut obs, &buffer, Look::Hot).tap, Some("end"));
+    sample.tell(
+        "ReplayBufferStateChanged",
+        json!({"outputState":"OBS_WEBSOCKET_OUTPUT_STOPPED","outputActive":false}),
+    );
+    looks(&mut obs, &buffer, Look::Plain);
+    pressed(&mut obs, &buffer, Instant::now(), Some("end".into()));
+    assert!(orders(&sample).is_empty());
+    sample.tell("ReplayBufferStateChanged", json!({"outputActive":true}));
+    looks(&mut obs, &buffer, Look::Hot);
+}
+
+#[test]
+fn missing_replay_output_does_not_disable_the_other_obs_buttons() {
+    let sample = Sample::open();
+    sample.replay_disabled.store(true, Ordering::SeqCst);
+    let mut obs = connected(&sample);
+    looks(&mut obs, &talking(), Look::On);
+    let buffer = action("replay_buffer");
+    assert_eq!(obs.face(&buffer).now.look, Look::Gone);
+    assert_eq!(obs.face(&buffer).now.tap, None);
+    assert!(obs.press(&buffer, &Press::on(Part::Middle)).is_err());
+    assert!(orders(&sample).is_empty());
+    sample.replay_disabled.store(false, Ordering::SeqCst);
+    sample.tell("CurrentProfileChanged", json!({}));
+    looks(&mut obs, &buffer, Look::Plain);
 }
 
 #[test]

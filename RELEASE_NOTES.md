@@ -3,6 +3,8 @@
 - In Deck, add **Default mic** to mute only the computer's default input.
   The existing **Microphone** button still controls all inputs on Windows.
   **Switch apps** presses Alt+Tab on Windows or Command+Tab on Mac.
+- Start or stop **Replay buffer** and **Save replay** from the Deck. The
+  buttons follow changes in OBS. Enable Replay Buffer in OBS first.
 
 - Experimental Windows builds with PortAudio and Steam Streaming Microphone
   can receive audio from a paired iPad during a screen session. Choose

@@ -1446,5 +1446,12 @@
   "No device names, addresses or pairing codes.": "不含设备名、地址或配对码。",
   "Default mic": "默认麦克风",
   "Mutes or unmutes only the default microphone": "仅将默认麦克风静音或取消静音",
-  "Switch apps": "切换应用"
+  "Switch apps": "切换应用",
+  "Replay buffer": "回放缓存",
+  "Save replay": "保存回放",
+  "Starts and stops the OBS replay buffer": "启动或停止 OBS 回放缓存",
+  "Saves the last moments from the OBS replay buffer": "从 OBS 回放缓存中保存刚才的片段",
+  "Enable Replay Buffer in OBS": "请在 OBS 中启用回放缓存",
+  "Start the replay buffer first": "请先启动回放缓存",
+  "Replay saved": "回放已保存"
 }

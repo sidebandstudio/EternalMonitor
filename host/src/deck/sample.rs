@@ -39,6 +39,7 @@ pub(super) fn obs() -> Seen {
         stage: Stage::Connected,
         scenes: vec![scene("Talking"), scene("Game"), scene("Break")],
         on_air: "Talking".into(),
+        replay: Some(false),
         inputs: vec![("Mic/Aux".into(), false)],
         ..Seen::default()
     }

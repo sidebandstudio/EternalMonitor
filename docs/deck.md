@@ -150,6 +150,13 @@ else than what is true now does nothing. While OBS tries to reach the service
 again, the button says "Reconnecting". What OBS says happened to a recording or
 stream counts as it is: asked right then, it can still answer as before.
 
+In OBS, turn on **Enable Replay Buffer** under **Settings → Output** and
+choose how much to keep. Add **Replay buffer** and **Save replay** to the
+Deck. The first starts or stops buffering. Its light follows OBS even when
+you use OBS itself. The second saves the last moments while buffering is on.
+It says **Replay saved** only when OBS confirms the save. The Deck keeps no
+file path. If buffering is unavailable, the other OBS buttons still work.
+
 ## On Windows and on a Mac
 
 `windows.rs` and `mac.rs` list the computer's sources. Both find programs, keep
