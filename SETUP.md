@@ -183,7 +183,9 @@ moment. This works over Wi-Fi and USB.
   pick a monitor and a side. The bright line shows where your pointer can
   cross. Click the offset to type it, or select the iPad and use the arrows
   along that edge. Each press moves one Windows pixel or Mac point. Hold
-  Shift to move ten. **Snap to guides** affects dragging only.
+  Shift to move ten. If another monitor blocks part of the edge, the next
+  arrow press skips to the next free spot. **Snap to guides** affects
+  dragging only.
   **Apply** remembers the position for this device. **Cancel** discards the
   preview. To go back to the simple layout, turn off **Fine placement**.
   If the iPad is the only link between two monitors, move it to an outside

@@ -1492,6 +1492,30 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_can_reach_both_sides_of_a_blocked_edge_without_covering_a_monitor() {
+        let desk = [
+            screen(1, 0, 0, 3840, 2160),
+            screen(2, 1440, 2160, 960, 720),
+            Screen {
+                ipad: true,
+                ..screen(3, 0, 2160, 960, 720)
+            },
+        ];
+        let layout = FineLayout::new(&desk).unwrap();
+        let left = layout.on(desk[0], Side::Below, 480).unwrap();
+        let right = layout.on(desk[0], Side::Below, 2400).unwrap();
+        assert_eq!(layout.nudge(left, 1), right);
+        assert_eq!(layout.nudge(right, -1), left);
+        assert_eq!(layout.nudge(left, -1).offset(), 479);
+        assert_eq!(layout.nudge(right, 10).offset(), 2410);
+        assert_eq!(layout.nudge(left, 0), left);
+        let last = layout.on(desk[0], Side::Below, 3839).unwrap();
+        assert_eq!(layout.nudge(last, 1), last);
+        assert_eq!(layout.nudge(last, 10), last);
+        assert!(!covers(&right.tablet, &desk[1]));
+    }
+
+    #[test]
     fn magnetic_alignment_never_prevents_an_exact_nudge_or_partial_crossing() {
         let layout = FineLayout::new(&stepped_desk()).unwrap();
         let at = layout.nearest(1561, 1083, 10, None);
