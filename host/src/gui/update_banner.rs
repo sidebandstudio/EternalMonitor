@@ -284,9 +284,10 @@ impl AnalyzerApp {
     /// The line after an update that brought nothing but fixes.
     #[cfg(debug_assertions)]
     #[doc(hidden)]
-    pub fn preview_small_update(&mut self) {
-        let mut since = crate::whats_new::latest_page(env!("CARGO_PKG_VERSION"), self.platform);
+    pub fn preview_small_update(&mut self, version: &str) {
+        let mut since = crate::whats_new::since(None, version, self.platform);
         since.cards.clear();
+        since.others.clear();
         since.fixes.truncate(2);
         self.news.small = Some(since);
     }
