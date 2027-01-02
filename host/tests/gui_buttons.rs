@@ -355,6 +355,31 @@ fn buttons_are_added_moved_named_and_taken_away() {
     });
     window.set_size(vec2(820.0, 640.0));
     window.run_steps(4);
+    // A page made by the OBS wizard can pin Save replay to the corner.
+    // Reopening the page and undoing the move preserve the actual action.
+    window
+        .get_by_role_and_label(Role::CheckBox, "Fixed grid")
+        .click();
+    window.run_steps(4);
+    let replay = shared.deck.view().pages[2].buttons[3].clone();
+    assert_eq!(replay.what.what, "save_replay");
+    let start = tile(&window, "Save replay").center();
+    let corner = tile(&window, "Row 4, column 3").center();
+    drag(&mut window, start, corner);
+    let_go(&mut window, corner);
+    press(&mut window, "Page 1");
+    press(&mut window, "Page 3");
+    let page = &shared.deck.view().pages[2];
+    let pinned = page.buttons.last().unwrap();
+    assert_eq!(pinned.id, replay.id);
+    assert_eq!(pinned.slot, Some(11));
+    assert_eq!(pinned.what, replay.what);
+    assert_eq!(tile(&window, "Save replay").center(), corner);
+    press(&mut window, "Undo");
+    assert_eq!(tile(&window, "Save replay").center(), start);
+    press(&mut window, "Undo");
+    assert!(shared.deck.view().pages[2].grid.is_none());
+    assert_eq!(names(&shared, 2), from_obs);
     shared.deck.sample_asks_for_password();
     press(&mut window, "OBS");
     // Opening the page asks OBS again. This is its answer.
