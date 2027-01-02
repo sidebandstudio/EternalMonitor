@@ -2314,6 +2314,10 @@ pub(crate) trait Driver {
     /// Windows 10, once the start's result is out: read what the driver
     /// logged for it, off this thread, and log it in a line of its own.
     fn after_windows_10_start(&self, _start: std::sync::Weak<Windows10Start>) {}
+    /// The bound package captured before this Enable, for Copy logs only.
+    fn prepared_package(&self) -> Option<[u16; 4]> {
+        None
+    }
     /// How long Windows has run, for the Windows 10 start line.
     fn uptime(&self) -> Option<Duration> {
         None
@@ -3304,6 +3308,7 @@ fn windows_10_start_done(
         outcome,
         waited,
         enables,
+        package: driver.prepared_package(),
         log: std::sync::OnceLock::new(),
     });
     let pending = std::sync::Arc::downgrade(&start);
@@ -3316,6 +3321,7 @@ pub(crate) struct Windows10Start {
     outcome: &'static str,
     waited: Duration,
     enables: u32,
+    package: Option<[u16; 4]>,
     log: std::sync::OnceLock<crate::vdd_driver_log::DriverLog>,
 }
 
@@ -3328,8 +3334,12 @@ pub(crate) fn windows_10_for_copy(shared: &SharedControl) -> Option<String> {
         || "vdd_log=pending".to_owned(),
         crate::vdd_driver_log::DriverLog::fields,
     );
+    let package = match start.package {
+        Some([a, b, c, d]) => format!("{a}.{b}.{c}.{d}"),
+        None => "unknown".to_owned(),
+    };
     Some(format!(
-        "win10_start={} win10_waited_ms={} win10_enables={}\n{fields}",
+        "win10_start={} win10_waited_ms={} win10_package={package} win10_enables={}\n{fields}",
         start.outcome,
         start.waited.as_millis(),
         start.enables
@@ -4120,6 +4130,10 @@ impl Driver for WindowsDriver<'_> {
         }
     }
 
+    fn prepared_package(&self) -> Option<[u16; 4]> {
+        self.request.borrow().as_ref()?.package
+    }
+
     fn uptime(&self) -> Option<Duration> {
         // SAFETY: no arguments; it reads a counter.
         let ms = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
@@ -4721,6 +4735,10 @@ mod tests {
             );
         }
 
+        fn prepared_package(&self) -> Option<[u16; 4]> {
+            Some([23, 40, 36, 27])
+        }
+
         fn uptime(&self) -> Option<Duration> {
             Some(Duration::from_secs(600) + self.elapsed.get())
         }
@@ -5004,6 +5022,7 @@ mod tests {
             outcome: "no_monitor",
             waited: Duration::from_secs(10),
             enables: 1,
+            package: None,
             log: std::sync::OnceLock::new(),
         });
         let delayed = std::sync::Arc::downgrade(&previous);
@@ -5014,7 +5033,7 @@ mod tests {
             .store(1, Ordering::Relaxed);
         assert_eq!(
             windows_10_for_copy(&shared).as_deref(),
-            Some("win10_start=no_monitor win10_waited_ms=10000 win10_enables=1\nvdd_log=pending")
+            Some("win10_start=no_monitor win10_waited_ms=10000 win10_package=unknown win10_enables=1\nvdd_log=pending")
         );
 
         let on_sleep = |_: Duration| {
@@ -5027,6 +5046,8 @@ mod tests {
         attach(&shared, &driver, ATTACH_TIMEOUT);
         let local = windows_10_for_copy(&shared).unwrap();
         assert!(local.starts_with("win10_start=no_monitor win10_waited_ms="));
+        assert!(local.contains(" win10_package=23.40.36.27 "), "{local}");
+        assert!(!local.contains("win10_uptime_s="));
         assert!(local.contains(" win10_enables=2\nvdd_log=found vdd_log_adapter=pending "));
         assert_eq!(local.lines().count(), 2);
         let late_log = crate::vdd_driver_log::parse(
@@ -5104,6 +5125,10 @@ mod tests {
         );
         assert_eq!(shared.vdd_output.lock().as_deref(), Some("virtual"));
         assert!(windows_10_lines(&lines)[0].contains("win10_start=attached "));
+        assert!(windows_10_for_copy(&shared)
+            .unwrap()
+            .contains("win10_package=23.40.36.27"));
+        assert!(!lines.iter().any(|line| line.contains("win10_package=")));
         let shared = second_screen_selected();
         note_windows(&shared, Some(19045), false, true);
         connect_viewer(&shared);
@@ -5112,6 +5137,9 @@ mod tests {
         fails.enable_fails = Some(Err("display task failed"));
         let lines = messages(|| attach(&shared, &fails, ATTACH_TIMEOUT));
         assert_eq!(*shared.vdd_status.lock(), VddStatus::TaskFailed);
+        assert!(windows_10_for_copy(&shared)
+            .unwrap()
+            .contains("win10_package=23.40.36.27"));
         assert!(
             windows_10_lines(&lines)[0].contains("win10_start=enable_failed win10_waited_ms=0 ")
         );

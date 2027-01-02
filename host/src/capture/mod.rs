@@ -656,6 +656,9 @@ struct VddRequest {
     /// whole-file write turned it on, `not_written` when that start left
     /// the file to the user's modes or could not write it, else `off`.
     driver_log: &'static str,
+    /// The package actually bound before Enable. Setup's registration can
+    /// still name an earlier release after a separate driver update.
+    package: Option<[u16; 4]>,
 }
 
 /// Before each enable: name the main screen's graphics card for the driver
@@ -748,7 +751,7 @@ fn prepare_vdd_settings(
     let overridden = crate::vdd_settings::registry_overrides_cursor();
     let cursor =
         crate::vdd_settings::starting_cursor(settings.as_deref(), reads_cursor, overridden);
-    let instance = crate::vdd_device::run_state();
+    let (instance, package) = crate::vdd_device::run_snapshot(driver_log);
     info!(
         ?instance,
         reads_cursor,
@@ -758,6 +761,7 @@ fn prepare_vdd_settings(
     );
     VddRequest {
         driver_log: logged,
+        package,
         pin: crate::vdd_settings::pin_result(wanted, &applied),
         before,
         instance,
