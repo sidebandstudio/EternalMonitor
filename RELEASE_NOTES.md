@@ -1,5 +1,9 @@
 ## EternalMonitor unreleased
 
+- In Deck, add **Default mic** to mute only the computer's default input.
+  The existing **Microphone** button still controls all inputs on Windows.
+  **Switch apps** presses Alt+Tab on Windows or Command+Tab on Mac.
+
 - Experimental Windows builds with PortAudio and Steam Streaming Microphone
   can receive audio from a paired iPad during a screen session. Choose
   **Microphone** on the iPad to share once or automatically with that PC.

@@ -1443,5 +1443,8 @@
   "Checks the stream for two seconds without starting the camera.": "يفحص البث لمدة ثانيتين دون تشغيل الكاميرا.",
   "No new frames. Move a window and check again.": "لا توجد إطارات جديدة. حرّك نافذة وأعد الفحص.",
   "Software encoding in use. Check your graphics driver.": "الترميز البرمجي قيد الاستخدام. تحقق من برنامج تشغيل الرسومات.",
-  "No device names, addresses or pairing codes.": "لا يتضمن أسماء الأجهزة أو العناوين أو رموز الاقتران."
+  "No device names, addresses or pairing codes.": "لا يتضمن أسماء الأجهزة أو العناوين أو رموز الاقتران.",
+  "Default mic": "الميكروفون الافتراضي",
+  "Mutes or unmutes only the default microphone": "يكتم صوت الميكروفون الافتراضي وحده أو يعيده",
+  "Switch apps": "تبديل التطبيقات"
 }

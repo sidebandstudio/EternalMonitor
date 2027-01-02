@@ -157,14 +157,21 @@ their icons and open things through `explorer.rs`; how each system does it is a
 `System`.
 
 `speakers.rs` turns speakers and microphones off and on again; `mac/sound.rs`
-and `windows/sound.rs` only tell it of the computer's devices. The microphone
-button turns off every real microphone. On brings back those it turned off, and
+and `windows/sound.rs` only tell it of the computer's devices. **Default mic**
+controls just the system's default input. If you change it, the next press
+uses the new input. On Windows, select your physical microphone as the default
+to leave virtual cables alone. The original **Microphone** button turns off
+all active inputs on Windows, including virtual ones, and all physical inputs
+on a Mac. On brings back those it turned off, and
 no other; if all were off for another reason, the one in use. A microphone goes
 live only when somebody taps for it: those turned off here stay off when the
 program ends, and `microphones-off.json` beside the settings tells the next
 start which ones they are. After uninstalling they stay off too, until somebody
 turns them on in Windows. Whoever quits meanwhile is asked once
 (`gui/quit_ask.rs`), but not when the computer shuts down or an update installs.
+
+In **Shortcuts**, **Switch apps** presses Alt+Tab on Windows or Command+Tab
+on a Mac.
 
 Windows brings a program to the front only for one that is in front itself or
 just had input, so `windows/programs.rs` gives itself a mouse that didn't move.

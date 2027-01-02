@@ -1443,5 +1443,8 @@
   "Checks the stream for two seconds without starting the camera.": "कैमरा चालू किए बिना दो सेकंड तक स्ट्रीम की जाँच करता है।",
   "No new frames. Move a window and check again.": "नए फ़्रेम नहीं मिले। विंडो को खिसकाकर फिर से जाँचें।",
   "Software encoding in use. Check your graphics driver.": "सॉफ़्टवेयर एन्कोडिंग चालू है। ग्राफ़िक्स ड्राइवर की जाँच करें।",
-  "No device names, addresses or pairing codes.": "डिवाइस के नाम, पते और पेयरिंग कोड शामिल नहीं हैं।"
+  "No device names, addresses or pairing codes.": "डिवाइस के नाम, पते और पेयरिंग कोड शामिल नहीं हैं।",
+  "Default mic": "डिफ़ॉल्ट माइक",
+  "Mutes or unmutes only the default microphone": "सिर्फ़ डिफ़ॉल्ट माइक को म्यूट या अनम्यूट करता है",
+  "Switch apps": "ऐप बदलें"
 }

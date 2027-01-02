@@ -1443,5 +1443,8 @@
   "Checks the stream for two seconds without starting the camera.": "カメラを起動せずに配信を2秒間確認します。",
   "No new frames. Move a window and check again.": "新しいフレームがありません。ウィンドウを動かして再確認してください。",
   "Software encoding in use. Check your graphics driver.": "ソフトウェアでエンコード中です。グラフィックドライバを確認してください。",
-  "No device names, addresses or pairing codes.": "デバイス名、アドレス、ペアリングコードは含まれません。"
+  "No device names, addresses or pairing codes.": "デバイス名、アドレス、ペアリングコードは含まれません。",
+  "Default mic": "既定のマイク",
+  "Mutes or unmutes only the default microphone": "既定のマイクだけをミュートまたは解除します",
+  "Switch apps": "アプリを切り替える"
 }
