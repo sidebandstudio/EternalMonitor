@@ -96,12 +96,16 @@ enum MovedPC {
     /// that can't be told: not a direct Wi-Fi or Ethernet path, a tunnel,
     /// an unusable netmask, or `host` isn't an IPv4 address.
     static func onSubnet(_ host: String, over route: Route) -> Bool? {
+        guard route.direct, !tunnels.contains(where: route.interface.hasPrefix) else { return nil }
+        return sharesSubnet(host, address: route.address, mask: route.netmask)
+    }
+
+    static func sharesSubnet(_ host: String, address: String, mask: String) -> Bool? {
         let ipv4 = { (text: String) -> UInt32? in
             guard text.split(separator: ".").count == 4, let bytes = IPv4Address(text)?.rawValue, bytes.count == 4 else { return nil }
             return bytes.reduce(0) { $0 << 8 | UInt32($1) }
         }
-        guard route.direct, !tunnels.contains(where: route.interface.hasPrefix),
-              let address = ipv4(route.address), let mask = ipv4(route.netmask), let candidate = ipv4(host),
+        guard let address = ipv4(address), let mask = ipv4(mask), let candidate = ipv4(host),
               mask != 0, mask != .max else { return nil }
         return address & mask == candidate & mask
     }
@@ -175,21 +179,34 @@ enum MovedPC {
 
     /// The netmask of `address` on `interface`, from the interface list.
     private static func netmask(interface: String, address: String) -> String? {
+        ipv4Interfaces().first { $0.name == interface && $0.address == address }?.mask
+    }
+
+    struct IPv4Interface {
+        let name: String
+        let address: String
+        let mask: String
+        let active: Bool
+    }
+
+    static func ipv4Interfaces() -> [IPv4Interface] {
         var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0, let first = list else { return nil }
+        guard getifaddrs(&list) == 0, let first = list else { return [] }
         defer { freeifaddrs(first) }
-        let text = { (pointer: UnsafeMutablePointer<sockaddr>) -> String in
+        func text(_ pointer: UnsafeMutablePointer<sockaddr>) -> String? {
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            getnameinfo(pointer, socklen_t(pointer.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+            guard getnameinfo(pointer, socklen_t(pointer.pointee.sa_len), &host, socklen_t(host.count),
+                              nil, 0, NI_NUMERICHOST) == 0 else { return nil }
             return String(cString: host)
         }
-        for entry in sequence(first: first, next: { $0.pointee.ifa_next }) {
-            guard String(cString: entry.pointee.ifa_name) == interface, let addr = entry.pointee.ifa_addr,
-                  addr.pointee.sa_family == sa_family_t(AF_INET), text(addr) == address,
-                  let mask = entry.pointee.ifa_netmask else { continue }
-            return text(mask)
+        return sequence(first: first, next: { $0.pointee.ifa_next }).compactMap { entry in
+            let item = entry.pointee
+            guard let addr = item.ifa_addr, addr.pointee.sa_family == sa_family_t(AF_INET),
+                  let ip = text(addr), let rawMask = item.ifa_netmask, let mask = text(rawMask) else { return nil }
+            let flags = Int32(bitPattern: item.ifa_flags)
+            return IPv4Interface(name: String(cString: item.ifa_name), address: ip, mask: mask,
+                                 active: flags & (IFF_UP | IFF_LOOPBACK | IFF_POINTOPOINT) == IFF_UP)
         }
-        return nil
     }
 
     /// What the PC holding `token` answers to `nonce`, receiving at `port`
