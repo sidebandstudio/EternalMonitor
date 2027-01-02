@@ -1210,6 +1210,18 @@ touch '{d}/setup-ran'
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A successful spawn can return before the shell opens app.sh. Keep the
+    /// test directory until the new app has actually run, even if Setup skipped.
+    #[cfg(unix)]
+    fn assert_relaunched(dir: &Path, log: &str) {
+        let marker = dir.join("relaunched");
+        let start = std::time::Instant::now();
+        while !marker.exists() && start.elapsed() < Duration::from_secs(60) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(marker.exists(), "the app did not relaunch: {log}");
+    }
+
     #[cfg(unix)]
     #[test]
     fn setup_waits_for_a_copy_of_the_app_that_outlives_the_host() {
@@ -1217,14 +1229,16 @@ touch '{d}/setup-ran'
         let mut copy = linger(&args.app, "2.5", &dir);
         args.host_pid = closing_host();
         let mut out = Vec::new();
-        run_with(args.clone(), &mut out, Duration::from_secs(10));
+        let code = run_with(args.clone(), &mut out, Duration::from_secs(10));
         let _ = copy.0.wait();
         let log = std::fs::read_to_string(&args.log).unwrap();
+        assert_eq!(code, 0, "{log}");
         assert!(dir.join("setup-ran").exists(), "{log}");
         assert!(
             !dir.join("setup-saw-copy").exists(),
             "Setup ran while a copy of the app still held it: {log}"
         );
+        assert_relaunched(&dir, &log);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1250,12 +1264,7 @@ touch '{d}/setup-ran'
             UpdateResult::read(&dir.join(RESULT_FILE)),
             Some(UpdateResult::Skipped(reason::OTHER_COPY.into()))
         );
-        // The user still gets the app back; the wait is only a backstop.
-        let start = std::time::Instant::now();
-        while !dir.join("relaunched").exists() && start.elapsed() < Duration::from_secs(60) {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        assert!(dir.join("relaunched").exists(), "{log}");
+        assert_relaunched(&dir, &log);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
