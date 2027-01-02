@@ -298,6 +298,17 @@
 <li>Hold a button to move it.</li>
 </ol>
 <p>You can also ask your AI agent to add, rename, move, or remove buttons. See <a href="../ai-agents/">Let your AI agent look after it</a>.</p>
+<h2 id="keep-a-button-in-the-same-corner"><a href="#keep-a-button-in-the-same-corner">Keep a button in the same corner</a></h2>
+<p>With 0.4.1 or later on both devices, you can leave gaps on one page and let the other pages arrange themselves.</p>
+<ol class="steps">
+<li>On your computer, click <strong class="key">Change the buttons</strong> and turn on <strong class="key">Fixed grid</strong> below the page tabs. On iPad or iPhone, open the Deck full screen, tap the pencil, choose a page and tap <strong class="key">More</strong>, then <strong class="key">Fixed grid</strong>.</li>
+<li>Pick <strong class="key">Columns × rows</strong>. Each page holds up to 12 slots. Leave two slots together in one row for the volume control or three for the music player.</li>
+<li>Drag a button to an empty slot, or use <strong class="key">Move to slot</strong>. Try putting <strong class="key">Save replay</strong> in the bottom right. Dragging onto another button on that page swaps the two if they fit.</li>
+<li>Tap <strong class="key">Done</strong>. Empty slots stay blank, even when you rotate the device. Turn off <strong class="key">Fixed grid</strong> for that page to go back to automatic sizing.</li>
+</ol>
+<h2 id="mute-one-microphone-or-switch-apps"><a href="#mute-one-microphone-or-switch-apps">Mute one microphone or switch apps</a></h2>
+<p>In 0.4.1 and later, choose <strong class="key">Sound</strong> and add <strong class="key">Default mic</strong> to control just the current default input. If you use a virtual audio cable, make your physical microphone the Windows default first. The original <strong class="key">Microphone</strong> button still controls all active inputs on Windows, including virtual cables.</p>
+<p>Under <strong class="key">Shortcuts</strong>, add <strong class="key">Switch apps</strong> for Alt+Tab on Windows or Command+Tab on Mac.</p>
 <h2 id="connect-obs"><a href="#connect-obs">Connect OBS</a></h2>
 <p>You need OBS 28 or later on the same computer.</p>
 <ol class="steps">
@@ -308,6 +319,13 @@
 <li>Click <strong class="key">Show Connect Info</strong>, copy the password, and paste it into EternalMonitor.</li>
 </ol>
 <p>Going live and ending a stream need a second tap within half a second to four seconds, so an accidental double tap won’t trigger either.</p>
+<h3 id="save-the-last-few-seconds"><a href="#save-the-last-few-seconds">Save the last few seconds</a></h3>
+<ol class="steps">
+<li>In OBS, open <strong class="key">Settings</strong>, then <strong class="key">Output</strong>. Turn on <strong class="key">Enable Replay Buffer</strong>, choose how much to keep and click <strong class="key">Apply</strong>.</li>
+<li>In EternalMonitor 0.4.1 or later, add <strong class="key">Replay buffer</strong> and <strong class="key">Save replay</strong> from <strong class="key">OBS</strong>.</li>
+<li>Tap <strong class="key">Replay buffer</strong> to start. When it shows <strong class="key">On</strong>, tap <strong class="key">Save replay</strong> to keep a clip. <strong class="key">Replay saved</strong> means OBS confirmed the save.</li>
+</ol>
+<p>Tap <strong class="key">Replay buffer</strong> again to stop. If <strong class="key">Save replay</strong> is unavailable, check that the buffer is running in OBS.</p>
 <p>EternalMonitor is free forever under the MIT license, with no account or extra hardware.</p>
         </div>
         <nav class="turn" aria-label="Previous and next page">
@@ -333,7 +351,10 @@
           <li class="l2"><a href="#open-the-deck">Open the Deck</a></li>
           <li class="l2"><a href="#what-a-button-can-do">What a button can do</a></li>
           <li class="l2"><a href="#change-your-buttons">Change your buttons</a></li>
+          <li class="l2"><a href="#keep-a-button-in-the-same-corner">Keep a button in the same corner</a></li>
+          <li class="l2"><a href="#mute-one-microphone-or-switch-apps">Mute one microphone or switch apps</a></li>
           <li class="l2"><a href="#connect-obs">Connect OBS</a></li>
+          <li class="l3"><a href="#save-the-last-few-seconds">Save the last few seconds</a></li>
         </ol>
       </nav>
     </main>

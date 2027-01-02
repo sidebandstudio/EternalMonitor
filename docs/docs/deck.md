@@ -1,7 +1,7 @@
 ---
 title: Set up and edit Deck buttons
 description: Add, move, and configure Deck buttons and OBS controls in EternalMonitor on Windows or Mac.
-keywords: stream deck alternative, ipad macro pad, deck buttons, obs remote, iphone buttons pc mac
+keywords: stream deck alternative, ipad macro pad, deck buttons, fixed grid, empty slots, default mic, switch apps, obs remote, replay buffer, iphone buttons pc mac
 ---
 
 Install [EternalMonitor 0.4 or later](install.md) on both devices.
@@ -58,6 +58,21 @@ An iPhone vibrates lightly when you press a button.
 
 You can also ask your AI agent to add, rename, move, or remove buttons. See [Let your AI agent look after it](ai-agents.md).
 
+## Keep a button in the same corner
+
+With 0.4.1 or later on both devices, you can leave gaps on one page and let the other pages arrange themselves.
+
+1. On your computer, click **Change the buttons** and turn on **Fixed grid** below the page tabs. On iPad or iPhone, open the Deck full screen, tap the pencil, choose a page and tap **More**, then **Fixed grid**.
+2. Pick **Columns × rows**. Each page holds up to 12 slots. Leave two slots together in one row for the volume control or three for the music player.
+3. Drag a button to an empty slot, or use **Move to slot**. Try putting **Save replay** in the bottom right. Dragging onto another button on that page swaps the two if they fit.
+4. Tap **Done**. Empty slots stay blank, even when you rotate the device. Turn off **Fixed grid** for that page to go back to automatic sizing.
+
+## Mute one microphone or switch apps
+
+In 0.4.1 and later, choose **Sound** and add **Default mic** to control just the current default input. If you use a virtual audio cable, make your physical microphone the Windows default first. The original **Microphone** button still controls all active inputs on Windows, including virtual cables.
+
+Under **Shortcuts**, add **Switch apps** for Alt+Tab on Windows or Command+Tab on Mac.
+
 ## Connect OBS
 
 You need OBS 28 or later on the same computer.
@@ -70,5 +85,13 @@ You need OBS 28 or later on the same computer.
 4. Click **Show Connect Info**, copy the password, and paste it into EternalMonitor.
 
 Going live and ending a stream need a second tap within half a second to four seconds, so an accidental double tap won't trigger either.
+
+### Save the last few seconds
+
+1. In OBS, open **Settings**, then **Output**. Turn on **Enable Replay Buffer**, choose how much to keep and click **Apply**.
+2. In EternalMonitor 0.4.1 or later, add **Replay buffer** and **Save replay** from **OBS**.
+3. Tap **Replay buffer** to start. When it shows **On**, tap **Save replay** to keep a clip. **Replay saved** means OBS confirmed the save.
+
+Tap **Replay buffer** again to stop. If **Save replay** is unavailable, check that the buffer is running in OBS.
 
 EternalMonitor is free forever under the MIT license, with no account or extra hardware.

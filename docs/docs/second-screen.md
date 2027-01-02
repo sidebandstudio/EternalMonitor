@@ -1,7 +1,7 @@
 ---
 title: Use your iPad as a second screen
 description: Switch EternalMonitor between Second screen and Mirror, arrange which side your iPad sits on, and adjust text size or orientation.
-keywords: second screen, extend, mirror, arrange screens, text size, upright, portrait, monitor, windows 10, windows 11
+keywords: second screen, extend, mirror, arrange screens, fine placement, pointer crossing, text size, upright, portrait, monitor, windows 10, windows 11, Mac
 ---
 
 Use your iPad as an extra screen beside your monitor, or mirror a monitor you already have. Mirroring works on Windows 10 and Windows 11. Second screen is built for Windows 11 and works on some Windows 10 PCs.
@@ -33,6 +33,19 @@ In the picture of your desk in the PC window, drag the iPad to where it sits, or
 **In 0.3.9**
 
 Click **Arrange screens** next to **Use the iPad as**. Windows opens **Display** settings, where you drag the screens into place.
+
+## Line up the pointer with your desk
+
+If your iPad sits below the right half of a monitor, you may want the pointer to cross only along that part of the bottom edge. In 0.4.1 and later, you can preview the crossing before you move the screen.
+
+1. While connected in **Second screen**, turn on **Fine placement** in the picture of your desk on Windows or Mac.
+2. Pick the monitor and **Below**, then drag the iPad to the right. The bright line shows where the pointer can cross. Turn off **Snap to guides** to drag past the center or ends.
+3. Click the number beside **From left** to type an offset, or select the iPad and press the left or right arrow. Each press moves one pixel on Windows or one point on Mac. Hold Shift to move ten. For an iPad beside a monitor, use **From top** and the up or down arrows.
+4. Click **Apply** to save this position for this device. **Cancel** leaves the screens where they were.
+
+The screens need a shared edge. If another monitor blocks the way, the arrows skip to the next free spot. If the iPad is the only link between two monitors, move it to an outside edge in the simple layout first.
+
+For drawing on just part of a Windows monitor, [adjust the drawing area](drawing.md#map-your-hand-to-part-of-a-monitor).
 
 ## Text size and turning the iPad upright
 

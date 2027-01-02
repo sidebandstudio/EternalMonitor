@@ -1,7 +1,7 @@
 ---
 title: Set up Apple Pencil and Drawing mode
 description: Turn on Drawing mode or Graphics tablet in EternalMonitor and configure Windows Ink in Clip Studio Paint, Krita, and Photoshop.
-keywords: apple pencil, drawing mode, pressure, tilt, windows ink, clip studio paint, krita, photoshop, graphics tablet, osu
+keywords: apple pencil, drawing mode, pressure, tilt, windows ink, clip studio paint, krita, photoshop, graphics tablet, drawing area, fine adjustments, pen mapping, osu
 ---
 
 Apple Pencil works as a Windows pen with pressure and tilt. No tablet driver is needed, and a USB cable gives the steadiest strokes.
@@ -56,3 +56,14 @@ Draw on your iPad while watching your PC monitor, with no picture or sound sent.
 Pick **Apple Pencil** (rest your hand on the screen) or **Finger**. Set **Size**, **Horizontal position** and **Vertical position**, keep **Match display proportions** on, and tap **Done**. Tap **Reset area** to reset.
 
 For osu!, turn on **Move without clicking** to aim with the pointer and click with your keyboard or mouse. It works without Apple Pencil hover.
+
+## Map your hand to part of a monitor
+
+In **Graphics tablet** with 0.4.1 or later on both devices, you can draw near the bottom of the iPad while the pointer stays over a canvas near the top of your Windows monitor.
+
+1. Pick the monitor in EternalMonitor on your PC. On the iPad, open the top bar, tap **Drawing area** and turn on **Fine adjustments**.
+2. Choose **On this iPad**. Reduce the size, then drag the highlighted area to where your hand rests.
+3. Choose **On the monitor**. Shrink the rectangle and drag it over the part of the screen you want to reach. The corners of your drawing area now match the corners of that rectangle.
+4. Use the plus and minus buttons or keyboard arrows to adjust by 0.1 percentage points. Tap **Done** and try a stroke.
+
+The iPad remembers where you draw. Turning off **Fine adjustments**, switching monitors or leaving **Graphics tablet** restores the full monitor as the target. To change where the pointer crosses between screens, see [Line up the pointer with your desk](second-screen.md#line-up-the-pointer-with-your-desk).
