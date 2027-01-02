@@ -56,6 +56,15 @@ pub(crate) fn session_started() {
 }
 
 impl Submission {
+    /// Check at the last opportunity after waiting for Task Scheduler.
+    /// A timed-out worker cannot use a later, unrelated Start to submit.
+    fn begin_if(&self, wanted: impl FnOnce() -> bool) -> Result<(), TaskOutcome> {
+        if !wanted() {
+            return Err(TaskOutcome::Cancelled);
+        }
+        self.begin().then_some(()).ok_or(TaskOutcome::Rejected)
+    }
+
     fn begin(&self) -> bool {
         !self.taken.swap(true, Ordering::SeqCst)
     }
@@ -322,6 +331,7 @@ mod windows_task {
         task: &'static str,
         started: Instant,
         submission: &Submission,
+        wanted: impl Fn() -> bool,
     ) -> TaskOutcome {
         // Never launch the other direction while an abandoned Run can
         // still submit. An abandoned status read cannot submit again.
@@ -368,8 +378,8 @@ mod windows_task {
                 let Some(turn) = SUBMIT.try_lock() else {
                     return Ok(TaskOutcome::Rejected);
                 };
-                if !submission.begin() {
-                    return Ok(TaskOutcome::Rejected);
+                if let Err(why) = submission.begin_if(&wanted) {
+                    return Ok(why);
                 }
                 let ready = started.elapsed();
                 if SAMPLES.lock().take(task) {
@@ -543,6 +553,30 @@ mod tests {
             }
             assert_eq!(clock.get(), end.min(RECONNECT));
         }
+    }
+
+    #[test]
+    fn stop_during_the_wait_for_a_previous_driver_task_prevents_submission() {
+        let mut waiting = true;
+        let mut wanted = true;
+        idle(
+            TASK_ENABLE,
+            |_| {
+                let state = if std::mem::take(&mut waiting) {
+                    State::Running
+                } else {
+                    State::Ready
+                };
+                Ok(Some(((), state)))
+            },
+            || Duration::ZERO,
+            |_| wanted = false,
+        )
+        .unwrap();
+        let submission = Submission::default();
+        assert_eq!(submission.begin_if(|| wanted), Err(TaskOutcome::Cancelled));
+        assert_eq!(submission.expire(), TaskOutcome::Rejected);
+        assert_eq!(submission.begin_if(|| true), Err(TaskOutcome::Rejected));
     }
 
     #[test]
