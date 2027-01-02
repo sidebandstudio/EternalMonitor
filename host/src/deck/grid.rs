@@ -73,18 +73,26 @@ impl Grid {
     /// previous coordinates where possible, trying another packing only if
     /// they block a later wide control. At most 2^12 occupancy masks.
     pub fn arrange(self, items: &[(usize, Option<usize>)]) -> Option<Vec<usize>> {
+        self.fill(items, 0)
+    }
+
+    /// The occupied mask represents pins that cannot move. In particular
+    /// an old editor can add several unpinned controls in any order.
+    fn fill(self, items: &[(usize, Option<usize>)], occupied: u16) -> Option<Vec<usize>> {
         if !self.valid()
             || items.len() > self.cells()
             || items
                 .iter()
                 .any(|&(width, _)| !(1..=self.columns).contains(&width))
-            || items.iter().map(|item| item.0).sum::<usize>() > self.cells()
+            || items.iter().map(|item| item.0).sum::<usize>() + occupied.count_ones() as usize
+                > self.cells()
         {
             return None;
         }
         let mut failed = [false; 1 << (COLUMNS * ROWS)];
         let mut out = vec![0; items.len()];
-        self.fit(items, &mut out, 0, &mut failed).then_some(out)
+        self.fit(items, &mut out, occupied, &mut failed)
+            .then_some(out)
     }
 
     fn fit(
@@ -141,20 +149,20 @@ impl Page {
                 button.slot = None;
             }
         }
-        for button in &mut self.buttons {
-            if button.slot.is_some() {
-                continue;
-            }
-            let width = Form::of(&button.what).width();
-            let Some((slot, bits)) = (0..grid.cells()).find_map(|at| {
-                grid.mask(at, width)
-                    .filter(|bits| used & bits == 0)
-                    .map(|bits| (at, bits))
-            }) else {
+        let missing: Vec<_> = self
+            .buttons
+            .iter()
+            .filter(|b| b.slot.is_none())
+            .map(|b| (Form::of(&b.what).width(), None))
+            .collect();
+        if !missing.is_empty() {
+            let Some(slots) = grid.fill(&missing, used) else {
                 return self.unpin();
             };
-            button.slot = Some(slot);
-            used |= bits;
+            let empty = self.buttons.iter_mut().filter(|b| b.slot.is_none());
+            for (button, slot) in empty.zip(slots) {
+                button.slot = Some(slot);
+            }
         }
         self.buttons.sort_by_key(|b| b.slot);
     }

@@ -766,6 +766,38 @@ mod tests {
     }
 
     #[test]
+    fn restoring_legacy_buttons_reserves_the_only_wide_hole_without_losing_any_pins() {
+        //  .      .     Record
+        //  .    Replay    .
+        // An older app added one regular button and then a slider. A
+        // first-fit repair takes the only space where the slider can go.
+        let mut book = Book::new(vec![
+            program("record"),
+            program("replay"),
+            program("mail"),
+            volume(),
+        ]);
+        let page = &mut book.pages[0];
+        let shape = Grid {
+            columns: 3,
+            rows: 2,
+        };
+        page.grid = Some(shape);
+        page.buttons[0].slot = Some(2);
+        page.buttons[1].slot = Some(4);
+        page.restore_grid();
+        assert_eq!(page.grid, Some(shape));
+        assert_eq!(
+            page.buttons.iter().map(|b| b.slot).collect::<Vec<_>>(),
+            [Some(0), Some(2), Some(3), Some(4)]
+        );
+        assert_eq!(names(&book, 0), ["", "record", "mail", "replay"]);
+        let once = book.clone();
+        book.pages[0].restore_grid();
+        assert_eq!(book, once);
+    }
+
+    #[test]
     fn fixing_a_page_preserves_gaps_and_resizing_respects_surviving_slots() {
         let (book, _) = fixed(vec![volume(), volume(), program("corner")]);
         let slots = |book: &Book| {
