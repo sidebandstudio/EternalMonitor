@@ -1515,6 +1515,91 @@ mod tests {
 
     const SIDES: [Side; 4] = [Side::Left, Side::Right, Side::Above, Side::Below];
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn disabling_fine_placement_does_not_apply_a_previewed_side() {
+        use egui::accesskit::Role;
+        use egui_kittest::{kittest::Queryable, Harness};
+
+        let screens = [
+            screen(false, 0, 0, 1920, 1080),
+            screen(true, 1920, 80, 960, 720),
+        ];
+        let saved = FineLayout::new(&screens).unwrap().current().placement();
+        let desk = Desk {
+            platform: Platform::Windows,
+            screens: &screens,
+            pc: "PC",
+            renamed: false,
+            ipad: "iPad",
+            shape: 4.0 / 3.0,
+            shows: Shows::Second { zoom: 1.0 },
+            side: Some(Side::Right),
+            movable: true,
+            live: true,
+            status: "Connected",
+            status_color: ACCENT,
+            status_dot: Dot::Live,
+            mark: None,
+            monitors: &[],
+        };
+        let mut editor = None;
+        i18n::activate(i18n::Lang::En);
+        let mut home = Harness::builder()
+            .with_size(vec2(700.0, 580.0))
+            .build_ui_state(
+                |ui, moves: &mut Vec<Placement>| {
+                    if ui.ctx().cumulative_frame_nr() == 0 {
+                        crate::gui::theme::install(ui.ctx(), i18n::Lang::En);
+                        return;
+                    }
+                    moves.extend(show(ui, &desk, 1.0, 7, Some(saved), &mut editor).put);
+                },
+                Vec::new(),
+            );
+        home.run_steps(4);
+        // A saved placement opens in a smaller diagram. A drag to a
+        // different edge should stay visible even before the mouse is up.
+        let from = home.get_by_role(Role::Slider).rect().center();
+        let monitor = home.get_by_role_and_label(Role::Button, "Monitor 1").rect();
+        let to = pos2(monitor.center().x, monitor.top() - monitor.height() / 3.0);
+        home.drag_at(from);
+        home.run_steps(2);
+        home.hover_at(to);
+        home.run_steps(3);
+        let held = home.get_by_role(Role::Slider);
+        assert!(held.value().unwrap().contains("Above"));
+        let header = home.get_by_label("Connected").rect();
+        assert!(
+            held.rect().top() >= header.bottom(),
+            "{:?} {header:?}",
+            held.rect()
+        );
+        home.key_press(Key::Escape);
+        home.run_steps(1);
+        home.drop_at(to);
+        home.run_steps(3);
+        assert!(home
+            .get_by_role(Role::Slider)
+            .value()
+            .unwrap()
+            .contains("Right"));
+        home.get_by_label("Adjust position").click();
+        home.run_steps(4);
+        home.get_by_label("Above").click();
+        home.run_steps(4);
+        assert!(home
+            .get_by_role(Role::Slider)
+            .value()
+            .unwrap()
+            .contains("Above"));
+        assert!(home.state().is_empty());
+        home.get_by_role_and_label(Role::CheckBox, "Fine placement")
+            .click();
+        home.run_steps(3);
+        assert_eq!(home.state(), &[Placement::Reset(Side::Right)]);
+    }
+
     /// One screen, two side by side, two on top of each other, and a tall
     /// one beside a wide one.
     fn desks() -> Vec<Vec<Screen>> {

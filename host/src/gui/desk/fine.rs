@@ -1,5 +1,6 @@
 //! An in-place editor. Moving the preview never reconfigures a display.
-//! Only Apply sends one destination to the existing display owner.
+//! Apply sends the preview to the display owner. Switching off fine
+//! placement restores the simple layout on the live side.
 
 use super::*;
 use crate::arrangement::{Position, EDGES};
@@ -11,6 +12,7 @@ pub(crate) struct Editor {
     device: u64,
     monitors: Vec<Screen>,
     original: Screen,
+    original_side: Side,
     at: Position,
     drag: Option<(Position, Pos2, Option<Side>)>,
     snap: bool,
@@ -75,6 +77,7 @@ impl Editor {
             device,
             monitors: layout.monitors.clone(),
             original: layout.tablet,
+            original_side: at.side,
             at,
             drag: None,
             snap: true,
@@ -288,14 +291,10 @@ impl Editor {
                 paint.circle_filled(canvas.min + vec2(x as f32, y as f32), 0.85, BORDER_STRONG);
             }
         }
-        // Reserve a tablet on each edge. The transform must stay fixed while
-        // dragging, including when the selected edge or monitor changes.
+        // Even in the compact view a drag can reach any edge. Reserve space
+        // ahead of time so the preview stays visible and the desk stays still.
         let bounds = around(&layout.monitors.iter().map(desktop).collect::<Vec<_>>());
-        let total = if self.expanded {
-            bounds.expand2(desktop(&layout.tablet).size())
-        } else {
-            bounds.union(desktop(&layout.tablet))
-        };
+        let total = bounds.expand2(desktop(&layout.tablet).size());
         let space = canvas.shrink(11.0);
         let scale = (space.width() / total.width()).min(space.height() / total.height());
         let rect = |screen: Screen| {
@@ -475,7 +474,7 @@ impl Editor {
             ui.horizontal_wrapped(|ui| {
                 if toggle(ui, true) {
                     if matches!(self.saved, Some(Placement::Fine(_))) {
-                        put = Some(Placement::Reset(self.at.side));
+                        put = Some(Placement::Reset(self.original_side));
                     }
                     close = true;
                 }

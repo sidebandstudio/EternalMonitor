@@ -186,8 +186,9 @@ moment. This works over Wi-Fi and USB.
   Shift to move ten. If another monitor blocks part of the edge, the next
   arrow press skips to the next free spot. **Snap to guides** affects
   dragging only.
-  **Apply** remembers the position for this device. **Cancel** discards the
-  preview. To go back to the simple layout, turn off **Fine placement**.
+  **Apply** remembers the position for this device. Choose **Adjust position**
+  to edit it later. **Cancel** discards the preview. Turn off **Fine placement**
+  to return to the simple layout on the last applied side.
   If the iPad is the only link between two monitors, move it to an outside
   edge first so the monitors touch.
 - **Text size** makes everything on the iPad larger or fits more on it.
