@@ -111,6 +111,7 @@ final class DeckScreenTests: UITestCase {
         XCTAssertTrue(free.waitForExistence(timeout: 5))
         XCTAssertTrue(waitUntil { abs(paint.frame.midX - free.frame.midX) < 3 })
         XCTAssertEqual(notes.frame.midY, free.frame.midY, accuracy: 3)
+        let lastColumn = free.frame.midX
         XCTAssertFalse(app.buttons["deck.slot.1.8"].exists)
         capture("fixed-resized")
 
@@ -124,14 +125,23 @@ final class DeckScreenTests: UITestCase {
         XCTAssertTrue(offer.waitForNonExistence(timeout: 5))
         app.buttons["deck.done"].tap()
 
-        defer { XCUIDevice.shared.orientation = .portrait }
-        XCUIDevice.shared.orientation = .landscapeLeft
+        rotate(.landscapeLeft)
+        assertTurned(app, to: .landscapeLeft)
         let final = app.buttons["deck.6"]
         XCTAssertTrue(waitUntil { final.exists && final.frame.midX > app.windows.firstMatch.frame.width * 0.75 })
         XCTAssertEqual(final.frame.midY, app.buttons["deck.2"].frame.midY, accuracy: 3)
         XCTAssertGreaterThan(app.buttons["deck.5"].frame.midY, final.frame.maxY)
         XCTAssertFalse(free.exists)
         capture("fixed-rotated")
+
+        // Stopping the app mid-turn can leave the simulator sending the
+        // next test's keys to the old process. Check the trip back, too.
+        rotate(.portrait)
+        assertTurned(app, to: .portrait)
+        app.buttons["deck.change"].tap()
+        XCTAssertTrue(paint.waitForExistence(timeout: 5))
+        XCTAssertEqual(paint.frame.midX, lastColumn, accuracy: 3)
+        XCTAssertGreaterThan(notes.frame.midY, paint.frame.maxY)
     }
 
     /// From the panel to nothing but keys, and back to the screen.
