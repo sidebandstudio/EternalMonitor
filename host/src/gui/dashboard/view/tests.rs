@@ -913,7 +913,7 @@ mod interaction {
         for (label, option) in [
             ("Value shown", "Maximum"),
             ("Decimal places", "1"),
-            ("Highlight", "Above"),
+            ("Highlight", "Greater than"),
         ] {
             app.get_by_role_and_label(Role::ComboBox, label).click();
             app.run_steps(5);

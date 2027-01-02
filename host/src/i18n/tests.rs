@@ -7,6 +7,41 @@ fn strings(lang: Lang) -> BTreeMap<String, String> {
     parse(lang.strings())
 }
 
+/// A BTreeMap silently takes the last value for a repeated key. Reading
+/// pairs directly catches conflicting translations when features meet.
+#[test]
+fn each_catalog_defines_a_key_only_once() {
+    use serde::de::{Error, IgnoredAny, MapAccess, Visitor};
+    use serde::Deserializer;
+
+    struct UniqueKeys;
+    impl<'de> Visitor<'de> for UniqueKeys {
+        type Value = ();
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a catalog with unique keys")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            let mut keys = BTreeSet::new();
+            while let Some(key) = map.next_key::<String>()? {
+                if keys.contains(&key) {
+                    return Err(A::Error::custom(format!("duplicate key {key:?}")));
+                }
+                keys.insert(key);
+                map.next_value::<IgnoredAny>()?;
+            }
+            Ok(())
+        }
+    }
+
+    for lang in Lang::ALL {
+        serde_json::Deserializer::from_str(lang.strings())
+            .deserialize_map(UniqueKeys)
+            .unwrap_or_else(|error| panic!("{}: {error}", lang.code()));
+    }
+}
+
 /// `{name}` placeholders, in order.
 fn placeholders(text: &str) -> Vec<&str> {
     let mut found = Vec::new();

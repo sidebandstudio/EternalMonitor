@@ -320,8 +320,8 @@ fn details(ui: &mut Ui, prefs: &mut Preferences, pick: &Pick, live: Option<&Read
             |mode| {
                 match mode {
                     None => tr("Off"),
-                    Some(false) => tr("Above"),
-                    Some(true) => tr("Below"),
+                    Some(false) => tr("Greater than"),
+                    Some(true) => tr("Less than"),
                 }
                 .to_owned()
             },
