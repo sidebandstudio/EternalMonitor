@@ -1589,5 +1589,11 @@
   "Saves the last moments from the OBS replay buffer": "从 OBS 回放缓存中保存刚才的片段",
   "Enable Replay Buffer in OBS": "请在 OBS 中启用回放缓存",
   "Start the replay buffer first": "请先启动回放缓存",
-  "Replay saved": "回放已保存"
+  "Replay saved": "回放已保存",
+  "Fixed grid": "固定网格",
+  "Columns × rows": "列数 × 行数",
+  "Move to slot": "移到指定位置",
+  "Row {row}, column {column}": "第 {row} 行，第 {column} 列",
+  "Drag to a slot, or select an empty slot and choose a button.": "拖到指定位置，或先选中空格，再选择按钮。",
+  "There isn't enough space here. Choose another spot or grid size.": "此处空间不足。请选择其他位置或更改网格大小。"
 }

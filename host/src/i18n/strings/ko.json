@@ -1589,5 +1589,11 @@
   "Saves the last moments from the OBS replay buffer": "OBS 리플레이 버퍼에서 직전 장면을 저장합니다",
   "Enable Replay Buffer in OBS": "OBS에서 리플레이 버퍼를 활성화하세요",
   "Start the replay buffer first": "먼저 리플레이 버퍼를 시작하세요",
-  "Replay saved": "리플레이 저장됨"
+  "Replay saved": "리플레이 저장됨",
+  "Fixed grid": "고정 격자",
+  "Columns × rows": "열 × 행",
+  "Move to slot": "칸으로 이동",
+  "Row {row}, column {column}": "{row}행 {column}열",
+  "Drag to a slot, or select an empty slot and choose a button.": "칸으로 드래그하거나 빈칸을 선택한 다음 버튼을 고르세요.",
+  "There isn't enough space here. Choose another spot or grid size.": "공간이 부족합니다. 다른 위치나 격자 크기를 선택하세요."
 }

@@ -1589,5 +1589,11 @@
   "Saves the last moments from the OBS replay buffer": "Saves the last moments from the OBS replay buffer",
   "Enable Replay Buffer in OBS": "Enable Replay Buffer in OBS",
   "Start the replay buffer first": "Start the replay buffer first",
-  "Replay saved": "Replay saved"
+  "Replay saved": "Replay saved",
+  "Fixed grid": "Fixed grid",
+  "Columns × rows": "Columns × rows",
+  "Move to slot": "Move to slot",
+  "Row {row}, column {column}": "Row {row}, column {column}",
+  "Drag to a slot, or select an empty slot and choose a button.": "Drag to a slot, or select an empty slot and choose a button.",
+  "There isn't enough space here. Choose another spot or grid size.": "There isn't enough space here. Choose another spot or grid size."
 }

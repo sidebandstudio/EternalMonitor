@@ -1589,5 +1589,11 @@
   "Saves the last moments from the OBS replay buffer": "OBS के रीप्ले बफ़र से आखिरी कुछ पल सहेजता है",
   "Enable Replay Buffer in OBS": "OBS में रीप्ले बफ़र चालू करें",
   "Start the replay buffer first": "पहले रीप्ले बफ़र शुरू करें",
-  "Replay saved": "रीप्ले सहेजा गया"
+  "Replay saved": "रीप्ले सहेजा गया",
+  "Fixed grid": "स्थिर ग्रिड",
+  "Columns × rows": "कॉलम × पंक्तियाँ",
+  "Move to slot": "खाने में ले जाएँ",
+  "Row {row}, column {column}": "पंक्ति {row}, कॉलम {column}",
+  "Drag to a slot, or select an empty slot and choose a button.": "किसी खाने में खींचें या खाली खाना चुनकर बटन चुनें।",
+  "There isn't enough space here. Choose another spot or grid size.": "यहाँ पर्याप्त जगह नहीं है। दूसरी जगह या ग्रिड का दूसरा आकार चुनें।"
 }

@@ -1589,5 +1589,11 @@
   "Saves the last moments from the OBS replay buffer": "Guarda los últimos momentos del búfer de repetición de OBS",
   "Enable Replay Buffer in OBS": "Activa el búfer de repetición en OBS",
   "Start the replay buffer first": "Primero inicia el búfer de repetición",
-  "Replay saved": "Repetición guardada"
+  "Replay saved": "Repetición guardada",
+  "Fixed grid": "Cuadrícula fija",
+  "Columns × rows": "Columnas × filas",
+  "Move to slot": "Mover a una casilla",
+  "Row {row}, column {column}": "Fila {row}, columna {column}",
+  "Drag to a slot, or select an empty slot and choose a button.": "Arrastra a una casilla o selecciona una vacía y elige un botón.",
+  "There isn't enough space here. Choose another spot or grid size.": "No hay espacio suficiente. Elige otra posición o cambia el tamaño de la cuadrícula."
 }

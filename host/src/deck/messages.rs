@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::book::Change;
+use super::grid::Grid;
 use super::pencil::{self, Tip};
 use super::source::{Do, Form, Look, Part, Picture};
 
@@ -77,6 +78,22 @@ pub(crate) enum Heard {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Wish {
+    Grid {
+        page: u32,
+        grid: Option<Grid>,
+    },
+    AddAt {
+        page: u32,
+        slot: usize,
+        #[serde(flatten)]
+        what: New,
+    },
+    Pin {
+        button: u32,
+        page: u32,
+        slot: usize,
+        swap: Option<u32>,
+    },
     Add {
         page: u32,
         at: usize,
@@ -156,6 +173,23 @@ impl Wish {
     pub fn change<E>(self, find: impl FnOnce(New) -> Result<Do, E>) -> Result<Wished, E> {
         Ok(Wished::Pages(match self {
             Self::Pencil(wish) => return wish.change(find).map(Wished::Ring),
+            Self::Grid { page, grid } => Change::Grid { page, grid },
+            Self::AddAt { page, slot, what } => Change::AddAt {
+                page,
+                slot,
+                what: find(what)?,
+            },
+            Self::Pin {
+                button,
+                page,
+                slot,
+                swap,
+            } => Change::Pin {
+                button,
+                page,
+                slot,
+                swap,
+            },
             Self::Add { page, at, what } => Change::Add {
                 page,
                 at,
@@ -238,6 +272,8 @@ pub(crate) enum Said {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct PageSaid {
     pub id: u32,
+    /// Null means automatic. Missing means an older host without a grid editor.
+    pub grid: Option<Grid>,
     pub buttons: Vec<ButtonSaid>,
 }
 
@@ -250,6 +286,8 @@ pub(crate) struct RingSaid {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct ButtonSaid {
     pub id: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slot: Option<usize>,
     pub form: Form,
     pub name: String,
     /// What it does, in a sentence.
@@ -320,6 +358,78 @@ mod tests {
     }
 
     /// The Swift tests read and write the same lines.
+    #[test]
+    fn fixed_pages_use_optional_fields_and_distinct_exact_edits() {
+        let grid = Grid {
+            columns: 4,
+            rows: 3,
+        };
+        let pages = Said::Pages {
+            v: 1,
+            computer: "PC".into(),
+            undo: false,
+            pencil: None,
+            pages: vec![
+                PageSaid {
+                    id: 1,
+                    grid: Some(grid),
+                    buttons: vec![ButtonSaid {
+                        id: 2,
+                        slot: Some(11),
+                        form: Form::Button,
+                        name: "Record".into(),
+                        does: String::new(),
+                        symbol: "circle".into(),
+                        picture: None,
+                    }],
+                },
+                PageSaid {
+                    id: 3,
+                    grid: None,
+                    buttons: vec![],
+                },
+            ],
+        };
+        let said: Value = serde_json::from_slice(&pages.bytes()).unwrap();
+        assert_eq!(
+            said["pages"]["pages"],
+            json!([
+                {"id":1,"grid":{"columns":4,"rows":3},"buttons":[{"id":2,"slot":11,"form":"button","name":"Record","does":"","symbol":"circle"}]},
+                {"id":3,"grid":null,"buttons":[]}
+            ])
+        );
+        let change = |text: &str| {
+            let Heard::Change { change, .. } = heard(text) else {
+                panic!()
+            };
+            change
+        };
+        assert_eq!(
+            change(r#"{"change":{"n":8,"do":{"grid":{"page":1,"grid":{"columns":4,"rows":3}}}}}"#),
+            Wish::Grid {
+                page: 1,
+                grid: Some(grid)
+            }
+        );
+        assert_eq!(
+            change(r#"{"change":{"n":9,"do":{"pin":{"button":2,"page":1,"slot":7,"swap":4}}}}"#),
+            Wish::Pin {
+                button: 2,
+                page: 1,
+                slot: 7,
+                swap: Some(4)
+            }
+        );
+        assert_eq!(
+            change(r#"{"change":{"n":10,"do":{"add_at":{"page":1,"slot":9,"offer":"record"}}}}"#),
+            Wish::AddAt {
+                page: 1,
+                slot: 9,
+                what: New::Offer("record".into())
+            }
+        );
+    }
+
     #[test]
     fn the_device_is_understood() {
         assert_eq!(

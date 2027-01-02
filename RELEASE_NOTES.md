@@ -12,6 +12,9 @@
   **Switch apps** presses Alt+Tab on Windows or Command+Tab on Mac.
 - Start or stop **Replay buffer** and **Save replay** from the Deck. The
   buttons follow changes in OBS. Enable Replay Buffer in OBS first.
+- Keep Deck buttons in the same places when rotating the device. Turn on
+  **Fixed grid** for a page, choose its size and leave as many slots empty
+  as you like. Drag a button to a slot or choose **Move to slot** from its menu.
 
 - Experimental Windows builds with PortAudio and Steam Streaming Microphone
   can receive audio from a paired iPad during a screen session. Choose

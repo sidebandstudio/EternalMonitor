@@ -1589,5 +1589,11 @@
   "Saves the last moments from the OBS replay buffer": "يحفظ اللحظات الأخيرة من ذاكرة الإعادة المؤقتة في OBS",
   "Enable Replay Buffer in OBS": "فعّل ذاكرة الإعادة المؤقتة في OBS",
   "Start the replay buffer first": "شغّل ذاكرة الإعادة المؤقتة أولًا",
-  "Replay saved": "حُفظت الإعادة"
+  "Replay saved": "حُفظت الإعادة",
+  "Fixed grid": "شبكة ثابتة",
+  "Columns × rows": "الأعمدة × الصفوف",
+  "Move to slot": "نقل إلى خانة",
+  "Row {row}, column {column}": "الصف {row}، العمود {column}",
+  "Drag to a slot, or select an empty slot and choose a button.": "اسحب إلى خانة، أو حدّد خانة فارغة ثم اختر زرًا.",
+  "There isn't enough space here. Choose another spot or grid size.": "لا توجد مساحة كافية هنا. اختر مكانًا آخر أو غيّر أبعاد الشبكة."
 }

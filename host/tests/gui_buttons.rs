@@ -173,6 +173,40 @@ fn buttons_are_added_moved_named_and_taken_away() {
     window.run_steps(4);
     window.snapshot("buttons");
 
+    // A lower corner, an intentional gap, and no movement of neighbours.
+    window
+        .get_by_role_and_label(Role::CheckBox, "Fixed grid")
+        .click();
+    window.run_steps(4);
+    let from = tile(&window, "Calculator").center();
+    let to = tile(&window, "Row 4, column 3").center();
+    drag(&mut window, from, to);
+    let_go(&mut window, to);
+    assert_eq!(tile(&window, "Calculator").center(), to);
+    assert_eq!(tile(&window, "Row 3, column 2").center(), from);
+    press(&mut window, "Row 4, column 1");
+    press(&mut window, "Mail");
+    assert_eq!(
+        names(&shared, 0),
+        [
+            "Volume",
+            "Microphone",
+            "Music",
+            "Browser",
+            "Mail",
+            "Calculator"
+        ]
+    );
+    assert_eq!(tile(&window, "Calculator").center(), to);
+    assert_eq!(shared.deck.view().pages[0].buttons[4].slot, Some(9));
+    window.snapshot("buttons-fixed");
+    for _ in 0..3 {
+        press(&mut window, "Undo");
+    }
+    assert!(shared.deck.view().pages[0].grid.is_none());
+    assert_eq!(names(&shared, 0), first);
+    assert_eq!(tile(&window, "Calculator").center(), from);
+
     // A click puts it at the end.
     window.get_by_role_and_label(Role::Button, "Mail").click();
     window.run_steps(4);
