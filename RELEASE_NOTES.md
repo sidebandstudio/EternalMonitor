@@ -53,6 +53,8 @@ existing Deck pages carry over.
 - After sleep or unlock, Windows can retry starting the second screen
   when the desktop is available again. It also checks which display
   belongs to EternalMonitor when other monitors reconnect.
+- If your paired computer uses both Ethernet and Wi-Fi, your iPhone
+  or iPad can try its other local address when reconnecting.
 - iPhone and iPad give different advice when a computer doesn't answer
   and when video packets arrive without a complete picture.
 - Still text sharpens sooner on Mac. On Windows, a hardware encoder
