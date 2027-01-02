@@ -8,7 +8,14 @@ use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed}
 use crate::i18n::{self, Lang};
 
 /// What the app calls these buttons, in every language.
-const OURS: [&str; 3] = ["Microphone", "Record", "Go live"];
+const OURS: [&str; 6] = [
+    "Microphone",
+    "Default mic",
+    "Record",
+    "Go live",
+    "Replay buffer",
+    "Save replay",
+];
 /// Others for the same, as whole words.
 const WORDS: [&str; 6] = [
     "Mic",

@@ -1567,8 +1567,6 @@
   "Fine placement": "Placement précis",
   "Left": "Gauche",
   "Right": "Droite",
-  "Above": "Au-dessus",
-  "Below": "En dessous",
   "Top": "Haut",
   "Bottom": "Bas",
   "Center": "Centrer",
@@ -1579,5 +1577,15 @@
   "Pointer crossing · {span}": "Passage du pointeur · {span}",
   "Drag to an edge. Use arrow keys for 1 unit or Shift + arrow for 10.": "Faites glisser vers un bord. Les flèches déplacent de 1 unité, Maj + flèche de 10.",
   "Apply": "Appliquer",
-  "Adjust position": "Ajuster la position"
+  "Adjust position": "Ajuster la position",
+  "Default mic": "Micro par défaut",
+  "Mutes or unmutes only the default microphone": "Coupe ou réactive uniquement le micro par défaut",
+  "Switch apps": "Changer d’app",
+  "Replay buffer": "Tampon de relecture",
+  "Save replay": "Sauver le replay",
+  "Starts and stops the OBS replay buffer": "Démarre et arrête le tampon de relecture d’OBS",
+  "Saves the last moments from the OBS replay buffer": "Enregistre les derniers instants du tampon de relecture d’OBS",
+  "Enable Replay Buffer in OBS": "Activez le tampon de relecture dans OBS",
+  "Start the replay buffer first": "Démarrez d’abord le tampon de relecture",
+  "Replay saved": "Replay enregistré"
 }

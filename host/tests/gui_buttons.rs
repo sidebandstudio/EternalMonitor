@@ -294,12 +294,33 @@ fn buttons_are_added_moved_named_and_taken_away() {
     // OBS, set up before, has buttons too.
     press(&mut window, "OBS");
     window.get_by_label("OBS is connected");
+    window.get_by_label("Starts and stops the OBS replay buffer");
+    window.get_by_label("Saves the last moments from the OBS replay buffer");
+    let add = |window: &Window| {
+        window
+            .get_by_role_and_label(Role::Button, "Add them on a new page")
+            .rect()
+    };
+    assert!(add(&window).bottom() <= 640.0);
     window.snapshot("buttons-obs");
+    window.set_size(vec2(760.0, 560.0));
+    window.run_steps(4);
+    assert!(add(&window).bottom() <= 560.0);
     press(&mut window, "Add them on a new page");
-    let from_obs = ["Record", "Go live", "Talking", "Game", "Break"];
+    let from_obs = [
+        "Record",
+        "Go live",
+        "Replay buffer",
+        "Save replay",
+        "Talking",
+        "Game",
+        "Break",
+    ];
     until(&mut window, "what OBS has", |_| {
         names(&shared, 2) == from_obs
     });
+    window.set_size(vec2(820.0, 640.0));
+    window.run_steps(4);
     shared.deck.sample_asks_for_password();
     press(&mut window, "OBS");
     // Opening the page asks OBS again. This is its answer.

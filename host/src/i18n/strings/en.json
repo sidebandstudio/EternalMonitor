@@ -1567,8 +1567,6 @@
   "Fine placement": "Fine placement",
   "Left": "Left",
   "Right": "Right",
-  "Above": "Above",
-  "Below": "Below",
   "Top": "Top",
   "Bottom": "Bottom",
   "Center": "Center",
@@ -1579,5 +1577,15 @@
   "Pointer crossing · {span}": "Pointer crossing · {span}",
   "Drag to an edge. Use arrow keys for 1 unit or Shift + arrow for 10.": "Drag to an edge. Use arrow keys for 1 unit or Shift + arrow for 10.",
   "Apply": "Apply",
-  "Adjust position": "Adjust position"
+  "Adjust position": "Adjust position",
+  "Default mic": "Default mic",
+  "Mutes or unmutes only the default microphone": "Mutes or unmutes only the default microphone",
+  "Switch apps": "Switch apps",
+  "Replay buffer": "Replay buffer",
+  "Save replay": "Save replay",
+  "Starts and stops the OBS replay buffer": "Starts and stops the OBS replay buffer",
+  "Saves the last moments from the OBS replay buffer": "Saves the last moments from the OBS replay buffer",
+  "Enable Replay Buffer in OBS": "Enable Replay Buffer in OBS",
+  "Start the replay buffer first": "Start the replay buffer first",
+  "Replay saved": "Replay saved"
 }
