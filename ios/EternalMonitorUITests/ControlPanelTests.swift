@@ -448,6 +448,34 @@ final class ControlPanelTests: UITestCase {
         XCTAssertEqual(app.switches.firstMatch.value as? String, "0")
     }
 
+    func testFineDrawingControlsKeepTheTwoAreasSeparate() {
+        let app = launch("draw", [:], ["-tablet.scale", "0.55", "-tablet.horizontal", "0.2", "-tablet.vertical", "0.8"])
+        app.openControls()
+        app.buttons["tablet.area"].tap()
+        let fine = app.switches["tablet.fine"]
+        XCTAssertTrue(fine.waitForExistence(timeout: 5))
+        XCTAssertEqual(fine.value as? String, "0")
+        fine.tap()
+        let monitor = app.buttons["tablet.target"]
+        XCTAssertTrue(monitor.waitForExistence(timeout: 5))
+        monitor.tap()
+        let width = app.sliders["tablet.targetWidth"]
+        XCTAssertTrue(width.waitForExistence(timeout: 5))
+        width.adjust(toNormalizedSliderPosition: 0.45)
+        let x = app.sliders["tablet.targetX"]
+        XCTAssertTrue(x.isEnabled)
+        capture("drawing-target", app: app)
+        app.buttons["tablet.surface"].tap()
+        XCTAssertEqual(app.sliders["tablet.size"].value as? String, "55.0%")
+        capture("drawing-surface", app: app)
+        fine.tap()
+        XCTAssertFalse(monitor.exists)
+        XCTAssertEqual(app.sliders.firstMatch.value as? String, "55%")
+        fine.tap()
+        app.buttons["tablet.target"].tap()
+        XCTAssertEqual(width.value as? String, "100.0%")
+    }
+
     /// `openControls` tries again. A person shouldn't have to: nothing of
     /// iPadOS' own may lie over the handle.
     func testOneTapOnTheHandleIsEnough() {
