@@ -201,6 +201,8 @@ If your iPad sits below the right half of a monitor, you may want the pointer to
 3. Click the number beside **From left** to type an offset, or select the iPad and press the left or right arrow. Each press moves one pixel on Windows or one point on Mac. Hold Shift to move ten. For an iPad beside a monitor, use **From top** and the up or down arrows.
 4. Click **Apply** to save this position for this device. **Cancel** leaves the screens where they were.
 
+To change a saved position, click **Adjust position** or drag the iPad again. Turning off **Fine placement** discards any preview and returns to the simple layout on the last applied side.
+
 The screens need a shared edge. If another monitor blocks the way, the arrows skip to the next free spot. If the iPad is the only link between two monitors, move it to an outside edge in the simple layout first.
 
 For drawing on just part of a Windows monitor, [adjust the drawing area](https://eternalmonitor.dev/docs/drawing/#map-your-hand-to-part-of-a-monitor).
