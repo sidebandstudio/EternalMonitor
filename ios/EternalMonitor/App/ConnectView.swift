@@ -20,8 +20,15 @@ struct ConnectView: View {
     @ObservedObject private var oldPC = OldPCPrompt.shared
     @ObservedObject private var computers = ComputerNames.shared
 
-    /// The welcome screen was passed, or this is an upgrade.
+    /// The welcome screen was passed. A launch before the first computer was
+    /// reached starts there again.
     @AppStorage("didSeeOnboarding") private var didSeeOnboarding = false
+    /// `startSetupIfNew` ran. The first frame comes before it.
+    @State private var knowsWhoStarts = false
+    /// No computer was reached before this launch.
+    @State private var startedNew = false
+    /// The app is open on the computer, the user says, and still isn't found.
+    @State private var troubleshoots = false
     /// The user opened the screen for an address.
     @State private var typesAddress = false
     /// Keep a new listing through this wait only, even if the next try uses the same address.
@@ -29,6 +36,7 @@ struct ConnectView: View {
     @State private var listingRetry: UUID?
     /// The user has no app on the computer yet.
     @State private var getsApp = false
+    @State private var previewFeature = WelcomeFeature.screen
     /// The PCs shown when "It isn't here" was tapped. A new one brings
     /// the list back.
     @State private var notMine: Set<String>?
@@ -141,10 +149,7 @@ struct ConnectView: View {
         .onAppear {
             connectionManager.discoveryForHelp = scanner
             scanner.searchesUntilStopped = true
-            if !didSeeOnboarding {
-                let new = FirstRun.isFreshInstall(saved: FirstRun.saved, hasPairings: pairings.hasPairings)
-                if new { UserDefaults.standard.set(true, forKey: Tour.waitsKey) } else { didSeeOnboarding = true }
-            }
+            startSetupIfNew()
             #if DEBUG
             if UIPreview.opensSettings { showSettings = true }
             if UIPreview.opensFeedback { startFeedback() }
@@ -161,7 +166,13 @@ struct ConnectView: View {
             scanner.stopScan()
             oldPC.close()
         }
-        .onChange(of: didSeeOnboarding) { _, _ in search(); offerOldPC() }
+        .onChange(of: didSeeOnboarding) { _, _ in
+            // A connection can pass setup at the same time as Bonjour
+            // reports the computer. Starting a scan clears that listing
+            // before the pending attempt gets its single retry.
+            if connectionManager.state != .connecting || scanner.hosts.isEmpty { search() }
+            offerOldPC()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { search() } else if phase == .background {
                 appearedDuringAttempt = nil
@@ -204,6 +215,22 @@ struct ConnectView: View {
         .onChange(of: connectionManager.hostInfo == nil) { _, waiting in if !waiting { typesAddress = false } }
     }
 
+    /// Whoever reached a computer goes straight to it. Anyone else starts with
+    /// where to get its app, also after a search that led nowhere or an update.
+    private func startSetupIfNew() {
+        defer { knowsWhoStarts = true }
+        let saved = FirstRun.saved
+        if FirstRun.hasReachedComputer(saved: saved, hasPairings: pairings.hasPairings) {
+            if !didSeeOnboarding { didSeeOnboarding = true }
+            return
+        }
+        if !didSeeOnboarding, FirstRun.isFreshInstall(saved: saved, hasPairings: pairings.hasPairings) {
+            UserDefaults.standard.set(true, forKey: Tour.waitsKey)
+        }
+        if saved["didSeeOnboarding"] as? Bool == true { didSeeOnboarding = false }
+        startedNew = !didSeeOnboarding
+    }
+
     private func retryNewListing() {
         let manager = connectionManager
         guard scenePhase == .active, !showSettings, !showQRScanner, help == nil, feedback == nil,
@@ -232,7 +259,11 @@ struct ConnectView: View {
         var facts = ConnectFacts(connectionManager)
         facts.typesAddress = typesAddress
         facts.getsApp = getsApp
-        facts.welcomed = didSeeOnboarding
+        facts.welcomed = knowsWhoStarts ? didSeeOnboarding
+            : FirstRun.startsWelcomed(didSee: didSeeOnboarding, saved: FirstRun.saved, hasPairings: pairings.hasPairings)
+        facts.settingUp = isSettingUp
+        // "It isn't here" asks for the other ways to connect.
+        facts.troubleshoots = troubleshoots || notMine != nil
         facts.searchBlocked = scanner.searchProblem == .localNetworkOff
         let ids = Set(pcs.map(\.id))
         facts.hasPCs = !ids.isEmpty && !(notMine.map(ids.isSubset) ?? false)
@@ -242,14 +273,19 @@ struct ConnectView: View {
 
     @ViewBuilder private func content(_ screen: ConnectScreen) -> some View {
         switch screen {
-        case .welcome: WelcomeScreen(find: { didSeeOnboarding = true }, getApp: { getsApp = true })
+        case .welcome: WelcomeScreen(feature: $previewFeature, find: { didSeeOnboarding = true }, getApp: { getsApp = true })
         case .getApp:
             GetAppScreen(find: {
                 getsApp = false
                 didSeeOnboarding = true
             })
-        case .looking: LookingScreen(cable: connectionManager.cableIsIn ? useCable : nil)
+        case .looking:
+            LookingScreen(getApp: isSettingUp ? { getsApp = true } : nil,
+                          cable: connectionManager.cableIsIn ? useCable : nil)
         case .pcs: pcsScreen
+        case .notFound:
+            NotFoundScreen(notices: { cards }, getApp: { getsApp = true }, troubleshoot: { troubleshoots = true },
+                           cable: connectionManager.cableIsIn ? useCable : nil)
         case .none: noneScreen
         case .blocked: troubleScreen(Trouble(.localNetworkBlocked))
         case .address: AddressScreen(entry: $address, connect: connect(to:port:), back: { typesAddress = false })
@@ -445,6 +481,7 @@ struct ConnectView: View {
     /// Back to the PCs, without what was in the way.
     private func goHome() {
         getsApp = false
+        troubleshoots = false
         connectionManager.cancel()
         connectionManager.problem = nil
         connectionManager.connectionError = nil
@@ -453,13 +490,24 @@ struct ConnectView: View {
 
     // MARK: - Corners
 
+    /// No computer yet: the way back to where to get its app stays open.
+    private var isSettingUp: Bool { startedNew && recents.connections.isEmpty && !pairings.hasPairings }
+
     private func corners(_ screen: ConnectScreen) -> some View {
         HStack {
-            if screen == .trouble || screen == .getApp || (screen == .none && notMine != nil && !pcs.isEmpty) {
+            let toTheList = screen == .none && notMine != nil && !pcs.isEmpty
+            let toTheStart = [.looking, .pcs, .notFound, .none, .blocked].contains(screen) && isSettingUp
+            if screen == .trouble || screen == .getApp || toTheList || toTheStart {
                 CornerButton(symbol: "chevron.backward", label: L("Back"), id: "connect.back") {
                     switch screen {
                     case .trouble: goHome()
                     case .getApp: getsApp = false
+                    case .none where !toTheList && troubleshoots: troubleshoots = false
+                    case _ where !toTheList:
+                        troubleshoots = false
+                        notMine = nil
+                        scanner.stopScan()
+                        didSeeOnboarding = false
                     default: notMine = nil
                     }
                 }
@@ -476,7 +524,8 @@ struct ConnectView: View {
                     .accessibilityIdentifier("connect.dev")
             }
             Spacer()
-            if [.looking, .pcs, .none, .blocked, .trouble].contains(screen) {
+            if screen == .getApp { WelcomeLanguageMenu() }
+            if [.looking, .pcs, .notFound, .none, .blocked, .trouble].contains(screen) {
                 CornerButton(symbol: "gearshape", label: L("Settings"), id: "settings.button") {
                     connectionManager.stopCardSearch()
                     showSettings = true
@@ -602,7 +651,7 @@ private struct Rise: ViewModifier {
     }
 }
 
-/// Who sees the welcome screen.
+/// Who is new, and who has reached a computer.
 enum FirstRun {
     /// Saved values that only a person's use of the app writes, in this
     /// version or one from before the welcome screen: a setting changed, a PC
@@ -621,8 +670,37 @@ enum FirstRun {
         StarAsk.keptKey, StarAsk.tappedKey, StarAsk.closedKey,
     ]
 
-    /// A fresh install: no PC paired and none of `upgradeKeys` saved.
-    /// Anyone updating has one of them and goes straight to their PCs.
+    static let greetingCompletedKey = "didContinueFromHello"
+
+    /// Only the animated introduction needs this earlier snapshot. Even a
+    /// default installation of 0.3.x left an installation ID. Looking for it
+    /// after startup would make a first launch look like an upgrade.
+    static func hasOpenedBefore(_ previous: [String: Any]) -> Bool {
+        let launchKeys: Set<String> = [
+            DiagnosticsUpload.identityKey, ForegroundMarker.key, Tour.waitsKey, WhatsNew.seenKey,
+            LanguageStore.defaultsKey, "hasReachedComputer", greetingCompletedKey,
+        ]
+        return !launchKeys.isDisjoint(with: previous.keys) || !upgradeKeys.isDisjoint(with: previous.keys)
+    }
+
+    /// A computer answered, in this version or an earlier one: one is paired
+    /// or listed as used, or its address was kept. A setting changed or a
+    /// search started says nothing about that.
+    static func hasReachedComputer(saved: [String: Any], hasPairings: Bool) -> Bool {
+        let recents = (saved["recentConnections"] as? Data).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [Any] } ?? []
+        return hasPairings || !recents.isEmpty || saved["hasReachedComputer"] as? Bool == true
+            || (saved["lastHost"] as? String)?.isEmpty == false
+    }
+
+    /// Whether the first frame is already past the welcome screen, so that no
+    /// other screen shows before the right one. `didSee` that isn't saved is a
+    /// launch argument, and stays.
+    static func startsWelcomed(didSee: Bool, saved: [String: Any], hasPairings: Bool) -> Bool {
+        hasReachedComputer(saved: saved, hasPairings: hasPairings) || (didSee && saved["didSeeOnboarding"] == nil)
+    }
+
+    /// A fresh install: no PC paired and none of `upgradeKeys` saved. Only
+    /// such a one gets the short tour, and no news about an update.
     static func isFreshInstall(saved: [String: Any], hasPairings: Bool) -> Bool {
         !hasPairings && upgradeKeys.isDisjoint(with: saved.keys)
     }

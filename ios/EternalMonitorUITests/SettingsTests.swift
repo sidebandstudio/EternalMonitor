@@ -230,10 +230,13 @@ final class SettingsTests: UITestCase {
             app.launchArguments = ["-allowUSB", "NO", "-playPCaudio", "NO"]
             app.launchEnvironment["EM_UI_PREVIEW"] = mode
             app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
-            launchCleanly(app)
+            launchCleanly(app, withoutPairings: true)
             let gear = app.buttons["settings.button"], setup = app.buttons["settings.runSetup"], find = app.buttons["welcome.find"]
+            let start = app.buttons["welcome.continue"]
             // What is in the way comes before the first screen.
             if ["none", "searchBlocked"].contains(mode) {
+                XCTAssertTrue(start.waitForExistence(timeout: 15), mode)
+                start.tap()
                 XCTAssertTrue(find.waitForExistence(timeout: 15), mode)
                 find.tap()
             }
@@ -242,6 +245,7 @@ final class SettingsTests: UITestCase {
             XCTAssertTrue(app.openAdvanced(toReveal: setup), mode)
             setup.tap()
             XCTAssertTrue(find.waitForExistence(timeout: 5), mode)
+            XCTAssertFalse(start.exists, mode)
             XCTAssertFalse(app.buttons["settings.done"].exists, mode)
         }
     }

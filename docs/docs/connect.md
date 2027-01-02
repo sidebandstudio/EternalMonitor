@@ -12,7 +12,9 @@ Put your PC and iPad on the same Wi-Fi. When iPadOS asks for local network acces
 
 **In 0.4 and later**
 
-Tap **Find my computer**, then tap your PC.
+If you see **Get started**, tap it. Tap **Find my computer**, then tap your PC.
+
+If you started searching before installing EternalMonitor on your PC, tap the back arrow and choose **Get it on my computer**. If the app is already running on your PC and the search finds nothing, tap **It's already open there** to see what to check.
 
 ![The iPad shows the computer STUDIO-PC: tap Connect.](pictures/connect-find.webp)
 

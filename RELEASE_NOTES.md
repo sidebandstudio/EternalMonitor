@@ -7,6 +7,13 @@
   You can mute on Windows or stop sharing from either device while the
   screen and camera stay connected. Thanks to
   [shijianover](https://github.com/shijianover) for the original implementation.
+- Choose your language and preview features on the first screen of the
+  iPhone, iPad, Windows and Mac apps. Switch previews without changing
+  how you connect.
+- Starting on an iPhone or iPad? Tap **Get it on my computer** to copy or
+  share the free download link. If you tap **Find my computer** too soon,
+  go back or get the link from the search. Until you reach a computer,
+  the app opens at setup.
 
 ## EternalMonitor v0.4.0
 

@@ -1,15 +1,13 @@
 import SwiftUI
-import CoreText
-import CoreFoundation
 import os
 
 // MARK: - Fonts
 //
 // Geist and Geist Mono, shared with the Windows host and the website. The
-// faces are listed in Info.plist and registered again here so the app knows
-// which ones actually loaded; anything missing falls back to the system font.
+// faces are listed in Info.plist, which registers them; anything missing falls
+// back to the system font.
 
-enum AppFontFace {
+enum AppFontFace: CaseIterable {
     case regular
     case medium
     case semibold
@@ -27,7 +25,7 @@ enum AppFontFace {
     }
 
     func font(size: CGFloat, relativeTo style: Font.TextStyle) -> Font {
-        if FontRegistry.shared.availablePostScriptNames.contains(postScriptName) {
+        if FontRegistry.availablePostScriptNames.contains(postScriptName) {
             // relativeTo makes the custom faces track Dynamic Type.
             return Font.custom(postScriptName, size: size, relativeTo: style)
         }
@@ -41,48 +39,19 @@ enum AppFontFace {
     }
 }
 
-final class FontRegistry: @unchecked Sendable {
-    static let shared = FontRegistry()
-
-    private(set) var availablePostScriptNames: Set<String> = []
-    private let logger = Logger(subsystem: "com.eternal.monitor", category: "fonts")
-    private var didRegister = false
-
-    private init() {}
-
-    func registerBundledFonts() {
-        guard !didRegister else { return }
-        didRegister = true
-
-        let files = ["Geist-Regular", "Geist-Medium", "Geist-SemiBold", "GeistMono-Regular", "GeistMono-Medium"]
-        let bundle = Bundle.main
-        let urls = files.compactMap {
-            bundle.url(forResource: $0, withExtension: "ttf")
-                ?? bundle.url(forResource: $0, withExtension: "ttf", subdirectory: "Fonts")
+enum FontRegistry {
+    /// iPadOS registers the faces in Info.plist once the app runs, so this is
+    /// first read when a screen draws text, not in the app's init.
+    static let availablePostScriptNames: Set<String> = {
+        let names = AppFontFace.allCases.map(\.postScriptName)
+        let available = Set(names.filter { UIFont(name: $0, size: 12) != nil })
+        let missing = names.filter { !available.contains($0) }
+        if !missing.isEmpty {
+            Logger(subsystem: "com.eternal.monitor", category: "fonts")
+                .error("Bundled fonts are missing: \(missing.joined(separator: ", "), privacy: .public)")
         }
-        if urls.isEmpty {
-            logger.error("No bundled font files were found in the app bundle")
-            return
-        }
-        for url in urls {
-            var error: Unmanaged<CFError>?
-            if !CTFontManagerRegisterFontsForURL(url as CFURL, .process, &error), let error {
-                let resolved = error.takeRetainedValue()
-                // Info.plist already registered it. Expected, not a failure.
-                if CFErrorGetCode(resolved) != CTFontManagerError.alreadyRegistered.rawValue {
-                    logger.error("Font registration failed for \(url.lastPathComponent, privacy: .public): \(resolved.localizedDescription, privacy: .public)")
-                }
-            }
-            if let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor] {
-                for descriptor in descriptors {
-                    if let name = CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute) as? String {
-                        availablePostScriptNames.insert(name)
-                    }
-                }
-            }
-        }
-        logger.info("Available app fonts: \(self.availablePostScriptNames.sorted().joined(separator: ", "), privacy: .public)")
-    }
+        return available
+    }()
 }
 
 extension Font {
@@ -181,7 +150,8 @@ extension View {
     }
 }
 
-/// The logo, clipped to its own rounded square (the artwork sits on a matte).
+/// The logo in its rounded square. The launch screen shows the same image, at
+/// 96 points: the largest the app needs.
 struct LogoMark: View {
     var size: CGFloat = 64
 
@@ -331,6 +301,10 @@ enum Motion {
     static let fade = Animation.easeInOut(duration: 0.22)
     /// One connect screen giving way to the next.
     static let screen = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.24)
+    /// Keep the two marks aligned while iOS fades out its launch snapshot.
+    /// Only the animation waits. Setup is already live underneath it.
+    static let arrive = Animation.timingCurve(0.36, 0, 0.28, 1, duration: 0.64).delay(0.21)
+    static let arriveAround = Animation.easeInOut(duration: 0.42).delay(0.35)
     /// The panel leaving, faster than it came.
     static let leave = Animation.easeIn(duration: 0.18)
 }
@@ -349,11 +323,13 @@ struct PulseRings: View {
             } else {
                 TimelineView(.animation(minimumInterval: 1 / 24)) { context in
                     let now = context.date.timeIntervalSinceReferenceDate
-                    ForEach(0..<3, id: \.self) { ring in
-                        let phase = (now / 2.4 + Double(ring) / 3).truncatingRemainder(dividingBy: 1)
-                        Circle()
-                            .stroke(color.opacity(0.55 * (1 - phase)), lineWidth: 1.5)
-                            .scaleEffect(0.3 + phase * 0.7)
+                    ZStack {
+                        ForEach(0..<3, id: \.self) { ring in
+                            let phase = (now / 2.4 + Double(ring) / 3).truncatingRemainder(dividingBy: 1)
+                            Circle()
+                                .stroke(color.opacity(0.55 * (1 - phase)), lineWidth: 1.5)
+                                .scaleEffect(0.3 + phase * 0.7)
+                        }
                     }
                 }
             }

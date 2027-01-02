@@ -104,8 +104,8 @@ extension XCTestCase {
     /// XCTest still misses an exit, that one failure is expected and the app
     /// is launched once more. A crash of the app reports a different issue,
     /// so it, any other launch failure and a second miss fail the test.
-    /// The app follows the device's language unless the test chooses one:
-    /// a test that failed after choosing one in the app leaves it saved.
+    /// Follow the device's language unless the test chooses one or is
+    /// checking a language it saved in the previous process.
     /// Nor does it go back to the PC an earlier test left, unless `returning`.
     /// Its cable takes a free port unless the test names one: simulators
     /// share the Mac's ports, and another test's PC may call at the usual one.
@@ -113,7 +113,8 @@ extension XCTestCase {
     /// most tests' PC has none.
     /// Set withoutPairings on the first launch only. A token reconnect
     /// needs the Keychain entries from the previous process.
-    func launchCleanly(_ app: XCUIApplication, returning: Bool = false, withoutPairings: Bool = false) {
+    func launchCleanly(_ app: XCUIApplication, returning: Bool = false, withoutPairings: Bool = false,
+                       useSavedLanguage: Bool = false) {
         // Includes tests which forget PCs in Settings or start the tour.
         #if targetEnvironment(simulator)
         app.launchEnvironment["EM_UI_PAIRING"] = "1"
@@ -122,7 +123,9 @@ extension XCTestCase {
         let stay = ["-returnToLastPC", "NO"]
         if let index = app.launchArguments.firstIndex(of: stay[0]) { app.launchArguments.removeSubrange(index...index + 1) }
         if !returning { app.launchArguments += stay }
-        if !app.launchArguments.contains("-appLanguage") {
+        if useSavedLanguage, let index = app.launchArguments.firstIndex(of: "-appLanguage") {
+            app.launchArguments.removeSubrange(index...index + 1)
+        } else if !useSavedLanguage && !app.launchArguments.contains("-appLanguage") {
             app.launchArguments += ["-appLanguage", ""]
         }
         if !app.launchArguments.contains("-privateConnection") {

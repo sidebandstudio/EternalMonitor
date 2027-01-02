@@ -49,7 +49,8 @@ RULES = [
     ('.github/workflows/release.yml', ''),
     ('.github/workflows/testflight.yml', ''),
     ('proto/fuzz/*', ''),
-    # The app compiles these in for its tests.
+    # Shared with the iOS app or its tests. Match before the host catch-all.
+    ('host/assets/Welcome.xcassets/*', 'rust ios stream'),
     ('proto/testdata/*', 'rust ios stream'),
     ('i18n/whats-new/*', 'rust ios stream'),
     # The macOS job tests this package against the Rust reference.

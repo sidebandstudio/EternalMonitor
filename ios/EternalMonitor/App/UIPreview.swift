@@ -36,6 +36,7 @@ import SwiftUI
 /// `mac-deck` its buttons.
 /// `EM_UI_STAR=1` is a stream that was ended just now, on the day the star
 /// is asked for.
+/// `EM_UI_REACHED=1` saves that this device has reached a computer.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.
 /// Launch with `-allowUSB NO` to keep the USB listener off. For the modes
 /// with `cable` in their name, use `-allowUSB YES` and `EM_USB_PORT=0` so it
@@ -126,6 +127,7 @@ enum UIPreview {
             }
         }
         if ProcessInfo.processInfo.environment["EM_UI_STAR"] == "1" { manager.previewStar() }
+        if ProcessInfo.processInfo.environment["EM_UI_REACHED"] == "1" { UserDefaults.standard.set(true, forKey: "hasReachedComputer") }
         switch mode {
         case "names-alike":
             RecentConnectionStore.shared.connections = [

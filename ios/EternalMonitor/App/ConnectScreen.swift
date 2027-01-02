@@ -2,7 +2,7 @@ import Foundation
 
 /// The screen before the PC's picture.
 enum ConnectScreen: Equatable {
-    case welcome, getApp, looking, pcs, none, blocked, address, cable
+    case welcome, getApp, looking, pcs, notFound, none, blocked, address, cable
     case pairing, returning, connecting, checking, trouble
 }
 
@@ -28,6 +28,10 @@ struct ConnectFacts {
     var getsApp = false
     var waitsForCable = false
     var welcomed = true
+    /// This device has never reached a computer.
+    var settingUp = false
+    /// The user says the app is open there, and wants to know what to check.
+    var troubleshoots = false
     var searchBlocked = false
     /// PCs to choose from.
     var hasPCs = false
@@ -64,12 +68,15 @@ struct ConnectFacts {
         if waitsForCable { return .cable }
         if obstacle != nil { return .trouble }
         if lost { return .checking }
-        // A computer that shows up has the app by now.
-        if getsApp && !(welcomed && hasPCs) { return .getApp }
+        // A nearby computer may belong to someone else. Never take the
+        // download instructions away while a new user is reading them.
+        if getsApp && (settingUp || !welcomed || !hasPCs) { return .getApp }
         if !welcomed { return .welcome }
         if searchBlocked { return .blocked }
         if hasPCs { return .pcs }
-        return foundNone ? .none : .looking
+        guard foundNone else { return .looking }
+        // The app may be missing there. That comes before what else to check.
+        return settingUp && !troubleshoots ? .notFound : .none
     }
 }
 

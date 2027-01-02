@@ -41,7 +41,7 @@ EternalMonitor turns your iPad, iPhone or iPhone Duo into a second screen for yo
 
 ## Connect and use as a second screen
 
-1. Open EternalMonitor on your iPad or iPhone and tap **Find my computer**.
+1. Open EternalMonitor on your iPad or iPhone. If you see **Get started**, tap it. Then tap **Find my computer**.
 2. Tap your Mac and type the six digits it shows, or tap **It isn't here**, then **Scan the code**, and point the camera at the code on the Mac. A USB cable works too.
 3. Move windows onto your iPad or iPhone as a second screen, or mirror your display. Open **Device settings** on your Mac to adjust device options.
 

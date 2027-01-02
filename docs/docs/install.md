@@ -66,4 +66,8 @@ Open the [Mac setup guide](mac.md) to download the disk image and allow screen r
 
 <!-- end -->
 
+If you see a handwritten greeting, tap **Get started** when you're ready. The app uses your first supported device language. Only the greeting changes as you watch. To change the app language, tap the globe.
+
+Still need the computer app? Tap **Get it on my computer** to copy or share the download link. If you've already started a search, use the back arrow to return to setup.
+
 Next, [connect your iPad](connect.md) or [set up your iPhone](iphone.md).

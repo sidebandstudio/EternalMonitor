@@ -25,6 +25,8 @@ targets:
     platform: iOS
     sources:
       - path: EternalMonitor
+      - path: ../host/assets/Welcome.xcassets
+        buildPhase: resources
       # What each release says is new, shared with the Windows and Mac app.
       - path: ../i18n/whats-new
         type: folder

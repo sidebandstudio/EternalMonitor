@@ -92,6 +92,7 @@ final class SavedByEarlierVersionsTests: XCTestCase {
     /// Nobody touched a setting: each one still does what it did.
     func testWhatNobodyChangedStaysAsItWas() throws {
         try forEach("default") { saved in
+            XCTAssertTrue(FirstRun.hasOpenedBefore(saved.defaults), saved.version)
             var means = saved.means
             // Up to 60 from 0.3, now as fast as the PC and the screen go.
             if !saved.isBeta { means["targetFPS"] = FrameRate.automatic }
@@ -138,7 +139,9 @@ final class SavedByEarlierVersionsTests: XCTestCase {
     /// The device keeps its number, so a PC knows it again.
     func testTheAppIsNotNewHereAndTheDeviceKeepsItsNumber() throws {
         try forEach("changed") { saved in
+            XCTAssertTrue(FirstRun.hasOpenedBefore(saved.defaults), saved.version)
             XCTAssertFalse(FirstRun.isFreshInstall(saved: FirstRun.saved, hasPairings: false), saved.version)
+            XCTAssertTrue(FirstRun.hasReachedComputer(saved: FirstRun.saved, hasPairings: false), saved.version)
             XCTAssertEqual(String(DeviceIdentity.load()), saved.defaults["deviceId"] as? String, saved.version)
             let upload = DiagnosticsUpload(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
                                            configuration: nil, automaticallyFlush: false)
