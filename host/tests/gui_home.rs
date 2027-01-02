@@ -303,6 +303,120 @@ fn press(harness: &mut Harness<'_, AnalyzerApp>, button: &str) {
     harness.run_steps(4);
 }
 
+/// Drive the optional Windows invitation through the same Home and
+/// accessibility tree as the rest of this suite. It shares process-wide
+/// settings with the snapshot test, so run it on its own.
+#[cfg(feature = "hardware-dashboard")]
+#[test]
+#[ignore = "run separately with the hardware-dashboard feature"]
+fn the_dashboard_is_offered_after_setup_only_once() {
+    let pc = Pc::new();
+    let prefs = eternal_host::settings::app_data_dir()
+        .unwrap()
+        .join("hardware-dashboard.json");
+    let enabled = || {
+        let json = std::fs::read(&prefs).unwrap();
+        serde_json::from_slice::<serde_json::Value>(&json).unwrap()["enabled"]
+            .as_bool()
+            .unwrap()
+    };
+    let save_view = |home: &mut Harness<'_, AnalyzerApp>, name: &str| {
+        if let Some(folder) = std::env::var_os("EM_UI_REVIEW_DIR") {
+            save(
+                home,
+                &Path::new(&folder).join(format!("dashboard-{name}.png")),
+            );
+        }
+    };
+    const OPEN: &str = "Open dashboard";
+    const SWITCH: &str = "Hardware dashboard";
+
+    pc.save(SettingsFile {
+        ask_start_on_boot: true,
+        ..second_screen()
+    });
+    let control = shared();
+    let (mut home, _commands) = window(&control, SMALLEST, 1.0);
+    assert!(!shows(&home, OPEN));
+    home.get_by_role_and_label(Role::CheckBox, SWITCH);
+    live(&control, wifi());
+    home.run_steps(10);
+    save_view(&mut home, "startup");
+    home.get_by_role_and_label(Role::Button, "Disconnect");
+    disconnect_is_in_sight(&home, "Windows startup question");
+    assert!(shows(&home, START_QUESTION));
+    assert!(!shows(&home, OPEN));
+    assert!(!prefs.exists());
+
+    press(&mut home, "Not now");
+    assert!(!shows(&home, OPEN), "protect against a second click");
+    home.run_steps(10);
+    save_view(&mut home, "invitation");
+    home.get_by_role_and_label(Role::Button, OPEN);
+    home.get_by_role_and_label(Role::Button, "Disconnect");
+    disconnect_is_in_sight(&home, "dashboard invitation");
+    assert!(!enabled());
+    let before = home
+        .get_by_role_and_label(Role::Button, "Disconnect")
+        .rect();
+    press(&mut home, "No thanks");
+    assert!(
+        home.get_by_role_and_label(Role::Button, "Disconnect")
+            .rect()
+            .top()
+            >= before.top() - 1.0
+    );
+    home.run_steps(10);
+    disconnect_is_in_sight(&home, "dashboard declined");
+    save_view(&mut home, "declined");
+    assert!(!shows(&home, OPEN));
+    assert!(!enabled());
+    drop(home);
+
+    let control = shared();
+    live(&control, cable());
+    let (mut home, _commands) = window(&control, OPENS, 1.5);
+    assert!(!shows(&home, OPEN));
+    save_view(&mut home, "dismissed");
+    home.get_by_role_and_label(Role::CheckBox, SWITCH).click();
+    home.run_steps(4);
+    assert!(enabled());
+    home.get_by_role_and_label(Role::CheckBox, SWITCH).click();
+    home.run_steps(4);
+    assert!(!enabled());
+    assert!(!shows(&home, OPEN));
+    drop(home);
+
+    // Translation length and the extra row for sound can change the fit.
+    // The invitation should stay usable with the least space and no motion.
+    std::env::set_var("ETERNAL_REDUCED_MOTION", "1");
+    let mut clipped = Vec::new();
+    for lang in eternal_host::i18n::Lang::ALL {
+        std::fs::remove_file(&prefs).unwrap();
+        pc.save(SettingsFile {
+            language: Some(lang.code().into()),
+            ..second_screen()
+        });
+        let control = shared();
+        live(&control, wifi());
+        let (mut home, _commands) = window(&control, SMALLEST, 1.0);
+        home.run_steps(8);
+        save_view(&mut home, &format!("offer-{}", lang.code()));
+        let viewport = home.ctx.content_rect();
+        for key in [OPEN, "No thanks", "Disconnect"] {
+            let text = eternal_host::i18n::tr(key);
+            let label = eternal_host::i18n::logical(text).unwrap_or(text);
+            let rect = home.get_by_role_and_label(Role::Button, label).rect();
+            if !viewport.contains_rect(rect) {
+                clipped.push((lang, key, rect));
+            }
+        }
+    }
+    std::env::remove_var("ETERNAL_REDUCED_MOTION");
+    assert!(clipped.is_empty(), "buttons outside Home: {clipped:?}");
+    std::fs::remove_dir_all(&pc.dir).unwrap();
+}
+
 /// One test: the windows share the settings folder and the pipeline figures.
 #[test]
 fn home_from_the_code_to_the_picture_and_back() {

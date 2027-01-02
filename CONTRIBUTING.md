@@ -90,6 +90,75 @@ For hardware, run `xcodegen generate --spec ios/developer.yml`, open
 EternalMonitor scheme. The Dev project runs Release by default. Use the regular
 project and release scripts for distribution.
 
+### Optional Windows hardware dashboard
+
+To try the dashboard, add the feature flag to the Windows build.
+
+```powershell
+cargo run --locked -p eternal-host --profile developer --features developer,hardware-dashboard
+```
+
+After setup, turn on **Hardware dashboard** on Home. You can also wait for
+the one-time invitation. It appears while an iPhone or iPad is connected,
+once Home is visible and the other setup questions are out of the way.
+Closing the app with the invitation open counts as dismissing it. Opening
+the dashboard starts sampling. Closing it or turning it off stops sampling.
+
+Drag the window to an extended display or choose **Show as overlay**.
+Open the gear in the overlay, or choose **Overlay** in the dashboard options,
+to preview your changes. Choose **Balanced**, **Gaming**, **Streaming** or
+**Cooling** to prioritize different readings from the sources you enabled.
+Each preset remembers its own readings, order, layout, graphs, colors and
+limits. Switch presets at any time. **Reset this preset** clears just those
+choices for the current preset. The sources, refresh rate, chart period,
+placement, scale, opacity and lock stay the same.
+
+- Use the arrows and the plus and minus buttons to build your own list.
+  **Choose for me** restores automatic selection. The window has its own list.
+- Choose compact rows or tiles, the number of columns, the value color and
+  whether to draw graphs. The layout uses fewer columns in narrow windows.
+  Scale and opacity apply to the overlay. Sampling and history length apply to both views.
+- **Temperature unit** follows the source by default. Choose °C or °F for both
+  views. Existing limits keep the same temperature when you switch units.
+- Use the pencil beside a reading to set a short name, color, graph and
+  number of decimal places.
+  **Value shown** can display the latest sample or the minimum, average or
+  maximum over the chart period. The average counts each available sample
+  once. The chart still shows individual samples. A missing sensor shows a dash.
+- **Highlight** compares the selected statistic before rounding to a limit you choose. A red
+  value and an exclamation mark flag readings outside the limit. If the sensor
+  itself changes units, set the limit again in the new unit.
+- Choose a corner under **Placement**, or drag the top bar to use a custom
+  position. The overlay remembers its display and position. If a display is
+  gone, the overlay comes back on an available one. Swipe or scroll for more.
+  A locked overlay passes clicks through. Use **Unlock overlay** or
+  **Restore dashboard window** on Home to get the controls back.
+
+Windows provides CPU load, memory use as a percentage or in GiB and, where
+available, the busiest GPU engine and dedicated graphics memory in use
+across adapters. **GPU sensors** adds individual cards’ load, dedicated
+memory use, temperature, fan RPM, power and memory clock where available.
+Search for a card by name in the picker to pin just its readings. The
+automatic layouts keep the system-wide load and memory readings.
+[Windows reports GPU power as a
+percentage](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/ns-d3dkmthk-_d3dkmt_adapter_perfdata).
+For watts, select the corresponding HWiNFO sensor. Turn off **GPU sensors**
+to keep just the basic Windows counters.
+
+Three other sources start off.
+
+- **EternalMonitor** shows the host’s outgoing frame rate, bandwidth and
+  encode time during an active stream. A stopped stream leaves no live reading.
+- **RTSS** supplies the game frame rate and average milliseconds per frame
+  over the same measurement period. Enable it while RTSS is monitoring the
+  game. These averages cannot measure individual stalls or 1% lows.
+- **HWiNFO** supplies the temperatures, fans, power and other sensors you
+  select under **Report value in Gadget** in
+  [HWiNFO’s sensor settings](https://docs.rainmeter.net/tips/hwinfo/).
+
+The dashboard keeps its choices in `hardware-dashboard.json` next to the
+host settings. Samples and graphs stay in memory. Missing readings show a dash.
+
 ### A quick check anyone can repeat
 
 1. Look for **DEV** on the connection screen. Pair the two apps. Confirm a picture appears.
