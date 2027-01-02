@@ -3,6 +3,10 @@
 - With **Second screen** active, turn on **Fine placement** in the Windows
   or Mac app to position your device along a specific monitor, preview where
   the pointer crosses and adjust the offset one pixel or point at a time.
+- In **Graphics tablet**, open **Drawing area** and turn on **Fine adjustments**
+  to map the part of the iPad under your hand to a specific part of the
+  selected monitor. Drag either area in the preview or use the step buttons
+  for small adjustments.
 
 - Experimental Windows builds with PortAudio and Steam Streaming Microphone
   can receive audio from a paired iPad during a screen session. Choose

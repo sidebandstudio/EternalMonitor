@@ -24,6 +24,17 @@ final class StreamControlsModel: ObservableObject {
     var hasDeck = false
     /// Graphics tablet: a black screen while drawing.
     @Published var dimmed = false
+    /// A cropped target is specific to this monitor in this session. Never
+    /// carry it over to a different computer or a new monitor mapping.
+    @Published var tabletTarget = TabletTarget()
+    @Published var tabletSpace = CGSize.zero
+    @Published var fineArea = false
+    @Published var editingMonitor = false
+
+    func clearMonitorArea() {
+        tabletTarget = TabletTarget()
+        editingMonitor = false
+    }
     /// Someone draws or drags: the handle is out of the way.
     @Published private(set) var handleAway = false
     private var handleTask: Task<Void, Never>?
@@ -154,6 +165,8 @@ final class StreamControlsModel: ObservableObject {
         settings = false
         deckEdit = nil
         dimmed = false
+        fineArea = false
+        clearMonitorArea()
         handleAway = false
     }
 }
@@ -455,7 +468,11 @@ struct StreamControls: View {
             failure: connection.screenFailure,
             tool: tool, hasPen: connection.sessionHasPen, moveOnly: moveOnly, dimmed: model.dimmed, grid: grid, strokes: strokes,
             canDim: !connection.signalLost && (connection.hostStreamConfig?.width ?? 0) > 0,
-            area: TabletLayout(scale: scale, horizontal: horizontal, vertical: vertical, matchDisplay: matchDisplay))
+            area: TabletLayout(scale: scale, horizontal: horizontal, vertical: vertical, matchDisplay: matchDisplay),
+            fineArea: model.fineArea, editingMonitor: model.editingMonitor,
+            target: model.tabletTarget, tabletSpace: model.tabletSpace,
+            monitorSpace: CGSize(width: Int(connection.hostStreamConfig?.width ?? 0),
+                                 height: Int(connection.hostStreamConfig?.height ?? 0)))
     }
 
     private func act(_ action: ControlPanel.Action) {
@@ -509,7 +526,13 @@ struct StreamControls: View {
         case .grid: grid = grid.next
         case .strokes: strokes = strokes.next
         case .matchDisplay: matchDisplay.toggle()
-        case .resetArea: (scale, horizontal, vertical, matchDisplay) = (1, 0.5, 0.5, true)
+        case .fineArea:
+            model.fineArea.toggle()
+            if !model.fineArea { model.clearMonitorArea() }
+        case .editMonitor(let monitor): model.editingMonitor = monitor
+        case .resetArea:
+            (scale, horizontal, vertical, matchDisplay) = (1, 0.5, 0.5, true)
+            model.clearMonitorArea()
         case .slider: break
         case .tourNext: model.pressTour { (model.tour?.step).map { model.tourGoesOn(from: $0) } }
         case .tourSkip: model.pressTour { model.endTour(.skipped) }
@@ -533,10 +556,15 @@ struct StreamControls: View {
     }
 
     private func slide(_ slider: ControlPanel.Slider, _ value: Double) {
+        let value = slider.rounded(value, fine: model.fineArea)
         switch slider {
         case .size: scale = value
         case .horizontal: horizontal = value
         case .vertical: vertical = value
+        case .targetWidth: model.tabletTarget.width = value
+        case .targetHeight: model.tabletTarget.height = value
+        case .targetX: model.tabletTarget.horizontal = value
+        case .targetY: model.tabletTarget.vertical = value
         }
     }
 
@@ -568,8 +596,16 @@ struct StreamControls: View {
     }
 
     private func move(_ slider: ControlPanel.Slider, by step: Double) {
-        let now = slider == .size ? scale : slider == .horizontal ? horizontal : vertical
-        slide(slider, min(slider.range.upperBound, max(slider.range.lowerBound, now + step)))
+        let now: Double = switch slider {
+        case .size: scale
+        case .horizontal: horizontal
+        case .vertical: vertical
+        case .targetWidth: model.tabletTarget.width
+        case .targetHeight: model.tabletTarget.height
+        case .targetX: model.tabletTarget.horizontal
+        case .targetY: model.tabletTarget.vertical
+        }
+        slide(slider, now + (model.fineArea ? (step > 0 ? 0.001 : -0.001) : step))
     }
 }
 

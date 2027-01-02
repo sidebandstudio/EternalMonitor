@@ -11,6 +11,7 @@ struct ControlPanel: View, Equatable {
         case mode(ScreenControls.Mode), side(ScreenControls.Side), text(ScreenControls.TextSize)
         case turn, position, sound, soundOnBoth, microphone, keyboard, fit, stayAwake, touch, drawingMode
         case tool, area, dim, moveOnly, grid, strokes, matchDisplay, resetArea
+        case fineArea, editMonitor(Bool)
         case slider(Slider)
         case settings, disconnect, done
         case tab(Page), deck(UInt32, Deck.Part), deckAdd(UInt32), deckPage(Int), onlyDeck
@@ -21,7 +22,7 @@ struct ControlPanel: View, Equatable {
         /// has one already.
         var feel: Haptics.Moment? {
             switch self {
-            case .deck, .deckAdd, .matchDisplay, .slider: nil
+            case .deck, .deckAdd, .matchDisplay, .fineArea, .slider: nil
             case .tab, .deckPage, .position, .area, .done: .page
             default: .choice
             }
@@ -30,7 +31,20 @@ struct ControlPanel: View, Equatable {
 
     enum Slider: CaseIterable {
         case size, horizontal, vertical
-        var range: ClosedRange<Double> { self == .size ? 0.2...1 : 0...1 }
+        case targetWidth, targetHeight, targetX, targetY
+
+        var range: ClosedRange<Double> {
+            switch self {
+            case .size: 0.2...1
+            case .targetWidth, .targetHeight: TabletTarget.minimum...1
+            default: 0...1
+            }
+        }
+
+        func rounded(_ value: Double, fine: Bool) -> Double {
+            let steps = fine ? 1000.0 : 100.0
+            return min(range.upperBound, max(range.lowerBound, (value * steps).rounded() / steps))
+        }
     }
 
     struct Facts: Equatable {
@@ -69,6 +83,11 @@ struct ControlPanel: View, Equatable {
         /// The pad shows, so there is something to dim.
         var canDim = true
         var area = TabletLayout()
+        var fineArea = false
+        var editingMonitor = false
+        var target = TabletTarget()
+        var tabletSpace = CGSize.zero
+        var monitorSpace = CGSize.zero
     }
 
     let facts: Facts
@@ -276,7 +295,7 @@ struct ControlPanel: View, Equatable {
             tile(.tool, L("Draw with"), facts.tool == .pencil ? L("Apple Pencil") : L("Finger"),
                  facts.tool == .pencil ? "applepencil" : "hand.point.up.left", lit: true, id: "tablet.tool")
         }
-        tile(.area, L("Drawing area"), facts.area == TabletLayout() ? L("Whole iPad") : L("Changed"), "crop",
+        tile(.area, L("Drawing area"), facts.area == TabletLayout() && facts.target.unitRect.size == CGSize(width: 1, height: 1) ? L("Whole iPad") : L("Changed"), "crop",
              id: "tablet.area")
         tile(.dim, L("Dim screen"), facts.dimmed ? L("On") : L("Off"), "moon", on: facts.dimmed, enabled: facts.canDim, id: "tablet.blank")
         tile(.moveOnly, L("Move without clicking"), facts.moveOnly ? L("On") : L("Off"), "cursorarrow.motionlines",
@@ -550,9 +569,24 @@ struct ControlPanel: View, Equatable {
                 .dynamicTypeSize(...(slim ? .accessibility2 : .accessibility5))
                 .panelFocus(focus == .matchDisplay)
                 .panelItem(.matchDisplay, frames)
-            slider(.size, L("Size"), facts.area.scale)
-            slider(.horizontal, L("Horizontal position"), facts.area.horizontal)
-            slider(.vertical, L("Vertical position"), facts.area.vertical)
+            Toggle(L("Fine adjustments"), isOn: .init { facts.fineArea } set: { _ in act(.fineArea) })
+                .font(.app(15, relativeTo: .subheadline))
+                .accessibilityIdentifier("tablet.fine")
+                .panelFocus(focus == .fineArea)
+                .panelItem(.fineArea, frames)
+            if facts.fineArea { drawingMap }
+            if facts.fineArea && facts.editingMonitor {
+                slider(.targetWidth, L("Width"), facts.target.width)
+                slider(.targetHeight, L("Height"), facts.target.height)
+                slider(.targetX, L("Horizontal position"), facts.target.horizontal)
+                    .disabled(facts.target.width >= 1)
+                slider(.targetY, L("Vertical position"), facts.target.vertical)
+                    .disabled(facts.target.height >= 1)
+            } else {
+                slider(.size, L("Size"), facts.area.scale)
+                slider(.horizontal, L("Horizontal position"), facts.area.horizontal)
+                slider(.vertical, L("Vertical position"), facts.area.vertical)
+            }
             buttonRow {
                 Button { act(.resetArea) } label: { footLabel(L("Reset area"), Theme.textMuted) }
                     .buttonStyle(PanelButtonStyle(fill: .clear, radius: 14, focused: focus == .resetArea))
@@ -567,21 +601,70 @@ struct ControlPanel: View, Equatable {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var drawingMap: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            let layout = slim ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+            layout {
+                areaChoice(false, L("On this iPad"))
+                areaChoice(true, L("On the monitor"))
+            }
+            DrawingAreaMap(area: facts.area, target: facts.target, monitor: facts.editingMonitor,
+                           available: facts.tabletSpace, display: facts.monitorSpace) { x, y in
+                if let x { slide(facts.editingMonitor ? .targetX : .horizontal, x) }
+                if let y { slide(facts.editingMonitor ? .targetY : .vertical, y) }
+            }
+            Text(facts.editingMonitor
+                 ? L("Choose where the pointer can reach on this monitor. This clears when the monitor or session changes.")
+                 : L("Make the drawing area smaller, then drag it to where your hand rests."))
+                .font(.app(14, relativeTo: .footnote))
+                .foregroundStyle(Theme.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func areaChoice(_ monitor: Bool, _ title: String) -> some View {
+        let selected = facts.editingMonitor == monitor
+        let action = Action.editMonitor(monitor)
+        return Button { act(action) } label: {
+            Text(title).font(.app(14, .medium, relativeTo: .subheadline))
+                .foregroundStyle(selected ? Theme.accent : Theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(PanelButtonStyle(fill: selected ? Theme.accent.opacity(0.1) : Theme.surfaceRaised,
+                                      radius: 12, focused: focus == action))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(monitor ? "tablet.target" : "tablet.surface")
+        .panelItem(action, frames)
+    }
+
     private func slider(_ slider: Slider, _ title: String, _ value: Double) -> some View {
-        VStack(spacing: 4) {
+        let digits = facts.fineArea ? 1 : 0
+        let amount = Text(value, format: .percent.precision(.fractionLength(digits)))
+        let binding = Binding<Double>(get: { value }, set: { slide(slider, $0) })
+        return VStack(spacing: 4) {
             let layout = slim ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout())
             layout {
                 Text(title).font(.app(15, relativeTo: .subheadline))
                     .fixedSize(horizontal: false, vertical: slim)
                 if !slim { Spacer() }
-                Text(value, format: .percent.precision(.fractionLength(0)))
-                    .font(.appMono(14)).foregroundStyle(Theme.textMuted)
+                amount.font(.appMono(14)).foregroundStyle(Theme.textMuted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityHidden(true)
             // Rounded here: a `step` draws a dot for each on newer iPadOS.
-            SwiftUI.Slider(value: .init { value } set: { slide(slider, ($0 * 100).rounded() / 100) }, in: slider.range) { Text(title) }
-                .accessibilityValue(Text(value, format: .percent.precision(.fractionLength(0))))
+            HStack(spacing: 12) {
+                SwiftUI.Slider(value: binding, in: slider.range) { Text(title) }
+                    .accessibilityValue(amount)
+                    .accessibilityIdentifier("tablet.\(slider)")
+                if facts.fineArea {
+                    Stepper(value: binding, in: slider.range, step: 0.001) { Text(title) }
+                        .labelsHidden()
+                        .accessibilityValue(amount)
+                        .accessibilityIdentifier("tablet.step.\(slider)")
+                }
+            }
         }
         .panelFocus(focus == .slider(slider))
         .panelItem(.slider(slider), frames)
@@ -833,7 +916,14 @@ private struct TourScroll<Content: View>: View {
             }
             // Laid out by then.
             .task(id: target) { if let target { frames.reveal?(target) } }
-            .task(id: focus) { if let focus, frames.hides(focus) { frames.reveal?(focus) } }
+            // With rapid Tab presses an earlier animated scroll can carry a
+            // later, already visible control out of view. Keep keyboard focus
+            // and the viewport in step. The tour can still animate.
+            .task(id: focus) {
+                if let focus, frames.hides(focus) {
+                    withAnimation(nil) { reader.scrollTo(focus, anchor: .center) }
+                }
+            }
         }
     }
 }
