@@ -39,6 +39,8 @@ use parking_lot::{Condvar, Mutex};
 use tracing::info;
 use tracing::warn;
 
+use crate::arrangement::Placement;
+#[cfg(test)]
 use crate::arrangement::Side;
 #[cfg(any(windows, test, debug_assertions))]
 use crate::arrangement::{NotMoved, Screen};
@@ -2309,7 +2311,7 @@ pub(crate) trait Driver {
     }
     /// Move the attached display to `side` of the PC's screens
     /// ([`crate::arrangement::move_to`]).
-    fn move_to(&self, _side: Side) -> Result<Vec<Screen>, NotMoved> {
+    fn move_to(&self, _side: Placement) -> Result<Vec<Screen>, NotMoved> {
         Err(NotMoved::NotExtended)
     }
     /// The PC's monitors with their refresh rates, read just before the
@@ -3197,9 +3199,9 @@ pub(crate) fn ipad_on_it(shared: &SharedControl) -> Option<u64> {
 
 /// The user put the iPad on `side` of the PC's screens, while its second
 /// screen is up. Returns at once; the worker moves the screen.
-pub(crate) fn put_ipad(shared: &SharedControl, side: Side) {
-    if ipad_on_it(shared).is_some() {
-        shared.desk.ask(side);
+pub(crate) fn put_ipad(shared: &SharedControl, side: impl Into<Placement>) {
+    if let Some(ipad) = ipad_on_it(shared) {
+        shared.desk.ask_for(Some(ipad), side.into());
         send(shared, Command::Arrange);
     }
 }
@@ -3208,10 +3210,10 @@ pub(crate) fn put_ipad(shared: &SharedControl, side: Side) {
 /// screens as they were, and the home page says so.
 #[cfg(any(windows, test, debug_assertions))]
 fn arrange(shared: &SharedControl, driver: &impl Driver) {
-    let Some(side) = shared.desk.asked() else {
+    let ipad = ipad_on_it(shared);
+    let Some(side) = shared.desk.pending(ipad) else {
         return;
     };
-    let ipad = ipad_on_it(shared);
     let result = match ipad {
         Some(_) => driver.move_to(side),
         None => Err(NotMoved::NotExtended),
@@ -3966,7 +3968,7 @@ impl Driver for WindowsDriver<'_> {
         crate::vdd_settings::sizes(&offered).contains(&(mode.width, mode.height))
     }
 
-    fn move_to(&self, side: Side) -> Result<Vec<Screen>, NotMoved> {
+    fn move_to(&self, side: Placement) -> Result<Vec<Screen>, NotMoved> {
         crate::arrangement::move_to(&mut crate::arrangement::Windows, side)
     }
 
@@ -4497,8 +4499,8 @@ mod tests {
             self.rates_kept.borrow_mut().push(calls);
         }
 
-        fn move_to(&self, side: Side) -> Result<Vec<Screen>, NotMoved> {
-            self.calls.borrow_mut().push(Call::MoveTo(side));
+        fn move_to(&self, side: Placement) -> Result<Vec<Screen>, NotMoved> {
+            self.calls.borrow_mut().push(Call::MoveTo(side.side()));
             Ok(Vec::new())
         }
 

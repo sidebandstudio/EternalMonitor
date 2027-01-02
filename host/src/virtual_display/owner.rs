@@ -273,7 +273,7 @@ fn arrange<M: VirtualDisplayManager>(
     session: Option<&LiveClient>,
     live: &mut impl FnMut() -> Option<LiveClient>,
 ) {
-    let Some(side) = desk.asked() else {
+    let Some(side) = desk.pending(session.map(|live| live.client.device_id)) else {
         return;
     };
     let result = keeper.map_or(Err(NotMoved::NotExtended), |keeper| {
@@ -359,7 +359,7 @@ mod tests {
         }
         fn move_to(
             &mut self,
-            side: crate::arrangement::Side,
+            side: crate::arrangement::Placement,
         ) -> Result<Vec<crate::arrangement::Screen>, NotMoved> {
             self.0.move_to(side)
         }

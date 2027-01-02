@@ -1443,5 +1443,21 @@
   "Checks the stream for two seconds without starting the camera.": "カメラを起動せずに配信を2秒間確認します。",
   "No new frames. Move a window and check again.": "新しいフレームがありません。ウィンドウを動かして再確認してください。",
   "Software encoding in use. Check your graphics driver.": "ソフトウェアでエンコード中です。グラフィックドライバを確認してください。",
-  "No device names, addresses or pairing codes.": "デバイス名、アドレス、ペアリングコードは含まれません。"
+  "No device names, addresses or pairing codes.": "デバイス名、アドレス、ペアリングコードは含まれません。",
+  "Fine placement": "位置を微調整",
+  "Left": "左",
+  "Right": "右",
+  "Above": "上",
+  "Below": "下",
+  "Top": "上端",
+  "Bottom": "下端",
+  "Center": "中央",
+  "Monitor {number}": "モニター {number}",
+  "From left": "左端から",
+  "From top": "上端から",
+  "Snap to guides": "ガイドに吸着",
+  "Pointer crossing · {span}": "ポインタの通り道 · {span}",
+  "Drag to an edge. Use arrow keys for 1 unit or Shift + arrow for 10.": "端にドラッグします。矢印キーで1単位、Shift＋矢印キーで10単位移動します。",
+  "Apply": "適用",
+  "Adjust position": "位置を調整"
 }
