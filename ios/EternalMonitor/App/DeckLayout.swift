@@ -23,11 +23,12 @@ struct DeckLayout: Equatable {
         /// All of its places show.
         var isGrid = false
         var cell = CGSize.zero
+        var gutter = DeckLayout.spacing
 
         /// What the keys and the space between them take.
         var size: CGSize {
-            CGSize(width: CGFloat(columns) * (cell.width + spacing) - spacing,
-                   height: CGFloat(rows) * (cell.height + spacing) - spacing + (add == .row ? spacing + addHeight : 0))
+            CGSize(width: CGFloat(columns) * (cell.width + gutter) - gutter,
+                   height: CGFloat(rows) * (cell.height + gutter) - gutter + (add == .row ? gutter + addHeight : 0))
         }
     }
 
@@ -51,7 +52,21 @@ struct DeckLayout: Equatable {
     /// from edge to edge of `room`.
     /// `stays`: two pages that show together still do, however large the keys.
     static func best(for pages: [[Int]], in room: CGSize, lowest: CGFloat, changing: Bool = false, largeKeys: Bool = false,
-                     stays: Bool = false) -> DeckLayout {
+                     stays: Bool = false, grids: [Deck.Grid?] = []) -> DeckLayout {
+        // Never merge a fixed page into a two-page spread when rotating.
+        // The same corner should stay under the user's hand.
+        if grids.count == pages.count, grids.contains(where: { $0 != nil }) {
+            return DeckLayout(pages: pages.indices.map { index in
+                guard let grid = grids[index] else {
+                    return one(pages[index], in: room, lowest: lowest, changing: changing)
+                }
+                let gap = grid.gutter(in: room.width, upTo: spacing)
+                let cell = CGSize(width: max(1, (room.width + gap) / CGFloat(grid.columns) - gap),
+                                  height: max(lowest, (room.height + gap) / CGFloat(grid.rows) - gap))
+                return Page(columns: grid.columns, rows: grid.rows, widths: pages[index],
+                            isGrid: changing, cell: cell, gutter: gap)
+            })
+        }
         if pages.count == 2, !largeKeys, min(room.width, room.height) >= smallScreen,
            let all = [below(pages, in: room, changing: changing), beside(pages, in: room, changing: changing)].compactMap({ $0 })
             .max(by: { score($0.pages[0].cell) < score($1.pages[0].cell) }),
@@ -147,5 +162,13 @@ struct DeckLayout: Equatable {
             }
         }
         return page
+    }
+}
+
+extension Deck.Grid {
+    /// Give a six-column row as much finger room as a narrow panel allows.
+    func gutter(in width: CGFloat, upTo maximum: CGFloat) -> CGFloat {
+        guard columns > 1 else { return maximum }
+        return max(2, min(maximum, (width - 44 * CGFloat(columns)) / CGFloat(columns - 1)))
     }
 }

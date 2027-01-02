@@ -27,7 +27,9 @@ pub mod owner;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use crate::arrangement::{NotMoved, Screen, Side};
+#[cfg(test)]
+use crate::arrangement::Side;
+use crate::arrangement::{NotMoved, Placement, Screen};
 use crate::display_profile::{desktop_sizes, profile_for, ClientScreen, DisplayProfile};
 use crate::input::mac::display::DisplayBounds;
 
@@ -116,7 +118,7 @@ pub trait VirtualDisplayManager {
     fn bounds(&self, display: &VirtualDisplay) -> Option<DisplayBounds>;
     /// Move this host's display to `side` of the Mac's own screens
     /// ([`crate::arrangement::move_to`]).
-    fn move_to(&mut self, side: Side) -> Result<Vec<Screen>, NotMoved>;
+    fn move_to(&mut self, side: Placement) -> Result<Vec<Screen>, NotMoved>;
     /// The Mac's screens now, this host's included.
     fn screens(&mut self) -> Vec<Screen>;
 }
@@ -308,7 +310,7 @@ impl<M: VirtualDisplayManager> SecondScreen<M> {
     /// display has stayed as it should be, it is never changed again without
     /// the user: the size they give it in macOS' settings stays, unless a
     /// screen came or went with it, which is macOS' own doing.
-    pub fn stand(&mut self, side: Option<Side>, size: Option<(u32, u32)>, now: Instant) {
+    pub fn stand(&mut self, side: Option<Placement>, size: Option<(u32, u32)>, now: Instant) {
         let Some((_, display)) = self.active else {
             return;
         };
@@ -350,8 +352,7 @@ impl<M: VirtualDisplayManager> SecondScreen<M> {
         if look.is_some_and(|at| now < at) {
             return;
         }
-        let stands = |screens: &[Screen], side| crate::arrangement::side_now(screens) == Some(side);
-        let stayed = is == wanted && side.is_none_or(|side| stands(&screens, side));
+        let stayed = is == wanted && side.is_none_or(|side| side.matches(&screens));
         if look.is_some() && stayed || moves == SETTLES.len() {
             if !stayed {
                 tracing::warn!(
@@ -417,7 +418,7 @@ impl<M: VirtualDisplayManager> SecondScreen<M> {
         }
     }
 
-    pub fn move_to(&mut self, side: Side) -> Result<Vec<Screen>, NotMoved> {
+    pub fn move_to(&mut self, side: Placement) -> Result<Vec<Screen>, NotMoved> {
         if self.active.is_none() {
             return Err(NotMoved::NotExtended);
         }
@@ -473,7 +474,7 @@ pub struct LiveClient {
     pub device_name: String,
     pub saved: Option<DisplayProfile>,
     /// The side of the Mac's screens the user put it on, if they ever did.
-    pub side: Option<Side>,
+    pub side: Option<Placement>,
     /// The size its desktop should have, in points; `None` for a point for
     /// each of its pixels.
     pub size: Option<(u32, u32)>,
@@ -819,14 +820,14 @@ impl<M: VirtualDisplayManager> Keeper<M> {
     /// The user put the live session's device on `side`.
     pub fn move_to(
         &mut self,
-        side: Side,
+        side: impl Into<Placement>,
         live: Option<&LiveClient>,
     ) -> Result<Vec<Screen>, NotMoved> {
         let active = self.screen.active_for().map(|(device_id, _)| device_id);
         if active.is_none() || active != live.map(|live| live.client.device_id) {
             return Err(NotMoved::NotExtended);
         }
-        self.screen.move_to(side)
+        self.screen.move_to(side.into())
     }
 
     /// Saves the profile a matching request marked, after the owner has
@@ -1076,7 +1077,7 @@ pub(crate) mod fake {
                 .map(|online| online.bounds)
         }
 
-        fn move_to(&mut self, side: Side) -> Result<Vec<Screen>, NotMoved> {
+        fn move_to(&mut self, side: Placement) -> Result<Vec<Screen>, NotMoved> {
             crate::arrangement::move_to(self, side)
         }
 
@@ -1989,7 +1990,7 @@ mod tests {
     /// What macOS does while the screens settle: the display is back where
     /// it had it, a moment after the move.
     fn macos_moves_it(keeper: &mut Keeper<FakeDisplays>, side: Side) {
-        keeper.screen.manager.move_to(side).unwrap();
+        keeper.screen.manager.move_to(side.into()).unwrap();
     }
 
     #[test]
@@ -2222,7 +2223,7 @@ mod tests {
 
     fn on(side: Side, client: ClientScreen) -> LiveClient {
         LiveClient {
-            side: Some(side),
+            side: Some(side.into()),
             ..live(client)
         }
     }

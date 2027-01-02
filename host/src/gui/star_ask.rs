@@ -297,7 +297,7 @@ impl AnalyzerApp {
     }
 }
 
-fn out_of_sight(ctx: &egui::Context) -> bool {
+pub(super) fn out_of_sight(ctx: &egui::Context) -> bool {
     ctx.input(|input| {
         let window = input.viewport();
         window.visible() == Some(false) || window.minimized == Some(true)

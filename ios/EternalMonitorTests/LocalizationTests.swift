@@ -3,6 +3,16 @@ import XCTest
 @testable import EternalMonitor
 
 final class LocalizationTests: XCTestCase {
+    func testTheWelcomeArtIsBundledForBothKindsOfDevice() {
+        for pencil in [true, false] {
+            let features = WelcomeFeature.choices(pencil: pencil)
+            XCTAssertEqual(features, [.screen, .deck, pencil ? .draw : .camera])
+            for feature in features {
+                XCTAssertNotNil(UIImage(named: feature.artwork), feature.artwork)
+            }
+        }
+    }
+
     override func tearDown() {
         LanguageStore.shared.choice = nil
         super.tearDown()
@@ -150,6 +160,27 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.string(forKey: LanguageStore.defaultsKey), "")
     }
 
+    @MainActor
+    func testSystemChangesFollowPreferencesUntilAnExplicitChoice() throws {
+        let suite = "LocalizationTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LanguageStore(defaults: defaults)
+        store.refreshSystemLanguage(preferences: ["it-IT", "ar-EG", "de-AT"])
+        XCTAssertEqual(store.current, .ar)
+        XCTAssertEqual(store.layoutDirection, .rightToLeft)
+        XCTAssertNil(defaults.object(forKey: LanguageStore.defaultsKey))
+        store.choice = .fr
+        store.refreshSystemLanguage(preferences: ["ja-JP"])
+        XCTAssertEqual(store.current, .fr)
+        XCTAssertEqual(LanguageStore(defaults: defaults).current, .fr)
+        store.choice = nil
+        store.refreshSystemLanguage(preferences: ["es-MX"])
+        XCTAssertEqual(store.current, .es)
+        XCTAssertEqual(store.layoutDirection, .leftToRight)
+        XCTAssertNil(LanguageStore(defaults: defaults).choice)
+    }
+
     /// A saved choice (or a launch argument) is read, not saved again.
     func testReadingTheChoiceSavesNothing() throws {
         let suite = "LocalizationTests.\(UUID())"
@@ -163,10 +194,38 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.string(forKey: LanguageStore.defaultsKey), before)
     }
 
-    /// Only a fresh install starts with the welcome screen. What the app saves by itself at
+    /// Setup stays the first screen until a computer was reached. A setting
+    /// changed or a search started doesn't pass for that.
+    func testOnlyAComputerThatWasReachedEndsSetup() {
+        XCTAssertFalse(FirstRun.hasReachedComputer(saved: [:], hasPairings: false))
+        let nothing: [String: Any] = [
+            "didSeeOnboarding": true, "playPCaudio": false, "allowUSB": true, "deviceId": "42", "checkForUpdates": false,
+            "updateDismissedBuild": 40, "lastHost": "", "recentConnections": Data("[]".utf8), "hasReachedComputer": false,
+        ]
+        XCTAssertFalse(FirstRun.hasReachedComputer(saved: nothing, hasPairings: false))
+        XCTAssertTrue(FirstRun.hasReachedComputer(saved: nothing, hasPairings: true))
+        let reached: [String: Any] = ["lastHost": "192.168.1.20", "hasReachedComputer": true, "recentConnections": Data(#"[{"isUSB":true}]"#.utf8)]
+        for (key, value) in reached {
+            XCTAssertTrue(FirstRun.hasReachedComputer(saved: nothing.merging([key: value]) { $1 }, hasPairings: false), key)
+        }
+    }
+
+    /// The first frame shows the screen that stays: the launch screen's mark
+    /// goes to the welcome screen, and a known computer needs none.
+    func testTheFirstFrameIsAlreadyTheRightScreen() {
+        XCTAssertFalse(FirstRun.startsWelcomed(didSee: false, saved: [:], hasPairings: false))
+        // A search that led nowhere starts there again.
+        XCTAssertFalse(FirstRun.startsWelcomed(didSee: true, saved: ["didSeeOnboarding": true], hasPairings: false))
+        XCTAssertTrue(FirstRun.startsWelcomed(didSee: false, saved: [:], hasPairings: true))
+        XCTAssertTrue(FirstRun.startsWelcomed(didSee: false, saved: ["lastHost": "192.0.2.20"], hasPairings: false))
+        // A launch argument.
+        XCTAssertTrue(FirstRun.startsWelcomed(didSee: true, saved: [:], hasPairings: false))
+    }
+
+    /// Only a fresh install gets the short tour. What the app saves by itself at
     /// launch doesn't count; anything a person's use saved does, a single
     /// changed setting included.
-    func testTheWelcomeScreenIsForFreshInstallsOnly() {
+    func testTheTourIsForFreshInstallsOnly() {
         let launchWrites: [String: Any] = [
             "diagnosticsInstallationID": "A1B2", ForegroundMarker.key: ["version": "0.3.3"],
             "remoteConfigFetchedAt": Date(), "updateCheckedAt": Date(), "updateAvailableBuild": 40,

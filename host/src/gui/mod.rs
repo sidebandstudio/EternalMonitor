@@ -54,6 +54,8 @@ mod browser_screen;
 mod cable_window;
 mod camera_card;
 mod connection_check;
+#[cfg(feature = "hardware-dashboard")]
+mod dashboard;
 mod desk;
 mod driver_wait;
 mod feedback_panel;
@@ -635,6 +637,8 @@ pub struct AnalyzerApp {
     quit_ask: quit_ask::QuitAsk,
     #[cfg(windows)]
     monitor: stream_monitor::Dashboard,
+    #[cfg(feature = "hardware-dashboard")]
+    hardware: Option<dashboard::Dashboard>,
     history: History,
     quality: QualityMeter,
     /// The logo for a scale and the window renderer's device it was made
@@ -909,6 +913,8 @@ impl AnalyzerApp {
             update_refused: false,
             #[cfg(windows)]
             monitor: stream_monitor::Dashboard::default(),
+            #[cfg(feature = "hardware-dashboard")]
+            hardware: (platform == Platform::Windows).then(dashboard::Dashboard::load),
             history: History::new(),
             quality: QualityMeter::default(),
             logo: None,
@@ -1847,6 +1853,10 @@ impl AnalyzerApp {
 
 impl eframe::App for AnalyzerApp {
     fn on_exit(&mut self) {
+        #[cfg(feature = "hardware-dashboard")]
+        if let Some(hardware) = &mut self.hardware {
+            hardware.shutdown();
+        }
         #[cfg(windows)]
         {
             tray_icon::shutdown();
@@ -1981,6 +1991,10 @@ impl eframe::App for AnalyzerApp {
         self.star_question(&ctx, &snap, &client);
         self.escape_goes_back(&ctx);
         self.finish_sign_in_pass(&ctx);
+        #[cfg(feature = "hardware-dashboard")]
+        if let Some(hardware) = &mut self.hardware {
+            hardware.window(&ctx);
+        }
     }
 
     /// eframe calls this before every UI pass and, while the window is
@@ -2208,7 +2222,7 @@ impl AnalyzerApp {
                                 self.draw_brand(ui)
                             }
                             Page::Home => {
-                                // The first pages have the logo themselves.
+                                // Mac setup pages can carry their own logo.
                                 let has_logo = |welcome: &welcome::Welcome| welcome.has_logo();
                                 if !self.welcome.as_ref().is_some_and(has_logo) {
                                     self.draw_brand(ui);
@@ -2244,6 +2258,11 @@ impl AnalyzerApp {
                                         {
                                             self.monitor.from_home = true;
                                             open = Some(Page::Performance);
+                                        }
+                                        if self.welcome.as_ref().is_some_and(|w| !w.is_done()) {
+                                            widgets::named_by(ui, tr("Language"), |ui| {
+                                                self.language_picker(ui, 176.0);
+                                            });
                                         }
                                         if self.welcome.is_none() {
                                             self.whats_new_button(ui);

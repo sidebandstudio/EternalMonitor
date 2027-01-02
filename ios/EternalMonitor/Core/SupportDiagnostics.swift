@@ -29,7 +29,9 @@ final class SupportDiagnostics: @unchecked Sendable {
         self.limit = limit
         self.upload = upload
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        queue.sync {
+        // Everything that uses the file comes after this on the same queue. The
+        // first screen doesn't wait for it.
+        queue.async { [self] in
             do {
                 try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
                 try rotate()
@@ -79,21 +81,26 @@ final class SupportDiagnostics: @unchecked Sendable {
         let category = String(category.prefix(64))
         queue.async {
             defer { self.pending.signal() }
-            let line = "\(self.formatter.string(from: timestamp)) uptime=\(String(format: "%.3f", uptime)) launch=\(self.launchID) \(level) [\(category)] \(message)\n"
-            if self.startup.count < 100 { self.startup.append(line) }
-            self.recent.append(line)
-            if self.recent.count > 200 { self.recent.removeFirst(self.recent.count - 200) }
-            do {
-                let data = Data(line.utf8)
-                if self.bytes > 0 && self.bytes + data.count > self.limit {
-                    try self.rotate()
-                    try self.open()
-                }
-                guard let file = self.file else { throw CocoaError(.fileWriteUnknown) }
-                try file.write(contentsOf: data)
-                self.bytes += data.count
-            } catch { self.storageError = "\(error)" }
+            self.write(level, category, message, timestamp: timestamp, uptime: uptime)
         }
+    }
+
+    /// On `queue` only.
+    private func write(_ level: String, _ category: String, _ message: String, timestamp: Date, uptime: TimeInterval) {
+        let line = "\(formatter.string(from: timestamp)) uptime=\(String(format: "%.3f", uptime)) launch=\(launchID) \(level) [\(category)] \(message)\n"
+        if startup.count < 100 { startup.append(line) }
+        recent.append(line)
+        if recent.count > 200 { recent.removeFirst(recent.count - 200) }
+        do {
+            let data = Data(line.utf8)
+            if bytes > 0 && bytes + data.count > limit {
+                try rotate()
+                try open()
+            }
+            guard let file else { throw CocoaError(.fileWriteUnknown) }
+            try file.write(contentsOf: data)
+            bytes += data.count
+        } catch { storageError = "\(error)" }
     }
 
     /// File names are fixed and bounded. Export never reads settings, Keychain or media.
@@ -307,6 +314,13 @@ final class SupportDiagnostics: @unchecked Sendable {
         Self.noteHardware(machine)
         record("info", "device", "app=\(info["CFBundleShortVersionString"] ?? "unknown") build=\(info["CFBundleVersion"] ?? "unknown") hardware=\(machine) simulator=\(simulator) model=\(UIDevice.current.model) OS=\(process.operatingSystemVersionString) CPUs=\(process.processorCount) RAM_bytes=\(process.physicalMemory)")
         record("info", "display", "native_pixels=\(screen.nativeBounds) points=\(screen.bounds) scale=\(screen.scale) native_scale=\(screen.nativeScale) max_fps=\(screen.maximumFramesPerSecond)")
-        record("info", "device", "hardware_decode_h264=\(VTIsHardwareDecodeSupported(kCMVideoCodecType_H264)) hardware_decode_hevc=\(VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)) thermal=\(process.thermalState.rawValue) low_power=\(process.isLowPowerModeEnabled)")
+        // Asking VideoToolbox takes a while and nothing on screen needs it. In
+        // line with the rest, so a report made right away has it too. Uploads
+        // take no such line.
+        let timestamp = Date(), uptime = process.systemUptime
+        let thermal = process.thermalState.rawValue, lowPower = process.isLowPowerModeEnabled
+        queue.async { [self] in
+            write("info", "device", "hardware_decode_h264=\(VTIsHardwareDecodeSupported(kCMVideoCodecType_H264)) hardware_decode_hevc=\(VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)) thermal=\(thermal) low_power=\(lowPower)", timestamp: timestamp, uptime: uptime)
+        }
     }
 }

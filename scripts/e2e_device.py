@@ -85,7 +85,7 @@ def run_row(name, spec, out, args):
              '--terminate-existing', '--console', '--environment-variables', json.dumps(launch),
              'com.eternal.monitor', '--', '-didSeeOnboarding', 'YES',
              '-allowUSB', 'YES' if spec['link'] == 'usb' else 'NO', '-playPCaudio', 'NO',
-             '-targetFPS', str(fps)],
+             '-onlyDeck', 'NO', '-targetFPS', str(fps)],
             env=dict(os.environ, DEVELOPER_DIR='/Applications/Xcode.app/Contents/Developer'),
             stdout=console, stderr=subprocess.STDOUT)
         app_log = row / 'app.log'

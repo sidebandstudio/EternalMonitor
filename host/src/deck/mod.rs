@@ -16,6 +16,7 @@ pub mod book;
 mod chord;
 #[cfg(any(windows, target_os = "macos"))]
 mod explorer;
+pub mod grid;
 mod keys;
 #[cfg(target_os = "macos")]
 mod mac;
@@ -152,12 +153,14 @@ pub struct View {
 #[derive(Debug, Clone)]
 pub struct PageView {
     pub id: u32,
+    pub grid: Option<grid::Grid>,
     pub buttons: Vec<ButtonView>,
 }
 
 #[derive(Debug, Clone)]
 pub struct ButtonView {
     pub id: u32,
+    pub slot: Option<usize>,
     pub what: Do,
     pub form: Form,
     pub name: Words,
@@ -325,6 +328,7 @@ impl Deck {
             let face = state.faces.get(&button.id);
             ButtonView {
                 id: button.id,
+                slot: button.slot,
                 what: button.what.clone(),
                 form: Form::of(&button.what),
                 name: name_of(button, face),
@@ -346,6 +350,7 @@ impl Deck {
                 .iter()
                 .map(|page| PageView {
                     id: page.id,
+                    grid: page.grid,
                     buttons: page.buttons.iter().map(button).collect(),
                 })
                 .collect(),
@@ -693,7 +698,7 @@ impl Do {
     /// What a press touches, in one word for an agent.
     pub(crate) fn touches(&self) -> &'static str {
         match (self.by.as_str(), self.what.as_str()) {
-            ("sound", "microphone") | ("obs", "mute") => "microphone",
+            ("sound", "microphone" | "default_microphone") | ("obs", "mute") => "microphone",
             ("sound", _) => "sound",
             ("music", _) => "music",
             ("open", "folder") => "folder",
@@ -711,6 +716,7 @@ pub fn does(what: &Do, name: &Words, lang: Lang) -> Words {
     match (what.by.as_str(), what.what.as_str()) {
         ("sound", "volume") => say("Louder, quieter, off and on"),
         ("sound", "microphone") => say("Turns your microphone off and on"),
+        ("sound", "default_microphone") => say("Mutes or unmutes only the default microphone"),
         ("sound", "mute") => say("Turns the sound off and on"),
         ("music", "player") => say("Play, pause and change the title"),
         ("open", _) => say_with("Opens {name}", &[("name", &name.spoken(lang))]),
@@ -744,6 +750,7 @@ impl Refused {
         match self {
             Self::Gone => say("It isn't there any more."),
             Self::PageFull => say("This page is full."),
+            Self::NoRoom => say("There isn't enough space here. Choose another spot or grid size."),
             Self::TooManyPages => say("There are no more pages."),
             Self::LastPage => say("The last page stays."),
             Self::NothingToUndo => say("Nothing to undo."),

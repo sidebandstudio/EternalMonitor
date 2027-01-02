@@ -58,7 +58,7 @@ struct ConnectionDebugState {
     }
 
     /// For the support log. `handshakeDone` says the PC accepted the session.
-    func timeoutSummary(handshakeDone: Bool) -> String {
+    func timeoutSummary(handshakeDone: Bool, frames: FrameAssembler.Counters = .init()) -> String {
         if listenerReadyPort == nil {
             return "Receiver never became ready."
         }
@@ -78,6 +78,9 @@ struct ConnectionDebugState {
             return "Reassembled \(assembledFrames) frame payloads, but none could be parsed as FramePacket."
         }
         if decodedFrames == 0 {
+            if frames.missingKeyframe {
+                return "Parsed \(decodePackets) packets, but no complete keyframe was reassembled."
+            }
             return "Parsed \(decodePackets) packets and assembled \(assembledFrames) payloads, but VideoToolbox produced no frames."
         }
         return "Received \(decodedFrames) decoded frames, but the connection did not transition cleanly."
@@ -2178,15 +2181,16 @@ final class ConnectionManager: ObservableObject {
                     self.noVideoFallback = nil
                     self.settleMediaSize()
                     self.finishConnecting(normalizedHost, port: port, isUSB: isUSB, pairingAddress: pairingAddress)
-                    E2E.firstFrame(width: frameWidth, height: frameHeight, link: isUSB ? "usb" : "udp")
+                    E2E.firstFrame(width: frameWidth, height: frameHeight, link: isUSB ? "usb" : "udp", decodedAt: decodedAt)
                 }
-                self.fpsCounter.tick()
+                self.fpsCounter.tick(at: decodedAt)
                 if E2E.enabled && self.debugState.decodedFrames % 60 == 0 {
                     E2E.stats(
                         decoded: self.debugState.decodedFrames,
                         width: frameWidth,
                         height: frameHeight,
-                        fps: self.fpsCounter.currentFPS,
+                        decodedAt: decodedAt,
+                        fps: self.fpsCounter.rate(at: decodedAt),
                         counters: self.frameAssembler?.counters.withLock { $0 } ?? .init(),
                         decodeDepth: self.videoDecoder?.decodeDepth ?? 0
                     )
@@ -3183,7 +3187,7 @@ final class ConnectionManager: ObservableObject {
     private func refreshStatsAndWatchdog() {
         guard let channel = controlChannel else { return }
         hearPlayer(audioPlayer?.stats ?? AudioStats())
-        fps = fpsCounter.currentFPS
+        fps = fpsCounter.rate(at: ProcessInfo.processInfo.systemUptime)
 
         // --- Stats snapshot ---
         var next = StreamStats()
@@ -4417,7 +4421,8 @@ final class ConnectionManager: ObservableObject {
     func preview(_ state: ConnectionState = .disconnected, pc: String? = "STUDIO-PC", seen: Bool = false, answered: Bool = false,
                  slow: Bool = false, returning: Bool = false, lost: LostPC? = nil, problem: ConnectionProblem? = nil,
                  wake: WakeState? = nil, deckOnly: Bool = false, watching: Bool = false, cable: Bool = false, cableIsIn: Bool = false, cableWait: CableWait? = nil,
-                 noPictures: Int = 0, signalLost: Bool = false, holding: Bool = false, isPrivate: Bool = false) {
+                 noPictures: Int = 0, signalLost: Bool = false, holding: Bool = false, isPrivate: Bool = false,
+                 help: ConnectionHelp? = nil) {
         attemptPrivatePCs = isPrivate ? [Id16(Array(repeating: 1, count: 16))!] : []
         self.signalLost = signalLost
         holdsPicture = holding
@@ -4434,6 +4439,7 @@ final class ConnectionManager: ObservableObject {
         self.state = state
         if problem == .noNetwork || problem == .couldNotConnect { debugState.host = "192.0.2.20" }
         self.problem = problem
+        if let help { connectionHelp = help }
         if deckOnly { sessionWantsOnlyDeck = true }
         wakeState = wake
         firstContact = pc == nil && problem == .noReply(usb: false)
@@ -4491,7 +4497,8 @@ final class ConnectionManager: ObservableObject {
                 let isUSB = self.transportMode == "USB"
                 let level = debug.timeoutLevel(handshakeDone: handshakeDone,
                                                answeredHereBefore: self.acceptedAddresses.contains("\(debug.host):\(debug.port)"))
-                self.record(level, "timeout", debug.timeoutSummary(handshakeDone: handshakeDone) + self.attemptTimings)
+                let frames = self.frameAssembler?.counters.withLock { $0 } ?? .init()
+                self.record(level, "timeout", debug.timeoutSummary(handshakeDone: handshakeDone, frames: frames) + self.attemptTimings)
                 if self.goesOnOverWiFi() { return }
                 if self.leaveRememberedAddress(.connectTimeout, result: "no_picture") { return }
                 if let card = self.pcGraphicsCard { return self.waitForGraphicsCard(card) }
@@ -4507,6 +4514,13 @@ final class ConnectionManager: ObservableObject {
                     isUSB: isUSB, host: debug.host), at: isUSB ? nil : "\(debug.host):\(debug.port)")
                 self.problem = problem == .noReply(usb: false) && self.attemptMove != nil
                     ? .noReplyAtNewAddress(debug.host) : problem
+                // Only this session's video counts as a datagram. When none
+                // arrives, a step says that the PC did send some.
+                if problem == .noPicture, handshakeDone, debug.decodedFrames == 0 {
+                    self.connectionHelp = .missingPicture(frames, isUSB: isUSB,
+                        sentVideo: debug.datagramsReceived > 0 || self.mediaSizeFromStep,
+                        assembledFrames: debug.assembledFrames)
+                }
                 if self.showsNoReplyOverWiFi {
                     self.explainTimeout(debug)
                 }
@@ -4992,7 +5006,7 @@ final class ConnectionManager: ObservableObject {
         let counters = frameAssembler?.counters.withLock { $0 } ?? .init()
         let extra = frameAssembler?.extraRepairs.withLock { $0 } ?? .init()
         let clock = controlChannel?.clockSnapshot.withLock { $0 }
-        SupportDiagnostics.shared.record("info", "stream", "reason=\(reason) state=\(state) transport=\(transportMode) session_id=\(hostInfo?.sessionId ?? 0) decoded=\(debugState.decodedFrames) assembled=\(debugState.assembledFrames) datagrams=\(debugState.datagramsReceived) bytes=\(debugState.datagramBytesReceived) fps=\(fps) size=\(videoSize) depth=\(videoDecoder?.decodeDepth ?? 0) dropped=\(counters.framesDropped) mismatched_count_frags=\(frameAssembler?.mismatchedCountFragments.withLock { $0 } ?? 0) repaired=\(counters.fragsRepaired) repair_already_present=\(extra.alreadyPresent) repair_after_delivery=\(extra.afterDelivery) original_after_repair=\(extra.originalAfterRepair) nacks=\(counters.nacksSent) jitter_us=\(counters.jitterUs) rtt_us=\(clock?.rttUs ?? 0) e2e_ms=\(lagMs) audio=\(audioStats) thermal=\(ProcessInfo.processInfo.thermalState.rawValue) low_power=\(ProcessInfo.processInfo.isLowPowerModeEnabled)")
+        SupportDiagnostics.shared.record("info", "stream", "reason=\(reason) state=\(state) transport=\(transportMode) session_id=\(hostInfo?.sessionId ?? 0) decoded=\(debugState.decodedFrames) assembled=\(debugState.assembledFrames) datagrams=\(debugState.datagramsReceived) bytes=\(debugState.datagramBytesReceived) fps=\(fps) size=\(videoSize) depth=\(videoDecoder?.decodeDepth ?? 0) dropped=\(counters.framesDropped) keyframes_complete=\(counters.keyframesComplete) keyframes_incomplete=\(counters.keyframesIncomplete) mismatched_count_frags=\(frameAssembler?.mismatchedCountFragments.withLock { $0 } ?? 0) repaired=\(counters.fragsRepaired) repair_already_present=\(extra.alreadyPresent) repair_after_delivery=\(extra.afterDelivery) original_after_repair=\(extra.originalAfterRepair) nacks=\(counters.nacksSent) jitter_us=\(counters.jitterUs) rtt_us=\(clock?.rttUs ?? 0) e2e_ms=\(lagMs) audio=\(audioStats) thermal=\(ProcessInfo.processInfo.thermalState.rawValue) low_power=\(ProcessInfo.processInfo.isLowPowerModeEnabled)")
     }
 
     private func record(_ level: DiagnosticLevel, _ category: String, _ message: String) {
@@ -5159,14 +5173,18 @@ final class FrameSlot: @unchecked Sendable {
 // MARK: - FPS counter
 
 struct FPSCounter {
-    private var timestamps: [CFTimeInterval] = []
-    var currentFPS: Double = 0
+    private var timestamps: [TimeInterval] = []
 
-    mutating func tick() {
-        let now = CACurrentMediaTime()
-        timestamps.append(now)
-        timestamps.removeAll { now - $0 > 1.0 }
-        currentFPS = Double(timestamps.count)
+    // MainActor can drain seconds of callbacks in one turn. Count frames
+    // when the decoder delivered them, using the same uptime as lastFrameAt.
+    mutating func tick(at decodedAt: TimeInterval) {
+        timestamps.append(decodedAt)
+        timestamps.removeAll { $0 <= decodedAt - 1 }
+    }
+
+    // Read the window again on the HUD timer so a stalled stream ages out.
+    func rate(at now: TimeInterval) -> Double {
+        Double(timestamps.lazy.filter { $0 > now - 1 && $0 <= now }.count)
     }
 }
 

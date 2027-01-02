@@ -35,10 +35,15 @@ final class WhatsNewUITests: UITestCase {
 
         // The fixes are one closed line that says how many there are.
         XCTAssertTrue(app.swipeUp(toReveal: fixes))
-        XCTAssertEqual(fixes.label, "2 small things")
+        let count = fixes.label
         XCTAssertEqual(fixes.value as? String, "Closed")
         fixes.tap()
         XCTAssertEqual(fixes.value as? String, "Open")
+        let lines = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'whatsNew.fix.'"))
+        XCTAssertTrue(lines.firstMatch.waitForExistence(timeout: 5))
+        let shown = lines.count
+        XCTAssertGreaterThan(shown, 0)
+        XCTAssertEqual(count, shown == 1 ? "1 small thing" : "\(shown) small things")
         attach(app, "whats-new-fixes")
 
         app.buttons["whatsNew.all"].tap()
@@ -63,5 +68,32 @@ final class WhatsNewUITests: UITestCase {
         let app = launch(["-appLanguage", "ar"])
         XCTAssertTrue(app.buttons["whatsNew.done"].waitForExistence(timeout: 20))
         attach(app, "whats-new-arabic")
+    }
+
+    func testAPatchLeavesTheComputerWithinReachAndSkipsTheIntro() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO"]
+        app.launchEnvironment = [
+            "EM_FRESH_INSTALL": "1", "EM_UI_PREVIEW": "saved", "EM_UI_REACHED": "1",
+            "EM_WHATS_NEW_FROM": "0.4.0", "EM_WHATS_NEW_THROUGH": "0.4.1"
+        ]
+        launchCleanly(app, withoutPairings: true)
+        let ok = app.buttons["updated.ok"]
+        XCTAssertTrue(ok.waitForExistence(timeout: 15))
+        let computer = app.buttons["connect.pc"]
+        XCTAssertTrue(computer.waitForExistence(timeout: 5))
+        XCTAssertTrue(computer.label.contains("STUDIO-PC"))
+        XCTAssertTrue(computer.isHittable)
+        XCTAssertTrue(app.buttons["settings.button"].isHittable)
+        XCTAssertFalse(app.buttons["whatsNew.done"].exists)
+        XCTAssertFalse(app.buttons["welcome.continue"].exists)
+        XCTAssertFalse(app.buttons["welcome.getApp"].exists)
+        attach(app, "patch-returning-user")
+        ok.tap()
+        XCTAssertTrue(ok.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(computer.isHittable)
+        XCTAssertTrue(app.buttons["settings.button"].isHittable)
+        app.launchEnvironment = ["EM_FRESH_INSTALL": "1"]
+        launchCleanly(app, withoutPairings: true)
     }
 }

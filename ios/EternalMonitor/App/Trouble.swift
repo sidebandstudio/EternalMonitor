@@ -122,7 +122,8 @@ struct Trouble: Equatable {
             self.init(Self.noAnswer, "We can't reach that PC",
                       "Check the address, and that EternalMonitor is open on the PC.", waiting: waiting, action: .editAddress)
         // A private PC that did answer over the cable isn't the cable's trouble.
-        case .noReply(usb: false), .noReply(usb: true) where isPrivate, .lost(.pcStoppedResponding), .reconnectFailed, .reconnecting:
+        case .noReply(usb: true) where isPrivate,
+             .noReply(usb: false), .lost(.pcStoppedResponding), .reconnectFailed, .reconnecting:
             self.init(Self.noAnswer, "Your PC isn't answering",
                       "Wake it up, and check that EternalMonitor is open.", waiting: waiting, action: retry,
                       pc: pc, named: { "\($0) isn't answering" })
@@ -151,6 +152,14 @@ struct Trouble: Equatable {
             // Try again would only answer the cable, which is off.
             self.init("cable.connector.slash", "The cable is turned off", "To use it again, tap Use a cable.",
                       waiting: waiting, action: .useCable)
+        case .noPicture where help == .videoLost:
+            self.init("rectangle.slash", "Your PC answered, but no picture came",
+                      "The picture got lost on the way to this iPad. Use a cable, or try another Wi-Fi network.",
+                      pc: pc, named: { "\($0) answered, but no picture came" })
+        case .noPicture where help == .videoNotDecoded:
+            self.init("rectangle.slash", "Your PC answered, but no picture came",
+                      "Video arrived but couldn’t play. Restart EternalMonitor on both devices, then try again.",
+                      pc: pc, named: { "\($0) answered, but no picture came" })
         case .noPicture where again:
             self.init("rectangle.slash", "Your PC answered, but no picture came",
                       "Close EternalMonitor on your PC and open it again. Then try again.",

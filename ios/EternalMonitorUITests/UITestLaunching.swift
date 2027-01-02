@@ -104,16 +104,19 @@ extension XCTestCase {
     /// XCTest still misses an exit, that one failure is expected and the app
     /// is launched once more. A crash of the app reports a different issue,
     /// so it, any other launch failure and a second miss fail the test.
-    /// The app follows the device's language unless the test chooses one:
-    /// a test that failed after choosing one in the app leaves it saved.
+    /// Follow the device's language unless the test chooses one or is
+    /// checking a language it saved in the previous process.
     /// Nor does it go back to the PC an earlier test left, unless `returning`.
     /// Its cable takes a free port unless the test names one: simulators
     /// share the Mac's ports, and another test's PC may call at the usual one.
     /// It connects without a private connection unless the test asks for one:
     /// most tests' PC has none.
+    /// A stream needs a picture even if a Deck preview ran last. Tests of
+    /// role changes can keep the device's saved choice.
     /// Set withoutPairings on the first launch only. A token reconnect
     /// needs the Keychain entries from the previous process.
-    func launchCleanly(_ app: XCUIApplication, returning: Bool = false, withoutPairings: Bool = false) {
+    func launchCleanly(_ app: XCUIApplication, returning: Bool = false, withoutPairings: Bool = false,
+                       useSavedLanguage: Bool = false, useSavedRole: Bool = false) {
         // Includes tests which forget PCs in Settings or start the tour.
         #if targetEnvironment(simulator)
         app.launchEnvironment["EM_UI_PAIRING"] = "1"
@@ -122,11 +125,17 @@ extension XCTestCase {
         let stay = ["-returnToLastPC", "NO"]
         if let index = app.launchArguments.firstIndex(of: stay[0]) { app.launchArguments.removeSubrange(index...index + 1) }
         if !returning { app.launchArguments += stay }
-        if !app.launchArguments.contains("-appLanguage") {
+        if useSavedLanguage, let index = app.launchArguments.firstIndex(of: "-appLanguage") {
+            app.launchArguments.removeSubrange(index...index + 1)
+        } else if !useSavedLanguage && !app.launchArguments.contains("-appLanguage") {
             app.launchArguments += ["-appLanguage", ""]
         }
         if !app.launchArguments.contains("-privateConnection") {
             app.launchArguments += ["-privateConnection", "NO"]
+        }
+        if !useSavedRole, app.launchEnvironment["EM_AUTOCONNECT"] != nil,
+           !app.launchArguments.contains("-onlyDeck") {
+            app.launchArguments += ["-onlyDeck", "NO"]
         }
         if app.launchEnvironment["EM_USB_PORT"] == nil { app.launchEnvironment["EM_USB_PORT"] = "0" }
         stopIfRunning(app)

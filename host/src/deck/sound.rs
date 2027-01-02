@@ -8,6 +8,15 @@ use super::source::{say, say_with, Do, Face, Group, Look, Now, Offer, Part, Pres
 const STEP: i32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) enum DefaultMic {
+    #[default]
+    Missing,
+    Fixed,
+    On,
+    Muted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Levels {
     /// The volume in percent and whether the sound is off. None without
     /// anything that could play it, and with [`Self::fixed`].
@@ -19,6 +28,8 @@ pub(crate) struct Levels {
     pub mic_muted: Option<bool>,
     /// One that is on can't be turned off.
     pub mic_fixed: bool,
+    /// Independent of the state of the other recording devices.
+    pub default_mic: DefaultMic,
 }
 
 pub(crate) trait Card {
@@ -28,6 +39,10 @@ pub(crate) trait Card {
     /// All of them or none. Turning them on leaves alone those that were off
     /// before.
     fn mute_mic(&mut self, muted: bool) -> bool;
+    /// Never fall back to muting or restoring the entire group.
+    fn mute_default_mic(&mut self, _muted: bool) -> bool {
+        false
+    }
     /// Whether a microphone that is there is off because of this program,
     /// or of its last start. Without the program nobody would find what turns
     /// it on.
@@ -70,7 +85,7 @@ impl<C: Card> Source for Sound<C> {
     }
 
     fn offers(&mut self) -> Vec<Group> {
-        let offers = ["volume", "microphone", "mute"].map(|what| {
+        let offers = ["volume", "microphone", "default_microphone", "mute"].map(|what| {
             let what = action(what);
             Offer {
                 face: self.face(&what),
@@ -122,6 +137,17 @@ impl<C: Card> Source for Sound<C> {
                 },
                 ..Face::new("microphone", say("Microphone"))
             },
+            "default_microphone" => Face {
+                now: match self.levels.default_mic {
+                    DefaultMic::Missing => Now::new(Look::Gone, no_mic()),
+                    DefaultMic::Fixed => {
+                        Now::new(Look::Gone, say("This microphone can't be turned off."))
+                    }
+                    DefaultMic::Muted => Now::new(Look::Muted, say("Muted")),
+                    DefaultMic::On => Now::new(Look::Plain, say("On")),
+                },
+                ..Face::new("microphone", say("Default mic"))
+            },
             _ => super::unknown_face(),
         }
     }
@@ -155,6 +181,12 @@ impl<C: Card> Source for Sound<C> {
                 }
                 done
             }
+            ("default_microphone", _) => match self.levels.default_mic {
+                DefaultMic::Missing => return Err(no_mic()),
+                DefaultMic::Fixed => return Err(say("This microphone can't be turned off.")),
+                DefaultMic::Muted => self.card.mute_default_mic(false),
+                DefaultMic::On => self.card.mute_default_mic(true),
+            },
             _ => return Err(super::unknown()),
         };
         self.refresh();

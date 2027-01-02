@@ -121,7 +121,7 @@ launch_app() {
     SIMCTL_CHILD_EM_AUTOCONNECT="$1" SIMCTL_CHILD_EM_E2E_LOG=1 SIMCTL_CHILD_EM_USB_PORT=0 \
         SIMCTL_CHILD_EM_ROUTE_INTERFACE="$IFACE" SIMCTL_CHILD_EM_ROUTE_ADDRESS="$LAN" \
         xcrun simctl launch "$UDID" com.eternal.monitor -didSeeOnboarding YES -privateConnection NO -allowUSB NO -autoReconnect "$AUTO_RECONNECT" \
-        -autoResumeOnForeground NO -playPCaudio NO
+        -autoResumeOnForeground NO -onlyDeck NO -playPCaudio NO
 }
 seen() { grep -q "$1" "$SIM_LOG"; }
 wait_for() {

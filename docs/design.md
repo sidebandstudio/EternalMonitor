@@ -7,8 +7,17 @@ surfaces, one lime accent taken from the logo, and the Geist typefaces.
 
 The mark is three lime bars on a black rounded square. Use the artwork as it
 is; never recolor, redraw or stretch it. The PNG sources in `host/assets` and
-`docs/assets` have transparent corners. The iPad `LogoImage` still sits on a
-white matte, so `LogoMark` clips it to the rounded square.
+`docs/assets` have transparent corners. The iPad and iPhone `LogoImage`
+is the same artwork at 96 points, also in the middle of the launch screen.
+
+On the first launch the mark settles into the header. An illustrated iPad
+writes a greeting in the first supported language in the iOS preference
+list, defaulting to English. An arrow briefly points to the language picker.
+Only the greeting cycles. Choosing a language holds that greeting and
+sets the interface language until the user selects System language.
+With Reduce Motion or VoiceOver the word stays still. **Get started**
+opens the previews immediately. Upgrades and later launches skip the
+greeting, even if the user closed the app before tapping the button.
 
 ## Color
 

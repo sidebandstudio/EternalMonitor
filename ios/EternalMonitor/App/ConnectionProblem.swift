@@ -312,16 +312,10 @@ struct NoPictureStreak: Equatable {
     }
 
     /// The problem to show for a timeout at `address` (nil over the cable).
-    /// A PC that answered there earlier in the series and is silent now is
-    /// most likely restarting EternalMonitor, so it keeps the advice about
-    /// the picture.
+    /// A PC that answered there earlier in the series and is silent now
+    /// didn't reply this time. Its address is no router's, though.
     func shown(_ problem: ConnectionProblem, at address: String?) -> ConnectionProblem {
-        switch problem {
-        case .noReply(usb: false), .routerAddress:
-            return answeredWithoutPicture && address != nil && address == self.address ? .noPicture : problem
-        default:
-            return problem
-        }
+        problem == .routerAddress && answeredWithoutPicture && address == self.address ? .noReply(usb: false) : problem
     }
 
     /// Try again: the user starts a new count. The PC still answered before.

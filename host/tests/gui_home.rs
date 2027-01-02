@@ -303,6 +303,120 @@ fn press(harness: &mut Harness<'_, AnalyzerApp>, button: &str) {
     harness.run_steps(4);
 }
 
+/// Drive the optional Windows invitation through the same Home and
+/// accessibility tree as the rest of this suite. It shares process-wide
+/// settings with the snapshot test, so run it on its own.
+#[cfg(feature = "hardware-dashboard")]
+#[test]
+#[ignore = "run separately with the hardware-dashboard feature"]
+fn the_dashboard_is_offered_after_setup_only_once() {
+    let pc = Pc::new();
+    let prefs = eternal_host::settings::app_data_dir()
+        .unwrap()
+        .join("hardware-dashboard.json");
+    let enabled = || {
+        let json = std::fs::read(&prefs).unwrap();
+        serde_json::from_slice::<serde_json::Value>(&json).unwrap()["enabled"]
+            .as_bool()
+            .unwrap()
+    };
+    let save_view = |home: &mut Harness<'_, AnalyzerApp>, name: &str| {
+        if let Some(folder) = std::env::var_os("EM_UI_REVIEW_DIR") {
+            save(
+                home,
+                &Path::new(&folder).join(format!("dashboard-{name}.png")),
+            );
+        }
+    };
+    const OPEN: &str = "Open dashboard";
+    const SWITCH: &str = "Hardware dashboard";
+
+    pc.save(SettingsFile {
+        ask_start_on_boot: true,
+        ..second_screen()
+    });
+    let control = shared();
+    let (mut home, _commands) = window(&control, SMALLEST, 1.0);
+    assert!(!shows(&home, OPEN));
+    home.get_by_role_and_label(Role::CheckBox, SWITCH);
+    live(&control, wifi());
+    home.run_steps(10);
+    save_view(&mut home, "startup");
+    home.get_by_role_and_label(Role::Button, "Disconnect");
+    disconnect_is_in_sight(&home, "Windows startup question");
+    assert!(shows(&home, START_QUESTION));
+    assert!(!shows(&home, OPEN));
+    assert!(!prefs.exists());
+
+    press(&mut home, "Not now");
+    assert!(!shows(&home, OPEN), "protect against a second click");
+    home.run_steps(10);
+    save_view(&mut home, "invitation");
+    home.get_by_role_and_label(Role::Button, OPEN);
+    home.get_by_role_and_label(Role::Button, "Disconnect");
+    disconnect_is_in_sight(&home, "dashboard invitation");
+    assert!(!enabled());
+    let before = home
+        .get_by_role_and_label(Role::Button, "Disconnect")
+        .rect();
+    press(&mut home, "No thanks");
+    assert!(
+        home.get_by_role_and_label(Role::Button, "Disconnect")
+            .rect()
+            .top()
+            >= before.top() - 1.0
+    );
+    home.run_steps(10);
+    disconnect_is_in_sight(&home, "dashboard declined");
+    save_view(&mut home, "declined");
+    assert!(!shows(&home, OPEN));
+    assert!(!enabled());
+    drop(home);
+
+    let control = shared();
+    live(&control, cable());
+    let (mut home, _commands) = window(&control, OPENS, 1.5);
+    assert!(!shows(&home, OPEN));
+    save_view(&mut home, "dismissed");
+    home.get_by_role_and_label(Role::CheckBox, SWITCH).click();
+    home.run_steps(4);
+    assert!(enabled());
+    home.get_by_role_and_label(Role::CheckBox, SWITCH).click();
+    home.run_steps(4);
+    assert!(!enabled());
+    assert!(!shows(&home, OPEN));
+    drop(home);
+
+    // Translation length and the extra row for sound can change the fit.
+    // The invitation should stay usable with the least space and no motion.
+    std::env::set_var("ETERNAL_REDUCED_MOTION", "1");
+    let mut clipped = Vec::new();
+    for lang in eternal_host::i18n::Lang::ALL {
+        std::fs::remove_file(&prefs).unwrap();
+        pc.save(SettingsFile {
+            language: Some(lang.code().into()),
+            ..second_screen()
+        });
+        let control = shared();
+        live(&control, wifi());
+        let (mut home, _commands) = window(&control, SMALLEST, 1.0);
+        home.run_steps(8);
+        save_view(&mut home, &format!("offer-{}", lang.code()));
+        let viewport = home.ctx.content_rect();
+        for key in [OPEN, "No thanks", "Disconnect"] {
+            let text = eternal_host::i18n::tr(key);
+            let label = eternal_host::i18n::logical(text).unwrap_or(text);
+            let rect = home.get_by_role_and_label(Role::Button, label).rect();
+            if !viewport.contains_rect(rect) {
+                clipped.push((lang, key, rect));
+            }
+        }
+    }
+    std::env::remove_var("ETERNAL_REDUCED_MOTION");
+    assert!(clipped.is_empty(), "buttons outside Home: {clipped:?}");
+    std::fs::remove_dir_all(&pc.dir).unwrap();
+}
+
 /// One test: the windows share the settings folder and the pipeline figures.
 #[test]
 fn home_from_the_code_to_the_picture_and_back() {
@@ -316,6 +430,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     the_choice_of_where_it_plays_fits_every_language(&pc);
     the_network_comes_back(&pc, &mut results);
     the_ipad_moves_where_the_user_puts_it(&pc, &mut results);
+    fine_placement_uses_the_gap_below_a_shorter_monitor(&pc, &mut results);
     each_mode_says_what_it_does(&pc, &mut results);
     mirror_uses_the_monitor_chosen_on_the_desk(&pc);
     a_click_on_a_monitor_draws_on_it(&pc, &mut results);
@@ -745,6 +860,89 @@ fn the_network_comes_back(pc: &Pc, results: &mut SnapshotResults) {
     set_test_adapters(None);
     results.extend_harness(&mut home);
     pc.afresh();
+}
+
+fn fine_placement_uses_the_gap_below_a_shorter_monitor(pc: &Pc, results: &mut SnapshotResults) {
+    pc.afresh();
+    let shared = shared();
+    let screens = vec![
+        pc_screen(0, 1080, 1920),
+        pc_screen(1080, 1920, 1080),
+        Screen {
+            id: (1, 3),
+            ipad: true,
+            top: 1920,
+            ..pc_screen(0, 960, 720)
+        },
+    ];
+    shared.desk.seen(0, screens.clone(), Some(IPAD_ID));
+    live(&shared, wifi());
+    let (mut home, _commands) = window(&shared, SMALLEST, 1.0);
+    let open = |home: &mut Harness<'_, AnalyzerApp>| {
+        home.get_by_role_and_label(Role::CheckBox, "Fine placement")
+            .click();
+        home.run_steps(4);
+    };
+    let position = |home: &Harness<'_, AnalyzerApp>| {
+        home.get_by_role_and_label(Role::Slider, SIDE)
+            .value()
+            .unwrap()
+    };
+    home.run_steps(4);
+    home.snapshot("home-placement-switch");
+    open(&mut home);
+    assert_eq!(position(&home), "Monitor 1 · Below · 0 px");
+    home.get_by_role_and_label(Role::Button, "Monitor 2")
+        .click();
+    home.run_steps(3);
+    assert_eq!(position(&home), "Monitor 2 · Below · 480 px");
+    home.get_by_role_and_label(Role::Slider, SIDE).focus();
+    home.run_steps(2);
+    home.key_press(Key::ArrowRight);
+    home.run_steps(3);
+    assert_eq!(position(&home), "Monitor 2 · Below · 481 px");
+    home.hover_at(egui::pos2(600.0, 137.0));
+    home.run_steps(2);
+    home.snapshot("home-fine-placement");
+    let apply = home.get_by_role_and_label(Role::Button, "Apply");
+    assert!(apply.rect().bottom() < SMALLEST.y);
+    home.key_press_modifiers(egui::Modifiers::SHIFT, Key::ArrowLeft);
+    home.run_steps(2);
+    assert_eq!(position(&home), "Monitor 2 · Below · 471 px");
+    home.get_by_role_and_label(Role::Button, "Cancel").click();
+    home.run_steps(4);
+    assert_eq!(shared.desk.screens(), screens);
+    open(&mut home);
+    assert_eq!(position(&home), "Monitor 1 · Below · 0 px");
+    let from = home
+        .get_by_role_and_label(Role::Slider, SIDE)
+        .rect()
+        .center();
+    let monitor = home.get_by_role_and_label(Role::Button, "Monitor 2").rect();
+    let to = monitor.center_bottom() + vec2(0.0, monitor.height() / 3.0);
+    home.drag_at(from);
+    home.run_steps(2);
+    home.hover_at(to);
+    home.run_steps(3);
+    home.key_press(Key::Escape);
+    home.run_steps(1);
+    home.drop_at(to);
+    home.run_steps(3);
+    assert_eq!(position(&home), "Monitor 1 · Below · 0 px");
+    home.drag_at(from);
+    home.run_steps(2);
+    home.hover_at(to);
+    home.run_steps(3);
+    home.drop_at(to);
+    home.run_steps(3);
+    assert_eq!(position(&home), "Monitor 2 · Below · 480 px");
+    assert_eq!(shared.desk.screens(), screens);
+    home.get_by_role_and_label(Role::Button, "Apply").click();
+    home.run_steps(4);
+    assert_eq!(position(&home), "Below your PC");
+    shared.desk.seen(0, Vec::new(), None);
+    assert_eq!(shared.desk.screens(), screens, "a real request is pending");
+    results.extend_harness(&mut home);
 }
 
 fn the_ipad_moves_where_the_user_puts_it(pc: &Pc, results: &mut SnapshotResults) {
@@ -4074,6 +4272,17 @@ fn the_first_start_ends_with_the_first_picture(pc: &Pc, results: &mut SnapshotRe
         "the two codes never stand together"
     );
     snapshot(&mut home, "home-first-app");
+    for (tab, title) in [
+        ("Deck", "Your shortcuts, one tap away"),
+        ("Draw", "Draw on the iPad and watch this screen."),
+        ("Screen", "Turn your iPhone or iPad into a second screen"),
+    ] {
+        home.get_by_label(tab).click();
+        home.run_steps(6);
+        assert!(shows(&home, title), "{tab}");
+        assert!(shows_image(&home, "Code for the app"));
+        assert_eq!(pc.saved().welcome, Welcome::GetApp);
+    }
     press(&mut home, "I have it already");
     assert!(shows_image(&home, "QR code"));
     assert!(!shows_image(&home, "Code for the app"));

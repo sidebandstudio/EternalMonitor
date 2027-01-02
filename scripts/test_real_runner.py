@@ -69,6 +69,27 @@ class RealRunnerCleanupTests(unittest.TestCase):
             self.assertEqual((row / 'host-measurement.log').read_text().count('Keyframe request received'), 2)
         self.assertEqual(pixel_paths, ['R-vdd-connected.png'])
 
+    def test_vdd_relaunch_needs_video_even_after_deck_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            row = Path(directory)
+            (row / 'tmp').mkdir()
+            launches = []
+
+            def run(command, **kwargs):
+                if command[:3] == ['xcrun', 'simctl', 'get_app_container']:
+                    return directory
+                if command[:3] == ['xcrun', 'simctl', 'launch']:
+                    launches.append(command)
+                    (row / 'tmp/eternal-e2e.log').write_text('E2E_FIRST_FRAME w=2420 h=1668\n')
+
+            with patch.object(e2e_real, 'run', side_effect=run), \
+                    patch.object(e2e_real, 'remote', side_effect=['{"disabled": false}', '', '{"disabled": true}']):
+                e2e_real.verify_vdd_host_exit(row, {'EM_SIM_UDID': 'SIM-TEST'})
+            self.assertEqual(len(launches), 1)
+            role = launches[0].index('-onlyDeck')
+            self.assertEqual(launches[0][role + 1], 'NO')
+            self.assertTrue((row / 'vdd-active-host-exit.json').is_file())
+
     def test_pairing_build_does_not_skip_first_release_stream_build(self):
         builds = []
         with tempfile.TemporaryDirectory() as directory:

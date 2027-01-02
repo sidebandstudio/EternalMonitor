@@ -36,6 +36,7 @@ import SwiftUI
 /// `mac-deck` its buttons.
 /// `EM_UI_STAR=1` is a stream that was ended just now, on the day the star
 /// is asked for.
+/// `EM_UI_REACHED=1` saves that this device has reached a computer.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.
 /// Launch with `-allowUSB NO` to keep the USB listener off. For the modes
 /// with `cable` in their name, use `-allowUSB YES` and `EM_USB_PORT=0` so it
@@ -126,6 +127,7 @@ enum UIPreview {
             }
         }
         if ProcessInfo.processInfo.environment["EM_UI_STAR"] == "1" { manager.previewStar() }
+        if ProcessInfo.processInfo.environment["EM_UI_REACHED"] == "1" { UserDefaults.standard.set(true, forKey: "hasReachedComputer") }
         switch mode {
         case "names-alike":
             RecentConnectionStore.shared.connections = [
@@ -219,6 +221,10 @@ enum UIPreview {
             manager.previewTimeout(.otherNetwork)
         case "error-no-picture":
             manager.preview(problem: .noPicture, noPictures: 1)
+        case "error-picture-lost":
+            manager.preview(problem: .noPicture, noPictures: 1, help: .videoLost)
+        case "error-picture-decode":
+            manager.preview(problem: .noPicture, noPictures: 1, help: .videoNotDecoded)
         case "error-no-picture-again":
             manager.preview(problem: .noPicture, noPictures: 2)
         case "cable": manager.preview(cableWait: .asked)

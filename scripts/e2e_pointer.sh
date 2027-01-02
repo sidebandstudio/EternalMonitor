@@ -92,50 +92,17 @@ PY
     SIMCTL_CHILD_EM_AUTOCONNECT="127.0.0.1:$PORT" SIMCTL_CHILD_EM_E2E_LOG=1 \
     SIMCTL_CHILD_EM_USB_PORT=0 SIMCTL_CHILD_EM_DRAWS_POINTER="$draws" \
         xcrun simctl launch "$UDID" com.eternal.monitor -didSeeOnboarding YES -privateConnection NO -allowUSB NO \
-        -playPCaudio NO -targetFPS "$FPS" >/dev/null
+        -onlyDeck NO -playPCaudio NO -targetFPS "$FPS" >/dev/null
 
-    local waited=0
-    until grep -q E2E_FIRST_FRAME "$sim_log" 2>/dev/null; do
-        sleep 1; waited=$((waited + 1))
-        [ "$waited" -lt 60 ] || { echo "FAIL [$mode]: no first frame"; exit 1; }
-    done
-    # Let the first frame's keyframe settle, then count over the window.
-    sleep 2
-    local start end
-    start=$(grep E2E_POINTER "$sim_log" | tail -1)
-    sleep "$WINDOW"
-    end=$(grep E2E_POINTER "$sim_log" | tail -1)
+    local status=0
+    python3 "$ROOT/scripts/e2e_pointer_stats.py" "$mode" "$WINDOW" "$sim_log" "$dir/host.log" "$OUT/$mode.json" || status=$?
     xcrun simctl io "$UDID" screenshot "$dir/screen.png" >/dev/null 2>&1 || true
-    cp "$sim_log" "$dir/app.log"
+    [ ! -f "$sim_log" ] || cp "$sim_log" "$dir/app.log"
     xcrun simctl terminate "$UDID" com.eternal.monitor 2>/dev/null || true
     kill "$HOST_PID" 2>/dev/null || true
     wait "$HOST_PID" 2>/dev/null || true
     HOST_PID=""
-
-    python3 - "$mode" "$WINDOW" "$start" "$end" "$dir/host.log" "$OUT/$mode.json" <<'PY'
-import json, re, sys
-mode, window, start, end, host_log, out = sys.argv[1], float(sys.argv[2]), *sys.argv[3:]
-field = lambda line, name: int(re.search(rf"\b{name}=(\d+)", line).group(1))
-delta = {name: field(end, name) - field(start, name) for name in ("states", "drawn", "moves", "decoded", "shapes")}
-sent = [int(m) for m in re.findall(r"pointer_sent=(\d+)", re.sub(r"\x1b\[[0-9;]*m", "", open(host_log).read()))]
-result = dict(mode=mode, window_s=window, **delta, pointer_states_per_s=round(delta["states"] / window, 1),
-              moves_per_s=round(delta["moves"] / window, 1), frames_per_s=round(delta["decoded"] / window, 2),
-              host_pointer_sent_last_summary=sent[-1] if sent else None, shapes_total=field(end, "shapes"))
-json.dump(result, open(out, "w"), indent=1)
-print(json.dumps(result))
-problems = []
-if mode == "draws":
-    if delta["moves"] < 15 * window: problems.append("the pointer barely moved on the iPad")
-    if field(end, "shapes") < 1: problems.append("no pointer image arrived")
-    # The 750 ms keepalive, and nothing for the moves.
-    if delta["decoded"] > window / 0.75 + 3: problems.append("video frames decoded while only the pointer moved")
-else:
-    if field(end, "states") or field(end, "drawn"): problems.append("an older app got pointer messages")
-    if delta["decoded"] < 15 * window: problems.append("pointer moves did not arrive as video frames")
-if problems:
-    print(f"FAIL [{mode}]: " + "; ".join(problems)); sys.exit(1)
-print(f"PASS [{mode}]")
-PY
+    return "$status"
 }
 
 echo "load: $(uptime | sed 's/.*load averages*: //')" | tee "$OUT/load.txt"

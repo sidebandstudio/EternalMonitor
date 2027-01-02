@@ -271,7 +271,7 @@ final class EveryRoleTests: UITestCase {
         app.launchEnvironment["EM_E2E_LOG"] = "1"
         app.launchEnvironment["EM_AUTOCONNECT"] = way == "cable" ? "" : link ?? address
         app.launchEnvironment["EM_USB_PORT"] = way == "cable" ? "9877" : "0"
-        launchCleanly(app)
+        launchCleanly(app, useSavedRole: true)
     }
 
     /// With the code the PC's window would show. Over the cable the device

@@ -282,6 +282,7 @@ fn an_update_from_the_offer_to_what_is_new() {
     a_cancelled_update_leaves_the_questions_at_the_end(&pc);
     what_went_wrong_has_one_button(&pc, &mut results);
     a_small_update_is_one_line(&pc, &mut results);
+    a_patch_with_new_controls_leaves_home_open(&pc, &mut results);
     a_big_one_shows_whats_new_once(&pc, &mut results);
     a_device_that_asks_for_the_code_comes_before_whats_new(&pc, &mut results);
     the_first_start_comes_before_any_news(&pc, &mut results);
@@ -522,7 +523,8 @@ fn a_small_update_is_one_line(pc: &Pc, results: &mut SnapshotResults) {
     let kept = ended(pc, CURRENT, CURRENT, "setup_exit=0\n");
     let shared = pc.opens(Some(CURRENT), "en", kept);
     let mut home = window(&shared, OPENS, 1.0);
-    home.state_mut().preview_small_update();
+    // Keep the two-fix example independent of newer announcements.
+    home.state_mut().preview_small_update("0.4.0");
     home.run_steps(4);
     assert!(shows(&home, "2 small things"));
     snapshot(&mut home, "update-small");
@@ -534,6 +536,49 @@ fn a_small_update_is_one_line(pc: &Pc, results: &mut SnapshotResults) {
     home.run_steps(4);
     assert!(!shows(&home, "2 small things"));
     results.extend_harness(&mut home);
+}
+
+fn a_patch_with_new_controls_leaves_home_open(pc: &Pc, results: &mut SnapshotResults) {
+    const BEFORE: &str = "0.4.0";
+    const CHANGE: &str = "Pin Deck buttons to a grid and leave empty spaces";
+    const UPDATED: &str = "Updated. Everything is as it was";
+    let kept = ended(pc, BEFORE, CURRENT, "setup_exit=0\n");
+    let shared = pc.opens(Some(BEFORE), "en", kept);
+    let mut home = window(&shared, SMALLEST, 1.0);
+    assert!(shows(&home, UPDATED));
+    assert!(shows(&home, "Ready when you are"));
+    let settings = home
+        .get_by_role_and_label(Role::Button, "iPad settings")
+        .rect();
+    assert!(settings.bottom() < SMALLEST.y, "{settings:?}");
+    assert!(!shows(&home, "Skip") && !shows(&home, "What's new in EternalMonitor"));
+    assert!(!shows(&home, CHANGE));
+    snapshot(&mut home, "update-patch");
+    press(&mut home, "What's new");
+    assert!(shows(&home, CHANGE));
+    snapshot(&mut home, "update-patch-open");
+    let changes = eternal_host::whats_new::since(Some(BEFORE), CURRENT, Platform::Windows);
+    press(&mut home, &eternal_host::i18n::fixes(changes.fixes.len()));
+    // The inner fold changes the height of the bottom panel on the next frame.
+    // Click at the final position of OK, after the panel has moved.
+    home.run_steps(4);
+    assert!(shows(
+        &home,
+        "Retry the second screen after the PC wakes up or unlocks"
+    ));
+    assert!(!shows(&home, "Your monitors keep their own refresh rate"));
+    let ok = home.get_by_role_and_label(Role::Button, "OK").rect();
+    home.run_steps(1);
+    assert_eq!(home.get_by_role_and_label(Role::Button, "OK").rect(), ok);
+    press(&mut home, "OK");
+    home.run_steps(4);
+    assert!(!shows(&home, UPDATED) && !shows(&home, CHANGE));
+    assert!(shows(&home, "Ready when you are"));
+    results.extend_harness(&mut home);
+    drop(home);
+    let mut again = window(&shared, SMALLEST, 1.0);
+    assert!(!shows(&again, UPDATED) && !shows(&again, "What's new"));
+    results.extend_harness(&mut again);
 }
 
 fn a_big_one_shows_whats_new_once(pc: &Pc, results: &mut SnapshotResults) {
@@ -548,7 +593,8 @@ fn a_big_one_shows_whats_new_once(pc: &Pc, results: &mut SnapshotResults) {
     home.run_steps(80);
     snapshot(&mut home, "whats-new");
     // The fixes are one closed line.
-    let line = eternal_host::i18n::fixes(3);
+    let changes = eternal_host::whats_new::since(Some("0.3.8"), CURRENT, Platform::Windows);
+    let line = eternal_host::i18n::fixes(changes.fixes.len());
     assert!(!shows(&home, "Your monitors keep their own refresh rate"));
     home.get_by_role_and_label(Role::Button, &line).click();
     home.run_steps(4);
@@ -583,15 +629,23 @@ fn a_big_one_shows_whats_new_once(pc: &Pc, results: &mut SnapshotResults) {
     assert!(!shows(&again, "What's new in EternalMonitor"));
     results.extend_harness(&mut again);
     drop(again);
-    // Also after a Beta of the same release, if that never had the page.
+    // A beta that has already shown the changes leaves only the success line.
+    // Otherwise the current release decides between a full page and details on Home.
     let beta = format!("{CURRENT}-beta.20261224.1");
+    let big = !eternal_host::whats_new::since(None, CURRENT, Platform::Windows)
+        .cards
+        .is_empty();
     for (seen, comes) in [(None, true), (Some(beta.as_str()), false)] {
         let kept = ended(pc, &beta, CURRENT, "setup_exit=0\n");
         let shared = pc.opens(seen, "en", kept);
         let mut home = window(&shared, OPENS, 1.0);
         let page = shows(&home, "What's new in EternalMonitor");
         let line = shows(&home, "Updated. Everything is as it was");
-        assert_eq!((page, line), (comes, !comes), "{seen:?}");
+        let details = shows(&home, "What's new");
+        assert_eq!((page, line), (comes && big, !(comes && big)), "{seen:?}");
+        if !big {
+            assert_eq!(details, comes, "{seen:?}");
+        }
         results.extend_harness(&mut home);
     }
 }

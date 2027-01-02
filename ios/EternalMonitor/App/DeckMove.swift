@@ -4,13 +4,16 @@ import SwiftUI
 /// Where a button is, or would be.
 struct DeckPlace: Equatable {
     var page: UInt32
+    /// A sequential index on an automatic page, a cell on a fixed page.
     var at: Int
 }
 
 extension [Deck.Page] {
     func place(of button: UInt32) -> DeckPlace? {
         for page in self {
-            if let at = page.buttons.firstIndex(where: { $0.id == button }) { return DeckPlace(page: page.id, at: at) }
+            if let at = page.buttons.firstIndex(where: { $0.id == button }) {
+                return DeckPlace(page: page.id, at: page.buttons[at].slot ?? at)
+            }
         }
         return nil
     }
@@ -19,10 +22,31 @@ extension [Deck.Page] {
     func moving(_ button: UInt32, to place: DeckPlace) -> Self {
         guard let from = self.place(of: button), let old = firstIndex(where: { $0.id == from.page }),
               let new = firstIndex(where: { $0.id == place.page }) else { return self }
+        guard let index = self[old].buttons.firstIndex(where: { $0.id == button }) else { return self }
         var pages = self
-        let moved = pages[old].buttons.remove(at: from.at)
-        pages[new].buttons.insert(moved, at: Swift.min(Swift.max(0, place.at), pages[new].buttons.count))
+        var moved = pages[old].buttons.remove(at: index)
+        if let grid = pages[new].grid {
+            if let other = pages[new].buttons.firstIndex(where: { $0.slot == place.at }) {
+                guard old == new else { return self }
+                pages[new].buttons[other].slot = moved.slot
+            }
+            moved.slot = place.at
+            pages[new].buttons.append(moved)
+            guard grid.holds(pages[new].buttons) else { return self }
+            pages[new].buttons.sort { ($0.slot ?? 0) < ($1.slot ?? 0) }
+        } else {
+            moved.slot = nil
+            pages[new].buttons.insert(moved, at: Swift.min(Swift.max(0, place.at), pages[new].buttons.count))
+        }
         return pages
+    }
+
+    func moveRequest(_ button: UInt32, to place: DeckPlace) -> DeckSaid.Change {
+        guard let page = first(where: { $0.id == place.page }), page.grid != nil else {
+            return .move(button, page: place.page, at: place.at)
+        }
+        let other = page.buttons.first { $0.slot == place.at && $0.id != button }
+        return .pin(button, page: page.id, slot: place.at, swap: other?.id)
     }
 }
 
@@ -36,9 +60,13 @@ struct DeckPlan {
     var origin = CGPoint.zero
 
     func frame(of at: Int) -> CGRect {
-        let place = DeckFlow.places(widths, columns: columns)[at], width = CGFloat(widths[at])
-        return CGRect(x: origin.x + CGFloat(place.column) * (cell.width + spacing), y: origin.y + CGFloat(place.row) * (cell.height + spacing),
-                      width: width * (cell.width + spacing) - spacing, height: cell.height)
+        let place = DeckFlow.places(widths, columns: columns)[at]
+        return frame(slot: place.row * columns + place.column, width: widths[at])
+    }
+
+    func frame(slot: Int, width: Int) -> CGRect {
+        CGRect(x: origin.x + CGFloat(slot % columns) * (cell.width + spacing), y: origin.y + CGFloat(slot / columns) * (cell.height + spacing),
+               width: CGFloat(width) * (cell.width + spacing) - spacing, height: cell.height)
     }
 }
 
@@ -57,7 +85,18 @@ struct DeckPlaces {
     /// `mirrored`: as wide as the room is, where one reads from right to left.
     init(for button: UInt32, on pages: [Deck.Page], mirrored: CGFloat? = nil, plans: ([Deck.Page]) -> [DeckPlan]) {
         let from = pages.place(of: button)
-        choices = plans(pages).map(\.page).flatMap { id -> [Choice] in
+        choices = plans(pages).flatMap { current -> [Choice] in
+            let id = current.page
+            if let grid = pages.first(where: { $0.id == id })?.grid {
+                guard let width = pages.lazy.flatMap(\.buttons).first(where: { $0.id == button })?.form.width else { return [] }
+                return (0..<grid.count).compactMap { slot in
+                    let place = DeckPlace(page: id, at: slot)
+                    guard pages.moving(button, to: place).place(of: button) == place else { return nil }
+                    var frame = current.frame(slot: slot, width: width)
+                    if let mirrored { frame.origin.x = mirrored - frame.maxX }
+                    return Choice(place: place, frame: frame, cell: current.cell)
+                }
+            }
             let others = pages.first { $0.id == id }?.buttons.filter { $0.id != button }.count ?? 0
             return (0...others).compactMap { at in
                 let place = DeckPlace(page: id, at: at), after = pages.moving(button, to: place)
@@ -274,7 +313,7 @@ final class DeckMover: ObservableObject {
         if held.to != held.from {
             self.held?.from = held.to
             order = Self.order((model.deck.pages ?? []).moving(held.button, to: held.to))
-            model.change(.move(held.button, page: held.to.page, at: held.to.at))
+            model.change((model.deck.pages ?? []).moveRequest(held.button, to: held.to))
         }
         settle(at: held.to)
     }
@@ -321,7 +360,12 @@ final class DeckMover: ObservableObject {
         }
     }
 
-    private static func order(_ pages: [Deck.Page]) -> [[UInt32]] { pages.map { [$0.id] + $0.buttons.map(\.id) } }
+    private static func order(_ pages: [Deck.Page]) -> [[UInt32]] {
+        pages.map { page in
+            let layout = [page.id, UInt32(page.grid?.columns ?? 0), UInt32(page.grid?.rows ?? 0)]
+            return layout + page.buttons.flatMap { [$0.id, UInt32(clamping: $0.slot ?? 0)] }
+        }
+    }
 
     private func places(for button: UInt32, on pages: [Deck.Page]) -> DeckPlaces {
         DeckPlaces(for: button, on: pages, mirrored: room.isMirrored ? field?.bounds.width : nil, plans: room.plans)

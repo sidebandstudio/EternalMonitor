@@ -85,6 +85,7 @@ pub(super) struct Welcome {
     /// That page is done by itself since, and goes in a moment.
     checked: Option<Checked>,
     app: StoreCode,
+    preview: Preview,
 }
 
 impl Welcome {
@@ -106,6 +107,7 @@ impl Welcome {
             },
             chose: false,
             checked: None,
+            preview: Preview::default(),
             app: StoreCode::new(Store::of(env!("CARGO_PKG_VERSION"))),
         }
     }
@@ -133,9 +135,9 @@ impl Welcome {
         self.connected.is_some()
     }
 
-    /// Every page but the home page has the logo itself.
+    /// Only the Mac permission and installation pages have their own logo.
     pub(super) fn has_logo(&self) -> bool {
-        self.now != Now::Connect
+        matches!(self.now, Now::Move | Now::Allow(_))
     }
 
     /// The page to show when `next` is up. One that was over without the user
@@ -422,7 +424,16 @@ impl AnalyzerApp {
             })
         };
         let iphones = welcome.app.store.has_iphone(self.build);
-        let titles = (title(iphones), title(!iphones));
+        let screen = title(iphones);
+        let deck = tr("Your shortcuts, one tap away");
+        let drawing = about_device(Device::Ipad, || {
+            tr("Draw on the iPad and watch this screen.")
+        });
+        let current = match welcome.preview.feature {
+            Feature::Screen => screen,
+            Feature::Deck => deck,
+            Feature::Drawing => drawing,
+        };
         let (mut has_it, mut here_too) = (false, false);
         // Whoever wants the Beta on their iPad finds this PC's here too.
         let beta = if self.can_get_the_beta() {
@@ -435,9 +446,9 @@ impl AnalyzerApp {
             ui,
             height,
             shown,
-            titles,
-            tr("Point its camera at this code to get the free app."),
-            |painter, at| self.paint_logo(painter, at),
+            (current, &[screen, title(!iphones), deck, drawing]),
+            tr("Scan this code to get the free app."),
+            Heading::Preview(&mut welcome.preview),
             |ui| {
                 let label = tr("I have it already");
                 has_it = widgets::button(ui, Tone::Primary, None, label).clicked();
@@ -482,9 +493,9 @@ impl AnalyzerApp {
             ui,
             height,
             shown,
-            (tr("Put EternalMonitor in Applications"), ""),
+            (tr("Put EternalMonitor in Applications"), &[]),
             tr("It's still running from the download. In Applications it's easy to find again."),
-            |painter, at| self.paint_logo(painter, at),
+            Heading::Logo(&|painter, at| self.paint_logo(painter, at)),
             |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
@@ -553,9 +564,9 @@ impl AnalyzerApp {
             ui,
             height,
             shown,
-            (title, ""),
+            (title, &[]),
             body,
-            |painter, at| self.paint_logo(painter, at),
+            Heading::Logo(&|painter, at| self.paint_logo(painter, at)),
             |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
@@ -861,16 +872,88 @@ fn paint_check(painter: &Painter, at: Pos2, radius: f32, strength: f32) {
     );
 }
 
+/// Exploring the welcome page never changes the connected device's mode.
+#[derive(Default, Copy, Clone, PartialEq, Eq)]
+enum Feature {
+    #[default]
+    Screen,
+    Deck,
+    Drawing,
+}
+
+#[derive(Default)]
+struct Preview {
+    feature: Feature,
+    texture: Option<(Feature, u64, egui::TextureHandle)>,
+}
+
+impl Preview {
+    fn show(&mut self, ui: &mut Ui, height: f32) {
+        // Keep just the current image, and drop it when setup finishes.
+        let device = super::renderer::devices();
+        if self
+            .texture
+            .as_ref()
+            .is_none_or(|(feature, made_on, _)| (*feature, *made_on) != (self.feature, device))
+        {
+            let png: &[u8] = match self.feature {
+                Feature::Screen => include_bytes!("../../assets/Welcome.xcassets/welcome-second-screen.imageset/welcome-second-screen.png"),
+                Feature::Deck => include_bytes!("../../assets/Welcome.xcassets/welcome-deck.imageset/welcome-deck.png"),
+                Feature::Drawing => include_bytes!("../../assets/Welcome.xcassets/welcome-drawing.imageset/welcome-drawing.png"),
+            };
+            self.texture = eframe::icon_data::from_png_bytes(png).ok().map(|data| {
+                let size = [data.width as usize, data.height as usize];
+                let image = egui::ColorImage::from_rgba_unmultiplied(size, &data.rgba);
+                let texture = ui
+                    .ctx()
+                    .load_texture("welcome", image, egui::TextureOptions::LINEAR);
+                (self.feature, device, texture)
+            });
+        }
+        let space = vec2(ui.available_width(), height - 44.0);
+        let (rect, _) = ui.allocate_exact_size(space, Sense::hover());
+        if let Some((_, _, texture)) = &self.texture {
+            let size = texture.size_vec2();
+            let scale = (space.x / size.x).min(space.y / size.y);
+            ui.painter().image(
+                texture.id(),
+                Rect::from_min_size(
+                    rect.left_center() - vec2(0.0, size.y * scale / 2.0),
+                    size * scale,
+                ),
+                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        ui.add_space(12.0);
+        widgets::segmented(
+            ui,
+            "welcome-preview",
+            &mut self.feature,
+            &[
+                (Feature::Screen, tr("Screen")),
+                (Feature::Deck, tr("Deck")),
+                (Feature::Drawing, tr("Draw")),
+            ],
+        );
+    }
+}
+
+enum Heading<'a> {
+    Logo(&'a dyn Fn(&Painter, Rect)),
+    Preview(&'a mut Preview),
+}
+
 /// Words and a button at the left and, at the right, room for a picture.
-/// Both stand in the middle of `height`, with room for the longer one of the
-/// title and the one that can take its place. Where the picture goes.
+/// Reserve the tallest localized title so switching previews or stores
+/// keeps the action still. Return the area for the picture on the right.
 fn columns(
     ui: &mut Ui,
     height: f32,
     shown: f32,
-    (title, other): (&str, &str),
+    (title, alternatives): (&str, &[&str]),
     body: &str,
-    logo: impl FnOnce(&Painter, Rect),
+    heading: Heading<'_>,
     action: impl FnOnce(&mut Ui),
 ) -> Rect {
     const LOGO: f32 = 44.0;
@@ -904,17 +987,31 @@ fn columns(
     });
     let small = |text: String| RichText::new(text).size(15.0).color(TEXT_MUTED);
     let title_height = |title| widgets::wrapped_galley(ui, title, left, big).size().y;
-    let spare = (title_height(other) - title_height(title)).max(0.0);
+    let longest = alternatives
+        .iter()
+        .map(|text| title_height(text))
+        .fold(title_height(title), f32::max);
+    let spare = longest - title_height(title);
     let words =
         title_height(title) + spare + widgets::wrapped_galley(ui, body, left, small).size().y;
-    let tall = LOGO + 16.0 + words + 10.0 + 24.0 + 34.0;
+    let content = 16.0 + words + 10.0 + 24.0 + 34.0;
+    let head = match heading {
+        Heading::Logo(_) => LOGO,
+        // Leave room for the optional second button under the primary action.
+        Heading::Preview(_) => (height - content - 90.0).clamp(96.0, 228.0),
+    };
+    let tall = head + content;
     let top = all.center().y - tall / 2.0;
     let text = Rect::from_min_size(pos2(from, top), vec2(left, tall));
     ui.scope_builder(egui::UiBuilder::new().max_rect(text), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        let (at, _) = ui.allocate_exact_size(vec2(LOGO, LOGO), Sense::hover());
-        // Its lines, not their dark tile, stand over the words.
-        logo(ui.painter(), at.translate(vec2(-LOGO * 0.27, 0.0)));
+        match heading {
+            Heading::Logo(logo) => {
+                let (at, _) = ui.allocate_exact_size(vec2(LOGO, LOGO), Sense::hover());
+                logo(ui.painter(), at.translate(vec2(-LOGO * 0.27, 0.0)));
+            }
+            Heading::Preview(preview) => preview.show(ui, head),
+        }
         ui.add_space(16.0);
         widgets::wrapped(ui, title, big);
         ui.add_space(10.0 + spare);

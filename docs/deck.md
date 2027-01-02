@@ -51,6 +51,29 @@ with a higher `version` is left alone.
 Numbers are never used twice: a press meant for a button that is gone reaches
 no other.
 
+## Fixed pages
+
+On the computer, open **Change the buttons** and turn on **Fixed grid** under
+the page tabs. On iPhone or iPad, open the Deck full screen, tap the pencil
+and then **More**. If two pages are visible, choose a page first. Choose
+**Fixed grid** and pick a size in **Columns × rows**. Use the same menu to
+return to automatic sizing.
+
+Drag a button into a gap, or open its menu and choose **Move to slot**.
+Dropping onto a button on the same page swaps them if both fit. To add a
+button, select an empty slot in the editor first. **Done** hides the plus
+signs. The slots stay empty until someone fills them. Removing a button
+leaves its neighbours in place. Fixed pages keep their rows and columns
+when the device turns, including in the panel over a picture.
+
+The file keeps its sequential list of real buttons. An optional page
+`grid` holds `columns` and `rows` (one to six each, at most twelve cells).
+Each button has a zero-based `slot`, counted across rows. A volume control
+uses two cells, a player three. They cannot cross a row boundary. For
+example, slot 11 is the last cell of both a 3 × 4 and a 4 × 3 page.
+Older versions can read the list and ignore the placement fields. If an
+older app adds a button, the new host finds an empty space for it.
+
 ## The Pencil's quick menu
 
 A ring of four to eight actions that opens around the tip of an Apple Pencil,
@@ -119,6 +142,13 @@ The messages are JSON objects with one name each (`messages.rs` and
 | `show` | nothing but the buttons, or the screen again (`full`). Only for a device that said `full` in its `hello` |
 | a picture | a 1, the length of its id, the id, a PNG |
 
+In a `pages` message an automatic page carries `grid: null`. If the field
+is absent the device leaves grid editing off for that host. Three optional
+`change` operations describe the edits. `grid` sets or clears a page's
+dimensions. `add_at` selects a slot for a new offer, shortcut or web page.
+`pin` gives the destination page, slot and button ID. A swap also names the
+expected occupant in `swap`. The host validates the whole move before saving.
+
 A press is looked at once more right before it is carried out. Nothing happens
 if it is older than two seconds, if its session has ended, or while the
 computer is locked. The device says "Not sent" only for a press that never left
@@ -150,6 +180,13 @@ else than what is true now does nothing. While OBS tries to reach the service
 again, the button says "Reconnecting". What OBS says happened to a recording or
 stream counts as it is: asked right then, it can still answer as before.
 
+In OBS, turn on **Enable Replay Buffer** under **Settings → Output** and
+choose how much to keep. Add **Replay buffer** and **Save replay** to the
+Deck. The first starts or stops buffering. Its light follows OBS even when
+you use OBS itself. The second saves the last moments while buffering is on.
+It says **Replay saved** only when OBS confirms the save. The Deck keeps no
+file path. If buffering is unavailable, the other OBS buttons still work.
+
 ## On Windows and on a Mac
 
 `windows.rs` and `mac.rs` list the computer's sources. Both find programs, keep
@@ -157,14 +194,21 @@ their icons and open things through `explorer.rs`; how each system does it is a
 `System`.
 
 `speakers.rs` turns speakers and microphones off and on again; `mac/sound.rs`
-and `windows/sound.rs` only tell it of the computer's devices. The microphone
-button turns off every real microphone. On brings back those it turned off, and
+and `windows/sound.rs` only tell it of the computer's devices. **Default mic**
+controls just the system's default input. If you change it, the next press
+uses the new input. On Windows, select your physical microphone as the default
+to leave virtual cables alone. The original **Microphone** button turns off
+all active inputs on Windows, including virtual ones, and all physical inputs
+on a Mac. On brings back those it turned off, and
 no other; if all were off for another reason, the one in use. A microphone goes
 live only when somebody taps for it: those turned off here stay off when the
 program ends, and `microphones-off.json` beside the settings tells the next
 start which ones they are. After uninstalling they stay off too, until somebody
 turns them on in Windows. Whoever quits meanwhile is asked once
 (`gui/quit_ask.rs`), but not when the computer shuts down or an update installs.
+
+In **Shortcuts**, **Switch apps** presses Alt+Tab on Windows or Command+Tab
+on a Mac.
 
 Windows brings a program to the front only for one that is in front itself or
 just had input, so `windows/programs.rs` gives itself a mouse that didn't move.

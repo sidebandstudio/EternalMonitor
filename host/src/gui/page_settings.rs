@@ -122,7 +122,7 @@ impl AnalyzerApp {
     }
 
     /// "System language" and the eleven languages, each by its own name.
-    fn language_picker(&mut self, ui: &mut Ui, width: f32) {
+    pub(super) fn language_picker(&mut self, ui: &mut Ui, width: f32) {
         let chosen = self.language_choice();
         let label = |lang: Option<Lang>| match lang {
             None => RichText::new(tr("System language")),

@@ -265,14 +265,17 @@ final class DeckModel: ObservableObject {
         used += 1
         guard isConnected else { return tell(L("Not sent")) }
         number &+= 1
-        if case .add(.offer(let id), _, _) = change { changes[number] = .some(id) } else { changes[number] = .some(nil) }
+        switch change {
+        case .add(.offer(let id), _, _), .addAt(.offer(let id), _, _): changes[number] = .some(id)
+        default: changes[number] = .some(nil)
+        }
         say(.change(n: number, change))
         if showsAtOnce { show(change, number) }
         // What was added is taken away like any other button.
         undoTask?.cancel()
         switch change {
-        case .add, .addPage, .undo, .pencil: offersUndo = false
-        case .move, .remove, .name, .picture, .removePage:
+        case .add, .addAt, .addPage, .undo, .pencil: offersUndo = false
+        case .grid, .pin, .move, .remove, .name, .picture, .removePage:
             offersUndo = true
             undoTask = Task { [weak self, secondsToUndo] in
                 try? await Task.sleep(for: .seconds(secondsToUndo))
@@ -289,7 +292,18 @@ final class DeckModel: ObservableObject {
             guard pencil?.movePlace(id, to: at) == true else { return }
         case .pencil(.remove(let id)): pencil?.removeAll { $0.id == id }
         case .remove(let id): for page in pages.indices { pages[page].buttons.removeAll { $0.id == id } }
-        case .move(let id, let page, let at): pages = pages.moving(id, to: DeckPlace(page: page, at: at))
+        case .move(let id, let page, let at):
+            // An ordinary cross-page move lets the host pick a free spot.
+            guard pages.first(where: { $0.id == page })?.grid == nil else { return }
+            pages = pages.moving(id, to: DeckPlace(page: page, at: at))
+        case .pin(let id, let page, let slot, let swap):
+            guard let target = pages.first(where: { $0.id == page }), target.grid != nil,
+                  target.buttons.first(where: { $0.slot == slot && $0.id != id })?.id == swap else { return }
+            pages = pages.moving(id, to: DeckPlace(page: page, at: slot))
+        case .grid(let id, let grid):
+            guard let at = pages.firstIndex(where: { $0.id == id }), pages[at].supportsGrid,
+                  let updated = pages[at].resized(to: grid) else { return }
+            pages[at] = updated
         default: return
         }
         // Before the pages: a computer that answers at once is done by then.
@@ -376,7 +390,15 @@ final class DeckModel: ObservableObject {
             .init(id: "obs", name: "OBS", searching: false,
                   note: "Scenes, recording and going live. Connect it on your computer first.", offers: []),
         ])
-        if keys == "one" { deck.pages?.removeLast() }
+        if keys == "one" || keys == "fixed" { deck.pages?.removeLast() }
+        deck.pages = deck.pages?.map { page in
+            var page = page
+            page.supportsGrid = true
+            return page
+        }
+        if keys == "fixed", let first = deck.pages?.first?.resized(to: .standard) {
+            deck.pages = [first].moving(6, to: DeckPlace(page: first.id, at: 11))
+        }
         if keys == "cover" {
             let size = CGSize(width: 240, height: 240)
             pictures["cover"] = UIGraphicsImageRenderer(size: size).image { context in

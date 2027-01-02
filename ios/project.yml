@@ -25,6 +25,8 @@ targets:
     platform: iOS
     sources:
       - path: EternalMonitor
+      - path: ../host/assets/Welcome.xcassets
+        buildPhase: resources
       # What each release says is new, shared with the Windows and Mac app.
       - path: ../i18n/whats-new
         type: folder
@@ -39,7 +41,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.eternal.monitor
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_XR: "NO"
-        MARKETING_VERSION: "0.4.0"
+        MARKETING_VERSION: "0.4.1"
         CURRENT_PROJECT_VERSION: "10"
         DEVELOPMENT_TEAM: "9X79V37Q89"
         CODE_SIGN_STYLE: Automatic

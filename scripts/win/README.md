@@ -29,7 +29,9 @@ pixel size. The test pattern follows the same output. This lets the 1080p
 loss/burst checks run on the secondary screen without changing the primary.
 Keep the input row on the primary screen where its probe is placed.
 
-The session runner refuses an RDP or missing console session. Pattern,
+The session runner checks Windows for an active local console owned by the
+current user. It works on Windows Home without `query.exe` and refuses remote
+desktop sessions, other users and missing consoles. Pattern,
 probe, and host runs require two minutes idle because host startup can
 change the virtual display. Screenshots can run while the console is active.
 For a window the owner has explicitly made available, set `EM_PC_AVAILABLE=1`

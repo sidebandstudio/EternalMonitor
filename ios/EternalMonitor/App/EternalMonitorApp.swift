@@ -18,11 +18,12 @@ struct EternalMonitorApp: App {
         if environment["EM_NO_PAIRINGS"] == "1" { try? KeychainPairingStorage.resetUITestPairings() }
         #endif
         #endif
+        // Before diagnostics and crash reporting write this launch's records.
+        LaunchMark.isOver = FirstRun.hasOpenedBefore(FirstRun.saved)
         // A backup of an iPad or a Duo can be put on another iPhone.
         if !DeviceNoun.takesPencil {
             for key in ["tablet.tool", "drawingMode"] { UserDefaults.standard.removeObject(forKey: key) }
         }
-        FontRegistry.shared.registerBundledFonts()
         SupportDiagnostics.shared.recordDeviceSnapshot()
         SupportDiagnostics.shared.record("info", "update",
             RemoteConfig.summary(RemoteConfig.launch, rollout: UpdateChecker.shared.available?.rollout))
@@ -45,6 +46,8 @@ struct EternalMonitorApp: App {
                 .environmentObject(settings)
                 .preferredColorScheme(.dark)
                 .onAppear {
+                    // Whatever came first took the launch screen's place.
+                    LaunchMark.isOver = true
                     connectionManager.settings = settings
                     if E2E.autoconnectTarget == nil {
                         WhatsNew.shared.start(isNew: FirstRun.isFreshInstall(saved: FirstRun.saved, hasPairings: PairingStore.shared.hasPairings))
@@ -67,6 +70,9 @@ struct EternalMonitorApp: App {
                 }
                 .onChange(of: settings.allowUSB) { _, _ in
                     connectionManager.refreshUSBAvailability()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)) { _ in
+                    LanguageStore.shared.refreshSystemLanguage()
                 }
                 .onChange(of: settings.autoReconnect) { _, _ in
                     connectionManager.automaticReconnectChanged()
@@ -105,6 +111,7 @@ struct EternalMonitorApp: App {
                 CrashReporting.shared.marker.clear()
                 connectionManager.handleAppBackgrounded()
             } else if phase == .active {
+                LanguageStore.shared.refreshSystemLanguage()
                 CrashReporting.shared.marker.activated(connectionManager.state)
                 connectionManager.handleAppForegrounded()
                 UpdateChecker.shared.checkIfDue()

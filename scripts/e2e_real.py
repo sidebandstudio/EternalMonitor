@@ -52,7 +52,7 @@ def verify_vdd_host_exit(row, env):
     milestone.unlink(missing_ok=True)
     launch_env = dict(env, SIMCTL_CHILD_EM_AUTOCONNECT='100.81.59.48:19876', SIMCTL_CHILD_EM_E2E_LOG='1')
     run(['xcrun','simctl','launch',udid,'com.eternal.monitor','-didSeeOnboarding','YES',
-         '-allowUSB','NO','-playPCaudio','NO'], env=launch_env)
+         '-allowUSB','NO','-onlyDeck','NO','-playPCaudio','NO'], env=launch_env)
     try:
         deadline = time.monotonic() + 45
         while not milestone.exists() or 'E2E_FIRST_FRAME w=2420 h=1668' not in milestone.read_text():

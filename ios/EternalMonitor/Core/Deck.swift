@@ -21,11 +21,15 @@ struct Deck: Equatable {
         var picture: String?
         /// What it does, in a sentence.
         var does = ""
+        /// Start cell on a fixed grid. Wide buttons use adjacent cells.
+        var slot: Int?
     }
 
     struct Page: Identifiable, Equatable {
         let id: UInt32
         var buttons: [Button]
+        var supportsGrid = false
+        var grid: Grid?
     }
 
     struct Now: Equatable {
@@ -141,6 +145,22 @@ private extension Deck.Page {
     init?(_ said: [String: Any]) {
         guard let id = said["id"] as? UInt32, let buttons = said["buttons"] as? [[String: Any]] else { return nil }
         self.init(id: id, buttons: buttons.compactMap(Deck.Button.init))
+        // On an older host this field is absent. A new host sends null
+        // for automatic pages. Bad geometry must never hide a control.
+        supportsGrid = said["grid"] is NSNull
+        if let size = said["grid"] as? [String: Any],
+           let columns = size["columns"] as? Int, let rows = size["rows"] as? Int,
+           let fixed = Deck.Grid(columns: columns, rows: rows),
+           self.buttons.count == buttons.count {
+            for at in self.buttons.indices { self.buttons[at].slot = buttons[at]["slot"] as? Int }
+            if fixed.holds(self.buttons) {
+                grid = fixed
+                supportsGrid = true
+                self.buttons.sort { ($0.slot ?? 0) < ($1.slot ?? 0) }
+            } else {
+                for at in self.buttons.indices { self.buttons[at].slot = nil }
+            }
+        }
     }
 }
 
@@ -194,6 +214,9 @@ enum DeckSaid {
     }
 
     enum Change {
+        case grid(UInt32, Deck.Grid?)
+        case addAt(New, page: UInt32, slot: Int)
+        case pin(UInt32, page: UInt32, slot: Int, swap: UInt32?)
         case add(New, page: UInt32, at: Int)
         case move(UInt32, page: UInt32, at: Int)
         case remove(UInt32)
@@ -275,6 +298,12 @@ private extension DeckSaid.Change {
     var object: Any {
         switch self {
         case .pencil(let change): return ["pencil": change.object]
+        case .grid(let page, let size):
+            let dimensions: Any = size.map { ["columns": $0.columns, "rows": $0.rows] as Any } ?? NSNull()
+            return ["grid": ["page": page, "grid": dimensions] as [String: Any]]
+        case .addAt(let new, let page, let slot): return ["add_at": new.object(with: ["page": page, "slot": slot])]
+        case .pin(let button, let page, let slot, let swap):
+            return ["pin": (["button": button, "page": page, "slot": slot, "swap": swap] as [String: Any?]).compactMapValues { $0 }]
         case .add(let new, let page, let at): return ["add": new.object(with: ["page": page, "at": at])]
         case .move(let button, let page, let at): return ["move": ["button": button, "page": page, "at": UInt32(clamping: at)]]
         case .remove(let button): return ["remove": ["button": button]]

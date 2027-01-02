@@ -17,10 +17,13 @@ use super::theme::*;
 use super::widgets::{self, Tone, GAP};
 use super::{AnalyzerApp, Page};
 use crate::deck::book::{Change, COLUMNS, ROWS};
+use crate::deck::grid::Grid;
 use crate::deck::obs::Stage;
 use crate::deck::source::{symbol_name, Do, Face, Form, Group, Look, Picture, Words, SYMBOLS};
 use crate::deck::{self, ButtonView, PageView, View};
 use crate::i18n::{self, tr, trf};
+
+mod fixed;
 
 const BETWEEN: f32 = 8.0;
 /// From the drawn device's edge to its buttons.
@@ -54,6 +57,7 @@ impl Tab {
 #[derive(Default)]
 pub(super) struct Buttons {
     page: usize,
+    selected: Option<(u32, Grid, usize)>,
     tab: Tab,
     /// The programs' pictures, by their names.
     pictures: HashMap<String, Option<TextureHandle>>,
@@ -72,7 +76,7 @@ pub(super) struct Buttons {
 #[derive(Clone)]
 enum Dragged {
     New(Do, Words),
-    Button(u32, Words),
+    Button(u32, Words, Form),
 }
 
 impl AnalyzerApp {
@@ -127,6 +131,9 @@ impl AnalyzerApp {
                 ui.set_width(grid_size(cell).x + 2.0 * EDGE);
                 self.device(ui, &view, cell, &mut changes);
                 self.page_tabs(ui, &view, &mut changes);
+                if let Some(page) = view.pages.get(self.buttons.page) {
+                    fixed::controls(ui, page, &mut changes);
+                }
             });
             ui.vertical(|ui| self.offers(ui, &view, &mut changes));
         });
@@ -139,10 +146,11 @@ impl AnalyzerApp {
 
     /// Makes a change, and shows `page` after it if there is one to show.
     pub(super) fn change_buttons(&mut self, ui: &Ui, change: Change, page: Option<usize>) {
-        let typed = matches!(&change, Change::Add { what, .. }
+        let typed = matches!(&change, Change::Add { what, .. } | Change::AddAt { what, .. }
             if deck::web_page(&self.buttons.address).as_ref() == Ok(what));
         match self.control.shared.deck.change(change) {
             Ok(()) => {
+                self.buttons.selected = None;
                 if typed {
                     self.buttons.address.clear();
                 }
@@ -172,8 +180,14 @@ impl AnalyzerApp {
             StrokeKind::Inside,
         );
         let origin = frame.min + Vec2::splat(EDGE);
+        if let Some(grid) = page.grid {
+            return self.fixed_device(ui, view, page, frame.shrink(EDGE), grid, changes);
+        }
+        self.buttons.selected = None;
         let forms: Vec<_> = page.buttons.iter().map(|button| button.form).collect();
-        let rects: Vec<_> = places(&forms)
+        let places = places(&forms);
+        let cell = automatic_cell(cell, &places);
+        let rects: Vec<_> = places
             .into_iter()
             .zip(&forms)
             .map(|(place, form)| tile_rect(origin, place, *form, cell))
@@ -211,7 +225,7 @@ impl AnalyzerApp {
         let response = ui.interact(rect, id, Sense::click_and_drag());
         let name = button.name.shown();
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
-        response.dnd_set_drag_payload(Dragged::Button(button.id, button.name.clone()));
+        response.dnd_set_drag_payload(Dragged::Button(button.id, button.name.clone(), button.form));
         let hover = ui
             .ctx()
             .animate_bool_with_time(id.with("hover"), response.hovered(), 0.12);
@@ -227,11 +241,31 @@ impl AnalyzerApp {
                 12.0,
                 SURFACE_RAISED.lerp_to_gamma(SURFACE_HOVER, hover),
             );
-            let icon = Rect::from_min_size(rect.min + vec2(11.0, 11.0), Vec2::splat(26.0));
+            let narrow = rect.width() < 58.0;
+            let short = rect.height() < 82.0;
+            let icon = if narrow {
+                Rect::from_center_size(rect.center(), Vec2::splat(22.0))
+            } else if short {
+                Rect::from_min_size(rect.min + vec2(9.0, 6.0), Vec2::splat(20.0))
+            } else {
+                Rect::from_min_size(rect.min + vec2(11.0, 11.0), Vec2::splat(26.0))
+            };
             self.button_picture(ui, icon, button.picture.as_ref(), &button.symbol);
-            let galley = name_of(ui, name, rect.width() - 20.0);
-            let at = pos2(rect.left() + 11.0, rect.bottom() - 9.0 - galley.size().y);
-            ui.painter().galley(at, galley, TEXT);
+            if !narrow {
+                let galley = if short {
+                    clipped(
+                        ui,
+                        name,
+                        FontId::new(11.0, medium()),
+                        rect.width() - 18.0,
+                        1,
+                    )
+                } else {
+                    name_of(ui, name, rect.width() - 20.0)
+                };
+                let at = pos2(rect.left() + 11.0, rect.bottom() - 9.0 - galley.size().y);
+                ui.painter().galley(at, galley, TEXT);
+            }
         }
         widgets::focus_ring(ui, &response, rect, 12.0);
         let says = button.now.says.as_ref().filter(|_| gone);
@@ -283,6 +317,9 @@ impl AnalyzerApp {
                 });
             }
             ui.separator();
+            if let Some(grid) = page.grid {
+                fixed::move_menu(ui, page, grid, button, changes);
+            }
             let last = page.buttons.len() - 1;
             let mut to = |ui: &mut Ui, label: &str, page: u32, at: usize| {
                 if item(ui, label) {
@@ -294,10 +331,10 @@ impl AnalyzerApp {
                     ui.close();
                 }
             };
-            if at > 0 {
+            if page.grid.is_none() && at > 0 {
                 to(ui, tr("Move back"), page.id, at - 1);
             }
-            if at < last {
+            if page.grid.is_none() && at < last {
                 to(ui, tr("Move on"), page.id, at + 1);
             }
             for (n, other) in view.pages.iter().enumerate() {
@@ -371,12 +408,27 @@ impl AnalyzerApp {
         if widgets::segmented(ui, "offers", &mut self.buttons.tab, &tabs) {
             self.buttons.hears_keys = false;
         }
-        widgets::wrapped(ui, tr("Drag one onto the page, or click it."), muted);
+        let selected = self.buttons.selected.and_then(|(id, grid, slot)| {
+            (id == page.id && page.grid == Some(grid)).then_some(slot)
+        });
+        let hint = if page.grid.is_some() {
+            tr("Drag to a slot, or select an empty slot and choose a button.")
+        } else {
+            tr("Drag one onto the page, or click it.")
+        };
+        widgets::wrapped(ui, hint, muted);
         let mut add = |what: Do| {
-            changes.push(Change::Add {
-                page: page.id,
-                at: usize::MAX,
-                what,
+            changes.push(match selected {
+                Some(slot) => Change::AddAt {
+                    page: page.id,
+                    slot,
+                    what,
+                },
+                None => Change::Add {
+                    page: page.id,
+                    at: usize::MAX,
+                    what,
+                },
             });
         };
         let groups: Vec<_> = view
@@ -596,7 +648,7 @@ impl AnalyzerApp {
         ) else {
             return;
         };
-        let (Dragged::New(_, name) | Dragged::Button(_, name)) = &*dragged;
+        let (Dragged::New(_, name) | Dragged::Button(_, name, _)) = &*dragged;
         let layer = egui::LayerId::new(egui::Order::Tooltip, ui.id().with("dragged"));
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         egui::Area::new(layer.id)
@@ -731,18 +783,20 @@ type Place = (usize, usize);
 /// Where each button of a page is: one after the other, and one that doesn't
 /// fit beside the last starts the next row. The device counts the same.
 fn places(forms: &[Form]) -> Vec<Place> {
-    let (mut row, mut column) = (0, 0);
-    forms
-        .iter()
-        .map(|form| {
-            if column + form.width() > COLUMNS {
-                (row, column) = (row + 1, 0);
-            }
-            let place = (row, column);
-            column += form.width();
-            place
-        })
+    Grid::sequential(forms.iter().map(|form| form.width()))
+        .map(|slot| (slot / COLUMNS, slot % COLUMNS))
         .collect()
+}
+
+/// Switching a dense fixed page back to automatic can take more than
+/// four rows, especially with several volume controls. Keep every row
+/// visible inside the same frame without shrinking a normal page.
+fn automatic_cell(mut cell: Vec2, places: &[Place]) -> Vec2 {
+    let rows = places.last().map_or(0, |(row, _)| row + 1);
+    if rows > ROWS {
+        cell.y = (grid_size(cell).y + BETWEEN) / rows as f32 - BETWEEN;
+    }
+    cell
 }
 
 fn free_slots(forms: &[Form]) -> impl Iterator<Item = Place> {
@@ -795,7 +849,7 @@ fn dropped(dragged: &Dragged, page: &PageView, at: usize) -> Change {
             at,
             what: what.clone(),
         },
-        Dragged::Button(button, _) => {
+        Dragged::Button(button, ..) => {
             // It is taken out first, so what is behind it moves up.
             let from = page.buttons.iter().position(|b| b.id == *button);
             Change::Move {
@@ -880,6 +934,16 @@ mod tests {
         );
         assert_eq!(free_slots(&forms).collect::<Vec<_>>(), [(3, 2)]);
         assert_eq!(free_slots(&[]).count(), 12);
+    }
+
+    #[test]
+    fn six_sliders_fit_inside_the_device_after_switching_to_automatic() {
+        let cell = vec2(76.0, 88.0);
+        let places = places(&[Form::Level; 6]);
+        let small = automatic_cell(cell, &places);
+        let last = tile_rect(Pos2::ZERO, places[5], Form::Level, small);
+        assert!((last.bottom() - grid_size(cell).y).abs() < 0.001);
+        assert_eq!(automatic_cell(cell, &places[..4]), cell);
     }
 
     #[test]

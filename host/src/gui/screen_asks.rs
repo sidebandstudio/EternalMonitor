@@ -291,7 +291,8 @@ impl AnalyzerApp {
     }
 
     /// Puts the iPad on this side of the desk.
-    pub(super) fn put_ipad(&self, side: Side) {
+    pub(super) fn put_ipad(&self, side: impl Into<crate::arrangement::Placement>) {
+        let side = side.into();
         let shared = &self.control.shared;
         match self.platform {
             Platform::Windows => crate::capture::second_screen::put_ipad(shared, side),

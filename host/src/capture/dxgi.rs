@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
 use windows::core::Interface;
 
+mod virtual_only;
+
 use super::listing::Judged;
 use super::recovery::{
     note_capture_resumed, note_gpu_outcome, CaptureBlock, CaptureUnavailable, LossRecovery,
@@ -154,30 +156,60 @@ pub fn run_capture_loop(
     // Capture the target once for this generation so an idle teardown/reopen
     // never silently switches to a pending Settings change without a restart.
     let requested_target = shared.capture_target.lock().clone();
+    if e2e_virtual_only() {
+        info!("E2E virtual-only capture: only the virtual display alone is ever opened");
+        // The runner checks the build for this text before it starts one.
+        #[cfg(all(feature = "usb-direct", feature = "test-hooks"))]
+        info!("EM_FIXTURE_USB_DIRECT_VIRTUAL_ONLY_V5 virtual-only capture, temporary pairings and temporary display modes built in");
+    }
     // Reconcile once before the idle wait so a stuck second screen is cleaned
     // up without waiting for an iPad to connect.
     if reconcile_virtual_display(&requested_target, Publisher::new(&shared, generation)).is_none() {
         return Ok(());
     }
     capture_until_stop(|allow_hdr| {
+        let mut announced = false;
         while super::capture_is_current(&shared, generation)
             && !client_connected(&shared)
             && shared.vdd_output.lock().is_none()
         {
+            if !announced
+                && e2e_virtual_only()
+                && matches!(shared.presence(), crate::control::Presence::Nobody)
+            {
+                info!(
+                    generation,
+                    "E2E_VIRTUAL_CAPTURE_WAITING pid={}",
+                    std::process::id()
+                );
+                announced = true;
+            }
             idle_heartbeat(&shared, crate::clock::host_now_us() / 1000);
             std::thread::sleep(Duration::from_millis(50));
         }
         if !super::capture_is_current(&shared, generation) {
             return Ok(ActiveExit::Stop);
         }
-        run_active_capture_loop(
+        let mut session = None;
+        let result = run_active_capture_loop(
             slot,
             shared.clone(),
             generation,
             frame_number,
             &requested_target,
+            &mut session,
             allow_hdr,
-        )
+        );
+        if let Some(session) = session {
+            let exit = match &result {
+                Ok(ActiveExit::Idle) => Some(true),
+                Ok(ActiveExit::Stop) => Some(false),
+                Ok(ActiveExit::HdrUnavailable(_)) | Err(_) => None,
+            };
+            let end = virtual_only::end(exit, !super::capture_is_current(&shared, generation));
+            info!(generation, "{} session={session}", end.marker());
+        }
+        result
     })
 }
 
@@ -205,12 +237,22 @@ fn capture_until_stop(
     }
 }
 
+/// A concrete output returned for a managed screen always requires binding.
+/// The worker can discard or replace its cached name after reconciliation.
+fn managed_screen(requested: &CaptureTarget, resolved: &CaptureTarget) -> bool {
+    matches!(
+        (requested, resolved),
+        (CaptureTarget::VirtualExtended, CaptureTarget::Output(_))
+    )
+}
+
 fn run_active_capture_loop(
     slot: &FrameSlot,
     shared: SharedControl,
     generation: u64,
     frame_number: &mut u64,
     requested_target: &CaptureTarget,
+    session: &mut Option<String>,
     allow_hdr: bool,
 ) -> Result<ActiveExit, Box<dyn std::error::Error + Send + Sync>> {
     let publisher = Publisher::new(&shared, generation);
@@ -223,8 +265,7 @@ fn run_active_capture_loop(
     let Some(target) = reconcile_virtual_display(requested_target, publisher) else {
         return Ok(ActiveExit::Stop);
     };
-    let second_screen = matches!(&target, CaptureTarget::Output(name)
-        if shared.vdd_output.lock().as_deref() == Some(name.as_str()));
+    let second_screen = managed_screen(requested_target, &target);
     if !client_connected(&shared) && !second_screen {
         // Wait without allocating D3D11/DXGI or waking the encoder while the
         // virtual display finishes turning off in the background.
@@ -242,6 +283,34 @@ fn run_active_capture_loop(
             return Ok(ActiveExit::Idle);
         }
     }
+    // Virtual-only, and a managed second screen in every build: the display
+    // is the one the configuration shows, read before the factory is made,
+    // so the factory sees any change after it. Windows can give the name
+    // reconciled a moment ago to a PC's monitor, or drop it, by now: a
+    // lookup by name would capture that monitor, or the primary.
+    let recheck = if e2e_virtual_only() {
+        Some(virtual_only::Recheck::Always)
+    } else if second_screen {
+        Some(virtual_only::Recheck::WhenStale)
+    } else {
+        None
+    };
+    let e2e_gate = recheck == Some(virtual_only::Recheck::Always);
+    let display = if let Some(recheck) = recheck {
+        let reconciled = match &target {
+            CaptureTarget::Output(name) if second_screen => Some(name.as_str()),
+            _ => None,
+        };
+        let display = virtual_only::sole_virtual(display_paths().as_deref())
+            .and_then(|display| virtual_only::reconciled(reconciled, &display).map(|()| display))
+            .map_err(|refusal| {
+                let device = reconciled.unwrap_or("the capture target");
+                refused(recheck, virtual_only::Moment::BeforeOpen, device, refusal)
+            })?;
+        Some((recheck, display))
+    } else {
+        None
+    };
     // DXGI factories snapshot adapters at creation. Enable the driver first,
     // then enumerate and open the chosen output from the same fresh factory.
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };
@@ -263,15 +332,47 @@ fn run_active_capture_loop(
     if !outputs.is_empty() && NO_OUTPUTS.swap(false, Ordering::Relaxed) {
         info!(outputs = outputs.len(), "A display output is back");
     }
-    // No output listed is a display change the stage waits out, not a failure.
-    let Some(index) = resolve_target(&outputs, &target) else {
-        if !NO_OUTPUTS.swap(true, Ordering::Relaxed) {
-            info!(
-                adapters,
-                "No display is attached to the desktop, as while a laptop's lid is closed or the screens are off"
-            );
-        }
-        return Err(Box::new(no_output_listed(adapters)));
+    let index = if let Some((recheck, display)) = &display {
+        // Never the primary or another output in its place.
+        let interfaces: Vec<_> = listed
+            .iter()
+            .map(|entry| {
+                if !entry
+                    .info
+                    .device_name
+                    .eq_ignore_ascii_case(&display.gdi_name)
+                {
+                    return None;
+                }
+                let desc = unsafe { entry.output.GetDesc() }.ok()?;
+                monitor_interface(&desc, &entry.info.device_name)
+            })
+            .collect();
+        let candidates: Vec<_> = outputs
+            .iter()
+            .zip(&interfaces)
+            .map(|(info, interface)| listed_output(info, interface.as_deref()))
+            .collect();
+        virtual_only::bind(display, &candidates).map_err(|refusal| {
+            refused(
+                *recheck,
+                virtual_only::Moment::BeforeOpen,
+                &display.gdi_name,
+                refusal,
+            )
+        })?
+    } else {
+        // No output listed is a display change the stage waits out, not a failure.
+        let Some(index) = resolve_target(&outputs, &target) else {
+            if !NO_OUTPUTS.swap(true, Ordering::Relaxed) {
+                info!(
+                    adapters,
+                    "No display is attached to the desktop, as while a laptop's lid is closed or the screens are off"
+                );
+            }
+            return Err(Box::new(no_output_listed(adapters)));
+        };
+        index
     };
     let Listed {
         info: chosen,
@@ -281,6 +382,14 @@ fn run_active_capture_loop(
         .into_iter()
         .nth(index)
         .expect("resolved from this list");
+    let mut gate = display.map(|(recheck, display)| VirtualGate {
+        display,
+        recheck,
+        adapter: luid(chosen.adapter_id),
+        factory: factory.clone(),
+        output: output.clone(),
+        checked: None,
+    });
     let adapter_name = chosen.adapter_name.clone();
     let capture_label = format!(
         "{} ({}x{})",
@@ -322,6 +431,17 @@ fn run_active_capture_loop(
     let mut output1: IDXGIOutput1 = output.cast()?;
     // Do not retry HDR on ACCESS_LOST after falling back to standard duplication.
     let try_hdr = allow_hdr && !second_screen;
+    still_virtual(
+        gate.as_mut(),
+        &chosen.device_name,
+        virtual_only::Moment::BeforeOpen,
+    )?;
+    if e2e_gate {
+        info!(
+            device = chosen.device_name.as_str(),
+            "E2E virtual-only capture: opening the virtual display"
+        );
+    }
     // `None` only between releasing a lost duplication and creating its
     // replacement inside the ACCESS_LOST handler.
     let (first, mut mapper) = {
@@ -346,9 +466,34 @@ fn run_active_capture_loop(
         // it, and the next pipeline wants it.
         return Ok(ActiveExit::Stop);
     }
+    // Nothing duplicated while the display changed is ever read.
+    still_virtual(
+        gate.as_mut(),
+        &chosen.device_name,
+        virtual_only::Moment::Handoff,
+    )?;
     *shared.display_monitor.lock() = None;
     let mut last_white = None;
     info!("Desktop duplication active");
+    if e2e_gate {
+        let id = virtual_only::session_id(
+            std::process::id(),
+            VIRTUAL_SESSIONS.fetch_add(1, Ordering::Relaxed) + 1,
+        );
+        let viewer = {
+            let connection = shared.session.lock();
+            match connection.presence() {
+                crate::control::Presence::Watching { heard: true } => connection.session_id(),
+                _ => None,
+            }
+        }
+        .unwrap_or_default();
+        info!(
+            device = chosen.device_name.as_str(),
+            generation, "E2E_VIRTUAL_CAPTURE_ACTIVE session={id} viewer={viewer}"
+        );
+        *session = Some(id);
+    }
     note_gpu_outcome(&shared, Outcome::Worked);
     if !second_screen {
         super::note_mirror_works(&shared, mirror_card.as_ref());
@@ -570,6 +715,11 @@ fn run_active_capture_loop(
                     last_frame = Arc::new(pixel_buf);
                     last_frame_has_pointer = !draws_pointer;
                     if client_connected(&shared) {
+                        still_virtual(
+                            gate.as_mut(),
+                            &chosen.device_name,
+                            virtual_only::Moment::Frame,
+                        )?;
                         resend_last_frame(
                             slot,
                             publisher,
@@ -583,7 +733,9 @@ fn run_active_capture_loop(
             }
         }
 
-        if start_picture.due(picture.real(), second_screen, Instant::now()) {
+        // A bound display (virtual-only or a second screen) never: GDI
+        // reads whatever is at the output's old place now.
+        if gate.is_none() && start_picture.due(picture.real(), second_screen, Instant::now()) {
             let pixels = duplication
                 .as_ref()
                 .and_then(|_| read_screen_gdi(&output1, (frame_width, frame_height)));
@@ -770,6 +922,11 @@ fn run_active_capture_loop(
                             ) || (picture.real()
                                 && settle::due(last_send, &shared.desktop_key_picture)))
                         {
+                            still_virtual(
+                                gate.as_mut(),
+                                &chosen.device_name,
+                                virtual_only::Moment::Frame,
+                            )?;
                             resend_last_frame(
                                 slot,
                                 publisher,
@@ -909,6 +1066,11 @@ fn run_active_capture_loop(
                         } else if watching {
                             published = true;
                         }
+                        still_virtual(
+                            gate.as_mut(),
+                            &chosen.device_name,
+                            virtual_only::Moment::Frame,
+                        )?;
                         if !super::note_frame(publisher, (frame_width, frame_height)) {
                             return Ok(ActiveExit::Stop);
                         }
@@ -955,6 +1117,11 @@ fn run_active_capture_loop(
                     ) || (picture.real()
                         && settle::due(last_send, &shared.desktop_key_picture)))
                 {
+                    still_virtual(
+                        gate.as_mut(),
+                        &chosen.device_name,
+                        virtual_only::Moment::Frame,
+                    )?;
                     resend_last_frame(
                         slot,
                         publisher,
@@ -990,6 +1157,18 @@ fn run_active_capture_loop(
                 // full-screen transitions. A duplication re-created too early is
                 // lost again at once, so the retries back off instead of spinning.
                 // Routine while it is back within a second; see `LOSS_QUIET`.
+                if e2e_gate {
+                    // Virtual-only: the old factory's output is never
+                    // duplicated again, nor a picture resent meanwhile. The
+                    // display is found, bound and checked afresh.
+                    info!(
+                        device = %chosen.device_name,
+                        "E2E virtual-only capture lost its duplication — opening the display afresh"
+                    );
+                    return Err(Box::new(Reopen {
+                        detail: format!("E2E virtual-only capture lost {}", chosen.device_name),
+                    }));
+                }
                 if !recovery.in_episode() {
                     info!("Desktop duplication access lost — reinitializing");
                 }
@@ -1155,6 +1334,15 @@ fn run_active_capture_loop(
                         }
                     }
                 }
+                // A second screen's output was re-created by its old object,
+                // whose name Windows may have handed to a PC's monitor
+                // meanwhile: nothing from it is read unless it is still the
+                // virtual display's own.
+                still_virtual(
+                    gate.as_mut(),
+                    &chosen.device_name,
+                    virtual_only::Moment::Handoff,
+                )?;
                 // A resolution/topology change also surfaces as ACCESS_LOST. Re-read the
                 // duplication geometry and rebuild the staging texture + CPU buffer if it changed,
                 // otherwise CopyResource silently no-ops on a size mismatch and the iPad freezes.
@@ -1358,6 +1546,288 @@ fn adapter_id(desc: DXGI_ADAPTER_DESC1) -> crate::gpu_preference::AdapterId {
 /// the stage retries; anything else fails the stage as before.
 fn blocked_or_error(error: windows::core::Error) -> Box<dyn std::error::Error + Send + Sync> {
     unavailable_or_error(CaptureBlock::from_hresult(error.code().0), error)
+}
+
+/// Which builds obey `ETERNAL_E2E_VIRTUAL_ONLY`: the same as obey
+/// `ETERNAL_USB_DIRECT`, debug builds and the `usb-direct` feature. Shipped
+/// builds never read it.
+const E2E_VIRTUAL_ONLY_ALLOWED: bool = cfg!(debug_assertions) || cfg!(feature = "usb-direct");
+
+/// `ETERNAL_E2E_VIRTUAL_ONLY=1`: the remote hardware row's capture opens
+/// only the virtual display, and only while it is shown alone, so a test
+/// never streams the PC's own screens. Until then there is no picture.
+pub(crate) fn e2e_virtual_only() -> bool {
+    E2E_VIRTUAL_ONLY_ALLOWED
+        && std::env::var("ETERNAL_E2E_VIRTUAL_ONLY").is_ok_and(|value| value == "1")
+}
+
+/// Numbers the active captures of the virtual display in this process.
+static VIRTUAL_SESSIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The virtual display a capture opened, under [`e2e_virtual_only`] or as
+/// a managed second screen, and what tells that it is still that display.
+struct VirtualGate {
+    display: virtual_only::Path,
+    recheck: virtual_only::Recheck,
+    /// The LUID of the adapter that listed `output`.
+    adapter: u64,
+    /// Under [`virtual_only::Recheck::WhenStale`], replaced by a fresh one
+    /// whenever it stops being current and the display still passes.
+    factory: IDXGIFactory1,
+    output: IDXGIOutput,
+    /// When a check last read the configuration and passed.
+    checked: Option<Instant>,
+}
+
+impl VirtualGate {
+    fn check(&mut self, moment: virtual_only::Moment) -> Result<(), virtual_only::Refusal> {
+        let now = Instant::now();
+        let mut current = unsafe { self.factory.IsCurrent() }.as_bool();
+        let since = self.checked.map(|at| now.saturating_duration_since(at));
+        if !virtual_only::must_recheck(self.recheck, moment, current, since) {
+            return Ok(());
+        }
+        self.checked = None;
+        if !current && self.recheck == virtual_only::Recheck::WhenStale {
+            // The new factory notices any change from here on; whatever
+            // changed before it is in what is read below.
+            self.factory =
+                unsafe { CreateDXGIFactory1() }.map_err(|_| virtual_only::Refusal::StaleFactory)?;
+            current = unsafe { self.factory.IsCurrent() }.as_bool();
+        }
+        let paths = display_paths();
+        let desc = unsafe { self.output.GetDesc() }
+            .ok()
+            .filter(|desc| desc.AttachedToDesktop.as_bool());
+        let name = desc.as_ref().map(|desc| utf16_to_string(&desc.DeviceName));
+        let interface = desc
+            .as_ref()
+            .zip(name.as_deref())
+            .and_then(|(desc, name)| monitor_interface(desc, name));
+        let adapter = unsafe { self.output.GetParent::<IDXGIAdapter1>() }
+            .and_then(|adapter| unsafe { adapter.GetDesc1() })
+            .ok();
+        let output =
+            desc.as_ref()
+                .zip(name.as_deref())
+                .zip(adapter)
+                .map(|((desc, name), adapter)| virtual_only::Output {
+                    adapter: luid(adapter_id(adapter)),
+                    interface: interface.as_deref(),
+                    name,
+                    rect: rect_of(desc.DesktopCoordinates),
+                });
+        let result = virtual_only::still_bound(
+            &self.display,
+            self.adapter,
+            current,
+            paths.as_deref(),
+            output,
+        );
+        if result.is_ok() {
+            self.checked = Some(now);
+        }
+        result
+    }
+}
+
+/// With a `gate`, the frame or duplication about to go ahead at `moment`
+/// is refused unless the gate's display is still the one opened.
+fn still_virtual(
+    gate: Option<&mut VirtualGate>,
+    device: &str,
+    moment: virtual_only::Moment,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let Some(gate) = gate else {
+        return Ok(());
+    };
+    let recheck = gate.recheck;
+    gate.check(moment)
+        .map_err(|refusal| refused(recheck, moment, device, refusal))
+}
+
+/// `device` is not opened, or no more frames of it go out, for `refusal`:
+/// see [`virtual_only::after`].
+fn refused(
+    recheck: virtual_only::Recheck,
+    moment: virtual_only::Moment,
+    device: &str,
+    refusal: virtual_only::Refusal,
+) -> Box<dyn std::error::Error + Send + Sync> {
+    use virtual_only::{After, Recheck};
+    let label = match recheck {
+        Recheck::Always => {
+            warn!(
+                device,
+                reason = %refusal,
+                "E2E virtual-only capture refused a display that is not the virtual display alone"
+            );
+            "E2E virtual-only capture"
+        }
+        Recheck::WhenStale => {
+            warn!(
+                device,
+                reason = %refusal,
+                ?moment,
+                "The second screen's output is not the virtual display's own — not capturing it"
+            );
+            "second screen capture"
+        }
+    };
+    // Drop every old handle and enumerate again. No frame passes this gate.
+    match (virtual_only::after(recheck, moment, &refusal), recheck) {
+        (After::Reopen, _) => Box::new(Reopen {
+            detail: format!("{label} rechecking {device}: {refusal}"),
+        }),
+        (After::Retry, Recheck::Always) => Box::new(CaptureUnavailable {
+            block: CaptureBlock::opening(OpenStep::OnlyOutput, DXGI_ERROR_NOT_FOUND.0)
+                .expect("DXGI_ERROR_NOT_FOUND is a blocked state"),
+            detail: format!("{label} refused {device}: {refusal}"),
+        }),
+        // Not the primary or any other display meanwhile: the stage waits
+        // as for a display change, and the second screen's proof decides
+        // whether it falls back to the mirror.
+        (After::Retry, Recheck::WhenStale) => Box::new(CaptureUnavailable {
+            block: CaptureBlock::DisplayChanging,
+            detail: format!("{label} refused {device}: {refusal}"),
+        }),
+    }
+}
+
+/// An adapter LUID as the display configuration gives it.
+fn luid((high, low): crate::gpu_preference::AdapterId) -> u64 {
+    (u64::from(high as u32) << 32) | u64::from(low)
+}
+
+fn rect_of(r: RECT) -> virtual_only::Rect {
+    virtual_only::Rect {
+        left: r.left,
+        top: r.top,
+        width: (r.right - r.left).max(0) as u32,
+        height: (r.bottom - r.top).max(0) as u32,
+    }
+}
+
+/// The monitor interface belongs to the display target even when the
+/// indirect driver and the DXGI render adapter have different LUIDs.
+/// Only follow a live, nonprimary monitor whose GDI and DXGI descriptions
+/// agree. A second device under that name is ambiguous.
+fn monitor_interface(
+    desc: &windows::Win32::Graphics::Dxgi::DXGI_OUTPUT_DESC,
+    name: &str,
+) -> Option<String> {
+    use windows::Win32::Graphics::Gdi::{
+        EnumDisplayDevicesW, GetMonitorInfoW, DISPLAY_DEVICEW, DISPLAY_DEVICE_ACTIVE,
+        MONITORINFOEXW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EDD_GET_DEVICE_INTERFACE_NAME, MONITORINFOF_PRIMARY,
+    };
+    if !desc.AttachedToDesktop.as_bool() || desc.Monitor.0.is_null() {
+        return None;
+    }
+    let mut monitor = MONITORINFOEXW::default();
+    monitor.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    // SAFETY: MONITORINFOEXW starts with MONITORINFO. cbSize covers the
+    // whole structure including the device name that Windows fills in.
+    if !unsafe { GetMonitorInfoW(desc.Monitor, std::ptr::addr_of_mut!(monitor).cast()) }.as_bool()
+        || monitor.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0
+        || rect_of(monitor.monitorInfo.rcMonitor) != rect_of(desc.DesktopCoordinates)
+        || !utf16_to_string(&monitor.szDevice).eq_ignore_ascii_case(name)
+        || !utf16_to_string(&desc.DeviceName).eq_ignore_ascii_case(name)
+        || !monitor.szDevice.contains(&0)
+    {
+        return None;
+    }
+    let device = windows::core::PCWSTR(monitor.szDevice.as_ptr());
+    let read = |index| {
+        let mut entry = DISPLAY_DEVICEW {
+            cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: device points to the terminated name above. The writable
+        // record is valid for the duration of this synchronous call.
+        unsafe { EnumDisplayDevicesW(device, index, &mut entry, EDD_GET_DEVICE_INTERFACE_NAME) }
+            .as_bool()
+            .then_some(entry)
+    };
+    let entry = read(0)?;
+    if entry.StateFlags & DISPLAY_DEVICE_ACTIVE == 0
+        || read(1).is_some()
+        || !entry.DeviceID.contains(&0)
+    {
+        return None;
+    }
+    Some(utf16_to_string(&entry.DeviceID))
+}
+
+fn listed_output<'a>(
+    output: &'a OutputInfo,
+    interface: Option<&'a str>,
+) -> virtual_only::Output<'a> {
+    virtual_only::Output {
+        adapter: luid(output.adapter_id),
+        interface,
+        name: &output.device_name,
+        rect: virtual_only::Rect {
+            left: output.left,
+            top: output.top,
+            width: output.width,
+            height: output.height,
+        },
+    }
+}
+
+/// Every active path of the display configuration, `None` when it can't
+/// be read. Every path is kept: one whose name or mode Windows doesn't
+/// give could be a clone, and the gate refuses it.
+fn display_paths() -> Option<Vec<virtual_only::Path>> {
+    use windows::Win32::Devices::Display::{
+        DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, QDC_ONLY_ACTIVE_PATHS,
+    };
+    use windows::Win32::Graphics::Gdi::DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE;
+    let (paths, modes) = crate::vdd_snapshot::display_config(QDC_ONLY_ACTIVE_PATHS)?;
+    let value = crate::vdd_snapshot::luid_value;
+    Some(
+        paths
+            .iter()
+            .map(|path| {
+                // In the virtual-mode layout the low half is the clone group
+                // and the high half is the source mode index.
+                let raw = unsafe { path.sourceInfo.Anonymous.modeInfoIdx };
+                let index = if path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE != 0 {
+                    raw >> 16
+                } else {
+                    raw
+                };
+                let rect = modes
+                    .get(index as usize)
+                    .filter(|mode| {
+                        mode.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE
+                            && mode.id == path.sourceInfo.id
+                            && mode.adapterId == path.sourceInfo.adapterId
+                    })
+                    .map(|mode| {
+                        let source = unsafe { mode.Anonymous.sourceMode };
+                        virtual_only::Rect {
+                            left: source.position.x,
+                            top: source.position.y,
+                            width: source.width,
+                            height: source.height,
+                        }
+                    });
+                let interface = crate::vdd_snapshot::monitor_path(path);
+                virtual_only::Path {
+                    source: (value(path.sourceInfo.adapterId), path.sourceInfo.id),
+                    target: (value(path.targetInfo.adapterId), path.targetInfo.id),
+                    gdi_name: crate::gpu_preference::source_name(path).unwrap_or_default(),
+                    rect,
+                    virtual_display: crate::vdd_snapshot::is_vdd_monitor(&interface),
+                    interface,
+                }
+            })
+            .collect(),
+    )
 }
 
 /// Enumeration listed no display attached to the desktop. The detection
@@ -1979,6 +2449,152 @@ fn draw_monochrome_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_virtual_only_gate_reopens_a_stale_factory_without_accepting_a_mismatch() {
+        use virtual_only::{Moment, Recheck, Refusal};
+        for moment in [Moment::BeforeOpen, Moment::Handoff, Moment::Frame] {
+            let refused = |reason| refused(Recheck::Always, moment, "test", reason);
+            assert!(refused(Refusal::StaleFactory).is::<Reopen>());
+            for reason in [
+                Refusal::Mismatched,
+                Refusal::Cloned,
+                Refusal::NotReconciled,
+                Refusal::Primary,
+            ] {
+                let error = refused(reason);
+                let unavailable = error.downcast_ref::<CaptureUnavailable>().unwrap();
+                assert_ne!(unavailable.block, CaptureBlock::DisplayChanging);
+            }
+        }
+    }
+
+    #[test]
+    fn a_second_screen_that_is_not_the_virtual_display_is_waited_for_then_reopened() {
+        use virtual_only::{Moment, Recheck, Refusal};
+        for reason in [
+            Refusal::NotListed,
+            Refusal::Mismatched,
+            Refusal::NotReconciled,
+            Refusal::Unreadable,
+        ] {
+            let error = refused(Recheck::WhenStale, Moment::BeforeOpen, "test", reason);
+            let unavailable = error.downcast_ref::<CaptureUnavailable>().unwrap();
+            assert_eq!(unavailable.block, CaptureBlock::DisplayChanging);
+            assert!(!unavailable.detail.contains("E2E"));
+            assert!(super::super::recovery::passing_error(error.as_ref()));
+        }
+        for moment in [Moment::Handoff, Moment::Frame] {
+            for reason in [Refusal::Changed, Refusal::StaleFactory, Refusal::Cloned] {
+                let error = refused(Recheck::WhenStale, moment, "test", reason);
+                assert!(error.is::<Reopen>());
+                assert!(!error.to_string().contains("E2E"));
+            }
+        }
+    }
+
+    /// Where a lookup by name fell back to the primary, the second screen's
+    /// binding opens nothing: it never stands in for the virtual display.
+    #[test]
+    fn a_second_screen_whose_name_is_gone_is_never_captured_from_the_primary() {
+        let virtual_screen = CaptureTarget::VirtualExtended;
+        let name = CaptureTarget::Output(r"\\.\DISPLAY2".into());
+        assert!(managed_screen(&virtual_screen, &name));
+        assert!(!managed_screen(
+            &virtual_screen,
+            &CaptureTarget::PrimaryAuto
+        ));
+        assert!(!managed_screen(&name, &name));
+        let info = |name: &str, left, is_primary, adapter_id| OutputInfo {
+            adapter_index: 0,
+            output_index: 0,
+            device_name: name.into(),
+            width: 2560,
+            height: 1440,
+            left,
+            top: 0,
+            is_primary,
+            adapter_name: String::new(),
+            adapter_id,
+        };
+        // mainpc: the PC's panel and the virtual display both on the GPU.
+        let panel = info(r"\\.\DISPLAY1", 0, true, (1, 0xe5f0));
+        let path = virtual_only::Path {
+            source: (0x2_0000_1234, 0),
+            target: (0x2_0000_1234, 256),
+            gdi_name: r"\\.\DISPLAY2".into(),
+            interface: "DISPLAY#MTT1337#1".into(),
+            rect: Some(virtual_only::Rect {
+                left: 2560,
+                top: 0,
+                width: 2560,
+                height: 1440,
+            }),
+            virtual_display: true,
+        };
+        let target = CaptureTarget::Output(path.gdi_name.clone());
+        let listed = std::slice::from_ref(&panel);
+        assert_eq!(resolve_target(listed, &target), Some(0));
+        let candidates = [listed_output(&panel, None)];
+        assert_eq!(
+            virtual_only::bind(&path, &candidates),
+            Err(virtual_only::Refusal::NotListed)
+        );
+        // The panel renamed to the virtual display's name, as Windows may.
+        let renamed = info(r"\\.\DISPLAY2", 0, true, (1, 0xe5f0));
+        let listed = std::slice::from_ref(&renamed);
+        assert_eq!(resolve_target(listed, &target), Some(0));
+        for interface in [None, Some("DISPLAY#panel#0")] {
+            let candidates = [listed_output(&renamed, interface)];
+            assert_eq!(
+                virtual_only::bind(&path, &candidates),
+                Err(virtual_only::Refusal::Mismatched)
+            );
+        }
+        // Its own output, rendered on the GPU, is bound.
+        let own = info(r"\\.\DISPLAY2", 2560, false, (1, 0xe5f0));
+        let candidates = [
+            listed_output(&panel, None),
+            listed_output(&own, Some("display#mtt1337#1")),
+        ];
+        assert_eq!(virtual_only::bind(&path, &candidates), Ok(1));
+    }
+
+    #[test]
+    fn the_virtual_only_gate_compares_luids_as_the_display_configuration_gives_them() {
+        use windows::Win32::Foundation::LUID;
+        for (high, low) in [(0, 0xd2c1), (1, 0xe5f0), (-1, u32::MAX), (i32::MIN, 7)] {
+            let config = crate::vdd_snapshot::luid_value(LUID {
+                LowPart: low,
+                HighPart: high,
+            });
+            assert_eq!(luid((high, low)), config);
+        }
+        let output = OutputInfo {
+            adapter_index: 0,
+            output_index: 1,
+            device_name: r"\\.\DISPLAY2".into(),
+            width: 2420,
+            height: 1668,
+            left: 2560,
+            top: 0,
+            is_primary: false,
+            adapter_name: String::new(),
+            adapter_id: (2, 0x1234),
+        };
+        let listed = listed_output(&output, Some("DISPLAY#MTT1337#1"));
+        assert_eq!(listed.adapter, 0x2_0000_1234);
+        assert_eq!(listed.name, r"\\.\DISPLAY2");
+        assert_eq!(
+            listed.rect,
+            rect_of(RECT {
+                left: 2560,
+                top: 0,
+                right: 4980,
+                bottom: 1668,
+            })
+        );
+    }
 
     #[test]
     fn hdr_allocation_failure_reopens_once_and_idle_allows_a_new_attempt() {

@@ -216,8 +216,13 @@ fn text() -> Words {
 }
 
 /// Shortcuts most programs share: what, its name and picture, and its keys.
-fn common() -> [(&'static str, Words, &'static str, Keys); 10] {
+fn common() -> [(&'static str, Words, &'static str, Keys); 11] {
     let with = |key| Keys::main(&[], key);
+    let switch = if cfg!(target_os = "macos") {
+        Mod::Cmd
+    } else {
+        Mod::Alt
+    };
     let full_screen = if cfg!(target_os = "macos") {
         Keys::new(&[Mod::Ctrl, Mod::Cmd], "F")
     } else {
@@ -239,6 +244,12 @@ fn common() -> [(&'static str, Words, &'static str, Keys); 10] {
             full_screen,
         ),
         ("print", say("Print"), "keys", with("P")),
+        (
+            "switch_apps",
+            say("Switch apps"),
+            "keys",
+            Keys::new(&[switch], "tab"),
+        ),
     ]
 }
 
@@ -342,6 +353,24 @@ mod tests {
     }
 
     struct Nothing(Option<&'static str>);
+
+    #[test]
+    fn switch_apps_presses_the_system_shortcut() {
+        let mut shortcuts = Shortcuts(Nothing(None));
+        let switch = Do::new("keys", "switch_apps", Value::Null);
+        assert!(shortcuts.offers()[0]
+            .offers
+            .iter()
+            .any(|o| o.what == switch));
+        let modifier = if cfg!(target_os = "macos") {
+            Mod::Cmd
+        } else {
+            Mod::Alt
+        };
+        let expected = Keys::new(&[modifier], "tab");
+        assert_eq!(keys_of(&switch), Some(expected.clone()));
+        assert_eq!(expected.clone().checked().unwrap(), expected);
+    }
     impl Keyboard for Nothing {
         fn press(&mut self, _: &Keys) -> bool {
             true

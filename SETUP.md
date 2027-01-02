@@ -7,6 +7,11 @@ monitor. Touch, Apple Pencil and a keyboard on the iPad control the PC.
 Setup takes about 10 minutes. You install one app on the PC and one on the
 iPad. Then you connect them over Wi-Fi or with a USB cable.
 
+Started on your iPad or iPhone? If you see the handwritten greeting, tap
+**Get started**. Choose **Get it on my computer** to copy or share the
+download link. If you started a search, tap the back arrow to return to
+setup. Once EternalMonitor is open on both devices, tap **Find my computer**.
+
 ## What you need
 
 - A 64-bit PC with Windows 10 version 1809 or later, or Windows 11. Mirroring
@@ -43,10 +48,9 @@ These versions work together even when their version numbers differ.
    **Install**. This is the driver that lets the iPad be a second screen.
 7. When Setup is done, it closes and EternalMonitor opens by itself.
 
-The EternalMonitor window opens with a QR code and three ways to connect your
-iPad. There is nothing to set up first. **Language** and everything else are in
-**Settings**, at the top right. The first choices there are the ones most people
-want. Everything with a number is under **Advanced**, further down.
+On first launch, the QR code opens the iPad app download. Already installed
+it? Click **I have it already** to see the pairing code. You can choose your
+language at the top of the window or change it later in **Settings**.
 
 Keep EternalMonitor running while you use the iPad. You can close the window
 and keep your iPad connected.
@@ -94,12 +98,13 @@ on your iPad. Tap **Accept**, then **Install**.
 
 1. Make sure the PC and iPad are on the same network, and EternalMonitor is
    open on the PC.
-2. Open EternalMonitor on the iPad and tap **Find my computer**. When iPadOS asks
+2. Open EternalMonitor on the iPad. If you see **Get started**, tap it.
+   Tap **Find my computer**. When iPadOS asks
    whether EternalMonitor can **find and connect to devices on your local
    network**, tap **Allow**. Without this, the iPad cannot see your PC.
-   The app uses your iPad's language; to change it, open **Language** in the
-   app's settings.
-3. Tap your PC. The iPad finds it by itself. If your PC isn't there, tap
+   You can change the language on the welcome screen or later in **Settings**.
+3. Tap your PC. The iPad finds it by itself. If the iPad finds nothing, tap
+   **It's already open there** for what to check. If your PC isn't there, tap
    **It isn't here** for the other ways to connect:
    - **Scan the code.** On the iPad, tap **Scan the code**, allow the
      camera, and point it at the code in the PC window. If the PC still shows
@@ -178,6 +183,19 @@ moment. This works over Wi-Fi and USB.
 - **Choose its side:** in the picture of your desk, drag the iPad to where it
   sits, or select it and press the arrow keys. Windows follows, and
   EternalMonitor remembers the side for that iPad.
+- For a specific monitor or an uneven desk, turn on **Fine placement** in
+  the desk picture on Windows or Mac. Drag the iPad to an exposed edge or
+  pick a monitor and a side. The bright line shows where your pointer can
+  cross. Click the offset to type it, or select the iPad and use the arrows
+  along that edge. Each press moves one Windows pixel or Mac point. Hold
+  Shift to move ten. If another monitor blocks part of the edge, the next
+  arrow press skips to the next free spot. **Snap to guides** affects
+  dragging only.
+  **Apply** remembers the position for this device. Choose **Adjust position**
+  to edit it later. **Cancel** discards the preview. Turn off **Fine placement**
+  to return to the simple layout on the last applied side.
+  If the iPad is the only link between two monitors, move it to an outside
+  edge first so the monitors touch.
 - **Text size** makes everything on the iPad larger or fits more on it.
   **Turn upright** makes it a tall screen.
 
@@ -269,7 +287,15 @@ iPad whose app doesn't have it, the PC goes back to Second screen or Mirror.
    keyboard or mouse, as in osu!. It works with an Apple Pencil that can't hover.
 4. Tap **Drawing area** and set **Size**, **Horizontal position** and
    **Vertical position**. Each corner of the marked area maps to the same corner
-   of the selected monitor. Keep **Match display proportions** on so circles stay round. Tap **Done**.
+   of the selected monitor. Keep **Match display proportions** on so circles stay round.
+5. To work in a smaller part of a monitor, turn on **Fine adjustments**.
+   Choose **On this iPad** to fit the pad under your hand, or **On the monitor**
+   to choose where the pointer can go. Reduce the size first, then drag the
+   highlighted area in the preview. Use the plus and minus buttons or keyboard
+   arrows to adjust in steps of 0.1 percentage points. Tap **Done**.
+   The iPad keeps the pad size and position. The monitor returns to its full
+   area when you turn off fine adjustments, leave Graphics tablet or switch
+   monitors.
 
 The pad shows a grid, so your hand finds its place while you watch the monitor.
 **Grid** switches between **Wide**, **Fine** and **Off**. What you draw shows on
@@ -278,8 +304,8 @@ drawing itself is on the PC: undoing or erasing there changes nothing on the iPa
 No strokes show with **Dim screen** or **Move without clicking**.
 
 **Dim screen** turns the pad black. The drawing area stays in the same place,
-and so does the bar at the top. **Reset area** returns the pad to its full,
-centered size.
+and so does the bar at the top. **Reset area** centers the full pad and
+restores the whole monitor.
 
 If the selected monitor disconnects, input pauses. Reconnect the monitor or
 click another one in the picture at the top of the PC window. To see the PC on the iPad again, choose **Mirror** or
@@ -569,8 +595,11 @@ QR codes.
 
 If Second screen failed on **Windows 10**, copy the logs before closing the app.
 Look near the top for **Second screen on Windows 10 (latest attempt)**. If you
-see `vdd_log=pending`, wait a few seconds and copy again. Share just the two
-lines starting with `win10_start=` and `vdd_log=` in your
+see `vdd_log=pending`, wait a few seconds and copy again. If you see
+`vdd_log=found` and `vdd_log_adapter=pending`, the report is ready.
+`win10_package` identifies the driver Windows used, which can differ from
+the version on the installer. Share just the two lines starting with
+`win10_start=` and `vdd_log=` in your
 [bug report](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose).
 If you need to send a full log, email [hello@sideband.studio](mailto:hello@sideband.studio).
 

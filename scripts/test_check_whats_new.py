@@ -82,7 +82,10 @@ class CheckWhatsNewTest(unittest.TestCase):
     def test_no_file_in_the_app_names_a_test_version(self):
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder)
-            for name in ("i18n/whats-new/words.json", "i18n/whats-new/0.4.0.json", "host/src/whats_new.rs", "host/Cargo.toml"):
+            # Mutate a past release while keeping the version that Cargo
+            # currently names and its own highlights in the fixture.
+            shutil.copytree(check_whats_new.ROOT / "i18n/whats-new", root / "i18n/whats-new")
+            for name in ("host/src/whats_new.rs", "host/Cargo.toml"):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(check_whats_new.ROOT / name, root / name)
             file = root / "i18n/whats-new/0.4.0.json"
@@ -107,6 +110,15 @@ class CheckWhatsNewTest(unittest.TestCase):
                     {"en": {"reason": "x", "things": [["old", "y"]]}}, {"en": {"reason": None, "things": []}}):
             with self.assertRaises(ValueError):
                 manifest_fields.check_news("windows", bad)
+
+    def test_every_bundled_offer_fits_the_update_manifest(self):
+        for path in (check_whats_new.ROOT / "i18n/whats-new").glob("[0-9]*.json"):
+            with self.subTest(version=path.stem):
+                news = check_whats_new.news(path.stem)
+                if news is not None:
+                    self.assertEqual(set(news), set(check_whats_new.LANGUAGES))
+                    manifest_fields.check_news("windows", news)
+                    self.assertLess(len(json.dumps(news)), 64 * 1024)
 
 
 if __name__ == "__main__":

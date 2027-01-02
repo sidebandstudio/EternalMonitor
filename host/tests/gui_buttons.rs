@@ -166,12 +166,46 @@ fn buttons_are_added_moved_named_and_taken_away() {
     press(&mut window, "Change the buttons");
     until(&mut window, "the first page", |window| {
         window.query_by_label("Opens Calculator").is_some()
-            || window.get_all_by_label("Calculator").count() == 2
+            || window.query_all_by_label("Calculator").count() == 2
     });
     let first = ["Volume", "Microphone", "Music", "Browser", "Calculator"];
     assert_eq!(names(&shared, 0), first);
     window.run_steps(4);
     window.snapshot("buttons");
+
+    // A lower corner, an intentional gap, and no movement of neighbours.
+    window
+        .get_by_role_and_label(Role::CheckBox, "Fixed grid")
+        .click();
+    window.run_steps(4);
+    let from = tile(&window, "Calculator").center();
+    let to = tile(&window, "Row 4, column 3").center();
+    drag(&mut window, from, to);
+    let_go(&mut window, to);
+    assert_eq!(tile(&window, "Calculator").center(), to);
+    assert_eq!(tile(&window, "Row 3, column 2").center(), from);
+    press(&mut window, "Row 4, column 1");
+    press(&mut window, "Mail");
+    assert_eq!(
+        names(&shared, 0),
+        [
+            "Volume",
+            "Microphone",
+            "Music",
+            "Browser",
+            "Mail",
+            "Calculator"
+        ]
+    );
+    assert_eq!(tile(&window, "Calculator").center(), to);
+    assert_eq!(shared.deck.view().pages[0].buttons[4].slot, Some(9));
+    window.snapshot("buttons-fixed");
+    for _ in 0..3 {
+        press(&mut window, "Undo");
+    }
+    assert!(shared.deck.view().pages[0].grid.is_none());
+    assert_eq!(names(&shared, 0), first);
+    assert_eq!(tile(&window, "Calculator").center(), from);
 
     // A click puts it at the end.
     window.get_by_role_and_label(Role::Button, "Mail").click();
@@ -294,12 +328,58 @@ fn buttons_are_added_moved_named_and_taken_away() {
     // OBS, set up before, has buttons too.
     press(&mut window, "OBS");
     window.get_by_label("OBS is connected");
+    window.get_by_label("Starts and stops the OBS replay buffer");
+    window.get_by_label("Saves the last moments from the OBS replay buffer");
+    let add = |window: &Window| {
+        window
+            .get_by_role_and_label(Role::Button, "Add them on a new page")
+            .rect()
+    };
+    assert!(add(&window).bottom() <= 640.0);
     window.snapshot("buttons-obs");
+    window.set_size(vec2(760.0, 560.0));
+    window.run_steps(4);
+    assert!(add(&window).bottom() <= 560.0);
     press(&mut window, "Add them on a new page");
-    let from_obs = ["Record", "Go live", "Talking", "Game", "Break"];
+    let from_obs = [
+        "Record",
+        "Go live",
+        "Replay buffer",
+        "Save replay",
+        "Talking",
+        "Game",
+        "Break",
+    ];
     until(&mut window, "what OBS has", |_| {
         names(&shared, 2) == from_obs
     });
+    window.set_size(vec2(820.0, 640.0));
+    window.run_steps(4);
+    // A page made by the OBS wizard can pin Save replay to the corner.
+    // Reopening the page and undoing the move preserve the actual action.
+    window
+        .get_by_role_and_label(Role::CheckBox, "Fixed grid")
+        .click();
+    window.run_steps(4);
+    let replay = shared.deck.view().pages[2].buttons[3].clone();
+    assert_eq!(replay.what.what, "save_replay");
+    let start = tile(&window, "Save replay").center();
+    let corner = tile(&window, "Row 4, column 3").center();
+    drag(&mut window, start, corner);
+    let_go(&mut window, corner);
+    press(&mut window, "Page 1");
+    press(&mut window, "Page 3");
+    let page = &shared.deck.view().pages[2];
+    let pinned = page.buttons.last().unwrap();
+    assert_eq!(pinned.id, replay.id);
+    assert_eq!(pinned.slot, Some(11));
+    assert_eq!(pinned.what, replay.what);
+    assert_eq!(tile(&window, "Save replay").center(), corner);
+    press(&mut window, "Undo");
+    assert_eq!(tile(&window, "Save replay").center(), start);
+    press(&mut window, "Undo");
+    assert!(shared.deck.view().pages[2].grid.is_none());
+    assert_eq!(names(&shared, 2), from_obs);
     shared.deck.sample_asks_for_password();
     press(&mut window, "OBS");
     // Opening the page asks OBS again. This is its answer.

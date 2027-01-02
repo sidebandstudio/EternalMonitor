@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::sound::{Card, Levels};
+use super::sound::{Card, DefaultMic, Levels};
 
 pub(super) type Device = u32;
 
@@ -108,6 +108,8 @@ pub(super) struct Speakers<H: Hal> {
     keep_off: bool,
     /// The microphones of the last look.
     seen: Vec<Device>,
+    /// The default whose state was read immediately before a press.
+    default_input: Option<Device>,
 }
 
 impl<H: Hal> Speakers<H> {
@@ -118,6 +120,7 @@ impl<H: Hal> Speakers<H> {
             turned_off: TurnedOff::default(),
             keep_off: true,
             seen: Vec::new(),
+            default_input: None,
         }
     }
 
@@ -224,14 +227,13 @@ impl<H: Hal> Speakers<H> {
     }
 
     /// All of them or none. Those that were off before stay off either way.
-    fn silence(&mut self) -> bool {
-        let microphones = self.hal.microphones();
+    fn silence(&mut self, microphones: &[Device]) -> bool {
         if microphones.iter().any(|one| self.is_open(*one)) {
             return false;
         }
-        self.forget_those_on(&microphones);
+        self.forget_those_on(microphones);
         let mut on = Vec::new();
-        for microphone in microphones {
+        for &microphone in microphones {
             if self.is_off(microphone) == Some(false) {
                 let how = match self.hal.muted(microphone, Side::Input) {
                     Some(_) => Off::Switch,
@@ -312,12 +314,25 @@ impl<H: Hal> Card for Speakers<H> {
         });
         let open = microphones.iter().any(|one| self.is_open(*one));
         let mic_muted = self.mic_muted(&microphones);
+        self.default_input = self
+            .hal
+            .used(Side::Input)
+            .filter(|d| microphones.contains(d));
+        let default_mic = match self.default_input {
+            Some(input) => match self.is_off(input) {
+                Some(true) => DefaultMic::Muted,
+                Some(false) => DefaultMic::On,
+                None => DefaultMic::Fixed,
+            },
+            None => DefaultMic::Missing,
+        };
         self.seen = microphones;
         Levels {
             sound,
             fixed: output.is_some() && sound.is_none(),
             mic_muted,
             mic_fixed: open,
+            default_mic,
         }
     }
 
@@ -364,10 +379,38 @@ impl<H: Hal> Card for Speakers<H> {
 
     fn mute_mic(&mut self, muted: bool) -> bool {
         if muted {
-            self.silence()
+            self.silence(&self.hal.microphones())
         } else {
             self.listen()
         }
+    }
+
+    fn mute_default_mic(&mut self, muted: bool) -> bool {
+        // Pin this press to one device. Never interpret a missing default as
+        // permission to operate on a different microphone or the whole group.
+        let Some(input) = self.default_input else {
+            return false;
+        };
+        if self.hal.used(Side::Input) != Some(input) || self.is_off(input) != Some(!muted) {
+            return false;
+        }
+        if muted {
+            return self.silence(&[input]);
+        }
+        // bring_back also restores unplugged devices when they return.
+        // Here only the current input can go live, even after a mute-all.
+        let name = self.hal.name(input);
+        let how =
+            self.turned_off.microphones.get(&name).copied().or_else(|| {
+                (self.hal.muted(input, Side::Input) == Some(true)).then_some(Off::Switch)
+            });
+        if !how.is_some_and(|how| self.turn_on(input, how))
+            || !self.soon(|it| it.is_off(input) == Some(false))
+        {
+            return false;
+        }
+        self.forget_those_on(&[input]);
+        true
     }
 
     fn keeps_off(&mut self) -> bool {
@@ -392,6 +435,7 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         output: Option<Device>,
+        input: Option<Device>,
         microphones: Vec<Device>,
         volume: HashMap<Device, f32>,
         muted: HashMap<Device, bool>,
@@ -416,7 +460,7 @@ mod tests {
         fn used(&self, side: Side) -> Option<Device> {
             match side {
                 Side::Output => self.output,
-                Side::Input => self.microphones.first().copied(),
+                Side::Input => self.input.or_else(|| self.microphones.first().copied()),
             }
         }
         fn microphones(&self) -> Vec<Device> {
@@ -578,6 +622,106 @@ mod tests {
     fn state(speakers: &Speakers<Fake>) -> (bool, bool, f32, f32) {
         let Fake { muted, volume, .. } = &speakers.hal;
         (muted[&2], muted[&3], volume[&4], volume[&5])
+    }
+
+    #[test]
+    fn default_mic_leaves_the_other_inputs_alone_and_follows_a_change() {
+        let mut sound = Sound::new(four_microphones());
+        let default = "default_microphone";
+        let action = Do::new("sound", default, serde_json::Value::Null);
+        assert_eq!(action.touches(), "microphone");
+        assert!(sound.offers()[0].offers.iter().any(|o| o.what == action));
+        // A secondary input with no usable switch must not block the default.
+        sound.card.hal.microphones.push(6);
+        sound.card.hal.runs = Some(6);
+        press(&mut sound, default, Part::Middle).unwrap();
+        assert_eq!(state(&sound.card), (true, true, 0.7, 0.0));
+        assert_eq!(sound.face(&action).now.says, Some(say("Muted")));
+        assert_eq!(sound.levels.mic_muted, Some(false));
+        assert!(sound.card.keeps_off());
+        // Move the default to a device with a volume instead of a switch.
+        sound.card.hal.input = Some(4);
+        press(&mut sound, default, Part::Middle).unwrap();
+        assert_eq!(state(&sound.card), (true, true, 0.0, 0.0));
+        press(&mut sound, default, Part::Middle).unwrap();
+        assert_eq!(state(&sound.card), (true, true, 0.7, 0.0));
+        assert_eq!(sound.face(&action).now.says, Some(say("On")));
+        sound.card.hal.input = Some(2);
+        press(&mut sound, default, Part::Middle).unwrap();
+        assert_eq!(state(&sound.card), (false, true, 0.7, 0.0));
+        assert!(!sound.card.keeps_off());
+    }
+
+    #[test]
+    fn the_default_alone_can_be_muted_in_a_list_of_windows_endpoints() {
+        let mut sound = Sound::new(Speakers::new(Fake {
+            microphones: vec![1, 2, 3, 4],
+            names: [
+                (1, "Cable".into()),
+                (2, "USB".into()),
+                (3, "Array".into()),
+                (4, "Virtual".into()),
+            ]
+            .into(),
+            input: Some(3),
+            muted: [(1, false), (2, false), (3, false), (4, false)].into(),
+            ..Fake::default()
+        }));
+        press(&mut sound, "default_microphone", Part::Middle).unwrap();
+        assert_eq!(
+            sound.card.hal.muted,
+            [(1, false), (2, false), (3, true), (4, false)].into()
+        );
+        assert_eq!(
+            sound.card.turned_off.microphones,
+            [("Array".into(), Off::Switch)].into()
+        );
+        press(&mut sound, "default_microphone", Part::Middle).unwrap();
+        assert!(sound.card.hal.muted.values().all(|off| !off));
+        press(&mut sound, "microphone", Part::Middle).unwrap();
+        assert!(sound.card.hal.muted.values().all(|off| *off));
+    }
+
+    #[test]
+    fn a_default_change_during_a_press_cannot_unmute_the_replacement() {
+        let mut speakers = four_microphones();
+        assert!(speakers.mute_mic(true));
+        assert_eq!(speakers.levels().default_mic, DefaultMic::Muted);
+        speakers.hal.microphones.swap(0, 1);
+        assert!(!speakers.mute_default_mic(false));
+        assert_eq!(state(&speakers), (true, true, 0.0, 0.0));
+    }
+
+    #[test]
+    fn default_unmute_does_not_authorize_a_disconnected_mic_to_come_back() {
+        let mut sound = Sound::new(four_microphones());
+        press(&mut sound, "microphone", Part::Middle).unwrap();
+        sound.card.hal.microphones.retain(|id| *id != 4);
+        press(&mut sound, "default_microphone", Part::Middle).unwrap();
+        sound.card.hal.microphones.push(4);
+        sound.refresh();
+        assert_eq!(state(&sound.card), (false, true, 0.0, 0.0));
+        assert!(sound.card.keeps_off());
+    }
+
+    #[test]
+    fn an_unavailable_default_never_falls_back_to_another_input() {
+        let mut sound = Sound::new(four_microphones());
+        sound.card.hal.microphones.insert(0, 9);
+        assert_eq!(
+            press(&mut sound, "default_microphone", Part::Middle),
+            Err(say("This microphone can't be turned off."))
+        );
+        sound.card.hal.microphones.remove(0);
+        sound.card.hal.lies = Some(2);
+        assert!(press(&mut sound, "default_microphone", Part::Middle).is_err());
+        assert_eq!(state(&sound.card), (false, true, 0.7, 0.0));
+        assert!(!sound.card.keeps_off());
+        sound.card.hal.microphones.clear();
+        assert_eq!(
+            press(&mut sound, "default_microphone", Part::Middle),
+            Err(say("No microphone"))
+        );
     }
 
     #[test]

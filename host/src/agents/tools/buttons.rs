@@ -417,7 +417,11 @@ pub(crate) fn only_the_person(what: &Rearranged) -> bool {
 
 /// A person has to know this one at a glance.
 fn keeps_its_face(what: &Do) -> bool {
-    let on_air = what.by == "obs" && matches!(what.what.as_str(), "record" | "live");
+    let on_air = what.by == "obs"
+        && matches!(
+            what.what.as_str(),
+            "record" | "live" | "replay_buffer" | "save_replay"
+        );
     on_air || what.touches() == "microphone"
 }
 
