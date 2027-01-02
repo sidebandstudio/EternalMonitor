@@ -1443,5 +1443,11 @@
   "Checks the stream for two seconds without starting the camera.": "Checks the stream for two seconds without starting the camera.",
   "No new frames. Move a window and check again.": "No new frames. Move a window and check again.",
   "Software encoding in use. Check your graphics driver.": "Software encoding in use. Check your graphics driver.",
-  "No device names, addresses or pairing codes.": "No device names, addresses or pairing codes."
+  "No device names, addresses or pairing codes.": "No device names, addresses or pairing codes.",
+  "Fixed grid": "Fixed grid",
+  "Columns × rows": "Columns × rows",
+  "Move to slot": "Move to slot",
+  "Row {row}, column {column}": "Row {row}, column {column}",
+  "Drag to a slot, or select an empty slot and choose a button.": "Drag to a slot, or select an empty slot and choose a button.",
+  "There isn't enough space here. Choose another spot or grid size.": "There isn't enough space here. Choose another spot or grid size."
 }

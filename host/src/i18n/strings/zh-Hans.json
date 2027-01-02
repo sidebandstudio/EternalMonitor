@@ -1443,5 +1443,11 @@
   "Checks the stream for two seconds without starting the camera.": "采样串流状态两秒，不会开启摄像头。",
   "No new frames. Move a window and check again.": "未检测到新帧。请移动窗口后复测。",
   "Software encoding in use. Check your graphics driver.": "正在使用软件编码，请检查显卡驱动。",
-  "No device names, addresses or pairing codes.": "不含设备名、地址或配对码。"
+  "No device names, addresses or pairing codes.": "不含设备名、地址或配对码。",
+  "Fixed grid": "固定网格",
+  "Columns × rows": "列数 × 行数",
+  "Move to slot": "移到指定位置",
+  "Row {row}, column {column}": "第 {row} 行，第 {column} 列",
+  "Drag to a slot, or select an empty slot and choose a button.": "拖到指定位置，或先选中空格，再选择按钮。",
+  "There isn't enough space here. Choose another spot or grid size.": "此处空间不足。请选择其他位置或更改网格大小。"
 }

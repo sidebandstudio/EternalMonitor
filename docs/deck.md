@@ -51,6 +51,29 @@ with a higher `version` is left alone.
 Numbers are never used twice: a press meant for a button that is gone reaches
 no other.
 
+## Fixed pages
+
+On the computer, open **Change the buttons** and turn on **Fixed grid** under
+the page tabs. On iPhone or iPad, open the Deck full screen, tap the pencil
+and then **More**. If two pages are visible, choose a page first. Choose
+**Fixed grid** and pick a size in **Columns × rows**. Use the same menu to
+return to automatic sizing.
+
+Drag a button into a gap, or open its menu and choose **Move to slot**.
+Dropping onto a button on the same page swaps them if both fit. To add a
+button, select an empty slot in the editor first. **Done** hides the plus
+signs. The slots stay empty until someone fills them. Removing a button
+leaves its neighbours in place. Fixed pages keep their rows and columns
+when the device turns, including in the panel over a picture.
+
+The file keeps its sequential list of real buttons. An optional page
+`grid` holds `columns` and `rows` (one to six each, at most twelve cells).
+Each button has a zero-based `slot`, counted across rows. A volume control
+uses two cells, a player three. They cannot cross a row boundary. For
+example, slot 11 is the last cell of both a 3 × 4 and a 4 × 3 page.
+Older versions can read the list and ignore the placement fields. If an
+older app adds a button, the new host finds an empty space for it.
+
 ## The Pencil's quick menu
 
 A ring of four to eight actions that opens around the tip of an Apple Pencil,
@@ -118,6 +141,13 @@ The messages are JSON objects with one name each (`messages.rs` and
 | `unsaved` | that the change just made couldn't be saved |
 | `show` | nothing but the buttons, or the screen again (`full`). Only for a device that said `full` in its `hello` |
 | a picture | a 1, the length of its id, the id, a PNG |
+
+In a `pages` message an automatic page carries `grid: null`. If the field
+is absent the device leaves grid editing off for that host. Three optional
+`change` operations describe the edits. `grid` sets or clears a page's
+dimensions. `add_at` selects a slot for a new offer, shortcut or web page.
+`pin` gives the destination page, slot and button ID. A swap also names the
+expected occupant in `swap`. The host validates the whole move before saving.
 
 A press is looked at once more right before it is carried out. Nothing happens
 if it is older than two seconds, if its session has ended, or while the

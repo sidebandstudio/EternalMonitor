@@ -12,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use tracing::warn;
 
+use super::grid::Grid;
 use super::pencil::{self, Ring};
 use super::source::{Do, Form, SYMBOLS};
 use super::Rearranged;
@@ -19,8 +20,7 @@ use super::Rearranged;
 pub(crate) const FILE: &str = "deck.json";
 const VERSION: u32 = 1;
 
-/// A page is four rows of three on a phone. On a wider screen the same
-/// buttons fill two rows of six, never more.
+/// The default grid and the cell budget for a page.
 pub const COLUMNS: usize = 3;
 pub const ROWS: usize = 4;
 const MOST_PAGES: usize = 20;
@@ -28,6 +28,13 @@ const MOST_PAGES: usize = 20;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Button {
     pub id: u32,
+    /// Only on a fixed page. Older readers keep using the buttons in order.
+    #[serde(
+        default,
+        deserialize_with = "optional",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub slot: Option<usize>,
     /// Another name than the action's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -44,6 +51,7 @@ impl Button {
     pub(super) fn new(id: u32, what: Do) -> Self {
         Self {
             id,
+            slot: None,
             name: None,
             picture: None,
             what,
@@ -55,9 +63,22 @@ impl Button {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Page {
     pub id: u32,
+    #[serde(
+        default,
+        deserialize_with = "optional",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub grid: Option<Grid>,
     pub buttons: Vec<Button>,
     #[serde(flatten)]
     rest: Map<String, Value>,
+}
+
+/// A malformed optional layout shouldn't cost the user the entire Deck.
+fn optional<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    value: D,
+) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(value)?).ok())
 }
 
 impl Page {
@@ -69,15 +90,9 @@ impl Page {
 /// How many rows of [`COLUMNS`] the forms take, one after the other. One
 /// that doesn't fit beside the last starts the next row.
 fn rows(forms: impl Iterator<Item = Form>) -> usize {
-    let (mut rows, mut left) = (0, 0);
-    for form in forms {
-        if form.width() > left {
-            rows += 1;
-            left = COLUMNS;
-        }
-        left -= form.width();
-    }
-    rows
+    Grid::sequential(forms.map(Form::width))
+        .last()
+        .map_or(0, |slot| slot / COLUMNS + 1)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -108,6 +123,23 @@ fn ring<'de, D: Deserializer<'de>>(saved: D) -> Result<Option<Ring>, D::Error> {
 /// One change to the pages, whoever makes it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
+    Grid {
+        page: u32,
+        grid: Option<Grid>,
+    },
+    AddAt {
+        page: u32,
+        slot: usize,
+        what: Do,
+    },
+    /// Exchange only with the named neighbour. A stale drop can't move
+    /// a different button that arrived there in the meantime.
+    Pin {
+        button: u32,
+        page: u32,
+        slot: usize,
+        swap: Option<u32>,
+    },
     /// Puts a button on `page`, before the one at `at`.
     Add {
         page: u32,
@@ -155,6 +187,7 @@ impl Change {
     /// The buttons it names, wherever they are.
     fn names(&self) -> Vec<u32> {
         match self {
+            Self::Pin { button, swap, .. } => std::iter::once(*button).chain(*swap).collect(),
             Self::Move { button, .. }
             | Self::Remove { button }
             | Self::Name { button, .. }
@@ -193,7 +226,8 @@ pub struct Changed {
 impl Changed {
     /// Only its name or picture is another.
     fn stayed(&self) -> bool {
-        let place = |placed: &Option<Placed>| placed.as_ref().map(|p| (p.page, p.at));
+        let place =
+            |placed: &Option<Placed>| placed.as_ref().map(|p| (p.page, p.at, p.button.slot));
         self.before.is_some() && place(&self.before) == place(&self.after)
     }
 }
@@ -211,6 +245,7 @@ pub enum Refused {
     /// The button or page isn't there any more.
     Gone,
     PageFull,
+    NoRoom,
     TooManyPages,
     LastPage,
     NothingToUndo,
@@ -298,6 +333,12 @@ impl Book {
     /// new ones and those that went with their page.
     pub fn changed_by(&self, change: &Change, before: &Self) -> Vec<Changed> {
         let mut buttons = change.names();
+        // An earlier change made by an agent must never undo a pin chosen
+        // later by the user, including one made by resizing a whole page.
+        buttons.extend(
+            self.buttons()
+                .filter_map(|b| (before.button(b.id)?.slot != b.slot).then_some(b.id)),
+        );
         let there = before.buttons().chain(self.buttons()).map(|b| b.id);
         buttons
             .extend(there.filter(|id| self.button(*id).is_some() != before.button(*id).is_some()));
@@ -390,8 +431,12 @@ impl Book {
             .ok_or(Refused::Gone)
     }
 
-    fn put(&mut self, page: u32, at: usize, button: Button) -> Result<(), Refused> {
+    fn put(&mut self, page: u32, at: usize, mut button: Button) -> Result<(), Refused> {
         let page = self.page(page)?;
+        if let Some(grid) = page.grid {
+            return page.insert_fixed(button, grid);
+        }
+        button.slot = None;
         page.buttons.insert(at.min(page.buttons.len()), button);
         page.holds().then_some(()).ok_or(Refused::PageFull)
     }
@@ -422,6 +467,7 @@ impl Book {
         let id = self.number();
         self.pages.push(Page {
             id,
+            grid: None,
             buttons: Vec::new(),
             rest: Map::new(),
         });
@@ -440,10 +486,54 @@ impl Book {
     /// for whoever keeps what was before.
     pub fn change(&mut self, change: Change) -> Result<(), Refused> {
         match change {
+            Change::Grid { page, grid } => self.page(page)?.set_grid(grid),
+            Change::AddAt { page, slot, what } => {
+                let grid = self.page(page)?.grid.ok_or(Refused::Gone)?;
+                let mut button = Button::new(self.next, what);
+                button.slot = Some(slot);
+                self.page(page)?.insert_fixed(button, grid)?;
+                self.number();
+                Ok(())
+            }
+            Change::Pin {
+                button,
+                page,
+                slot,
+                swap,
+            } => {
+                let mut after = self.clone();
+                let grid = after.page(page)?.grid.ok_or(Refused::Gone)?;
+                let old = after.placed(button).ok_or(Refused::Gone)?;
+                let mut moved = after.take(button)?;
+                if let Some(other) = swap {
+                    let other_at = after.placed(other).ok_or(Refused::Gone)?;
+                    if old.page != page
+                        || other_at.page != page
+                        || other_at.button.slot != Some(slot)
+                    {
+                        return Err(Refused::Gone);
+                    }
+                    let mut other = after.take(other)?;
+                    other.slot = moved.slot;
+                    after.page(page)?.insert_fixed(other, grid)?;
+                }
+                moved.slot = Some(slot);
+                after.page(page)?.insert_fixed(moved, grid)?;
+                *self = after;
+                Ok(())
+            }
             Change::Add { page, at, what } => self.add(page, at, what),
             Change::Move { button, page, at } => {
+                // An older device knows only sequential indices. On a fixed
+                // page don't turn a reorder into an unrelated pin change.
+                if self.page(page)?.grid.is_some()
+                    && self.placed(button).is_some_and(|p| p.page == page)
+                {
+                    return Err(Refused::NoRoom);
+                }
                 let mut after = self.clone();
-                let button = after.take(button)?;
+                let mut button = after.take(button)?;
+                button.slot = None;
                 after.put(page, at, button)?;
                 *self = after;
                 Ok(())
@@ -483,7 +573,8 @@ impl Book {
                 let mut after = self.clone();
                 let taken: Result<Vec<_>, _> = buttons.into_iter().map(|b| after.take(b)).collect();
                 let at = at.min(after.page(page)?.buttons.len());
-                for (n, button) in taken?.into_iter().enumerate() {
+                for (n, mut button) in taken?.into_iter().enumerate() {
+                    button.slot = None;
                     after.put(page, at + n, button)?;
                 }
                 *self = after;
@@ -545,7 +636,12 @@ impl Shelf {
             return None;
         }
         match serde_json::from_str::<Book>(&text) {
-            Ok(book) if !book.pages.is_empty() => Some(book),
+            Ok(mut book) if !book.pages.is_empty() => {
+                for page in &mut book.pages {
+                    page.restore_grid();
+                }
+                Some(book)
+            }
             read => {
                 let error = read.err().map(|error| error.to_string());
                 let aside = path.with_extension("damaged.json");
@@ -601,6 +697,317 @@ mod tests {
     fn names(book: &Book, page: usize) -> Vec<&str> {
         let buttons = book.pages[page].buttons.iter();
         buttons.map(|b| b.what.text("app").unwrap_or("")).collect()
+    }
+
+    fn fixed(first: Vec<Do>) -> (Book, u32) {
+        let mut book = Book::new(first);
+        let page = book.pages[0].id;
+        book.change(Change::Grid {
+            page,
+            grid: Some(Grid::DEFAULT),
+        })
+        .unwrap();
+        (book, page)
+    }
+
+    #[test]
+    fn pins_survive_removal_older_adds_and_a_restart() {
+        let (mut book, page) = fixed(vec![program("a"), program("record")]);
+        let button = book.pages[0].buttons[1].id;
+        let other = book.pages[0].buttons[0].id;
+        book.change(Change::Pin {
+            page,
+            button,
+            slot: 11,
+            swap: None,
+        })
+        .unwrap();
+        book.change(Change::AddAt {
+            page,
+            slot: 4,
+            what: program("replay"),
+        })
+        .unwrap();
+        book.change(Change::Remove { button: other }).unwrap();
+        book.change(Change::Add {
+            page,
+            at: 1000,
+            what: volume(),
+        })
+        .unwrap();
+        assert_eq!(names(&book, 0), ["", "replay", "record"]);
+        let slots = |book: &Book| {
+            book.pages[0]
+                .buttons
+                .iter()
+                .map(|b| b.slot.unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(slots(&book), [0, 4, 11]);
+        let path = folder("pinned");
+        let mut shelf = Shelf::at(&path);
+        assert!(shelf.write(&book));
+        assert_eq!(shelf.read(), Some(book.clone()));
+        let mut legacy = serde_json::to_value(&book).unwrap();
+        let list = legacy["pages"][0]["buttons"].as_array_mut().unwrap();
+        // A legacy reader sees three real buttons. It can add an unpinned
+        // one and the newer host still keeps Record in the corner.
+        assert_eq!(list.len(), 3);
+        list.push(json!({"id": 48,"do": program("legacy")}));
+        std::fs::write(path.join(FILE), legacy.to_string()).unwrap();
+        assert_eq!(slots(&shelf.read().unwrap()), [0, 2, 4, 11]);
+        legacy["pages"][0]["grid"] = json!({"columns": 0, "rows": 3});
+        std::fs::write(path.join(FILE), legacy.to_string()).unwrap();
+        let recovered = shelf.read().unwrap();
+        assert_eq!(recovered.pages[0].grid, None);
+        assert!(recovered.buttons().all(|b| b.slot.is_none()));
+        assert_eq!(recovered.buttons().count(), 4);
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn restoring_legacy_buttons_reserves_the_only_wide_hole_without_losing_any_pins() {
+        //  .      .     Record
+        //  .    Replay    .
+        // An older app added one regular button and then a slider. A
+        // first-fit repair takes the only space where the slider can go.
+        let mut book = Book::new(vec![
+            program("record"),
+            program("replay"),
+            program("mail"),
+            volume(),
+        ]);
+        let page = &mut book.pages[0];
+        let shape = Grid {
+            columns: 3,
+            rows: 2,
+        };
+        page.grid = Some(shape);
+        page.buttons[0].slot = Some(2);
+        page.buttons[1].slot = Some(4);
+        page.restore_grid();
+        assert_eq!(page.grid, Some(shape));
+        assert_eq!(
+            page.buttons.iter().map(|b| b.slot).collect::<Vec<_>>(),
+            [Some(0), Some(2), Some(3), Some(4)]
+        );
+        assert_eq!(names(&book, 0), ["", "record", "mail", "replay"]);
+        let once = book.clone();
+        book.pages[0].restore_grid();
+        assert_eq!(book, once);
+    }
+
+    #[test]
+    fn fixing_a_page_preserves_gaps_and_resizing_respects_surviving_slots() {
+        let (book, _) = fixed(vec![volume(), volume(), program("corner")]);
+        let slots = |book: &Book| {
+            book.buttons()
+                .map(|button| button.slot.unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(slots(&book), [0, 3, 5]);
+        let mut book = Book::new(vec![
+            program("a"),
+            program("b"),
+            program("c"),
+            program("outside"),
+            program("keep"),
+        ]);
+        let page = book.pages[0].id;
+        let keep = book.pages[0].buttons[4].id;
+        let outside = book.pages[0].buttons[3].id;
+        book.change(Change::Grid {
+            page,
+            grid: Some(Grid {
+                columns: 4,
+                rows: 3,
+            }),
+        })
+        .unwrap();
+        book.change(Change::Pin {
+            page,
+            button: outside,
+            slot: 3,
+            swap: None,
+        })
+        .unwrap();
+        book.change(Change::Pin {
+            page,
+            button: keep,
+            slot: 4,
+            swap: None,
+        })
+        .unwrap();
+        book.change(Change::Grid {
+            page,
+            grid: Some(Grid::DEFAULT),
+        })
+        .unwrap();
+        assert_eq!(book.button(keep).unwrap().slot, Some(3));
+        assert_eq!(slots(&book), [0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_dense_page_can_be_pinned_again_after_switching_back_to_automatic() {
+        let (mut book, page) = fixed(vec![volume(); 4]);
+        let grid = Grid {
+            columns: 2,
+            rows: 6,
+        };
+        book.change(Change::Grid {
+            page,
+            grid: Some(grid),
+        })
+        .unwrap();
+        for slot in [8, 10] {
+            book.change(Change::AddAt {
+                page,
+                slot,
+                what: volume(),
+            })
+            .unwrap();
+        }
+        book.change(Change::Grid { page, grid: None }).unwrap();
+        let items = [(2, None); 6];
+        assert!(Grid::DEFAULT.arrange(&items).is_none());
+        assert_eq!(Grid::fitting(&items).first(), Some(&grid));
+        book.change(Change::Grid {
+            page,
+            grid: Some(grid),
+        })
+        .unwrap();
+        assert_eq!(book.buttons().count(), 6);
+        assert_eq!(book.buttons().last().unwrap().slot, Some(10));
+    }
+
+    #[test]
+    fn wide_buttons_never_wrap_overlap_or_erase_a_pin() {
+        let (mut book, page) = fixed(vec![player(), program("record"), volume()]);
+        let button = book.pages[0].buttons[1].id;
+        let before = book.clone();
+        for change in [
+            Change::AddAt {
+                page,
+                slot: 8,
+                what: volume(),
+            },
+            Change::AddAt {
+                page,
+                slot: 12,
+                what: program("outside"),
+            },
+            Change::AddAt {
+                page,
+                slot: usize::MAX,
+                what: volume(),
+            },
+            Change::Pin {
+                page,
+                button,
+                slot: 5,
+                swap: None,
+            },
+            Change::Grid {
+                page,
+                grid: Some(Grid {
+                    columns: 2,
+                    rows: 6,
+                }),
+            },
+            Change::Grid {
+                page,
+                grid: Some(Grid {
+                    columns: usize::MAX,
+                    rows: 1,
+                }),
+            },
+        ] {
+            assert_eq!(book.change(change), Err(Refused::NoRoom));
+            assert_eq!(book, before);
+        }
+        book.change(Change::Pin {
+            page,
+            button,
+            slot: 11,
+            swap: None,
+        })
+        .unwrap();
+        book.change(Change::Grid {
+            page,
+            grid: Some(Grid {
+                columns: 4,
+                rows: 3,
+            }),
+        })
+        .unwrap();
+        assert!(book.button(button).unwrap().slot.unwrap() < 12);
+        book.change(Change::Grid { page, grid: None }).unwrap();
+        assert!(book.buttons().all(|b| b.slot.is_none()));
+        assert!(serde_json::to_value(&book).unwrap()["pages"][0]
+            .get("grid")
+            .is_none());
+    }
+
+    #[test]
+    fn only_the_named_neighbour_can_trade_places_even_on_a_full_grid() {
+        let (mut book, page) = fixed((0..12).map(|i| program(&i.to_string())).collect());
+        let button = book.pages[0].buttons[0].id;
+        let last = book.pages[0].buttons[11].id;
+        let before = book.clone();
+        let change = Change::Pin {
+            page,
+            button,
+            slot: 11,
+            swap: Some(last),
+        };
+        book.change(change.clone()).unwrap();
+        assert_eq!(book.button(button).unwrap().slot, Some(11));
+        assert_eq!(book.button(last).unwrap().slot, Some(0));
+        assert_eq!(book.changed_by(&change, &before).len(), 2);
+        let after = book.clone();
+        assert_eq!(book.change(change), Err(Refused::Gone));
+        assert_eq!(book, after);
+        book.go_back(before.clone());
+        assert_eq!(book, before);
+    }
+
+    #[test]
+    fn a_cross_page_pin_is_atomic_and_does_not_follow_a_button_back_to_auto() {
+        let (mut book, page) = fixed(vec![program("a")]);
+        book.change(Change::AddPageWith {
+            what: vec![program("b")],
+        })
+        .unwrap();
+        let other = book.pages[1].id;
+        let button = book.pages[1].buttons[0].id;
+        let before = book.clone();
+        assert_eq!(
+            book.change(Change::Pin {
+                page,
+                button,
+                slot: 0,
+                swap: None
+            }),
+            Err(Refused::NoRoom)
+        );
+        assert_eq!(book, before);
+        book.change(Change::Pin {
+            page,
+            button,
+            slot: 9,
+            swap: None,
+        })
+        .unwrap();
+        assert_eq!(book.button(button).unwrap().slot, Some(9));
+        assert!(book.pages[1].buttons.is_empty());
+        book.change(Change::Move {
+            page: other,
+            button,
+            at: 0,
+        })
+        .unwrap();
+        assert_eq!(book.button(button).unwrap().slot, None);
+        assert_eq!(names(&book, 0), ["a"]);
     }
 
     #[test]

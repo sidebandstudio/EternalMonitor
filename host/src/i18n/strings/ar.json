@@ -1443,5 +1443,11 @@
   "Checks the stream for two seconds without starting the camera.": "يفحص البث لمدة ثانيتين دون تشغيل الكاميرا.",
   "No new frames. Move a window and check again.": "لا توجد إطارات جديدة. حرّك نافذة وأعد الفحص.",
   "Software encoding in use. Check your graphics driver.": "الترميز البرمجي قيد الاستخدام. تحقق من برنامج تشغيل الرسومات.",
-  "No device names, addresses or pairing codes.": "لا يتضمن أسماء الأجهزة أو العناوين أو رموز الاقتران."
+  "No device names, addresses or pairing codes.": "لا يتضمن أسماء الأجهزة أو العناوين أو رموز الاقتران.",
+  "Fixed grid": "شبكة ثابتة",
+  "Columns × rows": "الأعمدة × الصفوف",
+  "Move to slot": "نقل إلى خانة",
+  "Row {row}, column {column}": "الصف {row}، العمود {column}",
+  "Drag to a slot, or select an empty slot and choose a button.": "اسحب إلى خانة، أو حدّد خانة فارغة ثم اختر زرًا.",
+  "There isn't enough space here. Choose another spot or grid size.": "لا توجد مساحة كافية هنا. اختر مكانًا آخر أو غيّر أبعاد الشبكة."
 }

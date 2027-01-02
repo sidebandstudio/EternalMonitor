@@ -1443,5 +1443,11 @@
   "Checks the stream for two seconds without starting the camera.": "カメラを起動せずに配信を2秒間確認します。",
   "No new frames. Move a window and check again.": "新しいフレームがありません。ウィンドウを動かして再確認してください。",
   "Software encoding in use. Check your graphics driver.": "ソフトウェアでエンコード中です。グラフィックドライバを確認してください。",
-  "No device names, addresses or pairing codes.": "デバイス名、アドレス、ペアリングコードは含まれません。"
+  "No device names, addresses or pairing codes.": "デバイス名、アドレス、ペアリングコードは含まれません。",
+  "Fixed grid": "固定グリッド",
+  "Columns × rows": "列数 × 行数",
+  "Move to slot": "マスに移動",
+  "Row {row}, column {column}": "{row} 行 {column} 列",
+  "Drag to a slot, or select an empty slot and choose a button.": "マスにドラッグするか、空いているマスを選んでボタンを選択します。",
+  "There isn't enough space here. Choose another spot or grid size.": "ここには収まりません。別の位置またはグリッドサイズを選んでください。"
 }

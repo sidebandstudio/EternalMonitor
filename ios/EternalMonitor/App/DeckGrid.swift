@@ -30,7 +30,7 @@ struct DeckGrid: View {
             }
         }
         .background(alignment: .topLeading) {
-            if let keys, keys.isGrid {
+            if let keys, keys.isGrid, page.grid == nil {
                 DeckPlates(taken: DeckFlow.taken(widths, columns: columns), columns: columns, rows: keys.rows, cell: cell, spacing: spacing, radius: look.radius)
                     .transition(.opacity)
             }
@@ -47,11 +47,11 @@ struct DeckGrid: View {
 
     /// With reduced motion a button fades where it was and where it goes.
     private var slots: [Slot] {
-        page.buttons.enumerated().map { at, button in Slot(id: reduceMotion ? "\(button.id) \(at)" : "\(button.id)", at: at, button: button) }
+        page.buttons.enumerated().map { at, button in Slot(id: reduceMotion ? "\(button.id) \(button.slot ?? at)" : "\(button.id)", at: at, button: button) }
     }
 
     private var flow: some View {
-        DeckFlow(columns: columns, cell: cell, spacing: spacing) {
+        DeckFlow(columns: columns, cell: cell, spacing: spacing, fixedRows: page.grid?.rows) {
             ForEach(slots) { slot in
                 DeckTile(model: model, mover: mover, button: slot.button, editor: editor, page: page, at: slot.at, look: look, focus: focus, frames: frames)
                     // It is lifted, and this is the room for it. The two change
@@ -59,10 +59,28 @@ struct DeckGrid: View {
                     .opacity(mover.held?.button == slot.button.id ? 0 : 1)
                     .animation(nil, value: mover.held?.button == slot.button.id)
                     .layoutValue(key: DeckFlow.Width.self, value: slot.at < widths.count ? widths[slot.at] : slot.button.form.width)
+                    .layoutValue(key: DeckFlow.Cell.self, value: slot.button.slot)
             }
             if let editor {
-                ForEach(0..<free, id: \.self) { slot in
-                    add(editor, isFirst: slot == 0).layoutValue(key: DeckFlow.Width.self, value: addWidth)
+                if let grid = page.grid {
+                    // In use a hole stays completely blank. In the editor
+                    // every free cell can be chosen, including the first
+                    // one after a wide control.
+                    if editor.isOn {
+                        ForEach(grid.empty(page.buttons), id: \.self) { slot in
+                            FreePlace(isFirst: true, dashed: true, look: look, focused: false) {
+                                editor.edit(.addAt(page.id, slot))
+                            }
+                            .accessibilityLabel("\(L("Add a button")), \(grid.label(slot))")
+                            .accessibilityIdentifier("deck.slot.\(page.id).\(slot)")
+                            .disabled(editor.isAway)
+                            .layoutValue(key: DeckFlow.Cell.self, value: slot)
+                        }
+                    }
+                } else {
+                    ForEach(0..<free, id: \.self) { slot in
+                        add(editor, isFirst: slot == 0).layoutValue(key: DeckFlow.Width.self, value: addWidth)
+                    }
                 }
             }
         }
@@ -117,6 +135,7 @@ private struct DeckPlates: View {
 enum DeckEdit: Equatable {
     /// To this page.
     case add(UInt32)
+    case addAt(UInt32, Int)
     case name(Deck.Button), picture(Deck.Button)
 }
 
@@ -134,18 +153,15 @@ struct DeckEditor {
 /// last starts the next row, as the computer counts it.
 struct DeckFlow: Layout {
     struct Width: LayoutValueKey { static let defaultValue = 1 }
+    struct Cell: LayoutValueKey { static let defaultValue: Int? = nil }
 
     let columns: Int
     let cell: CGSize
     let spacing: CGFloat
+    var fixedRows: Int?
 
     static func places(_ widths: [Int], columns: Int) -> [(row: Int, column: Int)] {
-        var row = 0, column = 0
-        return widths.map { width in
-            if column + width > columns { (row, column) = (row + 1, 0) }
-            defer { column += width }
-            return (row, column)
-        }
+        Deck.sequential(widths, columns: columns)
     }
 
     /// The cells something is on, counted from the first.
@@ -171,13 +187,16 @@ struct DeckFlow: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        if let fixedRows { return size(columns, fixedRows) }
         let rows = (Self.places(subviews.map { $0[Width.self] }, columns: columns).last?.row ?? -1) + 1
         return size(columns, max(1, rows))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let widths = subviews.map { $0[Width.self] }
-        for (at, place) in Self.places(widths, columns: columns).enumerated() {
+        let positions = Self.places(widths, columns: columns)
+        for (at, view) in subviews.enumerated() {
+            let place = view[Cell.self].map { (row: $0 / columns, column: $0 % columns) } ?? positions[at]
             let point = CGPoint(x: bounds.minX + CGFloat(place.column) * (cell.width + spacing),
                                 y: bounds.minY + CGFloat(place.row) * (cell.height + spacing))
             subviews[at].place(at: point, proposal: .init(size(widths[at], 1)))
@@ -597,8 +616,22 @@ struct DeckTile: View {
             .init(title: L("Name"), symbol: "character.cursor.ibeam") { editor.edit(.name(button)) },
             .init(title: L("Picture"), symbol: "photo") { editor.edit(.picture(button)) },
         ]
-        if at > 0 { items.append(.init(title: L("Move back"), symbol: "arrow.backward", act: move(page.id, at - 1))) }
-        if at < page.buttons.count - 1 { items.append(.init(title: L("Move on"), symbol: "arrow.forward", act: move(page.id, at + 1))) }
+        if let grid = page.grid {
+            let title = L("Move to slot")
+            let places: [DeckMenu.Item] = (0..<grid.count).compactMap { slot in
+                let to = DeckPlace(page: page.id, at: slot)
+                guard slot != button.slot, [page].moving(button.id, to: to).place(of: button.id) == to else { return nil }
+                let swap = page.buttons.first(where: { $0.slot == slot })
+                let label = grid.label(slot) + (swap.map { "  ⇄  \($0.name)" } ?? "")
+                return .init(title: label, spoken: "\(title), \(label)") {
+                    editor.change([page].moveRequest(button.id, to: to))
+                }
+            }
+            if !places.isEmpty { items.append(.init(title: title, symbol: "square.grid.3x3", items: places)) }
+        } else {
+            if at > 0 { items.append(.init(title: L("Move back"), symbol: "arrow.backward", act: move(page.id, at - 1))) }
+            if at < page.buttons.count - 1 { items.append(.init(title: L("Move on"), symbol: "arrow.forward", act: move(page.id, at + 1))) }
+        }
         let others = (model.deck.pages ?? []).enumerated().filter { $1.id != page.id }
         if !others.isEmpty {
             let title = L("Move to page")

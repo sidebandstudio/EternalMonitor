@@ -313,6 +313,7 @@ fn pages_said(board: &Board<'_>, pencil: bool, lang: Lang) -> Said {
         let does = face.map(|face| does(&button.what, &face.name, lang).spoken(lang));
         ButtonSaid {
             id: button.id,
+            slot: button.slot,
             form: Form::of(&button.what),
             name: short(name_of(button, face).spoken(lang), LONGEST_NAME),
             does: short(does.unwrap_or_default(), LONGEST),
@@ -322,6 +323,7 @@ fn pages_said(board: &Board<'_>, pencil: bool, lang: Lang) -> Said {
     };
     let pages = board.book.pages.iter().map(|page| PageSaid {
         id: page.id,
+        grid: page.grid,
         buttons: page.buttons.iter().map(button).collect(),
     });
     Said::Pages {
