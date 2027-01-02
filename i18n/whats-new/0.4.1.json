@@ -1,19 +1,85 @@
 {
   "size": "small",
   "reason": {
-    "en": "Squeeze Apple Pencil Pro and undo is right at its tip.",
-    "es": "Aprieta el Apple Pencil Pro y tendrás Deshacer en la punta.",
-    "ar": "اضغط على Apple Pencil Pro ليظهر التراجع عند رأسه.",
-    "zh-Hans": "轻捏 Apple Pencil Pro，撤销就在笔尖旁。",
-    "hi": "Apple Pencil Pro को स्क्वीज़ करें और Undo उसकी नोक पर पाएँ।",
-    "ru": "Сожмите Apple Pencil Pro, и отмена будет у самого кончика.",
-    "ja": "Apple Pencil Proをスクイーズすると、ペン先で取り消せます。",
-    "pt-BR": "Aperte o Apple Pencil Pro e desfaça bem na ponta dele.",
-    "fr": "Pincez l’Apple Pencil Pro : Annuler est à sa pointe.",
-    "de": "Drück den Apple Pencil Pro und mach etwas rückgängig.",
-    "ko": "Apple Pencil Pro를 스퀴즈하면 펜 끝에서 실행 취소합니다."
+    "en": "Keep Deck buttons in place when you rotate your device.",
+    "es": "Los botones del Deck se quedan en su sitio al girar la pantalla.",
+    "ar": "تبقى أزرار Deck في مكانها عند تدوير الجهاز.",
+    "zh-Hans": "旋转设备时，Deck 按钮仍在原位。",
+    "hi": "डिवाइस घुमाने पर भी Deck के बटन अपनी जगह रहते हैं।",
+    "ru": "Кнопки Deck остаются на месте при повороте устройства.",
+    "ja": "デバイスを回転してもDeckのボタンの位置は変わりません。",
+    "pt-BR": "Ao girar o aparelho, os botões do Deck ficam no lugar.",
+    "fr": "Les boutons du Deck restent en place quand on tourne l’écran.",
+    "de": "Die Deck-Tasten bleiben beim Drehen an ihrem Platz.",
+    "ko": "기기를 돌려도 Deck 버튼이 제자리에 있어요."
   },
   "things": [
+    {
+      "id": "fixed-grid",
+      "kind": "new",
+      "for": [
+        "windows",
+        "mac",
+        "ipad",
+        "iphone"
+      ],
+      "title": {
+        "en": "Pin Deck buttons to a grid and leave empty spaces",
+        "es": "Fija los botones del Deck en una cuadrícula y deja huecos",
+        "ar": "ثبّت أزرار Deck على شبكة واترك فراغات بينها",
+        "zh-Hans": "将 Deck 按钮固定在网格中，按需留空",
+        "hi": "Deck के बटन ग्रिड में तय जगह पर रखें और खाली जगह छोड़ें",
+        "ru": "Закрепите кнопки Deck на сетке и оставьте промежутки",
+        "ja": "Deckのボタンをグリッドに固定し、空きマスを残せます",
+        "pt-BR": "Fixe os botões do Deck em uma grade e deixe espaços vazios",
+        "fr": "Fixez les boutons du Deck sur une grille et gardez des cases vides",
+        "de": "Deck-Tasten im Raster anordnen und Plätze frei lassen",
+        "ko": "Deck 버튼을 격자에 고정하고 원하는 칸을 비워 두세요"
+      }
+    },
+    {
+      "id": "fine-placement",
+      "kind": "new",
+      "for": [
+        "windows",
+        "mac"
+      ],
+      "title": {
+        "en": "Place the second screen precisely along a monitor edge",
+        "es": "Coloca la segunda pantalla con precisión en el borde de un monitor",
+        "ar": "حدّد موضع الشاشة الثانية بدقة على حافة أي شاشة",
+        "zh-Hans": "沿显示器边缘精确定位第二块屏幕",
+        "hi": "दूसरी स्क्रीन को मॉनिटर के किनारे पर ठीक जगह रखें",
+        "ru": "Точно расположите второй экран вдоль края монитора",
+        "ja": "モニターの端に沿ってセカンドスクリーンの位置を微調整できます",
+        "pt-BR": "Ajuste a posição da segunda tela na borda de um monitor",
+        "fr": "Placez le second écran avec précision le long d’un moniteur",
+        "de": "Zweiten Bildschirm genau an einer Monitorkante platzieren",
+        "ko": "모니터 가장자리를 따라 보조 화면 위치를 미세 조정하세요"
+      }
+    },
+    {
+      "id": "tablet-region",
+      "kind": "new",
+      "for": [
+        "windows",
+        "ipad",
+        "iphone"
+      ],
+      "title": {
+        "en": "Map the drawing area to just part of a Windows monitor",
+        "es": "Asigna el área de dibujo a una parte del monitor de Windows",
+        "ar": "اربط مساحة الرسم بجزء من شاشة Windows",
+        "zh-Hans": "将绘图区域映射到 Windows 显示器的一部分",
+        "hi": "ड्रॉइंग एरिया को Windows मॉनिटर के एक हिस्से से जोड़ें",
+        "ru": "Привяжите область рисования к части монитора Windows",
+        "ja": "描画エリアをWindowsのモニターの一部に割り当てられます",
+        "pt-BR": "Mapeie a área de desenho para parte de um monitor no Windows",
+        "fr": "Associez la zone de dessin à une partie de l’écran sous Windows",
+        "de": "Zeichenfläche einem Teil des Windows-Monitors zuordnen",
+        "ko": "그리기 영역을 Windows 모니터의 일부에 연결하세요"
+      }
+    },
     {
       "id": "quick-menu",
       "kind": "new",
@@ -32,6 +98,134 @@
         "fr": "Pincez l’Apple Pencil Pro pour ouvrir un menu rapide à sa pointe",
         "de": "Apple Pencil Pro drücken: ein Schnellmenü rund um die Spitze",
         "ko": "Apple Pencil Pro를 스퀴즈해 펜 끝에 빠른 메뉴 열기"
+      }
+    },
+    {
+      "id": "deck-replay",
+      "kind": "new",
+      "for": [
+        "windows",
+        "mac",
+        "ipad",
+        "iphone"
+      ],
+      "title": {
+        "en": "Start the OBS replay buffer and save a clip from Deck",
+        "es": "Inicia el búfer de repetición de OBS y guarda un clip desde el Deck",
+        "ar": "شغّل التخزين المؤقت للإعادة في OBS واحفظ مقطعًا من Deck",
+        "zh-Hans": "在 Deck 上启动 OBS 回放缓存并保存片段",
+        "hi": "Deck से OBS रीप्ले बफ़र चालू करें और क्लिप सहेजें",
+        "ru": "Запускайте буфер повтора OBS и сохраняйте клипы с Deck",
+        "ja": "DeckからOBSのリプレイバッファを開始してクリップを保存できます",
+        "pt-BR": "Inicie o buffer de replay do OBS e salve clipes pelo Deck",
+        "fr": "Lancez le tampon de relecture d’OBS et enregistrez un clip du Deck",
+        "de": "OBS-Wiederholungspuffer starten und Clips vom Deck speichern",
+        "ko": "Deck에서 OBS 리플레이 버퍼를 시작하고 클립을 저장하세요"
+      }
+    },
+    {
+      "id": "deck-mic",
+      "kind": "new",
+      "for": [
+        "windows",
+        "mac",
+        "ipad",
+        "iphone"
+      ],
+      "title": {
+        "en": "Mute only the default microphone with a separate Deck button",
+        "es": "Silencia solo el micrófono predeterminado con un botón del Deck",
+        "ar": "اكتم الميكروفون الافتراضي فقط بزر مستقل على Deck",
+        "zh-Hans": "用单独的 Deck 按钮仅静音默认麦克风",
+        "hi": "Deck के अलग बटन से सिर्फ़ डिफ़ॉल्ट माइक्रोफ़ोन म्यूट करें",
+        "ru": "Отдельная кнопка Deck выключает только основной микрофон",
+        "ja": "Deckの専用ボタンでデフォルトのマイクだけをミュートできます",
+        "pt-BR": "Silencie só o microfone padrão com um botão separado do Deck",
+        "fr": "Coupez uniquement le micro par défaut avec un bouton du Deck",
+        "de": "Nur das Standardmikrofon mit einer eigenen Deck-Taste stummschalten",
+        "ko": "별도 Deck 버튼으로 기본 마이크만 음소거하세요"
+      }
+    },
+    {
+      "id": "setup-link",
+      "kind": "better",
+      "for": [
+        "ipad",
+        "iphone"
+      ],
+      "title": {
+        "en": "Share the computer app link during setup or go back from search",
+        "es": "Comparte el enlace de la app para ordenador o vuelve desde la búsqueda",
+        "ar": "شارك رابط تطبيق الكمبيوتر أثناء الإعداد أو ارجع من البحث",
+        "zh-Hans": "设置时可分享电脑端下载链接，也可从搜索界面返回",
+        "hi": "सेटअप में कंप्यूटर ऐप का लिंक भेजें या खोज से वापस जाएँ",
+        "ru": "В настройке можно отправить ссылку на приложение и выйти из поиска",
+        "ja": "設定中にパソコン用アプリのリンクを共有したり、検索画面から戻ったりできます",
+        "pt-BR": "Compartilhe o link do app para computador ou volte da busca",
+        "fr": "Partagez le lien de l’app pour ordinateur ou quittez la recherche",
+        "de": "Link zur Desktop-App teilen oder von der Suche zurückgehen",
+        "ko": "설정 중에 컴퓨터 앱 링크를 공유하거나 검색에서 돌아가세요"
+      }
+    },
+    {
+      "id": "after-unlock",
+      "kind": "fixed",
+      "for": [
+        "windows"
+      ],
+      "title": {
+        "en": "Retry the second screen after the PC wakes up or unlocks",
+        "es": "Se vuelve a intentar la conexión al reactivar o desbloquear el PC",
+        "ar": "تُعاد محاولة تشغيل الشاشة الثانية عند تنبيه الكمبيوتر أو فتح قفله",
+        "zh-Hans": "电脑唤醒或解锁后会重试启用第二块屏幕",
+        "hi": "पीसी जागने या अनलॉक होने पर दूसरी स्क्रीन फिर शुरू होती है",
+        "ru": "Повторный запуск второго экрана после сна или разблокировки ПК",
+        "ja": "PCのスリープ解除後やロック解除後にセカンドスクリーンを再試行します",
+        "pt-BR": "Nova tentativa de ativar a segunda tela ao acordar ou desbloquear o PC",
+        "fr": "Nouvel essai du second écran au réveil ou au déverrouillage du PC",
+        "de": "Zweiter Bildschirm wird nach dem Aufwachen erneut angefordert",
+        "ko": "PC가 깨어나거나 잠금이 풀리면 보조 화면을 다시 시도해요"
+      }
+    },
+    {
+      "id": "mac-text",
+      "kind": "fixed",
+      "for": [
+        "mac"
+      ],
+      "title": {
+        "en": "Still text sharpens sooner after the picture changes",
+        "es": "El texto se ve nítido antes cuando la imagen deja de moverse",
+        "ar": "تزداد حدة النص بسرعة أكبر عندما تتوقف الصورة عن الحركة",
+        "zh-Hans": "画面静止后，文字更快恢复清晰",
+        "hi": "तस्वीर स्थिर होते ही टेक्स्ट जल्दी साफ़ दिखता है",
+        "ru": "Текст быстрее становится чётким, когда изображение замирает",
+        "ja": "画面が静止すると文字がより早く鮮明になります",
+        "pt-BR": "O texto fica nítido mais rápido quando a imagem para de mudar",
+        "fr": "Le texte redevient net plus vite quand l’image se stabilise",
+        "de": "Text wird nach einer Bildänderung schneller scharf",
+        "ko": "화면이 멈추면 글자가 더 빨리 선명해져요"
+      }
+    },
+    {
+      "id": "no-reply",
+      "kind": "fixed",
+      "for": [
+        "ipad",
+        "iphone"
+      ],
+      "title": {
+        "en": "Different help when a computer is silent or the picture gets lost",
+        "es": "Ayuda distinta si el ordenador no responde o se pierde la imagen",
+        "ar": "نصائح مختلفة عند عدم استجابة الكمبيوتر أو فقدان الصورة",
+        "zh-Hans": "根据电脑未响应或画面丢失分别提供帮助",
+        "hi": "कंप्यूटर से जवाब न मिलने और तस्वीर खोने पर अलग-अलग मदद मिलती है",
+        "ru": "Разные подсказки, если нет ответа от компьютера или пропала картинка",
+        "ja": "パソコンが応答しない場合と映像が届かない場合で別々のヒントを表示します",
+        "pt-BR": "Ajuda diferente quando o computador não responde ou a imagem se perde",
+        "fr": "Aide adaptée si l’ordinateur ne répond pas ou si l’image se perd",
+        "de": "Passende Hilfe bei ausbleibender Antwort oder verlorenem Bild",
+        "ko": "컴퓨터가 응답하지 않을 때와 화면이 사라질 때 다른 도움말을 표시해요"
       }
     }
   ]

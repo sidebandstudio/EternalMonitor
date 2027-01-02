@@ -1,21 +1,5 @@
 ## EternalMonitor unreleased
 
-- With **Second screen** active, turn on **Fine placement** in the Windows
-  or Mac app to position your device along a specific monitor, preview where
-  the pointer crosses and adjust the offset one pixel or point at a time.
-- In **Graphics tablet**, open **Drawing area** and turn on **Fine adjustments**
-  to map the part of the iPad under your hand to a specific part of the
-  selected monitor. Drag either area in the preview or use the step buttons
-  for small adjustments.
-- In Deck, add **Default mic** to mute only the computer's default input.
-  The existing **Microphone** button still controls all inputs on Windows.
-  **Switch apps** presses Alt+Tab on Windows or Command+Tab on Mac.
-- Start or stop **Replay buffer** and **Save replay** from the Deck. The
-  buttons follow changes in OBS. Enable Replay Buffer in OBS first.
-- Keep Deck buttons in the same places when rotating the device. Turn on
-  **Fixed grid** for a page, choose its size and leave as many slots empty
-  as you like. Drag a button to a slot or choose **Move to slot** from its menu.
-
 - Experimental Windows builds with PortAudio and Steam Streaming Microphone
   can receive audio from a paired iPad during a screen session. Choose
   **Microphone** on the iPad to share once or automatically with that PC.
@@ -23,13 +7,56 @@
   You can mute on Windows or stop sharing from either device while the
   screen and camera stay connected. Thanks to
   [shijianover](https://github.com/shijianover) for the original implementation.
-- Choose your language and preview features on the first screen of the
-  iPhone, iPad, Windows and Mac apps. Switch previews without changing
-  how you connect.
-- Starting on an iPhone or iPad? Tap **Get it on my computer** to copy or
-  share the free download link. If you tap **Find my computer** too soon,
-  go back or get the link from the search. Until you reach a computer,
-  the app opens at setup.
+
+## EternalMonitor v0.4.1
+
+Released [date set at release].
+
+Update both apps to get the new controls. Your pairings, settings and
+existing Deck pages carry over.
+
+### Start on either device
+
+- On the first launch, pick your language and preview Screen, Deck or
+  Camera. On iPhone and iPad, **Get it on my computer** gives you the
+  download link for Windows and Mac.
+- Tapped **Find my computer** too soon? Go back to setup or get the app
+  from the search screen. If you've used EternalMonitor before, you can
+  go straight back to your usual connection.
+
+### Put the screen and your drawing area where you need them
+
+- In **Second screen**, turn on **Fine placement** on Windows or Mac.
+  Choose a monitor, drag along its edge and preview where the pointer
+  crosses. Arrow keys move one pixel on Windows or one point on Mac.
+  Hold Shift to move ten at a time.
+- In **Graphics tablet** on Windows, open **Drawing area** on your iPad
+  or iPhone and turn on **Fine adjustments**. Position the drawing
+  surface under your hand and choose the part of your monitor it controls.
+- Squeeze Apple Pencil Pro for a quick menu around the tip. Customize
+  the menu and gestures in Apple Pencil settings on your iPad.
+
+### Keep Deck buttons within reach
+
+- Turn on **Fixed grid** for one page and choose the rows and columns.
+  Move buttons to exact slots, keep gaps and rotate your device without
+  rearranging the page. Leave it off for automatic sizing.
+- Add **Default mic** to mute just the default input. **Microphone**
+  still controls all active inputs on Windows. Use **Switch apps** for
+  Alt+Tab on Windows or Command+Tab on Mac.
+- Turn on Replay Buffer in OBS and add **Replay buffer** and
+  **Save replay** to the Deck. You can start and stop buffering, see
+  whether it's on and save a clip without leaving your app.
+
+### Connecting and picture quality
+
+- After sleep or unlock, Windows can retry starting the second screen
+  when the desktop is available again. It also checks which display
+  belongs to EternalMonitor when other monitors reconnect.
+- iPhone and iPad give different advice when a computer doesn't answer
+  and when video packets arrive without a complete picture.
+- Still text sharpens sooner on Mac. On Windows, a hardware encoder
+  that can't start at 120 fps can try again at 60 fps.
 
 ## EternalMonitor v0.4.0
 

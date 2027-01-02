@@ -1,34 +1,47 @@
-# EternalMonitor 0.4.0: What to Test
+# EternalMonitor 0.4.1: What to Test
 
-**EternalMonitor now works on Mac and iPhone.** Update both apps to get all
-the new features. Your pairings, settings and buttons stay in place.
+Update both apps to get the new controls. Your pairings, settings and
+existing Deck pages carry over.
 
-### Put your screen where you want it
+### Start on either device
 
-- Use an iPad or iPhone as a second display for a Windows PC or a Mac with
-  an Apple chip and macOS 14 or later. Drag the device in the picture of
-  your desk to choose which edge your windows move across.
-- On Windows, choose **Graphics tablet** to draw with Apple Pencil while
-  looking at your PC monitor. Choose **Touchscreen** for finger gestures.
-- Tap the handle at the top of the picture to change the mode, position,
-  text size or sound.
+- On the first launch, pick your language and preview Screen, Deck or
+  Camera. On iPhone and iPad, **Get it on my computer** gives you the
+  download link for Windows and Mac.
+- Tapped **Find my computer** too soon? Go back to setup or get the app
+  from the search screen. If you've used EternalMonitor before, you can
+  go straight back to your usual connection.
 
-### Buttons and camera
+### Put the screen and your drawing area where you need them
 
-- Put shortcuts, volume, microphone controls and OBS buttons on the Deck.
-  Hold a button to move it, or fill the device with buttons.
-- On Windows 11, choose **EternalMonitor** as the camera in a video call.
-  Your iPhone or iPad asks before it turns on either camera.
-- To let a local AI agent arrange your screen or edit buttons, turn on
-  **Settings > Use with your AI agent**.
+- In **Second screen**, turn on **Fine placement** on Windows or Mac.
+  Choose a monitor, drag along its edge and preview where the pointer
+  crosses. Arrow keys move one pixel on Windows or one point on Mac.
+  Hold Shift to move ten at a time.
+- In **Graphics tablet** on Windows, open **Drawing area** on your iPad
+  or iPhone and turn on **Fine adjustments**. Position the drawing
+  surface under your hand and choose the part of your monitor it controls.
+- Squeeze Apple Pencil Pro for a quick menu around the tip. Customize
+  the menu and gestures in Apple Pencil settings on your iPad.
 
-### Connecting and updating
+### Keep Deck buttons within reach
 
-- With 0.4 on both devices, video, audio and input are encrypted. If you
-  still use an older app, connect on a trusted network.
-- Most Windows PCs can now connect by USB without Apple Devices. Unlock
-  the iPad or iPhone after plugging it in. If you need help, choose
-  **Fix it** on the PC.
-- **Reconnect automatically** has its own switch again. If an older
-  iPad app can't connect, choose **Let it connect** on the PC.
-- If you previously chose **YUV420** to correct colors, select it again.
+- Turn on **Fixed grid** for one page and choose the rows and columns.
+  Move buttons to exact slots, keep gaps and rotate your device without
+  rearranging the page. Leave it off for automatic sizing.
+- Add **Default mic** to mute just the default input. **Microphone**
+  still controls all active inputs on Windows. Use **Switch apps** for
+  Alt+Tab on Windows or Command+Tab on Mac.
+- Turn on Replay Buffer in OBS and add **Replay buffer** and
+  **Save replay** to the Deck. You can start and stop buffering, see
+  whether it's on and save a clip without leaving your app.
+
+### Connecting and picture quality
+
+- After sleep or unlock, Windows can retry starting the second screen
+  when the desktop is available again. It also checks which display
+  belongs to EternalMonitor when other monitors reconnect.
+- iPhone and iPad give different advice when a computer doesn't answer
+  and when video packets arrive without a complete picture.
+- Still text sharpens sooner on Mac. On Windows, a hardware encoder
+  that can't start at 120 fps can try again at 60 fps.
