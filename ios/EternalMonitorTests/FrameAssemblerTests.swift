@@ -36,6 +36,27 @@ final class FrameAssemblerTests: XCTestCase {
         assembler.onNeedsKeyframe = { [weak self] _, _ in self?.keyframes += 1 }
     }
 
+    func testOnlyACompleteKeyframeInThisEpochCountsForStartup() {
+        enableRepair()
+        add(seq: 1, index: 0, count: 2, byte: 1, keyframe: true)
+        add(seq: 2, index: 0, count: 1, byte: 2, keyframe: true)
+        let afterLoss = assembler.counters.withLock { $0 }
+        XCTAssertEqual(afterLoss.keyframesIncomplete, 1)
+        XCTAssertEqual(afterLoss.keyframesComplete, 1)
+        XCTAssertFalse(afterLoss.missingKeyframe)
+
+        add(seq: 1, index: 0, count: 2, epoch: 2, byte: 3, keyframe: true)
+        let pending = assembler.counters.withLock { $0 }
+        XCTAssertEqual(pending.keyframesIncomplete, 0)
+        XCTAssertEqual(pending.keyframesComplete, 0)
+        add(seq: 1, index: 1, count: 2, epoch: 2, byte: 4, retransmit: true, keyframe: true)
+        add(seq: 2, index: 0, count: 1, epoch: 2, byte: 5)
+        let repaired = assembler.counters.withLock { $0 }
+        XCTAssertEqual(repaired.keyframesComplete, 1)
+        XCTAssertEqual(repaired.keyframesIncomplete, 0)
+        XCTAssertEqual(repaired.framesComplete, 2)
+    }
+
     func testSharedRustSwiftRepairTraces() throws {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "repair_vectors", withExtension: "txt", subdirectory: "testdata"))
         let text = try String(contentsOf: url, encoding: .utf8)

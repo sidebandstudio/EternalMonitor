@@ -221,6 +221,10 @@ enum UIPreview {
             manager.previewTimeout(.otherNetwork)
         case "error-no-picture":
             manager.preview(problem: .noPicture, noPictures: 1)
+        case "error-picture-lost":
+            manager.preview(problem: .noPicture, noPictures: 1, help: .videoLost)
+        case "error-picture-decode":
+            manager.preview(problem: .noPicture, noPictures: 1, help: .videoNotDecoded)
         case "error-no-picture-again":
             manager.preview(problem: .noPicture, noPictures: 2)
         case "cable": manager.preview(cableWait: .asked)

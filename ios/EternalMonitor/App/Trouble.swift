@@ -151,6 +151,14 @@ struct Trouble: Equatable {
             // Try again would only answer the cable, which is off.
             self.init("cable.connector.slash", "The cable is turned off", "To use it again, tap Use a cable.",
                       waiting: waiting, action: .useCable)
+        case .noPicture where help == .videoLost:
+            self.init("rectangle.slash", "Your PC answered, but no picture came",
+                      "The picture got lost on the way to this iPad. Use a cable, or try another Wi-Fi network.",
+                      pc: pc, named: { "\($0) answered, but no picture came" })
+        case .noPicture where help == .videoNotDecoded:
+            self.init("rectangle.slash", "Your PC answered, but no picture came",
+                      "Video arrived but couldn’t play. Restart EternalMonitor on both devices, then try again.",
+                      pc: pc, named: { "\($0) answered, but no picture came" })
         case .noPicture where again:
             self.init("rectangle.slash", "Your PC answered, but no picture came",
                       "Close EternalMonitor on your PC and open it again. Then try again.",

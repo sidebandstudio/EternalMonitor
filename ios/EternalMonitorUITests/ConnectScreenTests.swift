@@ -106,6 +106,8 @@ final class ConnectScreenTests: UITestCase {
     func testEachProblemHasItsOneAction() {
         for (mode, action) in [
             ("error-visible", "connect.retry"), ("error-no-picture", "connect.retry"),
+            ("error-picture-lost", "connect.retry"),
+            ("error-picture-decode", "connect.retry"),
             ("error-network", "connect.openSettings"), ("error-wifi-off", "connect.openSettings"),
             ("searchBlocked", "connect.openSettings"),
             ("error-pairing-code", "connect.type"), ("error-router", "connect.type"), ("mismatch", "connect.updateApp"),
