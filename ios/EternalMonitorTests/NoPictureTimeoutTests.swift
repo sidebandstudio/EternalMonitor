@@ -392,10 +392,9 @@ final class NoPictureTimeoutTests: XCTestCase {
         XCTAssertEqual(manager.reconnectAttempt, 0)
     }
 
-    /// The PC answered, then stops answering while EternalMonitor restarts
-    /// on it: the card keeps the advice about the picture. Another PC that
-    /// never answered gets its own message.
-    func testAPCThatAnsweredBeforeKeepsTheNoPictureAdvice() async throws {
+    /// The PC answered without a picture, then stops answering, as when it
+    /// went to sleep: the card and a report say that it didn't reply.
+    func testAPCThatAnsweredBeforeAndIsSilentNowDidNotReply() async throws {
         let host = FakeUDPHost()
         let manager = ConnectionManager(timing: fast)
         defer { manager.cancel() }
@@ -405,12 +404,8 @@ final class NoPictureTimeoutTests: XCTestCase {
         manager.connect(host: "127.0.0.1", port: host.port)  // nothing answers now
         try await until("silent attempt times out") { manager.state == .disconnected }
         XCTAssertNotNil(logged(manager, "HELLO sent"), "the PC really was silent")
-        XCTAssertEqual(manager.problem, .noPicture)
-
-        let other = FakeUDPHost()
-        manager.connect(host: "127.0.0.1", port: other.port)
-        try await until("the other PC times out") { manager.state == .disconnected }
         XCTAssertEqual(manager.problem, .noReply(usb: false))
+        XCTAssertNotEqual(manager.connectionHelp, .noPicture)
     }
 
     /// The support log's "no datagrams came back" line is a warning at a PC

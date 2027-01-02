@@ -76,6 +76,11 @@ final class FrameAssembler {
     struct Counters {
         var framesComplete: UInt64 = 0
         var framesDropped: UInt64 = 0
+        // A complete delta alone can't start the decoder. Count only
+        // delivered keyframes and ones retired with missing fragments.
+        var keyframesComplete: UInt64 = 0
+        var keyframesIncomplete: UInt64 = 0
+        var missingKeyframe: Bool { keyframesComplete == 0 && keyframesIncomplete > 0 }
         var fragsReceived: UInt64 = 0
         var fragsLost: UInt64 = 0
         var fragsRepaired: UInt64 = 0
@@ -694,6 +699,7 @@ final class FrameAssembler {
         droppedBeforeFirstFrame = []
         counters.withLock {
             $0.framesComplete += 1
+            if frame.isKeyframe { $0.keyframesComplete += 1 }
             $0.fragsRepaired += UInt64(frame.repairs.count)
         }
         onFrameAssembled?(assembled, seq, frame.captureTimestampUs, frame.isKeyframe)
@@ -708,6 +714,7 @@ final class FrameAssembler {
             pendingBytes -= frame.byteCount
             counters.withLock {
                 $0.framesDropped += 1
+                if frame.isKeyframe && !frame.isComplete { $0.keyframesIncomplete += 1 }
                 $0.fragsLost += UInt64(max(Int(frame.fragmentCount) - frame.fragments.count, 0))
             }
         }

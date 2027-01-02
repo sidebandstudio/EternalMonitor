@@ -61,8 +61,55 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertEqual(resolved.address, "10.0.0.7")
         XCTAssertEqual(resolved.port, 9988)
         XCTAssertFalse(resolved.finding)
-        XCTAssertNil(NetworkScanner.ipv4Address(hostName: "127.0.0.1"))
-        XCTAssertEqual(NetworkScanner.ipv4Address(hostName: "192.0.2.4"), "192.0.2.4")
+        XCTAssertEqual(NetworkScanner.ipv4Addresses(hostName: "127.0.0.1"), [])
+        XCTAssertEqual(NetworkScanner.ipv4Addresses(hostName: "192.0.2.4"), ["192.0.2.4"])
+    }
+
+    func testDiscoveryPrefersTheLocalAdapterUsingItsRealMask() {
+        let wifi = NetworkScanner.Subnet(address: "192.168.39.5", mask: "255.255.240.0")
+        let wired = NetworkScanner.Subnet(address: "10.0.0.102", mask: "255.255.255.224")
+        let vpn = ipv4("100.64.0.36")
+        let docker = ipv4("172.17.0.1")
+        let other = ipv4("10.0.0.10")
+        func address(_ answers: [Data]) -> String? {
+            DiscoveredHost.resolved(name: "PC", port: 9876, addresses: answers, networks: [wifi, wired]).address
+        }
+        // A /20 can reach another third octet. A /27 cannot reach all
+        // addresses with the same first three octets.
+        XCTAssertEqual(address([vpn, docker, other, ipv4("192.168.40.90")]), "192.168.40.90")
+        XCTAssertEqual(address([other, vpn, ipv4("10.0.0.100")]), "10.0.0.100")
+        // Keep Bonjour's order for two equally good answers or no local match.
+        XCTAssertEqual(address([ipv4("10.0.0.117"), ipv4("192.168.40.90")]), "10.0.0.117")
+        XCTAssertEqual(address([vpn, docker]), "100.64.0.36")
+        XCTAssertEqual(address([vpn]), "100.64.0.36")
+        XCTAssertNil(address([ipv4("224.0.0.251"), ipv4("255.255.255.255"), ipv4("0.1.2.3")]))
+    }
+
+    func testIPv6FirstLookupKeepsEveryAddressForTheSavedComputer() async throws {
+        let suite = "DiscoveryTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let scanner = NetworkScanner(computers: ComputerNames(defaults: defaults))
+        scanner.networks = { [.init(address: "192.168.1.17", mask: "255.255.255.240")] }
+        scanner.resolveIPv4 = { _ in ["10.0.0.8", "10.0.0.8", "192.168.1.20", "10.0.0.8"] }
+        let service = DiscoveredHost(name: "EternalMonitor (Studio)", address: nil, port: 9876,
+                                     finding: true, version: "0.4.1", givenName: "Desk")
+        scanner.merge(service)
+        scanner.lookUpIPv4(hostName: "studio.local.", service: service)
+        let deadline = Date().addingTimeInterval(10)
+        while scanner.hosts.first?.address == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+
+        let host = try XCTUnwrap(scanner.hosts.first)
+        XCTAssertFalse(host.finding)
+        XCTAssertEqual(host.address, "192.168.1.20")
+        XCTAssertEqual(host.alternatives, ["10.0.0.8"])
+        XCTAssertEqual(host.version, service.version)
+        XCTAssertEqual(host.givenName, service.givenName)
+        var watch = PCReturn(name: "Studio", host: "192.168.1.20", port: 9876)
+        XCTAssertTrue(watch.heard(scanner.claims))
+        XCTAssertTrue(watch.isListed(host: "192.168.1.20", port: 9876))
+        XCTAssertTrue(watch.isListed(host: "10.0.0.8", port: 9876))
+        XCTAssertEqual(watch.candidates.count, 2)
     }
 
     func testDifferentPortsAtOneAddressRemainAvailableDuringLookup() {
@@ -247,15 +294,15 @@ final class DiscoveryTests: XCTestCase {
 /// multicast DNS reply would. One lookup runs at a time.
 private final class HeldLookup: @unchecked Sendable {
     private let answered = DispatchSemaphore(value: 0)
-    private var address: String?
+    private var addresses: [String] = []
 
-    func resolve(_ hostName: String) -> String? {
+    func resolve(_ hostName: String) -> [String] {
         answered.wait()
-        return address
+        return addresses
     }
 
-    func answer(_ address: String) {
-        self.address = address
+    func answer(_ addresses: String...) {
+        self.addresses = addresses
         answered.signal()
     }
 }
@@ -267,9 +314,9 @@ private final class CountedLookup: @unchecked Sendable {
 
     var count: Int { lock.withLock { runs } }
 
-    func resolve(_ hostName: String) -> String? {
+    func resolve(_ hostName: String) -> [String] {
         lock.withLock { runs += 1 }
-        return nil
+        return []
     }
 }
 
