@@ -7,13 +7,55 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$users = (& query user 2>&1 | Out-String)
-Write-Output $users
-$console = [regex]::Match($users, '(?im)^\s*>?\s*(\S+)\s+console\s+(\d+)\s+Active\s+(\S+)')
-if (!$console.Success -or $console.Groups[1].Value -ne $env:USERNAME) {
-    throw 'An active console session for the current user is required; RDP sessions are not suitable.'
+# Windows Home doesn't ship query.exe. The displayed state and session
+# names also depend on the Windows language. Ask Windows for the physical
+# console and validate its current user, connection state and protocol.
+if (-not ('EternalMonitorConsole' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+public static class EternalMonitorConsole {
+    [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("wtsapi32.dll", SetLastError=true)]
+    static extern bool WTSQuerySessionInformationW(IntPtr server, uint id, Field field, out IntPtr buffer, out int bytes);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr buffer);
+    enum Field { User = 5, Domain = 7, State = 8, Protocol = 16 }
+    static T Read<T>(uint id, Field field, int min, Func<IntPtr, T> convert) {
+        IntPtr p;
+        int bytes;
+        if (!WTSQuerySessionInformationW(IntPtr.Zero, id, field, out p, out bytes))
+            throw new Win32Exception();
+        try {
+            if (p == IntPtr.Zero || bytes < min) throw new InvalidOperationException("Missing console information");
+            return convert(p);
+        } finally { WTSFreeMemory(p); }
+    }
+    public static bool Matches(uint id, int state, short protocol, string user, string domain, string current) {
+        const int active = 0, console = 0;
+        return id != 0 && id != uint.MaxValue && state == active && protocol == console &&
+            !String.IsNullOrWhiteSpace(user) && !String.IsNullOrWhiteSpace(domain) &&
+            String.Equals(domain + "\\" + user, current, StringComparison.OrdinalIgnoreCase);
+    }
+    public static uint Current() {
+        uint id = WTSGetActiveConsoleSessionId();
+        if (id != 0 && id != uint.MaxValue) {
+            using (var self = WindowsIdentity.GetCurrent()) {
+                if (Matches(id,
+                    Read<int>(id, Field.State, 4, Marshal.ReadInt32),
+                    Read<short>(id, Field.Protocol, 2, Marshal.ReadInt16),
+                    Read<string>(id, Field.User, 2, Marshal.PtrToStringUni),
+                    Read<string>(id, Field.Domain, 2, Marshal.PtrToStringUni), self.Name)) return id;
+            }
+        }
+        throw new InvalidOperationException("An active console session for the current user is required; RDP sessions are not suitable.");
+    }
 }
-# The console's `query user` idle column can remain "none" for hours.
+'@
+}
+$consoleId = [EternalMonitorConsole]::Current()
+Write-Output "Active local console session $consoleId"
 # Validate actual input idle time inside that same interactive session,
 # immediately before the requested command is allowed to run.
 if ($TimeoutSec -lt 1) { throw 'TimeoutSec must be positive' }
@@ -72,7 +114,7 @@ exit $code
 '@
 $requireIdleLiteral = if ($RequireIdle) { '$true' } else { '$false' }
 New-Item -ItemType Directory -Force (Join-Path $root 'temp') | Out-Null
-$script = $template.Replace('__ROOT__',$root).Replace('__JOB__',$job).Replace('__TASK__',$task).Replace('__COMMAND__',$Command).Replace('__SESSION_ID__',$console.Groups[2].Value).Replace('__REQUIRE_IDLE__',$requireIdleLiteral)
+$script = $template.Replace('__ROOT__',$root).Replace('__JOB__',$job).Replace('__TASK__',$task).Replace('__COMMAND__',$Command).Replace('__SESSION_ID__',$consoleId.ToString()).Replace('__REQUIRE_IDLE__',$requireIdleLiteral)
 $script | Set-Content -Encoding UTF8 (Join-Path $job 'run.ps1')
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$job\run.ps1`""
 $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel $RunLevel

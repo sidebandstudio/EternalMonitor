@@ -26,3 +26,19 @@ try {
         Unregister-ScheduledTask -TaskName $name -Confirm:$false
     }
 }
+
+# The runner and this script run in the same PowerShell process. Check the
+# session decision on synthetic identities without switching the real PC.
+if (![EternalMonitorConsole]::Matches(1,0,0,'Full Name','Desk','DESK\full name')) {
+    throw 'A local account with a space in the name should be accepted'
+}
+if ([EternalMonitorConsole]::Matches(1,0,2,'a','pc','pc\a') -or
+    [EternalMonitorConsole]::Matches(1,4,0,'a','pc','pc\a') -or
+    [EternalMonitorConsole]::Matches(0,0,0,'a','pc','pc\a') -or
+    [EternalMonitorConsole]::Matches([uint32]::MaxValue,0,0,'a','pc','pc\a') -or
+    [EternalMonitorConsole]::Matches(1,0,0,'a','pc','other\a') -or
+    [EternalMonitorConsole]::Matches(1,0,0,'a','pc','pc\b') -or
+    [EternalMonitorConsole]::Matches(1,0,0,'','pc','pc\')) {
+    throw 'Accepted RDP, an inactive or missing console, or another user'
+}
+Write-Output 'PASS: only an active local console for the same user qualifies'
