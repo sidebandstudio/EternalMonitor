@@ -19,15 +19,21 @@ use crate::i18n::{self, tr};
 #[derive(Default)]
 pub(super) struct ObsPage {
     password: String,
-    /// What was ticked or unticked by hand. Sound isn't ticked at first,
-    /// everything else is.
+    /// Ticks chosen by hand override the defaults for this OBS profile.
     ticks: Vec<(Do, bool)>,
 }
 
 impl ObsPage {
-    fn ticked(&self, what: &Do) -> bool {
+    fn ticked(&self, what: &Do, can_replay: bool) -> bool {
         let by_hand = self.ticks.iter().find(|(of, _)| of == what);
-        by_hand.map_or(what.what != "mute", |(_, on)| *on)
+        by_hand.map_or_else(
+            || match what.what.as_str() {
+                "mute" => false,
+                "replay_buffer" | "save_replay" => can_replay,
+                _ => true,
+            },
+            |(_, on)| *on,
+        )
     }
 }
 
@@ -36,7 +42,7 @@ impl AnalyzerApp {
         let deck = self.control.shared.deck.clone();
         let seen = deck.obs.seen();
         if seen.stage == Stage::Connected {
-            self.obs_buttons(ui, &deck.view());
+            self.obs_buttons(ui, &deck.view(), seen.replay.is_some());
             return;
         }
         heading(ui, tr("Connect OBS"));
@@ -116,7 +122,7 @@ impl AnalyzerApp {
         }
     }
 
-    fn obs_buttons(&mut self, ui: &mut Ui, view: &View) {
+    fn obs_buttons(&mut self, ui: &mut Ui, view: &View, can_replay: bool) {
         self.obs.password.clear();
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(22.0, 28.0), Sense::hover());
@@ -128,20 +134,31 @@ impl AnalyzerApp {
         ui.add_space(8.0);
         let groups = view.groups.iter().filter(|group| group.id == "obs");
         let offers: Vec<_> = groups.flat_map(|group| &group.offers).collect();
-        widgets::list_card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for (n, offer) in offers.iter().enumerate() {
-                if n > 0 {
-                    widgets::rule(ui);
-                }
-                self.obs_choice(ui, offer);
-            }
-        });
+        // Scenes and inputs can make this list arbitrarily long. Scroll
+        // just the choices so Add and Disconnect stay within reach.
+        let room = (ui.available_height() - 72.0).max(120.0);
+        egui::ScrollArea::vertical()
+            .id_salt("obs-offers")
+            .max_height(room)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.set_max_width(ui.available_width() - 14.0);
+                widgets::list_card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (n, offer) in offers.iter().enumerate() {
+                        if n > 0 {
+                            widgets::rule(ui);
+                        }
+                        self.obs_choice(ui, offer, can_replay);
+                    }
+                });
+                widgets::follow_focus(ui);
+            });
         ui.add_space(6.0);
         let chosen = offers.iter().map(|offer| &offer.what);
         let what: Vec<_> = chosen
-            .filter(|what| self.obs.ticked(what))
+            .filter(|what| self.obs.ticked(what, can_replay))
             .cloned()
             .collect();
         ui.horizontal(|ui| {
@@ -164,12 +181,12 @@ impl AnalyzerApp {
         });
     }
 
-    fn obs_choice(&mut self, ui: &mut Ui, offer: &Offer) {
+    fn obs_choice(&mut self, ui: &mut Ui, offer: &Offer, can_replay: bool) {
         let what = &offer.what;
         let icon = Icon::of_button(offer.face.symbol);
         let name = offer.face.name.shown();
         let does = deck::does(what, &offer.face.name, i18n::active()).shown();
-        let mut on = self.obs.ticked(what);
+        let mut on = self.obs.ticked(what, can_replay);
         widgets::icon_row(ui, icon, TEXT, &name, &does, 50.0, |ui| {
             if widgets::toggle(ui, &mut on, &name).changed() {
                 self.obs.ticks.retain(|(of, _)| of != what);
@@ -235,4 +252,24 @@ fn step(ui: &mut Ui, n: usize, now: usize, title: &str, content: impl FnOnce(&mu
 
 fn body(text: String) -> RichText {
     RichText::new(text).size(BODY).color(TEXT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offer_both_replay_actions_but_only_preselect_them_when_obs_has_a_buffer() {
+        let action = |name| Do::new("obs", name, serde_json::Value::Null);
+        let mut page = ObsPage::default();
+        for name in ["replay_buffer", "save_replay"] {
+            let replay = action(name);
+            assert!(!page.ticked(&replay, false));
+            assert!(page.ticked(&replay, true));
+            page.ticks.push((replay.clone(), true));
+            assert!(page.ticked(&replay, false));
+        }
+        assert!(page.ticked(&action("record"), false));
+        assert!(!page.ticked(&action("mute"), true));
+    }
 }

@@ -550,6 +550,42 @@ mod tests {
         assert_eq!(programs::app_in("ChromeHTML"), None);
     }
 
+    /// Match the default endpoint to the active list by its persistent ID.
+    /// The Deck read must show the switch on that input, even when the other
+    /// inputs have different states. Nothing is muted, recorded or renamed.
+    #[test]
+    #[ignore = "reads the signed-in user's default Windows recording endpoint"]
+    fn default_mic_matches_the_windows_input_without_changing_it() {
+        use super::super::sound::DefaultMic;
+        use super::super::speakers::{Hal, Side};
+
+        let endpoints = sound::Endpoints::new();
+        let inputs = endpoints.microphones();
+        let default = endpoints.used(Side::Input).expect("a default microphone");
+        assert!(inputs.contains(&default));
+        let name = endpoints.name(default);
+        assert!(!name.is_empty());
+        assert_eq!(
+            inputs
+                .iter()
+                .filter(|&&input| endpoints.name(input) == name)
+                .count(),
+            1
+        );
+        let state = match endpoints.muted(default, Side::Input) {
+            Some(true) => DefaultMic::Muted,
+            Some(false) => DefaultMic::On,
+            None => DefaultMic::Fixed,
+        };
+        let mut card = Speakers::new(endpoints);
+        assert_eq!(card.levels().default_mic, state);
+        assert_eq!(card.levels().default_mic, state);
+        println!(
+            "Checked the Windows default among {} active inputs",
+            inputs.len()
+        );
+    }
+
     /// What this computer says, and that it does what a press asks. It is put
     /// back as it was. Run it by hand, on a computer nobody uses:
     /// `cargo test -p eternal-host --lib a_real_computer -- --ignored --nocapture`.
