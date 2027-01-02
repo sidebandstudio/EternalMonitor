@@ -238,6 +238,21 @@ impl Layout {
             .min_by_key(|p| p.offset().abs_diff(offset))
     }
 
+    /// An arrow at a gap in an edge should reach the next exposed part.
+    /// Clamping to the nearest legal point each time can leave the keyboard
+    /// stuck forever on one side of another monitor. This only moves the preview.
+    pub fn nudge(&self, from: Position, delta: i32) -> Position {
+        let at = from.offset();
+        let to = at.saturating_add(delta);
+        self.segments
+            .iter()
+            .filter(|part| part.start.monitor == from.monitor && part.start.side == from.side)
+            .map(|part| part.at(to))
+            .filter(|point| point.offset().cmp(&at) == delta.cmp(&0))
+            .min_by_key(|point| point.offset().abs_diff(to))
+            .unwrap_or(from)
+    }
+
     /// Project the dragged corner onto all legal edges. At an inside corner
     /// prefer the longer crossing, then preserve the selected reference edge.
     pub fn nearest(&self, left: i32, top: i32, snap: i32, prefer: Option<Position>) -> Position {

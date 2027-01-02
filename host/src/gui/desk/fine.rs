@@ -274,7 +274,7 @@ impl Editor {
             amount
         });
         if delta != 0 {
-            self.move_along(layout, self.at.offset() + delta);
+            self.set(layout.nudge(self.at, delta));
         }
     }
 
