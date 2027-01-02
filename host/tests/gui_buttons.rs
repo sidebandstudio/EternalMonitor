@@ -166,7 +166,7 @@ fn buttons_are_added_moved_named_and_taken_away() {
     press(&mut window, "Change the buttons");
     until(&mut window, "the first page", |window| {
         window.query_by_label("Opens Calculator").is_some()
-            || window.get_all_by_label("Calculator").count() == 2
+            || window.query_all_by_label("Calculator").count() == 2
     });
     let first = ["Volume", "Microphone", "Music", "Browser", "Calculator"];
     assert_eq!(names(&shared, 0), first);
