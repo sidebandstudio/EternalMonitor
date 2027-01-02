@@ -1773,7 +1773,8 @@ mod tests {
         let now = move_for_now(&mut fake, position.placement()).unwrap();
         assert_eq!(now[2], position.tablet);
         assert_eq!(fake.now, now);
-        assert_eq!((fake.applied, &fake.saved), (1, &desk));
+        assert_eq!(fake.applied, 1);
+        assert_eq!(fake.saved, desk);
     }
 
     #[test]
