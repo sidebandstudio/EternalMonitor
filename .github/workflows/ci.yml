@@ -126,12 +126,18 @@ jobs:
       - name: Lint workspace
         if: matrix.lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test the optional hardware dashboard
+        if: matrix.lint
+        run: >-
+          cargo test --locked -p eternal-host --features developer,hardware-dashboard
+          --config profile.test.package.eternal-host.debug-assertions=false
+          --lib -- gui::dashboard::
       - name: Check EM Dev identity, storage and USB defaults
         if: matrix.lint
         # Compile all host unit tests with the app's assertion settings.
         # Only this crate needs the override. Keep the dependency cache.
         run: >-
-          cargo test --locked -p eternal-host --features developer
+          cargo test --locked -p eternal-host --features developer,hardware-dashboard
           --config profile.test.package.eternal-host.debug-assertions=false
           --lib -- build_identity release_builds_ignore_the_direct_endpoint
 
@@ -219,14 +225,29 @@ jobs:
       - name: Lint workspace
         if: matrix.lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test the optional hardware dashboard
+        if: matrix.lint
+        run: >-
+          cargo test --locked -p eternal-host --features developer,hardware-dashboard
+          --config profile.test.package.eternal-host.debug-assertions=false
+          --lib -- gui::dashboard::
       - name: Check EM Dev identity, storage and USB defaults
         if: matrix.lint
         # Compile all host unit tests with the app's assertion settings.
         # Only this crate needs the override. Keep the dependency cache.
         run: >-
-          cargo test --locked -p eternal-host --features developer
+          cargo test --locked -p eternal-host --features developer,hardware-dashboard
           --config profile.test.package.eternal-host.debug-assertions=false
           --lib -- build_identity release_builds_ignore_the_direct_endpoint
+      # gui_home renders the Windows UI on macOS and compiles to zero tests on Windows.
+      - name: Exercise the dashboard invitation on the smallest Home window
+        if: ${{ !matrix.lint }}
+        shell: bash
+        run: |
+          cargo test --locked -p eternal-host --features hardware-dashboard \
+            --test gui_home -- the_dashboard_is_offered_after_setup_only_once \
+            --ignored --exact --color never --test-threads=1 | tee "$RUNNER_TEMP/dashboard-home.log"
+          grep -Fxq 'test the_dashboard_is_offered_after_setup_only_once ... ok' "$RUNNER_TEMP/dashboard-home.log"
       - name: Test workspace
         if: ${{ !cancelled() }}
         # Goes on after a failure, so one run draws every picture that changed.
