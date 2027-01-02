@@ -221,7 +221,7 @@ fn live_client(shared: &SharedControl, profiles: &ProfileView) -> Option<LiveCli
         client,
         device_name: info.device_name,
         saved,
-        side: shared.desk.chosen(client.device_id),
+        side: shared.desk.placement(client.device_id),
         size,
     })
 }
@@ -239,9 +239,9 @@ pub(crate) fn device_on_second_screen(shared: &SharedControl) -> Option<u64> {
 
 /// The user put the device on `side` of the Mac's screens, while its second
 /// screen is up. Returns at once; the display owner moves the screen.
-pub(crate) fn put_device(shared: &SharedControl, side: crate::arrangement::Side) {
-    if device_on_second_screen(shared).is_some() {
-        shared.desk.ask(side);
+pub(crate) fn put_device(shared: &SharedControl, side: crate::arrangement::Placement) {
+    if let Some(ipad) = device_on_second_screen(shared) {
+        shared.desk.ask_for(Some(ipad), side);
         if let Some(Some(owner)) = OWNER.get() {
             owner.arrange(shared.desk.clone());
         }
@@ -919,7 +919,7 @@ pub(crate) mod tests {
             }
             fn move_to(
                 &mut self,
-                side: crate::arrangement::Side,
+                side: crate::arrangement::Placement,
             ) -> Result<Vec<crate::arrangement::Screen>, crate::arrangement::NotMoved> {
                 self.0.move_to(side)
             }
@@ -1668,7 +1668,7 @@ pub(crate) mod tests {
         }
         fn move_to(
             &mut self,
-            _: crate::arrangement::Side,
+            _: crate::arrangement::Placement,
         ) -> Result<Vec<crate::arrangement::Screen>, crate::arrangement::NotMoved> {
             Err(crate::arrangement::NotMoved::NotExtended)
         }

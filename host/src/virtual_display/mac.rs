@@ -32,7 +32,7 @@ use super::{
     size_of, DisplayError, DisplaySpec, VirtualDisplay, VirtualDisplayManager, PRODUCT_ID,
     VENDOR_ID,
 };
-use crate::arrangement::{NotMoved, Screen, Side};
+use crate::arrangement::{NotMoved, Placement, Screen};
 use crate::display_profile::fallback_refresh;
 use crate::input::mac::display::DisplayBounds;
 
@@ -442,7 +442,7 @@ impl VirtualDisplayManager for CgVirtualDisplays {
         wait_until(BACK_BY, || online(display.id)).then(|| CGDisplayBounds(display.id).into())
     }
 
-    fn move_to(&mut self, side: Side) -> Result<Vec<Screen>, NotMoved> {
+    fn move_to(&mut self, side: Placement) -> Result<Vec<Screen>, NotMoved> {
         crate::arrangement::move_to(&mut crate::arrangement::Mac, side)
     }
 

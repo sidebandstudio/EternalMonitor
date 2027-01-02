@@ -1563,5 +1563,21 @@
   "Checks the stream for two seconds without starting the camera.": "Prüft den Stream zwei Sekunden lang, ohne die Kamera zu starten.",
   "No new frames. Move a window and check again.": "Keine neuen Bilder. Ein Fenster bewegen und erneut prüfen.",
   "Software encoding in use. Check your graphics driver.": "Softwarekodierung aktiv. Grafiktreiber prüfen.",
-  "No device names, addresses or pairing codes.": "Keine Gerätenamen, Adressen oder Kopplungscodes."
+  "No device names, addresses or pairing codes.": "Keine Gerätenamen, Adressen oder Kopplungscodes.",
+  "Fine placement": "Feinplatzierung",
+  "Left": "Links",
+  "Right": "Rechts",
+  "Above": "Oben",
+  "Below": "Unten",
+  "Top": "Oberkante",
+  "Bottom": "Unterkante",
+  "Center": "Mitte",
+  "Monitor {number}": "Monitor {number}",
+  "From left": "Von links",
+  "From top": "Von oben",
+  "Snap to guides": "Einrasten",
+  "Pointer crossing · {span}": "Mausübergang · {span}",
+  "Drag to an edge. Use arrow keys for 1 unit or Shift + arrow for 10.": "An eine Kante ziehen. Pfeiltasten bewegen um 1, mit Umschalttaste um 10.",
+  "Apply": "Anwenden",
+  "Adjust position": "Position ändern"
 }

@@ -1563,5 +1563,21 @@
   "Checks the stream for two seconds without starting the camera.": "Проверка потока в течение двух секунд без включения камеры.",
   "No new frames. Move a window and check again.": "Нет новых кадров. Переместите окно и повторите проверку.",
   "Software encoding in use. Check your graphics driver.": "Используется программное кодирование. Проверьте видеодрайвер.",
-  "No device names, addresses or pairing codes.": "Без имён устройств, адресов и кодов сопряжения."
+  "No device names, addresses or pairing codes.": "Без имён устройств, адресов и кодов сопряжения.",
+  "Fine placement": "Точное положение",
+  "Left": "Слева",
+  "Right": "Справа",
+  "Above": "Сверху",
+  "Below": "Снизу",
+  "Top": "Верхний край",
+  "Bottom": "Нижний край",
+  "Center": "По центру",
+  "Monitor {number}": "Монитор {number}",
+  "From left": "От левого края",
+  "From top": "От верхнего края",
+  "Snap to guides": "Привязка к линиям",
+  "Pointer crossing · {span}": "Переход указателя · {span}",
+  "Drag to an edge. Use arrow keys for 1 unit or Shift + arrow for 10.": "Перетащите к краю. Стрелки сдвигают на 1, Shift со стрелкой — на 10.",
+  "Apply": "Применить",
+  "Adjust position": "Изменить положение"
 }

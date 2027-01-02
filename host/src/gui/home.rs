@@ -81,6 +81,8 @@ pub(super) struct Home {
     /// A new pairing code couldn't be made.
     code_failed: bool,
     desk_read: Option<f64>,
+    /// A fine placement is only a preview until the user applies it.
+    fine: Option<desk::Editor>,
     /// A device wants to connect, and its user looks here.
     asked: bool,
     /// The page that made way for that.
@@ -887,12 +889,16 @@ impl AnalyzerApp {
                 monitors: if small { &[] } else { &monitors.choices },
             },
             scale,
+            id,
+            shared.desk.placement(id),
+            &mut self.home.fine,
         );
         self.paint_arrival(ui, shown.ipad, scale, now);
         if !small {
             self.streaming_switch(ui, &shown, state, snap.stream_start_attempt);
         }
-        self.tour.ipad = (*stage == Stage::Live && extended && !small).then_some(shown.ipad);
+        self.tour.ipad = (*stage == Stage::Live && extended && !small && self.home.fine.is_none())
+            .then_some(shown.ipad);
         if let Some(side) = shown.put {
             self.put_ipad(side);
             self.tour.put(now);

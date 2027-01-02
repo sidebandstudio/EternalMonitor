@@ -39,6 +39,8 @@ use parking_lot::{Condvar, Mutex};
 use tracing::info;
 use tracing::warn;
 
+use crate::arrangement::Placement;
+#[cfg(test)]
 use crate::arrangement::Side;
 #[cfg(any(windows, test, debug_assertions))]
 use crate::arrangement::{NotMoved, Screen};
@@ -2378,12 +2380,12 @@ pub(crate) trait Driver {
     }
     /// Move the attached display to `side` of the PC's screens
     /// ([`crate::arrangement::move_to`]).
-    fn move_to(&self, _side: Side) -> Result<Vec<Screen>, NotMoved> {
+    fn move_to(&self, _side: Placement) -> Result<Vec<Screen>, NotMoved> {
         Err(NotMoved::NotExtended)
     }
     /// [`Driver::move_to`], not saved
     /// ([`crate::arrangement::move_for_now`]).
-    fn move_for_now(&self, _side: Side) -> Result<Vec<Screen>, NotMoved> {
+    fn move_for_now(&self, _side: Placement) -> Result<Vec<Screen>, NotMoved> {
         Err(NotMoved::NotExtended)
     }
     /// The PC's monitors with their refresh rates, read just before the
@@ -3438,9 +3440,9 @@ pub(crate) fn ipad_on_it(shared: &SharedControl) -> Option<u64> {
 
 /// The user put the iPad on `side` of the PC's screens, while its second
 /// screen is up. Returns at once; the worker moves the screen.
-pub(crate) fn put_ipad(shared: &SharedControl, side: Side) {
-    if ipad_on_it(shared).is_some() {
-        shared.desk.ask(side);
+pub(crate) fn put_ipad(shared: &SharedControl, side: impl Into<Placement>) {
+    if let Some(ipad) = ipad_on_it(shared) {
+        shared.desk.ask_for(Some(ipad), side.into());
         send(shared, Command::Arrange);
     }
 }
@@ -3449,11 +3451,12 @@ pub(crate) fn put_ipad(shared: &SharedControl, side: Side) {
 /// screens as they were, and the home page says so.
 #[cfg(any(windows, test, debug_assertions))]
 fn arrange(shared: &SharedControl, driver: &impl Driver) {
-    let Some(side) = shared.desk.asked() else {
+    let ipad = ipad_on_it(shared);
+    let Some(side) = shared.desk.pending(ipad) else {
         return;
     };
-    let ipad = ipad_on_it(shared);
     let result = match ipad {
+        Some(_) if shared.second_screen.lock().temporary_primary => driver.move_for_now(side),
         Some(_) => driver.move_to(side),
         None => Err(NotMoved::NotExtended),
     };
@@ -4230,11 +4233,11 @@ impl Driver for WindowsDriver<'_> {
         crate::vdd_settings::sizes(&offered).contains(&(mode.width, mode.height))
     }
 
-    fn move_to(&self, side: Side) -> Result<Vec<Screen>, NotMoved> {
+    fn move_to(&self, side: Placement) -> Result<Vec<Screen>, NotMoved> {
         crate::arrangement::move_to(&mut crate::arrangement::Windows, side)
     }
 
-    fn move_for_now(&self, side: Side) -> Result<Vec<Screen>, NotMoved> {
+    fn move_for_now(&self, side: Placement) -> Result<Vec<Screen>, NotMoved> {
         crate::arrangement::move_for_now(&mut crate::arrangement::Windows, side)
     }
 
@@ -4820,13 +4823,13 @@ mod tests {
             self.rates_kept.borrow_mut().push(calls);
         }
 
-        fn move_to(&self, side: Side) -> Result<Vec<Screen>, NotMoved> {
-            self.calls.borrow_mut().push(Call::MoveTo(side));
+        fn move_to(&self, side: Placement) -> Result<Vec<Screen>, NotMoved> {
+            self.calls.borrow_mut().push(Call::MoveTo(side.side()));
             Ok(Vec::new())
         }
 
-        fn move_for_now(&self, side: Side) -> Result<Vec<Screen>, NotMoved> {
-            self.calls.borrow_mut().push(Call::MoveForNow(side));
+        fn move_for_now(&self, side: Placement) -> Result<Vec<Screen>, NotMoved> {
+            self.calls.borrow_mut().push(Call::MoveForNow(side.side()));
             Ok(Vec::new())
         }
 
@@ -9781,6 +9784,15 @@ mod tests {
             assert_eq!(shared.second_screen.lock().temporary_primary, made_primary);
             stand_as_before(&shared, &driver);
             assert_eq!(driver.calls().last(), Some(&side));
+            put_ipad(&shared, Side::Above);
+            arrange(&shared, &driver);
+            let manual = if made_primary {
+                Call::MoveForNow(Side::Above)
+            } else {
+                Call::MoveTo(Side::Above)
+            };
+            assert_eq!(driver.calls().last(), Some(&manual));
+            assert_eq!(shared.desk.chosen(1), Some(Side::Above));
             assert!(try_disable(&shared, &driver));
             assert!(!shared.second_screen.lock().temporary_primary);
         }

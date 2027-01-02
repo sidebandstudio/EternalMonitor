@@ -1563,5 +1563,21 @@
   "Checks the stream for two seconds without starting the camera.": "Vérifie le flux pendant deux secondes sans activer la caméra.",
   "No new frames. Move a window and check again.": "Aucune nouvelle image. Déplacez une fenêtre et réessayez.",
   "Software encoding in use. Check your graphics driver.": "Encodage logiciel actif. Vérifiez le pilote graphique.",
-  "No device names, addresses or pairing codes.": "Sans noms d’appareils, adresses ni codes de jumelage."
+  "No device names, addresses or pairing codes.": "Sans noms d’appareils, adresses ni codes de jumelage.",
+  "Fine placement": "Placement précis",
+  "Left": "Gauche",
+  "Right": "Droite",
+  "Above": "Au-dessus",
+  "Below": "En dessous",
+  "Top": "Haut",
+  "Bottom": "Bas",
+  "Center": "Centrer",
+  "Monitor {number}": "Écran {number}",
+  "From left": "Depuis la gauche",
+  "From top": "Depuis le haut",
+  "Snap to guides": "Suivre les repères",
+  "Pointer crossing · {span}": "Passage du pointeur · {span}",
+  "Drag to an edge. Use arrow keys for 1 unit or Shift + arrow for 10.": "Faites glisser vers un bord. Les flèches déplacent de 1 unité, Maj + flèche de 10.",
+  "Apply": "Appliquer",
+  "Adjust position": "Ajuster la position"
 }

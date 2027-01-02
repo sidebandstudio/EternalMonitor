@@ -1563,5 +1563,21 @@
   "Checks the stream for two seconds without starting the camera.": "Checks the stream for two seconds without starting the camera.",
   "No new frames. Move a window and check again.": "No new frames. Move a window and check again.",
   "Software encoding in use. Check your graphics driver.": "Software encoding in use. Check your graphics driver.",
-  "No device names, addresses or pairing codes.": "No device names, addresses or pairing codes."
+  "No device names, addresses or pairing codes.": "No device names, addresses or pairing codes.",
+  "Fine placement": "Fine placement",
+  "Left": "Left",
+  "Right": "Right",
+  "Above": "Above",
+  "Below": "Below",
+  "Top": "Top",
+  "Bottom": "Bottom",
+  "Center": "Center",
+  "Monitor {number}": "Monitor {number}",
+  "From left": "From left",
+  "From top": "From top",
+  "Snap to guides": "Snap to guides",
+  "Pointer crossing · {span}": "Pointer crossing · {span}",
+  "Drag to an edge. Use arrow keys for 1 unit or Shift + arrow for 10.": "Drag to an edge. Use arrow keys for 1 unit or Shift + arrow for 10.",
+  "Apply": "Apply",
+  "Adjust position": "Adjust position"
 }
