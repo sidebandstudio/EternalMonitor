@@ -316,6 +316,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     the_choice_of_where_it_plays_fits_every_language(&pc);
     the_network_comes_back(&pc, &mut results);
     the_ipad_moves_where_the_user_puts_it(&pc, &mut results);
+    fine_placement_uses_the_gap_below_a_shorter_monitor(&pc, &mut results);
     each_mode_says_what_it_does(&pc, &mut results);
     mirror_uses_the_monitor_chosen_on_the_desk(&pc);
     a_click_on_a_monitor_draws_on_it(&pc, &mut results);
@@ -745,6 +746,89 @@ fn the_network_comes_back(pc: &Pc, results: &mut SnapshotResults) {
     set_test_adapters(None);
     results.extend_harness(&mut home);
     pc.afresh();
+}
+
+fn fine_placement_uses_the_gap_below_a_shorter_monitor(pc: &Pc, results: &mut SnapshotResults) {
+    pc.afresh();
+    let shared = shared();
+    let screens = vec![
+        pc_screen(0, 1080, 1920),
+        pc_screen(1080, 1920, 1080),
+        Screen {
+            id: (1, 3),
+            ipad: true,
+            top: 1920,
+            ..pc_screen(0, 960, 720)
+        },
+    ];
+    shared.desk.seen(0, screens.clone(), Some(IPAD_ID));
+    live(&shared, wifi());
+    let (mut home, _commands) = window(&shared, SMALLEST, 1.0);
+    let open = |home: &mut Harness<'_, AnalyzerApp>| {
+        home.get_by_role_and_label(Role::CheckBox, "Fine placement")
+            .click();
+        home.run_steps(4);
+    };
+    let position = |home: &Harness<'_, AnalyzerApp>| {
+        home.get_by_role_and_label(Role::Slider, SIDE)
+            .value()
+            .unwrap()
+    };
+    home.run_steps(4);
+    home.snapshot("home-placement-switch");
+    open(&mut home);
+    assert_eq!(position(&home), "Monitor 1 · Below · 0 px");
+    home.get_by_role_and_label(Role::Button, "Monitor 2")
+        .click();
+    home.run_steps(3);
+    assert_eq!(position(&home), "Monitor 2 · Below · 480 px");
+    home.get_by_role_and_label(Role::Slider, SIDE).focus();
+    home.run_steps(2);
+    home.key_press(Key::ArrowRight);
+    home.run_steps(3);
+    assert_eq!(position(&home), "Monitor 2 · Below · 481 px");
+    home.hover_at(egui::pos2(600.0, 137.0));
+    home.run_steps(2);
+    home.snapshot("home-fine-placement");
+    let apply = home.get_by_role_and_label(Role::Button, "Apply");
+    assert!(apply.rect().bottom() < SMALLEST.y);
+    home.key_press_modifiers(egui::Modifiers::SHIFT, Key::ArrowLeft);
+    home.run_steps(2);
+    assert_eq!(position(&home), "Monitor 2 · Below · 471 px");
+    home.get_by_role_and_label(Role::Button, "Cancel").click();
+    home.run_steps(4);
+    assert_eq!(shared.desk.screens(), screens);
+    open(&mut home);
+    assert_eq!(position(&home), "Monitor 1 · Below · 0 px");
+    let from = home
+        .get_by_role_and_label(Role::Slider, SIDE)
+        .rect()
+        .center();
+    let monitor = home.get_by_role_and_label(Role::Button, "Monitor 2").rect();
+    let to = monitor.center_bottom() + vec2(0.0, monitor.height() / 3.0);
+    home.drag_at(from);
+    home.run_steps(2);
+    home.hover_at(to);
+    home.run_steps(3);
+    home.key_press(Key::Escape);
+    home.run_steps(1);
+    home.drop_at(to);
+    home.run_steps(3);
+    assert_eq!(position(&home), "Monitor 1 · Below · 0 px");
+    home.drag_at(from);
+    home.run_steps(2);
+    home.hover_at(to);
+    home.run_steps(3);
+    home.drop_at(to);
+    home.run_steps(3);
+    assert_eq!(position(&home), "Monitor 2 · Below · 480 px");
+    assert_eq!(shared.desk.screens(), screens);
+    home.get_by_role_and_label(Role::Button, "Apply").click();
+    home.run_steps(4);
+    assert_eq!(position(&home), "Below your PC");
+    shared.desk.seen(0, Vec::new(), None);
+    assert_eq!(shared.desk.screens(), screens, "a real request is pending");
+    results.extend_harness(&mut home);
 }
 
 fn the_ipad_moves_where_the_user_puts_it(pc: &Pc, results: &mut SnapshotResults) {

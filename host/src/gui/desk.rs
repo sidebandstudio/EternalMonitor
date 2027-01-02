@@ -20,8 +20,11 @@ use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Dot};
 use super::Platform;
-use crate::arrangement::{has_left_and_right, nearest_side, Screen, Side};
+use crate::arrangement::{has_left_and_right, nearest_side, FineLayout, Placement, Screen, Side};
 use crate::i18n::{self, bidi, tr};
+
+mod fine;
+pub(super) use fine::Editor;
 
 /// The size the picture is laid out on.
 pub(super) const CANVAS: Vec2 = vec2(702.0, 252.0);
@@ -484,7 +487,7 @@ pub(super) struct Shown {
     /// Where the status is.
     pub status: Rect,
     /// The side the user just put the iPad on.
-    pub put: Option<Side>,
+    pub put: Option<Placement>,
     /// The user wants to rename the PC: what they clicked.
     pub rename: Option<Id>,
     /// The monitor the user picked.
@@ -492,7 +495,48 @@ pub(super) struct Shown {
 }
 
 /// Draws the desk `scale` times its canvas, across the width there is.
-pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Shown {
+pub(super) fn show(
+    ui: &mut Ui,
+    desk: &Desk<'_>,
+    scale: f32,
+    device: u64,
+    saved: Option<Placement>,
+    editor: &mut Option<Editor>,
+) -> Shown {
+    let layout = desk
+        .movable
+        .then(|| FineLayout::new(desk.screens))
+        .flatten();
+    if let Some(layout) = &layout {
+        if !editor
+            .as_ref()
+            .is_some_and(|e| e.still_valid(device, layout, saved))
+        {
+            *editor = saved
+                .filter(|target| matches!(target, Placement::Fine(_)))
+                .map(|_| Editor::new(device, layout, saved, false));
+        }
+        if let Some(open) = editor.as_mut() {
+            let (shown, close) = open.show(ui, desk, layout, scale);
+            if close {
+                *editor = None;
+                ui.ctx().request_repaint();
+            }
+            return shown;
+        }
+    }
+    *editor = None;
+    let shown = picture(ui, desk, scale);
+    if let Some(layout) = layout {
+        if fine::open(ui, shown.outer) {
+            *editor = Some(Editor::new(device, &layout, saved, true));
+            ui.ctx().request_repaint();
+        }
+    }
+    shown
+}
+
+fn picture(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Shown {
     let size = vec2(ui.available_width(), (CANVAS.y + 2.0) * scale);
     let (outer, _) = ui.allocate_exact_size(size, Sense::hover());
     let id = ui.id().with("desk");
@@ -659,7 +703,7 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Shown {
         outer,
         ipad: rect,
         status,
-        put,
+        put: put.map(Placement::Side),
         rename,
         picked,
     }

@@ -178,6 +178,16 @@ moment. This works over Wi-Fi and USB.
 - **Choose its side:** in the picture of your desk, drag the iPad to where it
   sits, or select it and press the arrow keys. Windows follows, and
   EternalMonitor remembers the side for that iPad.
+- For a specific monitor or an uneven desk, turn on **Fine placement** in
+  the desk picture on Windows or Mac. Drag the iPad to an exposed edge or
+  pick a monitor and a side. The bright line shows where your pointer can
+  cross. Click the offset to type it, or select the iPad and use the arrows
+  along that edge. Each press moves one Windows pixel or Mac point. Hold
+  Shift to move ten. **Snap to guides** affects dragging only.
+  **Apply** remembers the position for this device. **Cancel** discards the
+  preview. To go back to the simple layout, turn off **Fine placement**.
+  If the iPad is the only link between two monitors, move it to an outside
+  edge first so the monitors touch.
 - **Text size** makes everything on the iPad larger or fits more on it.
   **Turn upright** makes it a tall screen.
 
