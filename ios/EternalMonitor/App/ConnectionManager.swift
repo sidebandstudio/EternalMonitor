@@ -2181,15 +2181,16 @@ final class ConnectionManager: ObservableObject {
                     self.noVideoFallback = nil
                     self.settleMediaSize()
                     self.finishConnecting(normalizedHost, port: port, isUSB: isUSB, pairingAddress: pairingAddress)
-                    E2E.firstFrame(width: frameWidth, height: frameHeight, link: isUSB ? "usb" : "udp")
+                    E2E.firstFrame(width: frameWidth, height: frameHeight, link: isUSB ? "usb" : "udp", decodedAt: decodedAt)
                 }
-                self.fpsCounter.tick()
+                self.fpsCounter.tick(at: decodedAt)
                 if E2E.enabled && self.debugState.decodedFrames % 60 == 0 {
                     E2E.stats(
                         decoded: self.debugState.decodedFrames,
                         width: frameWidth,
                         height: frameHeight,
-                        fps: self.fpsCounter.currentFPS,
+                        decodedAt: decodedAt,
+                        fps: self.fpsCounter.rate(at: decodedAt),
                         counters: self.frameAssembler?.counters.withLock { $0 } ?? .init(),
                         decodeDepth: self.videoDecoder?.decodeDepth ?? 0
                     )
@@ -3186,7 +3187,7 @@ final class ConnectionManager: ObservableObject {
     private func refreshStatsAndWatchdog() {
         guard let channel = controlChannel else { return }
         hearPlayer(audioPlayer?.stats ?? AudioStats())
-        fps = fpsCounter.currentFPS
+        fps = fpsCounter.rate(at: ProcessInfo.processInfo.systemUptime)
 
         // --- Stats snapshot ---
         var next = StreamStats()
@@ -5172,14 +5173,18 @@ final class FrameSlot: @unchecked Sendable {
 // MARK: - FPS counter
 
 struct FPSCounter {
-    private var timestamps: [CFTimeInterval] = []
-    var currentFPS: Double = 0
+    private var timestamps: [TimeInterval] = []
 
-    mutating func tick() {
-        let now = CACurrentMediaTime()
-        timestamps.append(now)
-        timestamps.removeAll { now - $0 > 1.0 }
-        currentFPS = Double(timestamps.count)
+    // MainActor can drain seconds of callbacks in one turn. Count frames
+    // when the decoder delivered them, using the same uptime as lastFrameAt.
+    mutating func tick(at decodedAt: TimeInterval) {
+        timestamps.append(decodedAt)
+        timestamps.removeAll { $0 <= decodedAt - 1 }
+    }
+
+    // Read the window again on the HUD timer so a stalled stream ages out.
+    func rate(at now: TimeInterval) -> Double {
+        Double(timestamps.lazy.filter { $0 > now - 1 && $0 <= now }.count)
     }
 }
 

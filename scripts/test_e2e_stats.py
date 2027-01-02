@@ -28,6 +28,23 @@ E2E_STATS decoded=660 fps=60 monotonic_ms=30000 dropped=0""")
         self.assertEqual(result["average_fps"], 30)
         self.assertEqual(result["measured_seconds"], 20)
 
+    def test_a_single_snapshot_has_no_measured_rate(self):
+        self.assertIsNone(measure("E2E_STATS decoded=120 fps=127 monotonic_ms=1000"))
+
+    def test_the_clock_must_advance_between_samples(self):
+        for clock in ("monotonic_ms=1000", "monotonic_ms=999", ""):
+            with self.subTest(clock=clock), self.assertRaises(ValueError):
+                measure(f"""E2E_STATS decoded=60 fps=60 monotonic_ms=1000
+E2E_STATS decoded=120 fps=127 {clock}
+E2E_STATS decoded=180 fps=60 monotonic_ms=3000""")
+
+    def test_matching_frame_counts_do_not_join_two_sessions(self):
+        with self.assertRaises(ValueError):
+            measure("""E2E_FIRST_FRAME link=udp monotonic_ms=1000
+E2E_STATS decoded=60 fps=60 monotonic_ms=2000
+E2E_FIRST_FRAME link=udp monotonic_ms=2020
+E2E_STATS decoded=120 fps=60 monotonic_ms=3000""")
+
     def test_counter_reset_cannot_pass_as_one_session(self):
         with self.assertRaises(ValueError):
             measure("""E2E_STATS decoded=100 fps=60 monotonic_ms=10000

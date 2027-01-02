@@ -14,6 +14,29 @@ final class FrameRateTests: XCTestCase {
         }
     }
 
+    func testQueuedCallbacksMeasureDecodeTime() {
+        // Deliver the entire backlog in a single turn, as on a busy device.
+        for fps in [30, 60, 120] {
+            var counter = FPSCounter()
+            for frame in 1...(fps * 25) {
+                counter.tick(at: Double(frame) / Double(fps))
+            }
+            XCTAssertEqual(counter.rate(at: 25), Double(fps))
+            XCTAssertEqual(counter.rate(at: 25.5), Double(fps / 2))
+            XCTAssertEqual(counter.rate(at: 26), 0)
+            counter.tick(at: 90)
+            XCTAssertEqual(counter.rate(at: 90), 1)
+        }
+    }
+
+    func testTheOneSecondWindowCountsEachFrameOnce() {
+        var counter = FPSCounter()
+        for time in [1.0, 1.5, 2.0] { counter.tick(at: time) }
+        XCTAssertEqual(counter.rate(at: 2), 2)
+        XCTAssertEqual(counter.rate(at: 2.5), 1)
+        XCTAssertEqual(counter.rate(at: 3), 0)
+    }
+
     /// Someone who never chose gets Automatic, and a number that was chosen
     /// before there was one stays.
     func testAutomaticIsTheDefaultAndAChosenNumberStays() {
