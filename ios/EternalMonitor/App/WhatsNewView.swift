@@ -339,6 +339,7 @@ private struct ThingsGrid: View {
                                         .font(.app(16, relativeTo: .callout))
                                         .foregroundStyle(Theme.textMuted)
                                         .fixedSize(horizontal: false, vertical: true)
+                                        .accessibilityIdentifier("whatsNew.fix.\(fix.id)")
                                 }
                             }
                             .padding(.top, 10)

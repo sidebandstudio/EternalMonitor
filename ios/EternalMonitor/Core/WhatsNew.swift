@@ -152,12 +152,17 @@ final class WhatsNew: ObservableObject {
     func start(isNew: Bool, defaults: UserDefaults = .standard) {
         #if DEBUG
         // UI tests and previews see it only when they ask for it, with the
-        // version before.
-        guard let before = ProcessInfo.processInfo.environment["EM_WHATS_NEW_FROM"] else { return }
+        // version before. A test of a specific upgrade still works when a
+        // later release adds a full page of its own.
+        let environment = ProcessInfo.processInfo.environment
+        guard let before = environment["EM_WHATS_NEW_FROM"] else { return }
         defaults.set(before, forKey: Self.seenKey)
+        let current = environment["EM_WHATS_NEW_THROUGH"] ?? Self.current
+        #else
+        let current = Self.current
         #endif
-        let since = Self.due(seen: defaults.string(forKey: Self.seenKey), current: Self.current, isNew: isNew)
-        defaults.set(Self.current, forKey: Self.seenKey)
+        let since = Self.due(seen: defaults.string(forKey: Self.seenKey), current: current, isNew: isNew)
+        defaults.set(current, forKey: Self.seenKey)
         guard let since, !since.isEmpty else { return }
         if since.cards.isEmpty { line = since } else { page = since }
     }

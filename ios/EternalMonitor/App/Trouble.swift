@@ -122,7 +122,8 @@ struct Trouble: Equatable {
             self.init(Self.noAnswer, "We can't reach that PC",
                       "Check the address, and that EternalMonitor is open on the PC.", waiting: waiting, action: .editAddress)
         // A private PC that did answer over the cable isn't the cable's trouble.
-        case .noReply(usb: false), .noReply(usb: true) where isPrivate, .lost(.pcStoppedResponding), .reconnectFailed, .reconnecting:
+        case .noReply(usb: true) where isPrivate,
+             .noReply(usb: false), .lost(.pcStoppedResponding), .reconnectFailed, .reconnecting:
             self.init(Self.noAnswer, "Your PC isn't answering",
                       "Wake it up, and check that EternalMonitor is open.", waiting: waiting, action: retry,
                       pc: pc, named: { "\($0) isn't answering" })
