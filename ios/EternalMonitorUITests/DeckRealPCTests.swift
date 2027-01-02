@@ -16,7 +16,7 @@ final class DeckRealPCTests: UITestCase {
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "NO", "-playPCaudio", "NO",
                                "-autoReconnect", "YES", "-pictureFit", "fit", "-controlsFound", "YES", "-tourWaits", "NO"]
         app.launchEnvironment["EM_AUTOCONNECT"] = host
-        launchCleanly(app)
+        launchCleanly(app, useSavedRole: true)
         pair(environment["EM_PAIRING_CODE"])
         // An earlier run can have ended with nothing but the buttons.
         if app.buttons["deck.more"].waitForExistence(timeout: 3) { showScreen() }

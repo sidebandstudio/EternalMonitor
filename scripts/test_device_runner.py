@@ -66,6 +66,8 @@ class DeviceRunnerTests(unittest.TestCase):
         self.assertIn('ETERNAL_USB_DIRECT=127.0.0.1:0', host)
         environment = json.loads(apps[0].command[apps[0].command.index('--environment-variables') + 1])
         self.assertEqual(environment['EM_AUTOCONNECT'], '10.0.0.45:19876')
+        role = apps[0].command.index('-onlyDeck')
+        self.assertEqual(apps[0].command[role + 1], 'NO')
         self.assertEqual(result['host_retransmits'], 40)
         self.assertIn(('stop-host',), calls)
         self.assertIn(('pattern', 'stop'), calls)
@@ -86,6 +88,8 @@ class DeviceRunnerTests(unittest.TestCase):
         host = next(call for call in calls if call[0] == 'run-host')
         self.assertNotIn('ETERNAL_USB_DIRECT=127.0.0.1:0', host)
         self.assertNotIn('EM_AUTOCONNECT', apps[0].command[apps[0].command.index('--environment-variables') + 1])
+        role = apps[0].command.index('-onlyDeck')
+        self.assertEqual(apps[0].command[role + 1], 'NO')
 
 
 if __name__ == '__main__':

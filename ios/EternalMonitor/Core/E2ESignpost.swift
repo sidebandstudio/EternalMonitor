@@ -43,7 +43,8 @@ enum E2E {
     /// The pointer counters next to the decoded frame count: with the PC
     /// sending the pointer apart, it moves while no frame decodes.
     static func pointer(_ counters: PointerOverlay.Counters, decoded: Int) {
-        emit("E2E_POINTER states=\(counters.states) stale=\(counters.staleStates) shapes=\(counters.shapes) drawn=\(counters.drawn) moves=\(counters.drawnMoves) decoded=\(decoded)")
+        let monotonicMs = UInt64(ProcessInfo.processInfo.systemUptime * 1_000)
+        emit("E2E_POINTER states=\(counters.states) stale=\(counters.staleStates) shapes=\(counters.shapes) drawn=\(counters.drawn) moves=\(counters.drawnMoves) decoded=\(decoded) monotonic_ms=\(monotonicMs)")
     }
 
     /// `EM_AUTOCONNECT=host:port` makes the app connect immediately on launch,

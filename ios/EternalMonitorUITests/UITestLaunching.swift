@@ -111,10 +111,12 @@ extension XCTestCase {
     /// share the Mac's ports, and another test's PC may call at the usual one.
     /// It connects without a private connection unless the test asks for one:
     /// most tests' PC has none.
+    /// A stream needs a picture even if a Deck preview ran last. Tests of
+    /// role changes can keep the device's saved choice.
     /// Set withoutPairings on the first launch only. A token reconnect
     /// needs the Keychain entries from the previous process.
     func launchCleanly(_ app: XCUIApplication, returning: Bool = false, withoutPairings: Bool = false,
-                       useSavedLanguage: Bool = false) {
+                       useSavedLanguage: Bool = false, useSavedRole: Bool = false) {
         // Includes tests which forget PCs in Settings or start the tour.
         #if targetEnvironment(simulator)
         app.launchEnvironment["EM_UI_PAIRING"] = "1"
@@ -130,6 +132,10 @@ extension XCTestCase {
         }
         if !app.launchArguments.contains("-privateConnection") {
             app.launchArguments += ["-privateConnection", "NO"]
+        }
+        if !useSavedRole, app.launchEnvironment["EM_AUTOCONNECT"] != nil,
+           !app.launchArguments.contains("-onlyDeck") {
+            app.launchArguments += ["-onlyDeck", "NO"]
         }
         if app.launchEnvironment["EM_USB_PORT"] == nil { app.launchEnvironment["EM_USB_PORT"] = "0" }
         stopIfRunning(app)
