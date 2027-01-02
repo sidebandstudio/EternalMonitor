@@ -1443,5 +1443,15 @@
   "Checks the stream for two seconds without starting the camera.": "Checks the stream for two seconds without starting the camera.",
   "No new frames. Move a window and check again.": "No new frames. Move a window and check again.",
   "Software encoding in use. Check your graphics driver.": "Software encoding in use. Check your graphics driver.",
-  "No device names, addresses or pairing codes.": "No device names, addresses or pairing codes."
+  "No device names, addresses or pairing codes.": "No device names, addresses or pairing codes.",
+  "Default mic": "Default mic",
+  "Mutes or unmutes only the default microphone": "Mutes or unmutes only the default microphone",
+  "Switch apps": "Switch apps",
+  "Replay buffer": "Replay buffer",
+  "Save replay": "Save replay",
+  "Starts and stops the OBS replay buffer": "Starts and stops the OBS replay buffer",
+  "Saves the last moments from the OBS replay buffer": "Saves the last moments from the OBS replay buffer",
+  "Enable Replay Buffer in OBS": "Enable Replay Buffer in OBS",
+  "Start the replay buffer first": "Start the replay buffer first",
+  "Replay saved": "Replay saved"
 }

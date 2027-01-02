@@ -89,7 +89,11 @@ pub(super) fn key(keys: &Value) -> Result<Do, Words> {
 /// Whether it can be on the ring. A choice there is one press, so what has
 /// several parts or wants a second tap stays on the pages.
 pub(super) fn takes(what: &Do) -> bool {
-    Form::of(what) == Form::Button && (what.by.as_str(), what.what.as_str()) != ("obs", "live")
+    Form::of(what) == Form::Button
+        && !matches!(
+            (what.by.as_str(), what.what.as_str()),
+            ("obs", "live" | "replay_buffer")
+        )
 }
 
 impl Ring {

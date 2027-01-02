@@ -10,7 +10,7 @@ use super::music::{Music, Order, Player, Playing};
 use super::obs::{Scene, Seen, Stage};
 use super::open::{Open, Program, Shell, Target};
 use super::pencil::{self, Pencil};
-use super::sound::{Card, Levels, Sound};
+use super::sound::{Card, DefaultMic, Levels, Sound};
 use super::source::Picture;
 use super::{Computer, Ready};
 
@@ -20,6 +20,7 @@ pub(super) fn computer() -> Computer {
         fixed: false,
         mic_muted: Some(false),
         mic_fixed: false,
+        default_mic: DefaultMic::On,
     };
     Computer::new(Ready::default)
         .with("sound", move || Sound::new(Still(loud)))
@@ -38,6 +39,7 @@ pub(super) fn obs() -> Seen {
         stage: Stage::Connected,
         scenes: vec![scene("Talking"), scene("Game"), scene("Break")],
         on_air: "Talking".into(),
+        replay: Some(false),
         inputs: vec![("Mic/Aux".into(), false)],
         ..Seen::default()
     }
@@ -59,7 +61,15 @@ impl Card for Still<Levels> {
     }
     fn mute_mic(&mut self, muted: bool) -> bool {
         self.0.mic_muted = Some(muted);
+        self.0.default_mic = if muted {
+            DefaultMic::Muted
+        } else {
+            DefaultMic::On
+        };
         true
+    }
+    fn mute_default_mic(&mut self, muted: bool) -> bool {
+        self.mute_mic(muted)
     }
     fn keeps_off(&mut self) -> bool {
         self.0.mic_muted == Some(true)

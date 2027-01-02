@@ -693,7 +693,7 @@ impl Do {
     /// What a press touches, in one word for an agent.
     pub(crate) fn touches(&self) -> &'static str {
         match (self.by.as_str(), self.what.as_str()) {
-            ("sound", "microphone") | ("obs", "mute") => "microphone",
+            ("sound", "microphone" | "default_microphone") | ("obs", "mute") => "microphone",
             ("sound", _) => "sound",
             ("music", _) => "music",
             ("open", "folder") => "folder",
@@ -711,6 +711,7 @@ pub fn does(what: &Do, name: &Words, lang: Lang) -> Words {
     match (what.by.as_str(), what.what.as_str()) {
         ("sound", "volume") => say("Louder, quieter, off and on"),
         ("sound", "microphone") => say("Turns your microphone off and on"),
+        ("sound", "default_microphone") => say("Mutes or unmutes only the default microphone"),
         ("sound", "mute") => say("Turns the sound off and on"),
         ("music", "player") => say("Play, pause and change the title"),
         ("open", _) => say_with("Opens {name}", &[("name", &name.spoken(lang))]),

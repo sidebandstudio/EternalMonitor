@@ -1443,5 +1443,15 @@
   "Checks the stream for two seconds without starting the camera.": "Comprueba la transmisión durante dos segundos sin activar la cámara.",
   "No new frames. Move a window and check again.": "No hay fotogramas nuevos. Mueve una ventana y vuelve a comprobarlo.",
   "Software encoding in use. Check your graphics driver.": "Se usa codificación por software. Revisa el controlador de gráficos.",
-  "No device names, addresses or pairing codes.": "Sin nombres de dispositivos, direcciones ni códigos de enlace."
+  "No device names, addresses or pairing codes.": "Sin nombres de dispositivos, direcciones ni códigos de enlace.",
+  "Default mic": "Micrófono predeterminado",
+  "Mutes or unmutes only the default microphone": "Silencia o activa solo el micrófono predeterminado",
+  "Switch apps": "Cambiar de aplicación",
+  "Replay buffer": "Búfer de repetición",
+  "Save replay": "Guardar repetición",
+  "Starts and stops the OBS replay buffer": "Inicia y detiene el búfer de repetición de OBS",
+  "Saves the last moments from the OBS replay buffer": "Guarda los últimos momentos del búfer de repetición de OBS",
+  "Enable Replay Buffer in OBS": "Activa el búfer de repetición en OBS",
+  "Start the replay buffer first": "Primero inicia el búfer de repetición",
+  "Replay saved": "Repetición guardada"
 }

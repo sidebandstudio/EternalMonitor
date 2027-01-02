@@ -1443,5 +1443,15 @@
   "Checks the stream for two seconds without starting the camera.": "采样串流状态两秒，不会开启摄像头。",
   "No new frames. Move a window and check again.": "未检测到新帧。请移动窗口后复测。",
   "Software encoding in use. Check your graphics driver.": "正在使用软件编码，请检查显卡驱动。",
-  "No device names, addresses or pairing codes.": "不含设备名、地址或配对码。"
+  "No device names, addresses or pairing codes.": "不含设备名、地址或配对码。",
+  "Default mic": "默认麦克风",
+  "Mutes or unmutes only the default microphone": "仅将默认麦克风静音或取消静音",
+  "Switch apps": "切换应用",
+  "Replay buffer": "回放缓存",
+  "Save replay": "保存回放",
+  "Starts and stops the OBS replay buffer": "启动或停止 OBS 回放缓存",
+  "Saves the last moments from the OBS replay buffer": "从 OBS 回放缓存中保存刚才的片段",
+  "Enable Replay Buffer in OBS": "请在 OBS 中启用回放缓存",
+  "Start the replay buffer first": "请先启动回放缓存",
+  "Replay saved": "回放已保存"
 }

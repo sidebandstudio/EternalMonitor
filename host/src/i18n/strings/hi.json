@@ -1443,5 +1443,15 @@
   "Checks the stream for two seconds without starting the camera.": "कैमरा चालू किए बिना दो सेकंड तक स्ट्रीम की जाँच करता है।",
   "No new frames. Move a window and check again.": "नए फ़्रेम नहीं मिले। विंडो को खिसकाकर फिर से जाँचें।",
   "Software encoding in use. Check your graphics driver.": "सॉफ़्टवेयर एन्कोडिंग चालू है। ग्राफ़िक्स ड्राइवर की जाँच करें।",
-  "No device names, addresses or pairing codes.": "डिवाइस के नाम, पते और पेयरिंग कोड शामिल नहीं हैं।"
+  "No device names, addresses or pairing codes.": "डिवाइस के नाम, पते और पेयरिंग कोड शामिल नहीं हैं।",
+  "Default mic": "डिफ़ॉल्ट माइक",
+  "Mutes or unmutes only the default microphone": "सिर्फ़ डिफ़ॉल्ट माइक को म्यूट या अनम्यूट करता है",
+  "Switch apps": "ऐप बदलें",
+  "Replay buffer": "रीप्ले बफ़र",
+  "Save replay": "रीप्ले सहेजें",
+  "Starts and stops the OBS replay buffer": "OBS का रीप्ले बफ़र शुरू और बंद करता है",
+  "Saves the last moments from the OBS replay buffer": "OBS के रीप्ले बफ़र से आखिरी कुछ पल सहेजता है",
+  "Enable Replay Buffer in OBS": "OBS में रीप्ले बफ़र चालू करें",
+  "Start the replay buffer first": "पहले रीप्ले बफ़र शुरू करें",
+  "Replay saved": "रीप्ले सहेजा गया"
 }

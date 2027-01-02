@@ -1443,5 +1443,15 @@
   "Checks the stream for two seconds without starting the camera.": "Vérifie le flux pendant deux secondes sans activer la caméra.",
   "No new frames. Move a window and check again.": "Aucune nouvelle image. Déplacez une fenêtre et réessayez.",
   "Software encoding in use. Check your graphics driver.": "Encodage logiciel actif. Vérifiez le pilote graphique.",
-  "No device names, addresses or pairing codes.": "Sans noms d’appareils, adresses ni codes de jumelage."
+  "No device names, addresses or pairing codes.": "Sans noms d’appareils, adresses ni codes de jumelage.",
+  "Default mic": "Micro par défaut",
+  "Mutes or unmutes only the default microphone": "Coupe ou réactive uniquement le micro par défaut",
+  "Switch apps": "Changer d’app",
+  "Replay buffer": "Tampon de relecture",
+  "Save replay": "Sauver le replay",
+  "Starts and stops the OBS replay buffer": "Démarre et arrête le tampon de relecture d’OBS",
+  "Saves the last moments from the OBS replay buffer": "Enregistre les derniers instants du tampon de relecture d’OBS",
+  "Enable Replay Buffer in OBS": "Activez le tampon de relecture dans OBS",
+  "Start the replay buffer first": "Démarrez d’abord le tampon de relecture",
+  "Replay saved": "Replay enregistré"
 }
