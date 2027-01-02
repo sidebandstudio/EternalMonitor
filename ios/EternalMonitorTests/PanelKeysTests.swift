@@ -276,6 +276,31 @@ final class PanelKeysTests: XCTestCase {
         }
     }
 
+    /// The same keyboard steps through a precise area without changing
+    /// the pad on the glass. A full-height target has no vertical travel.
+    func testPreciseMonitorAreaWithKeyboard() async throws {
+        manager.previewDeck(only: false)
+        UserDefaults.standard.set(0.5, forKey: "tablet.scale")
+        try await show(CGSize(width: 375, height: 667), text: .accessibility5)
+        model.page = .area
+        try await settle()
+        try await go(to: .fineArea)
+        try await press(.press)
+        XCTAssertTrue(model.fineArea)
+        try await go(to: .editMonitor(true))
+        try await press(.press)
+        XCTAssertTrue(model.editingMonitor)
+        try await go(to: .slider(.targetWidth))
+        try await press(.left)
+        XCTAssertEqual(model.tabletTarget.width, 0.999, accuracy: 0.0001)
+        try await go(to: .slider(.targetX))
+        try await press(.right)
+        XCTAssertEqual(model.tabletTarget.horizontal, 0.501, accuracy: 0.0001)
+        try await press(.next)
+        XCTAssertNotEqual(model.focus, .slider(.targetY))
+        XCTAssertEqual(UserDefaults.standard.double(forKey: "tablet.scale"), 0.5)
+    }
+
     /// The panel's lower edge is dark while more follows: a control in there
     /// isn't seen either.
     func testTheDarkEdgeHides() {

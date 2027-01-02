@@ -40,7 +40,7 @@ struct TabletView: View {
             // The handle's own strip, so it never covers the pad.
             Color.clear.frame(height: 44)
             GeometryReader { proxy in
-                let rect = layout.rect(in: proxy.size, display: display)
+                let rect = layout.rect(in: proxy.size, display: controls.tabletTarget.rect(in: display).size)
                 if ready {
                     ZStack {
                         if !blank {
@@ -48,11 +48,12 @@ struct TabletView: View {
                                 .allowsHitTesting(false)
                         }
                         TabletInput(tool: tool, moveOnly: moveOnly, active: !controls.takesInput, rect: rect,
-                                    strokes: blank ? .off : strokes,
+                                    target: controls.tabletTarget, strokes: blank ? .off : strokes,
                                     onTouching: touching)
                     }
                     .frame(width: rect.width, height: rect.height)
                     .position(x: rect.midX, y: rect.midY)
+                    .onChange(of: proxy.size, initial: true) { _, size in controls.tabletSpace = size }
                 } else {
                     unavailable
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -71,8 +72,14 @@ struct TabletView: View {
             if !available { controls.dimmed = false }
         }
         // A new pad.
-        .onChange(of: connection.hostStreamConfig?.streamEpoch) { drew = false }
-        .onDisappear { alone?.cancel() }
+        .onChange(of: connection.hostStreamConfig?.streamEpoch) {
+            drew = false
+            controls.clearMonitorArea()
+        }
+        .onDisappear {
+            alone?.cancel()
+            controls.clearMonitorArea()
+        }
     }
 
     private func guides(_ size: CGSize) -> some View {

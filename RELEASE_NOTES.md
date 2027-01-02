@@ -1,5 +1,10 @@
 ## EternalMonitor unreleased
 
+- In **Graphics tablet**, open **Drawing area** and turn on **Fine adjustments**
+  to map the part of the iPad under your hand to a specific part of the
+  selected monitor. Drag either area in the preview or use the step buttons
+  for small adjustments.
+
 - Experimental Windows builds with PortAudio and Steam Streaming Microphone
   can receive audio from a paired iPad during a screen session. Choose
   **Microphone** on the iPad to share once or automatically with that PC.

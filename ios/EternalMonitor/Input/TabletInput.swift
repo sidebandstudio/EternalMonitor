@@ -69,6 +69,7 @@ struct TabletInput: UIViewRepresentable {
     let moveOnly: Bool
     let active: Bool
     let rect: CGRect
+    let target: TabletTarget
     let strokes: TabletStrokes
     let onTouching: (Bool) -> Void
 
@@ -96,7 +97,7 @@ struct TabletInput: UIViewRepresentable {
         view.supportsHolds = connection.sessionHasPencilHold
         view.configure(tool: tool, nativePen: connection.sessionHasPen, moveOnly: moveOnly,
                        mapping: UInt16(truncatingIfNeeded: connection.hostStreamConfig?.streamEpoch ?? 0),
-                       rect: rect, active: active, strokes: strokes)
+                       rect: rect, active: active, strokes: strokes, target: target)
     }
 
     static func dismantleUIView(_ view: TabletPad, coordinator: ()) { view.cancel() }
@@ -121,6 +122,7 @@ final class TabletPad: UIView {
     var supportsHolds = false { didSet { if !supportsHolds { letGo() } } }
     private var moveOnly = false
     private var mapping: UInt16 = 0
+    private var target = TabletTarget()
     private var restTimer: Timer?
     private var lastSent = -Double.infinity
     private var rect = CGRect.zero
@@ -162,22 +164,23 @@ final class TabletPad: UIView {
     }
 
     func configure(tool: TabletTool, nativePen: Bool, moveOnly: Bool, mapping: UInt16, rect: CGRect, active: Bool,
-                   strokes: TabletStrokes = .fading) {
+                   strokes: TabletStrokes = .fading, target: TabletTarget = TabletTarget()) {
         // Release under the old settings: a contact that pressed must lift.
         // One that began on another mapping has to lift and touch again.
         if tool != self.tool || nativePen != self.nativePen || moveOnly != self.moveOnly
-            || mapping != self.mapping || rect != self.rect || !active {
+            || mapping != self.mapping || rect != self.rect || target != self.target || !active {
             cancel()
             menu?.close()
         }
         // Another monitor or another area: what was drawn isn't there.
-        if mapping != self.mapping || rect != self.rect { ink.clear() }
+        if mapping != self.mapping || rect != self.rect || target != self.target { ink.clear() }
         ink.showsPressure = tool == .pencil && nativePen
         ink.strokes = moveOnly ? .off : strokes
         self.tool = tool
         self.nativePen = nativePen
         self.moveOnly = moveOnly
         self.mapping = mapping
+        self.target = target
         self.rect = rect
         isUserInteractionEnabled = active
     }
@@ -189,7 +192,7 @@ final class TabletPad: UIView {
             var packet = tool.packet(event, nativePen: nativePen, moveOnly: moveOnly)
             packet?.keycode = mapping
             if event.buttons != 0 { packet?.modifiers = Self.contacts }
-            return packet
+            return packet.map(target.project)
         })
         // The PC first.
         ink.show(events)
@@ -288,7 +291,10 @@ extension TabletPad: PencilPad {
     var isDrawing: Bool { relay.isDown || contact != nil || held.what != nil }
     func leaveComputer() { cancel() }
     func tip(at point: CGPoint) -> DeckTip? {
-        TabletLayout.point(convert(point, from: nil), in: bounds, clamp: true).map { DeckTip(x: $0.x, y: $0.y, map: mapping) }
+        TabletLayout.point(convert(point, from: nil), in: bounds, clamp: true).map {
+            let mapped = target.point(x: $0.x, y: $0.y)
+            return DeckTip(x: mapped.x, y: mapped.y, map: mapping)
+        }
     }
 
     /// A graphics tablet has no keys. Keep drawing if the host does not
@@ -322,7 +328,7 @@ extension TabletPad: PencilPad {
             if event.phase == TouchRelayMachine.Phase.began { Self.contacts &+= 1 }
             var event = event
             (event.keycode, event.modifiers) = (mapping, Self.contacts)
-            return event
+            return target.project(event)
         })
     }
 }

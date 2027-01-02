@@ -269,7 +269,15 @@ iPad whose app doesn't have it, the PC goes back to Second screen or Mirror.
    keyboard or mouse, as in osu!. It works with an Apple Pencil that can't hover.
 4. Tap **Drawing area** and set **Size**, **Horizontal position** and
    **Vertical position**. Each corner of the marked area maps to the same corner
-   of the selected monitor. Keep **Match display proportions** on so circles stay round. Tap **Done**.
+   of the selected monitor. Keep **Match display proportions** on so circles stay round.
+5. To work in a smaller part of a monitor, turn on **Fine adjustments**.
+   Choose **On this iPad** to fit the pad under your hand, or **On the monitor**
+   to choose where the pointer can go. Reduce the size first, then drag the
+   highlighted area in the preview. Use the plus and minus buttons or keyboard
+   arrows to adjust in steps of 0.1 percentage points. Tap **Done**.
+   The iPad keeps the pad size and position. The monitor returns to its full
+   area when you turn off fine adjustments, leave Graphics tablet or switch
+   monitors.
 
 The pad shows a grid, so your hand finds its place while you watch the monitor.
 **Grid** switches between **Wide**, **Fine** and **Off**. What you draw shows on
@@ -278,8 +286,8 @@ drawing itself is on the PC: undoing or erasing there changes nothing on the iPa
 No strokes show with **Dim screen** or **Move without clicking**.
 
 **Dim screen** turns the pad black. The drawing area stays in the same place,
-and so does the bar at the top. **Reset area** returns the pad to its full,
-centered size.
+and so does the bar at the top. **Reset area** centers the full pad and
+restores the whole monitor.
 
 If the selected monitor disconnects, input pauses. Reconnect the monitor or
 click another one in the picture at the top of the PC window. To see the PC on the iPad again, choose **Mirror** or
